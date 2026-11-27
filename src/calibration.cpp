@@ -102,7 +102,7 @@ QVector<Step> steps(QVector<Reading> readings, double minStep) {
             continue;
         level = r.percent;
         if (level - anchor >= minStep) {
-            out.append({anchorAt, r.ts, level - anchor});
+            out.append({anchorAt, r.ts, level - anchor, resetsAt});
             anchor = level;
             anchorAt = r.ts;
         }
@@ -200,9 +200,10 @@ QVector<Check> crossValidate(const QVector<Reading> &readings, const QVector<Sam
         QVector<QVector<double>> rows;
         QVector<double> deltas;
         for (int i = 0; i < all.size(); ++i) {
-            // Training steps must not overlap the held-out span, or the
-            // check would peek at its own usage.
-            if (i == held || (all[i].from < all[held].to && all[i].to > all[held].from))
+            // Only the same window, and never a step overlapping the held-out
+            // span, or the check would peek at its own usage.
+            if (i == held || std::llabs(all[i].resetsAt - all[held].resetsAt) > 2LL * 3600 * 1000
+                || (all[i].from < all[held].to && all[i].to > all[held].from))
                 continue;
             const QVector<double> row = usage.row(all[i]);
             double local = 0;
@@ -231,20 +232,14 @@ Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<S
     result.window = window;
     const Usage usage(samples);
 
-    // The plan's exchange rate moves from week to week (past windows that
-    // hit 100% disagree by up to 1.5x on the same local usage), so once the
-    // current window has enough steps of its own, only they count.
-    QVector<Step> all = steps(readings, minStep);
+    // Only the latest window's steps: the allotment changes between weeks.
+    QVector<Step> all;
     qint64 latestReset = 0;
-    for (const Reading &r : readings)
-        latestReset = std::max(latestReset, r.resetsAt);
-    const qint64 currentStart = latestReset - Readings::windowLength(window);
-    QVector<Step> current;
-    for (const Step &step : all)
-        if (step.from >= currentStart - 60 * 1000)
-            current.append(step);
-    if (current.size() >= MinimumIntervals)
-        all = current;
+    for (const Step &step : steps(readings, minStep))
+        latestReset = std::max(latestReset, step.resetsAt);
+    for (const Step &step : steps(readings, minStep))
+        if (std::llabs(step.resetsAt - latestReset) <= 2LL * 3600 * 1000)
+            all.append(step);
 
     QVector<QVector<double>> rows;
     QVector<double> deltas;
@@ -265,6 +260,9 @@ Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<S
     const double scale = x.value(0) / 1e6;
     for (const auto &family : usage.families)
         result.perUnit.insert(family, scale * priorPrice(family));
+    // One step already fixes the scale (the week so far: 0% at the reset to
+    // the latest reading); "calibrated" means enough steps to also confirm
+    // the rate held and to tell usage elsewhere apart.
     result.calibrated = result.intervals >= MinimumIntervals && scale > 0;
     if (!result.calibrated) {
         // The prior: relative API prices. Only the ratios matter until the

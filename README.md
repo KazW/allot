@@ -53,12 +53,12 @@ percentage (a window from its reset to a "you've hit your limit", or to now)
 from the others. On the history this was built against:
 
 - **Fable's allowance**: within about 9 points per week.
-- **The weekly limit**: off by 6 to 56 points per week when one week is
-  predicted from the others. Each week is consistent with itself, but the
-  plan's rate per token moved between weeks by up to 1.5x, more than any
-  fixed weighting of the models explains. So allot learns the current week's
-  rate from the current week once it has six steps of its own, and the
-  window says "calibrating" until then.
+- **The weekly limit**: Anthropic changes a plan's allotment from week to
+  week (past weeks that hit 100% differ by up to 1.5x on the same usage),
+  but not within a week. So allot fits each week on its own: the week so far
+  (0% at the reset to the latest reading) fixes the rate, and the 1% steps
+  that follow check it held. `--check` predicts each step of a window from
+  the window's other steps.
 
 ## Budgets
 

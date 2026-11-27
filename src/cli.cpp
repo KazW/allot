@@ -278,7 +278,7 @@ int calibrationCheck(Store &store, const QString &account, bool json) {
         QVector<Reading> readings;
         QVector<Sample> samples;
         Reports::calibrationData(store, account, window, now, &readings, &samples);
-        const auto checks = Calibration::crossValidate(readings, samples, 1.0, window == "session" ? 20 : 10);
+        const auto checks = Calibration::crossValidate(readings, samples, 1.0, 1.0);
         QJsonArray rows;
         if (!json && !checks.isEmpty())
             out() << window << "\n";
@@ -293,7 +293,7 @@ int calibrationCheck(Store &store, const QString &account, bool json) {
                 out() << "  " << from.leftJustified(13) << "→ " << to.leftJustified(13) << " official +"
                       << QString::number(c.step.delta, 'f', 1).rightJustified(5) << "   predicted ";
                 if (c.predicted < 0)
-                    out() << "  –   (nothing else to learn from)\n";
+                    out() << "  –   (no other steps this window)\n";
                 else
                     out() << "+" << QString::number(c.predicted, 'f', 1).rightJustified(5) << "   off by "
                           << QString::number(c.predicted - c.step.delta, 'f', 1) << " pts, from " << c.trainedOn

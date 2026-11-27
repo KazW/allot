@@ -158,6 +158,27 @@ private slots:
         QVERIFY(fit.percentFor("haiku", 1e6) > 0);
     }
 
+    // Anthropic changes the allotment between weeks, so last week's rate
+    // (here three times this week's) must not leak into this week's fit.
+    void calibrationUsesOnlyTheCurrentWeek() {
+        const qint64 week = 7 * 24 * Hour, reset = 400 * Hour;
+        QVector<Sample> samples;
+        QVector<Reading> readings;
+        for (int w = 0; w < 2; ++w) {
+            const qint64 base = reset - (1 - w) * week - week;  // window start
+            const double rate = w == 0 ? 6e-6 : 2e-6;
+            double percent = 0;
+            for (int i = 0; i < 8; ++i) {
+                samples.append({base + i * Hour + Hour / 2, "opus", 500000});
+                percent += rate * 500000;
+                readings.append({base + (i + 1) * Hour, "weekly", percent, reset - (1 - w) * week, "statusline"});
+            }
+        }
+        const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
+        QVERIFY(fit.calibrated);
+        QVERIFY2(qAbs(fit.perUnit.value("opus") - 2e-6) < 1e-8, qPrintable(QString::number(fit.perUnit.value("opus"))));
+    }
+
     // A session's status line repeats its own last header, which can be
     // older and lower than another session's: only new highs make steps.
     void stepsIgnoreStaleReadings() {
