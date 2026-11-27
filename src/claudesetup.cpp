@@ -1,5 +1,6 @@
 #include "claudesetup.h"
 
+#include "accounts.h"
 #include "paths.h"
 
 #include <QDir>
@@ -47,13 +48,33 @@ QString quoted(const QString &path) {
     return path.contains(' ') ? "'" + path + "'" : path;
 }
 
-bool runClaude(const QStringList &args, QString *error) {
+// Each account keeps its own user-scope MCP servers in its .claude.json
+// (the primary one beside ~/.claude), so allot is registered once per account.
+QString stateFile(const Account &account, const QString &primary) {
+    return account.id == primary ? Paths::claudeState() : account.home + "/.claude.json";
+}
+
+QStringList accountsWithoutMcp() {
+    const Accounts accounts = Accounts::load();
+    QStringList missing;
+    for (const auto &account : accounts.all())
+        if (!readJson(stateFile(account, accounts.primary())).value("mcpServers").toObject().contains("allot"))
+            missing << account.id;
+    return missing;
+}
+
+bool runClaude(const QStringList &args, QString *error, const QString &configDir = {}) {
     const QString claude = claudeBinary();
     if (claude.isEmpty()) {
         *error = "The claude command isn't on PATH, so the MCP server couldn't be registered";
         return false;
     }
     QProcess p;
+    if (!configDir.isEmpty()) {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("CLAUDE_CONFIG_DIR", configDir);
+        p.setProcessEnvironment(env);
+    }
     p.start(claude, args);
     if (!p.waitForFinished(30000) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
         *error = QStringLiteral("claude %1 failed: %2").arg(args.join(' '),
@@ -99,7 +120,7 @@ Status status() {
     s.statusLine = isAllot(statusLine, " statusline");
     if (!statusLine.isEmpty() && !s.statusLine)
         s.otherStatusLine = statusLine;
-    s.mcp = readJson(Paths::claudeState()).value("mcpServers").toObject().contains("allot");
+    s.mcp = accountsWithoutMcp().isEmpty();
     return s;
 }
 
@@ -113,9 +134,14 @@ bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStrin
     }
 
     if (!before.mcp) {
-        if (!runClaude({"mcp", "add", "--scope", "user", "allot", "--", binary, "mcp"}, error))
-            return false;
-        done->append("Registered the allot MCP server for every Claude Code session");
+        const Accounts accounts = Accounts::load();
+        for (const QString &id : accountsWithoutMcp()) {
+            const Account account = accounts.get(id);
+            if (!runClaude({"mcp", "add", "--scope", "user", "allot", "--", binary, "mcp"}, error,
+                           id == accounts.primary() ? QString() : account.home))
+                return false;
+            done->append(QStringLiteral("Registered the allot MCP server for every %1 session").arg(account.label));
+        }
     }
 
     bool ok = true;
@@ -144,10 +170,15 @@ bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStrin
 
 bool remove(QString *error, QStringList *done) {
     const Status before = status();
-    if (before.mcp) {
-        if (!runClaude({"mcp", "remove", "--scope", "user", "allot"}, error))
+    const Accounts accounts = Accounts::load();
+    const QStringList missing = accountsWithoutMcp();
+    for (const auto &account : accounts.all()) {
+        if (missing.contains(account.id))
+            continue;
+        if (!runClaude({"mcp", "remove", "--scope", "user", "allot"}, error,
+                       account.id == accounts.primary() ? QString() : account.home))
             return false;
-        done->append("Removed the allot MCP server");
+        done->append(QStringLiteral("Removed the allot MCP server from %1").arg(account.label));
     }
     bool ok = true;
     QJsonObject settings = readJson(Paths::claudeSettings(), &ok, error);

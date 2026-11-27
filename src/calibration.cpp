@@ -231,9 +231,24 @@ Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<S
     result.window = window;
     const Usage usage(samples);
 
+    // The plan's exchange rate moves from week to week (past windows that
+    // hit 100% disagree by up to 1.5x on the same local usage), so once the
+    // current window has enough steps of its own, only they count.
+    QVector<Step> all = steps(readings, minStep);
+    qint64 latestReset = 0;
+    for (const Reading &r : readings)
+        latestReset = std::max(latestReset, r.resetsAt);
+    const qint64 currentStart = latestReset - Readings::windowLength(window);
+    QVector<Step> current;
+    for (const Step &step : all)
+        if (step.from >= currentStart - 60 * 1000)
+            current.append(step);
+    if (current.size() >= MinimumIntervals)
+        all = current;
+
     QVector<QVector<double>> rows;
     QVector<double> deltas;
-    for (const auto &step : steps(readings, minStep)) {
+    for (const auto &step : all) {
         const QVector<double> row = usage.row(step);
         double local = 0;
         for (double v : row)

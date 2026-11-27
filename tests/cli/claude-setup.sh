@@ -7,7 +7,7 @@ source "$(dirname "$0")/lib.bash"
 # A fake claude CLI that records `mcp add/remove` the way the real one does.
 cat >"$sandbox/claude" <<'FAKE'
 #!/usr/bin/env bash
-state="$ALLOT_CLAUDE_DIR/.claude.json"
+state="${CLAUDE_CONFIG_DIR:-$ALLOT_CLAUDE_DIR}/.claude.json"
 [[ -f $state ]] || echo '{}' >"$state"
 case "$1 $2" in
   "mcp add") jq --arg n "$5" '.mcpServers[$n] = {type:"stdio", command:"allot", args:["mcp"]}' "$state" >"$state.new" ;;
@@ -43,3 +43,16 @@ if allot claude setup 2>"$sandbox/err" >/dev/null; then fail "replaced another s
 grep -q -- "--replace-statusline" "$sandbox/err" || fail "refusal doesn't say how to proceed"
 allot claude setup --replace-statusline >/dev/null
 [[ $(jq -r .statusLine.command "$settings") == *"allot statusline" ]] || fail "--replace-statusline didn't"
+
+# A second account (Omarchy's switcher) gets its own registration, because
+# user-scope MCP servers live in each account's .claude.json.
+work="$sandbox/work-account"
+mkdir -p "$work"
+export ALLOT_ACCOUNTS="$sandbox/accounts.json"
+jq -n --arg home "$work" '{active:"main", accounts:[{id:"main", label:"Main", home:"", primary:true},
+                                                    {id:"work", label:"Work", home:$home}]}' >"$ALLOT_ACCOUNTS"
+if allot claude status >/dev/null; then fail "connected before the work account was registered"; fi
+allot claude setup | grep -q "every Work session" || fail "work account not registered"
+expect "work registered" "$(jq -r '.mcpServers | has("allot")' "$work/.claude.json")" true
+allot claude status >/dev/null || fail "not connected with both accounts registered"
+
