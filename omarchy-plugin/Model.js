@@ -21,7 +21,9 @@ function slices(report, key) {
     return { known: false, used: 0, slices: [] }
   var used = Math.max(0, Math.min(100, window.percent))
 
-  var projects = (Array.isArray(report.projects) ? report.projects : [])
+  // The window hands over a Qt list, which isn't an Array but has a length.
+  var list = report.projects
+  var projects = (list && typeof list.length === "number" ? Array.prototype.slice.call(list) : [])
     .filter(function(p) { return p && typeof p.name === "string" && projectPercent(p, key) > 0 })
     .sort(function(a, b) { return projectPercent(b, key) - projectPercent(a, key) })
 

@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
+#include <QVariantMap>
 
 // Follows the Omarchy theme live: the whole palette from colors.toml (not
 // just the accent), the Omarchy font, and Hyprland's window rounding, so the
@@ -26,6 +27,8 @@ class Theme : public QObject {
     Q_PROPERTY(QString warning READ warning NOTIFY changed)
     Q_PROPERTY(QString danger READ danger NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY changed)
+    // Every named color in the theme (blue, magenta, ...), for charts.
+    Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
 
 public:
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {},
@@ -47,6 +50,7 @@ public:
     QString warning() const { return color("yellow", "#e5c07b"); }
     QString danger() const { return color("red", "#e06c75"); }
     QString fontFamily() const { return m_font; }
+    QVariantMap colors() const;
 
     // Every "#rrggbb" key in a colors.toml, and its mode = "light"/"dark".
     static QHash<QString, QString> readColors(const QString &path, bool *dark = nullptr);

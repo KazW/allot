@@ -100,6 +100,13 @@ QHash<QString, QString> Theme::readColors(const QString &path, bool *dark) {
     return colors;
 }
 
+QVariantMap Theme::colors() const {
+    QVariantMap map;
+    for (auto it = m_colors.cbegin(); it != m_colors.cend(); ++it)
+        map.insert(it.key(), it.value());
+    return map;
+}
+
 QString Theme::color(const char *key, const char *fallback) const {
     return m_colors.value(QLatin1String(key), QLatin1String(fallback));
 }

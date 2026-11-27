@@ -27,7 +27,7 @@ Panel {
   readonly property var pie: Model.slices(report, windowKey)
   // The segment under the pointer or the keyboard cursor, -1 for none.
   property int focusSlice: -1
-  property var palette: []
+  property var segmentColors: []
   // Every Claude account Omarchy knows, one tab each; the panel opens on
   // the one Omarchy's switcher has active.
   property var accounts: []
@@ -77,7 +77,7 @@ Panel {
     if (!slice) return root.dim
     if (slice.kind === "left") return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.1)
     if (slice.kind === "elsewhere" || slice.kind === "other") return Qt.rgba(foreground.r, foreground.g, foreground.b, slice.kind === "other" ? 0.45 : 0.3)
-    var colors = palette.length > 0 ? palette : [Commons.Color.accent]
+    var colors = segmentColors.length > 0 ? segmentColors : [Commons.Color.accent]
     return colors[index % colors.length]
   }
   function sliceName(slice) {
@@ -118,7 +118,7 @@ Panel {
     path: Commons.Color.currentThemePath + "/colors.toml"
     watchChanges: true
     onFileChanged: reload()
-    onLoaded: root.palette = Model.palette(Model.parseColors(text()))
+    onLoaded: root.segmentColors = Model.palette(Model.parseColors(text()))
   }
 
   Process {
@@ -473,7 +473,7 @@ Panel {
         height: pieBox.height
         readonly property var model: root.pie
         readonly property int focused: root.focusSlice
-        readonly property var colors: root.palette
+        readonly property var colors: root.segmentColors
         onModelChanged: requestPaint()
         onFocusedChanged: requestPaint()
         onColorsChanged: requestPaint()

@@ -5,6 +5,8 @@
         <file alias="ProjectLine.qml">ProjectLine.qml</file>
         <file alias="BudgetEditor.qml">BudgetEditor.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="PieChart.qml">PieChart.qml</file>
+        <file alias="Model.js">../omarchy-plugin/Model.js</file>
         <file alias="skill/budget/SKILL.md">skill/SKILL.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

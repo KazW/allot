@@ -9,7 +9,9 @@ Rectangle {
     color: Qt.rgba(0, 0, 0, 0.55)
 
     readonly property var keys: [
-        ["↑ ↓  J K", qsTr("Select a project")],
+        ["↑ ↓  J K", qsTr("Select a project, or a segment of the pie")],
+        ["← →  H L", qsTr("Weekly, 5-hour, or Fable pie")],
+        ["V", qsTr("Switch between the pie and the bars")],
         ["Space  Enter", qsTr("Set the selected project's budget")],
         ["Delete", qsTr("Remove its budget")],
         ["Ctrl+Z", qsTr("Undo a budget change")],

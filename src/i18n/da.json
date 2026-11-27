@@ -54,5 +54,15 @@
   "Weekly limit (%)": "Ugentlig grænse (%)",
   "%1 is over its %2 budget": "%1 er over sit %2 budget",
   "%1 is near its %2 budget": "%1 nærmer sig sit %2 budget",
-  "~%1 of the plan used, budget %2": "~%1 af planen brugt, budget %2"
+  "~%1 of the plan used, budget %2": "~%1 af planen brugt, budget %2",
+  "Other projects": "Andre projekter",
+  "Elsewhere": "Andetsteds",
+  "Left": "Tilbage",
+  "%1 used": "%1 brugt",
+  "%1 left": "%1 tilbage",
+  "↑↓ segment   ←→ window   space budget   v bars   tab account   ? help   q quit": "↑↓ segment   ←→ vindue   mellemrum budget   v søjler   tab konto   ? hjælp   q afslut",
+  "↑↓ select   space budget   v pie   tab account   r refresh   c connect   ? help   q quit": "↑↓ vælg   mellemrum budget   v cirkel   tab konto   r opdater   c forbind   ? hjælp   q afslut",
+  "Select a project, or a segment of the pie": "Vælg et projekt eller et udsnit af cirklen",
+  "Weekly, 5-hour, or Fable pie": "Ugentlig, 5-timers eller Fable-cirkel",
+  "Switch between the pie and the bars": "Skift mellem cirklen og søjlerne"
 }

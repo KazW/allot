@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtCore
+import "Model.js" as Model
 
 ApplicationWindow {
     id: win
@@ -24,8 +26,55 @@ ApplicationWindow {
     property int selected: 0
     property string toast: ""
     readonly property bool overlay: helpVisible || editor.visible
-    readonly property var current: backend.projects.length > 0
-        ? backend.projects[Math.min(selected, backend.projects.length - 1)] : null
+    // "pie" or "bars"; V switches, and the choice is remembered.
+    property string view: "pie"
+    Settings {
+        location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/allot.conf"
+        property alias view: win.view
+    }
+    readonly property var windowKeys: backend.fable.known ? ["weekly", "session", "fable"] : ["weekly", "session"]
+    property int windowIndex: 0
+    readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)]
+    readonly property var pie: Model.slices({ weekly: backend.weekly, session: backend.session, fable: backend.fable,
+                                              projects: backend.projects }, windowKey)
+    readonly property var segmentColors: Model.palette(theme.colors)
+    property int pieSelected: 0
+    property int pieHover: -1
+    readonly property int pieFocus: pieHover >= 0 ? pieHover : (pieSelected < pie.slices.length ? pieSelected : -1)
+    readonly property var pieSlice: pieFocus >= 0 ? pie.slices[pieFocus] : null
+
+    readonly property var current: {
+        if (view === "pie") {
+            const slice = pie.slices[pieSelected]
+            if (!slice || slice.kind !== "project") return null
+            return backend.projects.find(p => p.path === slice.path) || null
+        }
+        return backend.projects.length > 0 ? backend.projects[Math.min(selected, backend.projects.length - 1)] : null
+    }
+
+    function sliceColor(index) {
+        const slice = pie.slices[index]
+        if (!slice) return theme.muted
+        if (slice.kind === "left") return theme.selection
+        if (slice.kind === "elsewhere") return theme.muted
+        if (slice.kind === "other") return theme.dim
+        const colors = segmentColors.length > 0 ? segmentColors : [theme.accent]
+        return colors[index % colors.length]
+    }
+    function sliceName(slice) {
+        if (!slice) return ""
+        if (slice.kind === "project") return slice.name
+        if (slice.kind === "other") return qsTr("Other projects")
+        if (slice.kind === "elsewhere") return qsTr("Elsewhere")
+        return qsTr("Left")
+    }
+    function windowName(key) {
+        return key === "weekly" ? qsTr("weekly") : key === "session" ? qsTr("session") : qsTr("fable")
+    }
+    function stepSlice(step) {
+        if (pie.slices.length > 0)
+            pieSelected = Math.max(0, Math.min(pie.slices.length - 1, pieSelected + step))
+    }
 
     function pct(v, digits) {
         return v === null || v === undefined ? "–" : Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 1 : digits) + "%"
@@ -47,7 +96,9 @@ ApplicationWindow {
         return Math.min(100, top * 1.15)
     }
     function move(step) {
-        if (backend.projects.length > 0)
+        if (view === "pie")
+            stepSlice(step)
+        else if (backend.projects.length > 0)
             selected = Math.max(0, Math.min(backend.projects.length - 1, selected + step))
     }
     function budgetText(v) { return v === null || v === undefined ? "–" : win.pct(v, v % 1 ? 1 : 0) }
@@ -69,6 +120,11 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
+    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "pie" ? "bars" : "pie" }
+    Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
+               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.pieSelected = 0 } }
+    Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
+               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.pieSelected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectClaude() }
 
@@ -239,87 +295,253 @@ ApplicationWindow {
 
             Rectangle { Layout.fillWidth: true; height: 1; color: theme.muted }
 
-            // ── Projects ─────────────────────────────────────────────
+            // ── Pie ──────────────────────────────────────────────────
             RowLayout {
+                visible: win.view === "pie"
                 Layout.fillWidth: true
-                Layout.leftMargin: 14
-                Layout.rightMargin: 14
-                spacing: 18
-                Repeater {
-                    model: [[qsTr("PROJECT"), 200, false], [qsTr("WEEKLY"), 160, true], [qsTr("SESSION"), 160, true], [qsTr("FABLE"), 160, true], [qsTr("TOKENS THIS WEEK"), 150, false]]
-                    delegate: Text {
+                Layout.fillHeight: true
+                spacing: 32
+
+                ColumnLayout {
+                    Layout.fillHeight: true
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: Math.min(440, Math.max(220, height - 70))
+                    Layout.maximumWidth: Layout.preferredWidth
+                    spacing: 10
+
+                    // The plan windows, one at a time; ←/→ or a click switches.
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 18
+                        Repeater {
+                            model: win.windowKeys
+                            delegate: Text {
+                                required property string modelData
+                                required property int index
+                                text: win.windowName(modelData).toUpperCase()
+                                color: modelData === win.windowKey ? theme.foreground : theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
+                                font.letterSpacing: 1.5
+                                font.bold: modelData === win.windowKey
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: { win.windowIndex = index; win.pieSelected = 0 }
+                                }
+                            }
+                        }
+                    }
+
+                    PieChart {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        slices: win.pie.slices
+                        known: win.pie.known
+                        focused: win.pieFocus
+                        colorFor: win.sliceColor
+                        paletteRevision: win.segmentColors.length + (theme.dark ? 100 : 0) + theme.background.length
+                        gap: theme.background
+                        over: theme.danger
+                        empty: theme.sunken
+                        onHoveredSlice: index => win.pieHover = index
+                        onClickedSlice: index => win.pieSelected = index
+                    }
+
+                    // What the pointer or cursor is on, or the whole window.
+                    Text {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        font.family: theme.fontFamily
+                        font.pixelSize: 14
+                        font.bold: true
+                        color: win.pieSlice && win.pieSlice.state === "over" ? theme.danger : theme.foreground
+                        text: !win.pie.known ? qsTr("no readings yet")
+                              : win.pieHover >= 0 && win.pieSlice ? win.sliceName(win.pieSlice)
+                              : qsTr("%1 used").arg(win.pct(win.pie.used))
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                        font.family: theme.fontFamily
+                        font.pixelSize: 12
+                        color: theme.dim
+                        text: {
+                            if (!win.pie.known) return ""
+                            const slice = win.pieHover >= 0 ? win.pieSlice : null
+                            if (slice) {
+                                let line = (slice.kind === "left" ? "" : "~") + win.pct(slice.percent)
+                                if (slice.budget !== null) line += " / " + win.budgetText(slice.budget)
+                                return line
+                            }
+                            return qsTr("%1 left").arg(win.pct(100 - win.pie.used)) + " · "
+                                   + qsTr("resets %1").arg(win.when(backend[win.windowKey].resetsAt))
+                        }
+                    }
+                }
+
+                // Every segment, in the pie's order, with its color.
+                ListView {
+                    id: legend
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 280
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 2
+                    model: win.pie.slices
+                    currentIndex: win.pieSelected
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Rectangle {
                         required property var modelData
                         required property int index
-                        Layout.preferredWidth: modelData[1]
-                        Layout.fillWidth: modelData[2]
-                        horizontalAlignment: index === 4 ? Text.AlignRight : Text.AlignLeft
-                        text: modelData[0]
+                        width: legend.width
+                        height: 34
+                        radius: Math.min(4, theme.radius)
+                        color: index === win.pieSelected ? theme.selection
+                               : index === win.pieHover ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 12
+                            Rectangle {
+                                width: 12
+                                height: 12
+                                radius: Math.min(2, theme.radius)
+                                color: win.sliceColor(index)
+                                border.width: modelData.kind === "left" ? 1 : 0
+                                border.color: theme.muted
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: win.sliceName(modelData)
+                                elide: Text.ElideRight
+                                color: modelData.kind === "project" ? theme.foreground : theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 13
+                                font.italic: modelData.kind !== "project"
+                            }
+                            Text {
+                                text: (modelData.kind === "left" ? "" : "~") + win.pct(modelData.percent)
+                                color: modelData.state === "over" ? theme.danger
+                                       : modelData.state === "near" ? theme.warning : theme.foreground
+                                font.family: theme.fontFamily
+                                font.pixelSize: 13
+                                font.bold: true
+                            }
+                            Text {
+                                Layout.preferredWidth: 70
+                                horizontalAlignment: Text.AlignRight
+                                text: modelData.budget !== null ? "/ " + win.budgetText(modelData.budget) : ""
+                                color: theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 12
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: win.pieHover = index
+                            onExited: if (win.pieHover === index) win.pieHover = -1
+                            onClicked: win.pieSelected = index
+                            onDoubleClicked: { win.pieSelected = index; if (win.current) editor.open(win.current) }
+                        }
+                    }
+                }
+            }
+
+            // ── Bars ─────────────────────────────────────────────────
+            ColumnLayout {
+                visible: win.view === "bars"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 14
+
+                // ── Projects ─────────────────────────────────────────────
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 14
+                    Layout.rightMargin: 14
+                    spacing: 18
+                    Repeater {
+                        model: [[qsTr("PROJECT"), 200, false], [qsTr("WEEKLY"), 160, true], [qsTr("SESSION"), 160, true], [qsTr("FABLE"), 160, true], [qsTr("TOKENS THIS WEEK"), 150, false]]
+                        delegate: Text {
+                            required property var modelData
+                            required property int index
+                            Layout.preferredWidth: modelData[1]
+                            Layout.fillWidth: modelData[2]
+                            horizontalAlignment: index === 4 ? Text.AlignRight : Text.AlignLeft
+                            text: modelData[0]
+                            color: theme.dim
+                            font.family: theme.fontFamily
+                            font.pixelSize: 11
+                            font.letterSpacing: 1.5
+                        }
+                    }
+                }
+
+                ListView {
+                    id: list
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 2
+                    model: backend.projects
+                    currentIndex: win.selected
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: Item {
+                        required property var modelData
+                        required property int index
+                        width: list.width
+                        height: row.implicitHeight
+                        ProjectLine {
+                            id: row
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            project: modelData
+                            selected: index === win.selected
+                            weeklyScale: win.scaleFor("weekly")
+                            sessionScale: win.scaleFor("session")
+                            fableScale: win.scaleFor("fable")
+                            onClicked: win.selected = index
+                            onActivated: { win.selected = index; editor.open(modelData) }
+                        }
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        visible: backend.loaded && backend.projects.length === 0
+                        text: qsTr("No Claude Code usage this week.")
+                        color: theme.dim
+                        font.family: theme.fontFamily
+                        font.pixelSize: 13
+                    }
+                }
+
+                // ── Elsewhere ────────────────────────────────────────────
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 14
+                    visible: backend.weekly.calibration !== undefined && backend.weekly.calibration.calibrated
+                    Text {
+                        text: qsTr("elsewhere")
+                        color: theme.soft
+                        font.family: theme.fontFamily
+                        font.pixelSize: 12
+                        font.italic: true
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("~%1 weekly, ~%2 session: claude.ai, other machines, anything without a transcript here")
+                              .arg(win.pct(backend.weekly.elsewhere)).arg(win.pct(backend.session.elsewhere))
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 11
-                        font.letterSpacing: 1.5
+                        elide: Text.ElideRight
                     }
-                }
-            }
-
-            ListView {
-                id: list
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                spacing: 2
-                model: backend.projects
-                currentIndex: win.selected
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
-                delegate: Item {
-                    required property var modelData
-                    required property int index
-                    width: list.width
-                    height: row.implicitHeight
-                    ProjectLine {
-                        id: row
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        project: modelData
-                        selected: index === win.selected
-                        weeklyScale: win.scaleFor("weekly")
-                        sessionScale: win.scaleFor("session")
-                        fableScale: win.scaleFor("fable")
-                        onClicked: win.selected = index
-                        onActivated: { win.selected = index; editor.open(modelData) }
-                    }
-                }
-                Text {
-                    anchors.centerIn: parent
-                    visible: backend.loaded && backend.projects.length === 0
-                    text: qsTr("No Claude Code usage this week.")
-                    color: theme.dim
-                    font.family: theme.fontFamily
-                    font.pixelSize: 13
-                }
-            }
-
-            // ── Elsewhere ────────────────────────────────────────────
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 14
-                visible: backend.weekly.calibration !== undefined && backend.weekly.calibration.calibrated
-                Text {
-                    text: qsTr("elsewhere")
-                    color: theme.soft
-                    font.family: theme.fontFamily
-                    font.pixelSize: 12
-                    font.italic: true
-                }
-                Text {
-                    Layout.fillWidth: true
-                    text: qsTr("~%1 weekly, ~%2 session: claude.ai, other machines, anything without a transcript here")
-                          .arg(win.pct(backend.weekly.elsewhere)).arg(win.pct(backend.session.elsewhere))
-                    color: theme.dim
-                    font.family: theme.fontFamily
-                    font.pixelSize: 11
-                    elide: Text.ElideRight
                 }
             }
 
@@ -408,7 +630,9 @@ ApplicationWindow {
                 Text {
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
-                        : qsTr("↑↓ select   space budget   tab account   r refresh   c connect   ? help   q quit")
+                        : win.view === "pie"
+                          ? qsTr("↑↓ segment   ←→ window   space budget   v bars   tab account   ? help   q quit")
+                          : qsTr("↑↓ select   space budget   v pie   tab account   r refresh   c connect   ? help   q quit")
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11

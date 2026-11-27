@@ -95,6 +95,15 @@ allot accounts                   # the Claude accounts, * marks the one new sess
 allot claude setup | remove | status
 ```
 
+## Pie or bars
+
+The window opens on a pie of the plan with a segment per project, and a
+legend beside it with each project's share and budget. Point at a segment to
+name it, or select it with ↑/↓ to see its models and set its budget with
+Space. ←/→ switches between the weekly, 5-hour, and Fable pies, and V switches
+to per-project bars (all three windows side by side). allot remembers the
+view you left it on.
+
 ## In the bar
 
 `allot bar install` puts a pie icon on the Omarchy bar next to Agents. Click it

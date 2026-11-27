@@ -40,6 +40,10 @@ Item {
     check("caps the segments", capped.slices.filter(function(s) { return s.kind === "project" }).length === Model.MaxProjects
           && capped.slices.some(function(s) { return s.kind === "other" }))
 
+    // The window passes its projects as a Qt list: array-like, not an Array.
+    var listLike = { weekly: { known: true, percent: 10 }, projects: { length: 1, 0: project("a", 10) } }
+    check("takes array-like project lists", Model.slices(listLike, "weekly").slices[0].name === "a")
+
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')
     var palette = Model.palette(colors)
     check("palette takes theme hex colors only, without repeats",
