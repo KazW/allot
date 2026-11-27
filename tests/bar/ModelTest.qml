@@ -14,7 +14,7 @@ Item {
     var report = {
       weekly: { known: true, percent: 60, elsewhere: 5 },
       session: { known: false },
-      projects: [project("small", 0.4), project("b", 20, 15, "over"), project("a", 30), project("idle", 0)]
+      projects: [project("small", 0.4), project("thin", 2.5), project("b", 20, 15, "over"), project("a", 30), project("idle", 0)]
     }
     var pie = Model.slices(report, "weekly")
     var kinds = pie.slices.map(function(s) { return s.kind + ":" + (s.name || "") }).join(",")
@@ -23,7 +23,8 @@ Item {
     check("keeps budget and state", pie.slices[1].budget === 15 && pie.slices[1].state === "over")
     var total = pie.slices.reduce(function(sum, s) { return sum + s.share }, 0)
     check("shares fill the whole pie", near(total, 100))
-    check("use not assigned to a project shows as elsewhere", near(pie.slices[3].share, 60 - 30 - 20 - 0.4))
+    check("segments under 3% fold into one, with their count", near(pie.slices[2].share, 2.9) && pie.slices[2].count === 2)
+    check("use not assigned to a project shows as elsewhere", near(pie.slices[3].share, 60 - 30 - 20 - 2.9))
     check("left is the rest of the plan", near(pie.slices[4].share, 40))
 
     var over = { weekly: { known: true, percent: 50 }, projects: [project("a", 40), project("b", 20)] }
@@ -35,7 +36,7 @@ Item {
           && Model.slices(null, "weekly").slices.length === 0)
 
     var many = { weekly: { known: true, percent: 100 }, projects: [] }
-    for (var i = 0; i < 20; i++) many.projects.push(project("p" + i, 5))
+    for (var i = 0; i < 20; i++) many.projects.push(project("p" + i, 4))
     var capped = Model.slices(many, "weekly")
     check("caps the segments", capped.slices.filter(function(s) { return s.kind === "project" }).length === Model.MaxProjects
           && capped.slices.some(function(s) { return s.kind === "other" }))
@@ -44,25 +45,21 @@ Item {
     var listLike = { weekly: { known: true, percent: 10 }, projects: { length: 1, 0: project("a", 10) } }
     check("takes array-like project lists", Model.slices(listLike, "weekly").slices[0].name === "a")
 
-    // Painting: every segment is filled from the center, and the dividers
-    // beside a thin segment start further out than those beside wide ones.
+    // Painting: every segment is filled and edged from the center.
     var calls = []
     var ctx = {
       beginPath: function() {}, closePath: function() {}, fill: function() { calls.push(["fill"]) },
-      stroke: function() {}, arc: function() {},
-      moveTo: function(x, y) { calls.push(["move", Math.sqrt((x - 100) * (x - 100) + (y - 100) * (y - 100))]) },
-      lineTo: function() {}
+      stroke: function() { calls.push(["stroke"]) }, arc: function() {}, lineTo: function() {},
+      moveTo: function(x, y) { calls.push(["move", Math.sqrt((x - 100) * (x - 100) + (y - 100) * (y - 100))]) }
     }
-    var thin = [{ share: 49, state: "ok" }, { share: 1, state: "ok" }, { share: 50, state: "ok" }]
-    Model.paint(ctx, { cx: 100, cy: 100, radius: 90, pull: 4, slices: thin, focused: -1,
+    var three = [{ share: 47, state: "ok" }, { share: 3, state: "over" }, { share: 50, state: "ok" }]
+    Model.paint(ctx, { cx: 100, cy: 100, radius: 90, pull: 4, slices: three, focused: -1,
                        color: function() { return "red" }, gap: "black", over: "red", lineWidth: 2 })
-    // Three segments, then the hub.
-    var fills = calls.filter(function(c) { return c[0] === "fill" }).length - 1
-    var moves = calls.filter(function(c) { return c[0] === "move" }).map(function(c) { return c[1] })
-    check("every segment reaches the center", fills === 3 && moves.slice(0, 3).every(function(r) { return r < 0.001 }))
-    var dividers = moves.slice(3)
-    check("dividers beside a thin segment start further out",
-          dividers.length === 3 && dividers[0] > 30 && dividers[1] > 30 && dividers[2] === 0)
+    var kinds = calls.map(function(c) { return c[0] })
+    check("every segment is filled and edged from the center",
+          kinds.filter(function(k) { return k === "fill" }).length === 3
+          && kinds.filter(function(k) { return k === "stroke" }).length === 4
+          && calls.filter(function(c) { return c[0] === "move" }).every(function(c) { return c[1] < 0.001 }))
 
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')
     var palette = Model.palette(colors)

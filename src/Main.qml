@@ -375,6 +375,7 @@ ApplicationWindow {
                             const slice = win.pieHover >= 0 ? win.pieSlice : null
                             if (slice) {
                                 let line = (slice.kind === "left" ? "" : "~") + win.pct(slice.percent)
+                                if (slice.kind === "other") line += " · " + qsTr("%n projects", "", slice.count)
                                 if (slice.budget !== null) line += " / " + win.budgetText(slice.budget)
                                 return line
                             }

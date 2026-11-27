@@ -20,5 +20,9 @@
   "viewHint": "←/→ window · ↑/↓ segment · A account · V bars or pie · Enter opens allot",
   "used": "%1 used",
   "remaining": "%1 left",
-  "resetsAt": "resets %1"
+  "resetsAt": "resets %1",
+  "projectCount": {
+    "one": "%1 project",
+    "other": "%1 projects"
+  }
 }

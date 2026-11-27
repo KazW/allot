@@ -18,5 +18,9 @@
   "viewHint": "←/→ vindue · ↑/↓ segment · A konto · V søjler eller cirkel · Enter åbner allot",
   "used": "%1 brugt",
   "remaining": "%1 tilbage",
-  "resetsAt": "nulstilles %1"
+  "resetsAt": "nulstilles %1",
+  "projectCount": {
+    "one": "%1 projekt",
+    "other": "%1 projekter"
+  }
 }

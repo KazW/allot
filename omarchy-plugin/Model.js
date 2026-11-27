@@ -5,10 +5,11 @@
 // from outside Claude Code, and what's left. Kept apart from the QML so the
 // shell-free tests can run it.
 
-// Every project gets its own segment unless it's a sliver too thin to
-// point at; those fold into one. The cap keeps colors from repeating much.
+// Every project gets its own segment unless it's under 3% of the pie: a
+// segment that thin can't be drawn or pointed at cleanly, so those fold into
+// one "other projects" segment. The cap keeps colors from repeating much.
 var MaxProjects = 16
-var MinimumShare = 1
+var MinimumShare = 3
 
 function projectPercent(project, key) {
   var usage = project ? project[key] : null
@@ -41,7 +42,8 @@ function slices(report, key) {
     })
   })
   var rest = projects.slice(shown.length).reduce(function(sum, p) { return sum + projectPercent(p, key) }, 0)
-  if (rest > 0) result.push({ kind: "other", percent: rest, budget: null, state: "none" })
+  var folded = projects.length - shown.length
+  if (rest > 0) result.push({ kind: "other", percent: rest, count: folded, budget: null, state: "none" })
   if (typeof window.elsewhere === "number" && window.elsewhere > 0)
     result.push({ kind: "elsewhere", percent: window.elsewhere, budget: null, state: "none" })
 
@@ -92,16 +94,15 @@ function palette(colors) {
 }
 
 // Paints a pie from slices() onto a 2D canvas context; the bar panel and the
-// window both draw with it. Segments are filled first and the dividers drawn
-// over them. A divider only starts where both segments beside it are a few
-// line widths wide (two): nearer the center a thin segment is narrower than the
-// line, which would hide it and make it look like it starts partway out.
-// There the segments just meet, so every one reaches the center.
+// window both draw with it. Each segment is filled from the center and edged
+// in the background color; slices() folds anything thin enough for those
+// edges to swallow into one segment, so every segment reads to the center.
 //   o: { cx, cy, radius, pull, slices, focused, color(i), gap, over, lineWidth }
 function paint(ctx, o) {
   var lineWidth = o.lineWidth || 2
   var sweeps = o.slices.map(function(s) { return Math.max(0, s.share) / 100 * Math.PI * 2 })
   var radiusOf = function(i) { return i === o.focused ? o.radius + o.pull : o.radius }
+  var drawn = sweeps.filter(function(w) { return w > 0 }).length
 
   var angle = -Math.PI / 2
   for (var i = 0; i < o.slices.length; i++) {
@@ -113,46 +114,20 @@ function paint(ctx, o) {
       ctx.arc(o.cx, o.cy, radiusOf(i), angle, angle + sweeps[i])
       ctx.closePath()
       ctx.fill()
+      if (drawn > 1) {
+        ctx.globalAlpha = 1
+        // Round joins: a mitered corner at the center pokes out as a spike.
+        ctx.lineJoin = "round"
+        ctx.strokeStyle = o.gap
+        ctx.lineWidth = lineWidth
+        ctx.stroke()
+      }
     }
     angle += sweeps[i]
   }
   ctx.globalAlpha = 1
 
-  // Dividers at each boundary between two drawn segments.
-  var drawn = []
-  for (var d = 0; d < sweeps.length; d++) if (sweeps[d] > 0) drawn.push(d)
-  if (drawn.length > 1) {
-    ctx.strokeStyle = o.gap
-    ctx.lineWidth = lineWidth
-    ctx.lineCap = "butt"
-    angle = -Math.PI / 2
-    var starts = []
-    for (var s = 0; s < sweeps.length; s++) { starts.push(angle); angle += sweeps[s] }
-    for (var k = 0; k < drawn.length; k++) {
-      var a = drawn[k], b = drawn[(k + 1) % drawn.length]
-      var boundary = starts[a] + sweeps[a]
-      var narrow = Math.min(sweeps[a], sweeps[b])
-      var inner = Math.min(o.radius, 2 * lineWidth / narrow)
-      // Beside wide segments, run the divider to the middle, under the hub.
-      if (inner < o.radius * 0.15) inner = 0
-      var outer = Math.max(radiusOf(a), radiusOf(b)) + 1
-      if (inner >= o.radius - lineWidth) continue
-      ctx.beginPath()
-      ctx.moveTo(o.cx + Math.cos(boundary) * inner, o.cy + Math.sin(boundary) * inner)
-      ctx.lineTo(o.cx + Math.cos(boundary) * outer, o.cy + Math.sin(boundary) * outer)
-      ctx.stroke()
-    }
-  }
-
-  // A small hub in the background color, where the dividers meet.
-  if (drawn.length > 1) {
-    ctx.fillStyle = o.gap
-    ctx.beginPath()
-    ctx.arc(o.cx, o.cy, lineWidth * 1.75, 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  // A project past its budget gets an edge in the warning color.
+  // A project past its budget gets an edge on its rim in the warning color.
   angle = -Math.PI / 2
   for (var j = 0; j < o.slices.length; j++) {
     if (sweeps[j] > 0 && o.slices[j].state === "over") {

@@ -549,6 +549,7 @@ Panel {
             return left + " · " + strings.t("resetsAt").arg(when.toLocaleString(Qt.locale(Commons.I18n.formatLocale), "ddd HH:mm"))
           }
           var text = (slice.kind === "left" ? "" : "~") + root.pct(slice.percent)
+          if (slice.kind === "other") text += " · " + strings.tn("projectCount", slice.count).arg(slice.count)
           if (slice.budget !== null) text += " / " + strings.t("budget").arg(root.pct(slice.budget))
           if (slice.state === "over") text += " · " + strings.t("over")
           else if (slice.state === "near") text += " · " + strings.t("near")
