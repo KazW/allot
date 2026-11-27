@@ -57,8 +57,8 @@ void Daemon::tick() {
     }
     const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), true);
     for (const auto &p : report.projects) {
-        const QPair<const WindowUsage *, const WindowState *> windows[] = {{&p.weekly, &report.weekly},
-                                                                           {&p.session, &report.session}};
+        const QPair<const WindowUsage *, const WindowState *> windows[] = {
+            {&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}};
         for (const auto &[usage, window] : windows) {
             const QString state = usage->state();
             if (state != "near" && state != "over")
@@ -72,8 +72,9 @@ void Daemon::tick() {
             q.addBindValue(level);
             if (!q.exec() || q.numRowsAffected() == 0)
                 continue;
-            const QString which = window->window == "weekly" ? QCoreApplication::translate("Daemon", "weekly")
-                                                             : QCoreApplication::translate("Daemon", "session");
+            const QString which = window->window == "weekly"  ? QCoreApplication::translate("Daemon", "weekly")
+                                : window->window == "session" ? QCoreApplication::translate("Daemon", "session")
+                                                              : QCoreApplication::translate("Daemon", "Fable");
             const QString title = level == 2
                 ? QCoreApplication::translate("Daemon", "%1 is over its %2 budget").arg(p.name, which)
                 : QCoreApplication::translate("Daemon", "%1 is near its %2 budget").arg(p.name, which);

@@ -33,14 +33,14 @@ expect() {
 # A timestamp minutes ago, as Claude Code writes them.
 ago() { date -u -d "-$1 minutes" +%Y-%m-%dT%H:%M:%S.000Z; }
 
-# transcript <project dir> <session> <message id> <minutes ago> <output tokens>
+# transcript <project dir> <session> <message id> <minutes ago> <output tokens> [model]
 transcript() {
-  local project="$1" session="$2" id="$3" minutes="$4" output="$5"
+  local project="$1" session="$2" id="$3" minutes="$4" output="$5" model="${6:-claude-opus-5-5}"
   local folder="$ALLOT_CLAUDE_DIR/projects/${project//\//-}"
   mkdir -p "$folder" "$project"
-  jq -nc --arg id "$id" --arg ts "$(ago "$minutes")" --arg cwd "$project" --arg s "$session" --argjson out "$output" \
+  jq -nc --arg id "$id" --arg ts "$(ago "$minutes")" --arg cwd "$project" --arg s "$session" --argjson out "$output" --arg model "$model" \
     '{type:"assistant", timestamp:$ts, sessionId:$s, cwd:$cwd,
-      message:{id:$id, model:"claude-opus-5-5",
+      message:{id:$id, model:$model,
                usage:{input_tokens:100, output_tokens:$out, cache_read_input_tokens:10000, cache_creation_input_tokens:0}}}' \
     >>"$folder/$session.jsonl"
   echo "$folder/$session.jsonl"

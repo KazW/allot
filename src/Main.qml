@@ -50,6 +50,7 @@ ApplicationWindow {
         if (backend.projects.length > 0)
             selected = Math.max(0, Math.min(backend.projects.length - 1, selected + step))
     }
+    function budgetText(v) { return v === null || v === undefined ? "–" : win.pct(v, v % 1 ? 1 : 0) }
     function flash(text) { toast = text; toastTimer.restart() }
 
     Connections {
@@ -153,7 +154,10 @@ ApplicationWindow {
                 columnSpacing: 18
                 rowSpacing: 10
                 Repeater {
-                    model: [[qsTr("weekly"), backend.weekly], [qsTr("session"), backend.session]]
+                    // Fable's own allowance shows once there is a reading for it.
+                    model: backend.fable.known
+                           ? [[qsTr("weekly"), backend.weekly], [qsTr("session"), backend.session], [qsTr("fable"), backend.fable]]
+                           : [[qsTr("weekly"), backend.weekly], [qsTr("session"), backend.session]]
                     delegate: Item {
                         required property var modelData
                         Layout.columnSpan: 4
@@ -219,13 +223,13 @@ ApplicationWindow {
                 Layout.rightMargin: 14
                 spacing: 18
                 Repeater {
-                    model: [[qsTr("PROJECT"), 220, false], [qsTr("WEEKLY"), 200, true], [qsTr("SESSION"), 200, true], [qsTr("TOKENS THIS WEEK"), 170, false]]
+                    model: [[qsTr("PROJECT"), 200, false], [qsTr("WEEKLY"), 160, true], [qsTr("SESSION"), 160, true], [qsTr("FABLE"), 160, true], [qsTr("TOKENS THIS WEEK"), 150, false]]
                     delegate: Text {
                         required property var modelData
                         required property int index
                         Layout.preferredWidth: modelData[1]
                         Layout.fillWidth: modelData[2]
-                        horizontalAlignment: index === 3 ? Text.AlignRight : Text.AlignLeft
+                        horizontalAlignment: index === 4 ? Text.AlignRight : Text.AlignLeft
                         text: modelData[0]
                         color: theme.dim
                         font.family: theme.fontFamily
@@ -258,6 +262,7 @@ ApplicationWindow {
                         selected: index === win.selected
                         weeklyScale: win.scaleFor("weekly")
                         sessionScale: win.scaleFor("session")
+                        fableScale: win.scaleFor("fable")
                         onClicked: win.selected = index
                         onActivated: { win.selected = index; editor.open(modelData) }
                     }
@@ -314,9 +319,10 @@ ApplicationWindow {
                     }
                     Text {
                         text: win.current
-                              ? qsTr("budget  weekly %1 · session %2")
-                                    .arg(win.current.weekly.budget === null ? "–" : win.pct(win.current.weekly.budget, win.current.weekly.budget % 1 ? 1 : 0))
-                                    .arg(win.current.session.budget === null ? "–" : win.pct(win.current.session.budget, win.current.session.budget % 1 ? 1 : 0))
+                              ? qsTr("budget  weekly %1 · session %2 · fable %3")
+                                    .arg(win.budgetText(win.current.weekly.budget))
+                                    .arg(win.budgetText(win.current.session.budget))
+                                    .arg(win.budgetText(win.current.fable.budget))
                               : ""
                         color: theme.soft
                         font.family: theme.fontFamily

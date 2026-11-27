@@ -16,8 +16,11 @@ Call the `budget_status` tool (no arguments checks the current project). Read:
 
 - `weekly.percent` / `session.percent`: the estimated share of the plan
   this project has used in the current window.
-- `weekly.budget` / `session.budget`: the share the user allotted (null when
-  there is no budget for that window).
+- `fable.percent`: the share of Fable's own weekly allowance, which only
+  Fable responses use and which drains fast. When it is near, prefer another
+  model for subagents and routine steps.
+- `weekly.budget` / `session.budget` / `fable.budget`: the share the user
+  allotted (null when there is no budget for that window).
 - `state`: `ok`, `near` (80% of a budget), `over`, or `none` (no budget).
 - `remaining`: percentage points left before the tighter budget is reached.
 

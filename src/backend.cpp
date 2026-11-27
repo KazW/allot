@@ -78,14 +78,16 @@ void Backend::apply(const QJsonObject &report) {
     for (const auto &value : report.value("projects").toArray()) {
         const QJsonObject p = value.toObject();
         const bool active = p.value("weekly").toObject().value("tokens").toObject().value("total").toDouble() > 0;
-        const bool budgeted = !p.value("weekly").toObject().value("budget").isNull()
-                           || !p.value("session").toObject().value("budget").isNull();
+        bool budgeted = false;
+        for (const char *window : {"weekly", "session", "fable"})
+            budgeted = budgeted || !p.value(QLatin1String(window)).toObject().value("budget").isNull();
         if (active || budgeted)
             projects.append(p.toVariantMap());
     }
     m_projects = projects;
     m_weekly = report.value("weekly").toObject().toVariantMap();
     m_session = report.value("session").toObject().toVariantMap();
+    m_fable = report.value("fable").toObject().toVariantMap();
     m_loaded = true;
     emit reportChanged();
 }
@@ -127,8 +129,10 @@ bool Backend::change(const std::function<void(Budgets &)> &edit) {
     return true;
 }
 
-bool Backend::setBudget(const QString &project, double weekly, double session) {
-    return change([&](Budgets &b) { b.set(project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1}); });
+bool Backend::setBudget(const QString &project, double weekly, double session, double fable) {
+    return change([&](Budgets &b) {
+        b.set(project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1, fable > 0 ? fable : -1});
+    });
 }
 
 bool Backend::clearBudget(const QString &project) {

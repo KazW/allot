@@ -18,6 +18,7 @@ Rectangle {
         project = p
         weekly.text = p.weekly.budget === null || p.weekly.budget === undefined ? "" : String(p.weekly.budget)
         session.text = p.session.budget === null || p.session.budget === undefined ? "" : String(p.session.budget)
+        fable.text = p.fable.budget === null || p.fable.budget === undefined ? "" : String(p.fable.budget)
         weekly.forceActiveFocus()
         weekly.selectAll()
     }
@@ -27,13 +28,17 @@ Rectangle {
         return text.trim() === "" ? -1 : v
     }
     readonly property bool valid: {
-        const w = parse(weekly.text), s = parse(session.text)
-        return (w === -1 || (w > 0 && w <= 100)) && (s === -1 || (s > 0 && s <= 100))
+        for (const field of [weekly, session, fable]) {
+            const v = parse(field.text)
+            if (!(v === -1 || (v > 0 && v <= 100)))
+                return false
+        }
+        return true
     }
     function save() {
         if (!valid)
             return
-        backend.setBudget(project.path, parse(weekly.text), parse(session.text))
+        backend.setBudget(project.path, parse(weekly.text), parse(session.text), parse(fable.text))
         close()
     }
 
@@ -85,6 +90,17 @@ Rectangle {
                 id: session
                 Layout.fillWidth: true
                 placeholderText: qsTr("5-hour session limit (%)")
+                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                font.family: theme.fontFamily
+                Keys.onReturnPressed: editor.save()
+                Keys.onEnterPressed: editor.save()
+                Keys.onEscapePressed: editor.close()
+                KeyNavigation.tab: fable
+            }
+            TextField {
+                id: fable
+                Layout.fillWidth: true
+                placeholderText: qsTr("Fable weekly allowance (%)")
                 inputMethodHints: Qt.ImhFormattedNumbersOnly
                 font.family: theme.fontFamily
                 Keys.onReturnPressed: editor.save()

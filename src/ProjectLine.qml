@@ -9,6 +9,7 @@ Rectangle {
     property bool selected: false
     property real weeklyScale: 100
     property real sessionScale: 100
+    property real fableScale: 100
     signal clicked()
     signal activated()
 
@@ -39,8 +40,8 @@ Rectangle {
         spacing: 18
 
         ColumnLayout {
-            Layout.preferredWidth: 220
-            Layout.maximumWidth: 220
+            Layout.preferredWidth: 200
+            Layout.maximumWidth: 200
             spacing: 1
             Text {
                 Layout.fillWidth: true
@@ -62,12 +63,12 @@ Rectangle {
         }
 
         Repeater {
-            model: [["weekly", line.weeklyScale], ["session", line.sessionScale]]
+            model: [["weekly", line.weeklyScale], ["session", line.sessionScale], ["fable", line.fableScale]]
             delegate: ColumnLayout {
                 required property var modelData
                 readonly property var usage: line.project[modelData[0]]
                 Layout.fillWidth: true
-                Layout.preferredWidth: 200
+                Layout.preferredWidth: 160
                 spacing: 4
                 RowLayout {
                     Layout.fillWidth: true
@@ -96,7 +97,7 @@ Rectangle {
         }
 
         Text {
-            Layout.preferredWidth: 170
+            Layout.preferredWidth: 150
             horizontalAlignment: Text.AlignRight
             text: qsTr("%1 out").arg(backend.tokens(line.project.weekly.tokens.output))
                   + "  " + qsTr("%1 in").arg(backend.tokens(line.project.weekly.tokens.input

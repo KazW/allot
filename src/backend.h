@@ -16,6 +16,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList projects READ projects NOTIFY reportChanged)
     Q_PROPERTY(QVariantMap weekly READ weekly NOTIFY reportChanged)
     Q_PROPERTY(QVariantMap session READ session NOTIFY reportChanged)
+    Q_PROPERTY(QVariantMap fable READ fable NOTIFY reportChanged)
     Q_PROPERTY(bool loaded READ loaded NOTIFY reportChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(double progress READ progress NOTIFY busyChanged)
@@ -30,6 +31,7 @@ public:
     QVariantList projects() const { return m_projects; }
     QVariantMap weekly() const { return m_weekly; }
     QVariantMap session() const { return m_session; }
+    QVariantMap fable() const { return m_fable; }
     bool loaded() const { return m_loaded; }
     bool busy() const { return m_busy; }
     double progress() const { return m_progress; }
@@ -40,7 +42,7 @@ public:
 
     Q_INVOKABLE void refresh();
     // A negative value removes that window's budget.
-    Q_INVOKABLE bool setBudget(const QString &project, double weekly, double session);
+    Q_INVOKABLE bool setBudget(const QString &project, double weekly, double session, double fable);
     Q_INVOKABLE bool clearBudget(const QString &project);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
@@ -62,7 +64,7 @@ private:
     void refreshClaude();
 
     QVariantList m_projects;
-    QVariantMap m_weekly, m_session, m_claude;
+    QVariantMap m_weekly, m_session, m_fable, m_claude;
     bool m_loaded = false, m_busy = false, m_again = false;
     double m_progress = 0;
     QString m_problem;

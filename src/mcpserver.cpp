@@ -91,7 +91,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         const QString directory = arguments.value("directory").toString(m_directory);
         const ProjectUsage *p = report.find(directory);
         QJsonObject out{{"directory", directory}, {"plan", QJsonObject{{"weekly", Report::windowJson(report.weekly)},
-                                                                       {"session", Report::windowJson(report.session)}}}};
+                                                                       {"session", Report::windowJson(report.session)},
+                                                                       {"fable", Report::windowJson(report.fable)}}}};
         if (!p) {
             out.insert("project", QJsonValue());
             out.insert("state", "none");
@@ -101,7 +102,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         out.insert("project", Report::projectJson(*p));
         out.insert("state", p->state());
         double remaining = -1;
-        for (const WindowUsage *u : {&p->weekly, &p->session})
+        for (const WindowUsage *u : {&p->weekly, &p->session, &p->fable})
             if (u->budget >= 0 && u->percent >= 0) {
                 const double left = std::max(0.0, u->budget - u->percent);
                 remaining = remaining < 0 ? left : std::min(remaining, left);
@@ -167,7 +168,7 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
         return result(id, {{"tools", QJsonArray{
             QJsonObject{{"name", "budget_status"}, {"title", "Project budget status"},
                         {"description", "How much of the Claude plan this project has used this week and this "
-                                        "5-hour session, its budget, and whether it is ok, near, or over."},
+                                        "5-hour session (and of Fable's own weekly allowance), its budgets, and whether it is ok, near, or over."},
                         {"inputSchema", toolSchema({{"directory", directory}})},
                         {"annotations", QJsonObject{{"readOnlyHint", true}}}},
             QJsonObject{{"name", "usage_report"}, {"title", "Usage by project"},

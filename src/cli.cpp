@@ -65,8 +65,9 @@ void usage() {
              "Usage:\n"
              "  allot [open]                         Open the window\n"
              "  allot status [DIR] [--all] [--json]  Usage and budget for a project (default: here)\n"
-             "  allot budget set DIR [--weekly N] [--session N]\n"
-             "                                       Allot N% of the plan's weekly or 5-hour limit\n"
+             "  allot budget set DIR [--weekly N] [--session N] [--fable N]\n"
+             "                                       Allot N% of the plan's weekly or 5-hour limit,\n"
+             "                                       or of Fable's own weekly allowance\n"
              "  allot budget clear DIR               Remove a project's budget\n"
              "  allot budget list [--json]           Every budget\n"
              "  allot scan [--json]                  Read new transcript lines now\n"
@@ -86,7 +87,9 @@ void usage() {
 void printProject(const ProjectUsage &p) {
     out() << p.name << "  " << p.path << "\n";
     for (const auto &[label, u] : {std::pair<const char *, const WindowUsage *>{"weekly ", &p.weekly},
-                                   {"session", &p.session}}) {
+                                   {"session", &p.session}, {"fable  ", &p.fable}}) {
+        if (u == &p.fable && u->tokens.total() == 0 && u->budget < 0)
+            continue;
         out() << "  " << label << "  " << est(u->percent) << " of plan";
         if (u->budget >= 0)
             out() << " · budget " << pct(u->budget) << "  " << u->state();
@@ -99,8 +102,13 @@ void printProject(const ProjectUsage &p) {
 
 void printPlan(const Report &r) {
     out() << "Plan      weekly " << pct(r.weekly.current) << " (resets " << when(r.weekly.resetsAt) << ")   session "
-          << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")\n";
-    for (const WindowState *w : {&r.weekly, &r.session}) {
+          << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")";
+    if (r.fable.known)
+        out() << "   fable " << pct(r.fable.current) << " (resets " << when(r.fable.resetsAt) << ")";
+    out() << "\n";
+    for (const WindowState *w : r.windows()) {
+        if (w == &r.fable && !w->known)
+            continue;
         out() << "          " << w->window << ": ";
         if (!w->known)
             out() << "no readings yet; run `allot claude setup` and use Claude Code\n";
@@ -133,7 +141,7 @@ int status(const QStringList &args) {
         else {
             printPlan(r);
             for (const auto &p : r.projects) {
-                if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0)
+                if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0 && p.fable.budget < 0)
                     continue;
                 out() << "\n";
                 printProject(p);
@@ -145,7 +153,8 @@ int status(const QStringList &args) {
     const ProjectUsage *p = r.find(QDir(directory).absolutePath());
     if (json) {
         printJson({{"directory", QDir(directory).absolutePath()}, {"project", p ? Report::projectJson(*p) : QJsonValue()},
-                   {"weekly", Report::windowJson(r.weekly)}, {"session", Report::windowJson(r.session)}});
+                   {"weekly", Report::windowJson(r.weekly)}, {"session", Report::windowJson(r.session)},
+                   {"fable", Report::windowJson(r.fable)}});
         return 0;
     }
     printPlan(r);
@@ -174,7 +183,8 @@ int budget(const QStringList &args) {
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
-                out() << it.key() << "  weekly " << pct(it->weekly) << "  session " << pct(it->session) << "\n";
+                out() << it.key() << "  weekly " << pct(it->weekly) << "  session " << pct(it->session)
+                      << "  fable " << pct(it->fable) << "\n";
             out() << Qt::flush;
         }
         return 0;
@@ -189,7 +199,8 @@ int budget(const QStringList &args) {
     } else if (action == "set") {
         Budget b = budgets.get(project);
         bool any = false;
-        for (const auto &[flag, field] : {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session}}) {
+        for (const auto &[flag, field] : {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session},
+                                                       {"--fable", &b.fable}}) {
             const int at = args.indexOf(flag);
             if (at < 0)
                 continue;
@@ -201,7 +212,7 @@ int budget(const QStringList &args) {
             any = true;
         }
         if (!any)
-            return fail("Give --weekly N, --session N, or both", json);
+            return fail("Give --weekly N, --session N, --fable N, or a mix", json);
         budgets.set(project, b);
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
@@ -212,9 +223,11 @@ int budget(const QStringList &args) {
     if (json)
         printJson({{"ok", true}, {"project", project},
                    {"weekly", b.weekly < 0 ? QJsonValue() : QJsonValue(b.weekly)},
-                   {"session", b.session < 0 ? QJsonValue() : QJsonValue(b.session)}});
+                   {"session", b.session < 0 ? QJsonValue() : QJsonValue(b.session)},
+                   {"fable", b.fable < 0 ? QJsonValue() : QJsonValue(b.fable)}});
     else if (b.isSet())
-        out() << project << "  weekly " << pct(b.weekly) << "  session " << pct(b.session) << Qt::endl;
+        out() << project << "  weekly " << pct(b.weekly) << "  session " << pct(b.session) << "  fable "
+              << pct(b.fable) << Qt::endl;
     else
         out() << project << "  no budget" << Qt::endl;
     return 0;
@@ -246,10 +259,10 @@ int calibration(const QStringList &args) {
     Readings::importOmarchy(c.store);
     const Report r = Reports::build(c.store, c.budgets, QDateTime::currentMSecsSinceEpoch(), true);
     if (args.contains("--json")) {
-        printJson({{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}});
+        printJson({{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}, {"fable", r.fable.fit.toJson()}});
         return 0;
     }
-    for (const WindowState *w : {&r.weekly, &r.session}) {
+    for (const WindowState *w : r.windows()) {
         out() << w->window << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
               << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2) << " pts\n";
         for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {
@@ -304,9 +317,14 @@ int statusLine() {
             return s + dim + " " + label + reset;
         };
         line += p->name + " " + part(p->weekly, "wk") + "  " + part(p->session, "5h");
+        // Fable's allowance only shows where it's budgeted; it would crowd
+        // every other project's line.
+        if (p->fable.budget >= 0)
+            line += "  " + part(p->fable, "fable");
     }
     if (r.weekly.current >= 0)
-        line += dim + "  · plan " + pct(r.weekly.current) + " wk " + pct(r.session.current) + " 5h" + reset;
+        line += dim + "  · plan " + pct(r.weekly.current) + " wk " + pct(r.session.current) + " 5h"
+              + (r.fable.known ? " " + pct(r.fable.current) + " fable" : QString()) + reset;
     out() << line << Qt::endl;
     return 0;
 }
@@ -331,7 +349,7 @@ int hook() {
 
     QStringList over, near;
     for (const auto &[u, label] : {std::pair<const WindowUsage *, QString>{&p->weekly, "weekly"},
-                                   {&p->session, "5-hour session"}}) {
+                                   {&p->session, "5-hour session"}, {&p->fable, "Fable weekly"}}) {
         const QString line = QStringLiteral("%1 of the plan's %2 limit used, budget %3")
                                  .arg(est(u->percent), label, pct(u->budget));
         if (u->state() == "over")
