@@ -298,8 +298,17 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
     w.reading = last.percent;
     w.readingAt = last.ts;
     w.resetsAt = last.resetsAt;
+    if (last.resetsAt > 0 && now >= last.resetsAt
+        && (w.window == "session" || now >= last.resetsAt + Readings::windowLength(w.window))) {
+        // The window is over and nothing has read the next one. A 5-hour
+        // window only starts with the next message, so it can't be inferred.
+        w.reading = -1;
+        w.readingAt = 0;
+        w.resetsAt = 0;
+        return;
+    }
     if (last.resetsAt > 0 && now >= last.resetsAt) {
-        // The window reset since the last reading: a new one began then.
+        // The weekly window reset since the last reading: a new one began then.
         w.start = last.resetsAt;
         w.resetsAt = last.resetsAt + length;
         w.reading = 0;
