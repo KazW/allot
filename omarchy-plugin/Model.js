@@ -90,3 +90,78 @@ function palette(colors) {
   })
   return out
 }
+
+// Paints a pie from slices() onto a 2D canvas context; the bar panel and the
+// window both draw with it. Segments are filled first and the dividers drawn
+// over them. A divider only starts where both segments beside it are a few
+// line widths wide (two): nearer the center a thin segment is narrower than the
+// line, which would hide it and make it look like it starts partway out.
+// There the segments just meet, so every one reaches the center.
+//   o: { cx, cy, radius, pull, slices, focused, color(i), gap, over, lineWidth }
+function paint(ctx, o) {
+  var lineWidth = o.lineWidth || 2
+  var sweeps = o.slices.map(function(s) { return Math.max(0, s.share) / 100 * Math.PI * 2 })
+  var radiusOf = function(i) { return i === o.focused ? o.radius + o.pull : o.radius }
+
+  var angle = -Math.PI / 2
+  for (var i = 0; i < o.slices.length; i++) {
+    if (sweeps[i] > 0) {
+      ctx.globalAlpha = o.focused < 0 || i === o.focused ? 1 : 0.6
+      ctx.fillStyle = o.color(i)
+      ctx.beginPath()
+      ctx.moveTo(o.cx, o.cy)
+      ctx.arc(o.cx, o.cy, radiusOf(i), angle, angle + sweeps[i])
+      ctx.closePath()
+      ctx.fill()
+    }
+    angle += sweeps[i]
+  }
+  ctx.globalAlpha = 1
+
+  // Dividers at each boundary between two drawn segments.
+  var drawn = []
+  for (var d = 0; d < sweeps.length; d++) if (sweeps[d] > 0) drawn.push(d)
+  if (drawn.length > 1) {
+    ctx.strokeStyle = o.gap
+    ctx.lineWidth = lineWidth
+    ctx.lineCap = "butt"
+    angle = -Math.PI / 2
+    var starts = []
+    for (var s = 0; s < sweeps.length; s++) { starts.push(angle); angle += sweeps[s] }
+    for (var k = 0; k < drawn.length; k++) {
+      var a = drawn[k], b = drawn[(k + 1) % drawn.length]
+      var boundary = starts[a] + sweeps[a]
+      var narrow = Math.min(sweeps[a], sweeps[b])
+      var inner = Math.min(o.radius, 2 * lineWidth / narrow)
+      // Beside wide segments, run the divider to the middle, under the hub.
+      if (inner < o.radius * 0.15) inner = 0
+      var outer = Math.max(radiusOf(a), radiusOf(b)) + 1
+      if (inner >= o.radius - lineWidth) continue
+      ctx.beginPath()
+      ctx.moveTo(o.cx + Math.cos(boundary) * inner, o.cy + Math.sin(boundary) * inner)
+      ctx.lineTo(o.cx + Math.cos(boundary) * outer, o.cy + Math.sin(boundary) * outer)
+      ctx.stroke()
+    }
+  }
+
+  // A small hub in the background color, where the dividers meet.
+  if (drawn.length > 1) {
+    ctx.fillStyle = o.gap
+    ctx.beginPath()
+    ctx.arc(o.cx, o.cy, lineWidth * 1.75, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // A project past its budget gets an edge in the warning color.
+  angle = -Math.PI / 2
+  for (var j = 0; j < o.slices.length; j++) {
+    if (sweeps[j] > 0 && o.slices[j].state === "over") {
+      ctx.strokeStyle = o.over
+      ctx.lineWidth = lineWidth * 1.5
+      ctx.beginPath()
+      ctx.arc(o.cx, o.cy, radiusOf(j) - lineWidth, angle, angle + sweeps[j])
+      ctx.stroke()
+    }
+    angle += sweeps[j]
+  }
+}

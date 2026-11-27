@@ -1,4 +1,5 @@
 import QtQuick
+import "Model.js" as Model
 
 // The plan as one pie, drawn from Model.slices(): segments clockwise from
 // twelve o'clock, the focused one pulled out a little, and a project past
@@ -58,29 +59,10 @@ Item {
                 ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill()
                 return
             }
-            let angle = -Math.PI / 2
-            for (let i = 0; i < chart.slices.length; i++) {
-                const sweep = chart.slices[i].share / 100 * Math.PI * 2
-                if (sweep <= 0)
-                    continue
-                const r = i === chart.focused ? radius + pull : radius
-                ctx.globalAlpha = chart.focused < 0 || i === chart.focused ? 1 : 0.6
-                ctx.fillStyle = chart.colorFor(i)
-                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, angle, angle + sweep); ctx.closePath(); ctx.fill()
-                ctx.globalAlpha = 1
-                // A miter join where a thin wedge's edges meet at the center
-                // sticks out past it as a dark spike; round joins don't.
-                ctx.lineJoin = "round"
-                ctx.strokeStyle = chart.gap
-                ctx.lineWidth = 2
-                ctx.stroke()
-                if (chart.slices[i].state === "over") {
-                    ctx.strokeStyle = chart.over
-                    ctx.lineWidth = 3
-                    ctx.beginPath(); ctx.arc(cx, cy, r - 2, angle, angle + sweep); ctx.stroke()
-                }
-                angle += sweep
-            }
+            Model.paint(ctx, {
+                cx: cx, cy: cy, radius: radius, pull: pull, slices: chart.slices, focused: chart.focused,
+                color: chart.colorFor, gap: chart.gap, over: chart.over, lineWidth: 2
+            })
         }
     }
 

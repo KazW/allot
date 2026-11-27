@@ -44,6 +44,26 @@ Item {
     var listLike = { weekly: { known: true, percent: 10 }, projects: { length: 1, 0: project("a", 10) } }
     check("takes array-like project lists", Model.slices(listLike, "weekly").slices[0].name === "a")
 
+    // Painting: every segment is filled from the center, and the dividers
+    // beside a thin segment start further out than those beside wide ones.
+    var calls = []
+    var ctx = {
+      beginPath: function() {}, closePath: function() {}, fill: function() { calls.push(["fill"]) },
+      stroke: function() {}, arc: function() {},
+      moveTo: function(x, y) { calls.push(["move", Math.sqrt((x - 100) * (x - 100) + (y - 100) * (y - 100))]) },
+      lineTo: function() {}
+    }
+    var thin = [{ share: 49, state: "ok" }, { share: 1, state: "ok" }, { share: 50, state: "ok" }]
+    Model.paint(ctx, { cx: 100, cy: 100, radius: 90, pull: 4, slices: thin, focused: -1,
+                       color: function() { return "red" }, gap: "black", over: "red", lineWidth: 2 })
+    // Three segments, then the hub.
+    var fills = calls.filter(function(c) { return c[0] === "fill" }).length - 1
+    var moves = calls.filter(function(c) { return c[0] === "move" }).map(function(c) { return c[1] })
+    check("every segment reaches the center", fills === 3 && moves.slice(0, 3).every(function(r) { return r < 0.001 }))
+    var dividers = moves.slice(3)
+    check("dividers beside a thin segment start further out",
+          dividers.length === 3 && dividers[0] > 30 && dividers[1] > 30 && dividers[2] === 0)
+
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')
     var palette = Model.palette(colors)
     check("palette takes theme hex colors only, without repeats",

@@ -491,28 +491,11 @@ Panel {
             ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill()
             return
           }
-          var angle = -Math.PI / 2
-          for (var i = 0; i < model.slices.length; i++) {
-            var sweep = model.slices[i].share / 100 * Math.PI * 2
-            if (sweep <= 0) continue
-            var r = i === focused ? radius + Style.space(5) : radius
-            ctx.fillStyle = root.sliceColor(i)
-            ctx.globalAlpha = focused < 0 || i === focused ? 1 : 0.55
-            ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, angle, angle + sweep); ctx.closePath(); ctx.fill()
-            // A hairline in the panel's background keeps neighbours apart.
-            ctx.globalAlpha = 1
-            ctx.lineJoin = "round"
-            ctx.strokeStyle = Commons.Color.popups.background
-            ctx.lineWidth = Math.max(1, Style.space(1.5))
-            ctx.stroke()
-            // A project past its budget gets an urgent edge.
-            if (model.slices[i].state === "over") {
-              ctx.strokeStyle = root.urgent
-              ctx.lineWidth = Style.space(2)
-              ctx.beginPath(); ctx.arc(cx, cy, r - Style.space(1), angle, angle + sweep); ctx.stroke()
-            }
-            angle += sweep
-          }
+          Model.paint(ctx, {
+            cx: cx, cy: cy, radius: radius, pull: Style.space(5), slices: model.slices, focused: focused,
+            color: root.sliceColor, gap: Commons.Color.popups.background, over: root.urgent,
+            lineWidth: Math.max(1, Style.space(1.5))
+          })
         }
 
         MouseArea {
