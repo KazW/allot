@@ -45,6 +45,11 @@ until it resets. Each account has its own readings, calibration, and report
 (`--account`, or Tab in the window), and a budget is held against the plan of
 the account the session runs on.
 
+Each account's plan is named the way Anthropic names it now (Pro, Max, Ultra;
+Max 20x became Ultra on October 30, 2026), read from that account's Claude
+Code profile, which Claude Code keeps current through upgrades. On an account
+with no 5-hour window (Ultra drops it), allot hides the 5-hour numbers.
+
 ## How accurate
 
 Token counts are exact. The percentages are checked with

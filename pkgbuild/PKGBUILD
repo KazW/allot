@@ -1,6 +1,6 @@
 pkgname=allot
 pkgver=0.1.0
-pkgrel=10
+pkgrel=11
 install=allot.install
 pkgdesc="Each project's share of your Claude plan, with a budget Claude Code respects"
 arch=('x86_64' 'aarch64')

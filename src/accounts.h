@@ -25,6 +25,11 @@ public:
     // Reads the registry; without Omarchy's switcher there is one account,
     // "main", at Paths::claudeDir().
     static Accounts load();
+    // The plan's current name from a Claude Code profile's oauthAccount:
+    // Anthropic's own planDisplayName when the profile has it, else the
+    // rate-limit tier in today's names (since Oct 30 2026, Max 20x is
+    // "Ultra" and Max 5x is "Max"), else the older label given.
+    static QString planName(const QJsonObject &oauthAccount, const QString &fallback = {});
 
     QVector<Account> all() const { return m_accounts; }
     Account get(const QString &id) const;

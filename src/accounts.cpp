@@ -14,6 +14,49 @@ QString canonical(const QString &path) {
     const QString c = QFileInfo(path).canonicalFilePath();
     return c.isEmpty() ? QDir::cleanPath(path) : c;
 }
+
+// Claude Code's profile for a login: ~/.claude.json for the default home,
+// <home>/.claude.json for one it runs with CLAUDE_CONFIG_DIR, or a legacy
+// .config.json inside the home.
+QJsonObject profile(const QString &home, bool defaultHome) {
+    QString path = home + "/.config.json";
+    if (!QFileInfo::exists(path))
+        path = defaultHome ? Paths::claudeState() : home + "/.claude.json";
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object().value("oauthAccount").toObject();
+}
+
+// Labels from before the rename, as Omarchy's registry may still hold them.
+QString renamed(const QString &plan) {
+    if (plan.contains("20x", Qt::CaseInsensitive))
+        return "Ultra";
+    if (plan.contains("Max 5x", Qt::CaseInsensitive))
+        return "Max";
+    return plan;
+}
+}
+
+QString Accounts::planName(const QJsonObject &account, const QString &fallback) {
+    const QString display = account.value("planDisplayName").toString().trimmed();
+    if (!display.isEmpty())
+        return display.left(40);
+    // The tier names the plan's ceiling; the subscription can lag it (the
+    // login keeps the plan it was minted with after an upgrade).
+    QString tier = account.value("userRateLimitTier").toString();
+    if (tier.isEmpty())
+        tier = account.value("organizationRateLimitTier").toString();
+    if (tier.contains("max_20x"))
+        return "Ultra";
+    if (tier.contains("max_5x"))
+        return "Max";
+    static const QHash<QString, QString> types{{"claude_pro", "Pro"},   {"claude_max", "Max"},
+                                               {"claude_team", "Team"}, {"claude_enterprise", "Enterprise"}};
+    const QString type = account.value("organizationType").toString();
+    if (types.contains(type))
+        return types.value(type);
+    return renamed(fallback);
 }
 
 Accounts Accounts::load() {
@@ -29,13 +72,17 @@ Accounts Accounts::load() {
             if (account.id.isEmpty())
                 continue;
             // The primary account keeps the login where the CLI put it.
-            if (account.home.isEmpty())
+            const bool defaultHome = account.home.isEmpty();
+            if (defaultHome)
                 account.home = QDir::homePath() + "/.claude";
+            // The registry's plan is from when the account was added, so it
+            // misses upgrades; Claude Code keeps its profile current.
+            account.plan = planName(profile(account.home, defaultHome), account.plan);
             a.m_accounts.append(account);
         }
     }
     if (a.m_accounts.isEmpty())
-        a.m_accounts.append({"main", "Main", Paths::claudeDir(), {}, true});
+        a.m_accounts.append({"main", "Main", Paths::claudeDir(), planName(profile(Paths::claudeDir(), true)), true});
     return a;
 }
 

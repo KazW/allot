@@ -328,6 +328,18 @@ private slots:
         QCOMPARE(Report::windowJson(session).value("shown").toBool(), true);
     }
 
+    // Plans by their current names (Oct 30 2026: Max 20x became Ultra, Max
+    // 5x became Max), and an upgrade wins over the login's older plan.
+    void namesPlansTheWayAnthropicDoesNow() {
+        QCOMPARE(Accounts::planName(QJsonObject{{"planDisplayName", "Ultra"}}, "Pro"), QString("Ultra"));
+        QCOMPARE(Accounts::planName(QJsonObject{{"organizationRateLimitTier", "default_claude_max_20x"}}), QString("Ultra"));
+        QCOMPARE(Accounts::planName(QJsonObject{{"userRateLimitTier", "default_claude_max_5x"}}), QString("Max"));
+        QCOMPARE(Accounts::planName(QJsonObject{{"organizationType", "claude_pro"}}), QString("Pro"));
+        QCOMPARE(Accounts::planName(QJsonObject{}, "Max 20x"), QString("Ultra"));
+        QCOMPARE(Accounts::planName(QJsonObject{}, "Max 5x"), QString("Max"));
+        QCOMPARE(Accounts::planName(QJsonObject{}, "Pro"), QString("Pro"));
+    }
+
     void budgetsRoundTripAtomically() {
         QTemporaryDir dir;
         Budgets budgets(dir.filePath("nested/budgets.json"));
