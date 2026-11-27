@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "allot.bar",
+  "name": "allot",
+  "version": "0.2.0",
+  "author": "Kaz Walker",
+  "license": "MIT",
+  "description": "Each project's share of your Claude plan, and its budget, in the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "allot",
+    "description": "Your Claude plan's weekly, 5-hour, and Fable use, and the projects using it, against their budgets.",
+    "category": "AI",
+    "aliases": [
+      "allot",
+      "budget",
+      "claude"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "view": "Pie"
+    },
+    "schema": [
+      {
+        "key": "view",
+        "type": "enum",
+        "label": "View",
+        "options": [
+          "Pie",
+          "Bars"
+        ],
+        "defaultValue": "Pie",
+        "description": "How the panel shows each project's share of the plan. V switches while it's open."
+      }
+    ]
+  }
+}

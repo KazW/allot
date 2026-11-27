@@ -1,0 +1,572 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "Model.js" as Model
+
+// allot in the Omarchy bar: the plan's windows and the projects using them,
+// from `allot status --all --json` (the same report the window and the CLI
+// show). The allot package owns these files; `allot bar install` links them
+// into ~/.config/omarchy/plugins.
+Panel {
+  id: root
+  moduleName: "allot.bar"
+  ipcTarget: "allot.bar"
+
+  property var report: null
+  property string problem: ""
+  // "Pie" or "Bars", from the widget's settings; V switches while open.
+  property string view: setting("view", "Pie") === "Bars" ? "Bars" : "Pie"
+  readonly property var windowKeys: ["weekly", "session", "fable"]
+  property int windowIndex: 0
+  readonly property string windowKey: windowKeys[windowIndex]
+  readonly property var pie: Model.slices(report, windowKey)
+  // The segment under the pointer or the keyboard cursor, -1 for none.
+  property int focusSlice: -1
+  property var palette: []
+  // Every Claude account Omarchy knows, one tab each; the panel opens on
+  // the one Omarchy's switcher has active.
+  property var accounts: []
+  property string accountId: ""
+  property bool refreshAgain: false
+
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
+  readonly property color dim: Qt.darker(foreground, 1.55)
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  // Only the busiest projects fit a bar panel; the window has the rest.
+  readonly property var projects: {
+    if (!report || !Array.isArray(report.projects)) return []
+    var active = report.projects.filter(function(p) {
+      return p && p.weekly && p.weekly.tokens && p.weekly.tokens.total > 0
+    })
+    return active.slice(0, 8)
+  }
+  readonly property bool anyOver: projects.some(function(p) { return p.state === "over" })
+  readonly property bool anyNear: projects.some(function(p) { return p.state === "near" })
+
+  function pct(value) {
+    return value === null || value === undefined ? "–" : Commons.I18n.formatNumber(value, 1) + "%"
+  }
+  function windowOf(key) { return report && report[key] ? report[key] : null }
+  function refresh() {
+    if (statusProc.running) { refreshAgain = true; return }
+    statusProc.command = accountId === "" ? ["allot", "status", "--all", "--json"]
+                                          : ["allot", "status", "--all", "--json", "--account", accountId]
+    statusProc.running = true
+    if (!accountsProc.running) accountsProc.running = true
+  }
+  function selectAccount(id) {
+    if (id === accountId) return
+    accountId = id
+    focusSlice = -1
+    refresh()
+  }
+  function nextAccount() {
+    if (accounts.length < 2) return
+    var i = accounts.findIndex(function(a) { return a.id === root.accountId })
+    selectAccount(accounts[(i + 1) % accounts.length].id)
+  }
+  function sliceColor(index) {
+    var slice = pie.slices[index]
+    if (!slice) return root.dim
+    if (slice.kind === "left") return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.1)
+    if (slice.kind === "elsewhere" || slice.kind === "other") return Qt.rgba(foreground.r, foreground.g, foreground.b, slice.kind === "other" ? 0.45 : 0.3)
+    var colors = palette.length > 0 ? palette : [Commons.Color.accent]
+    return colors[index % colors.length]
+  }
+  function sliceName(slice) {
+    if (!slice) return ""
+    if (slice.kind === "project") return slice.name
+    return strings.t(slice.kind)
+  }
+  function shiftWindow(step) {
+    windowIndex = (windowIndex + step + windowKeys.length) % windowKeys.length
+    focusSlice = -1
+  }
+  function stepSlice(step) {
+    var count = pie.slices.length
+    if (count === 0) return
+    focusSlice = focusSlice < 0 ? (step > 0 ? 0 : count - 1) : (focusSlice + step + count) % count
+  }
+  function openApp() {
+    Quickshell.execDetached(["allot", "open"])
+    root.close()
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  onOpenedChanged: if (opened) {
+    windowIndex = 0
+    focusSlice = -1
+    var active = accounts.filter(function(a) { return a.active })[0]
+    if (active) accountId = active.id
+    refresh()
+    Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
+  }
+
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // Segment colors come from the current Omarchy theme, and follow a switch.
+  FileView {
+    path: Commons.Color.currentThemePath + "/colors.toml"
+    watchChanges: true
+    onFileChanged: reload()
+    onLoaded: root.palette = Model.palette(Model.parseColors(text()))
+  }
+
+  Process {
+    id: statusProc
+    command: ["allot", "status", "--all", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "")
+        // A report is a few kilobytes; anything far larger isn't one.
+        if (raw.length === 0 || raw.length > 4 * 1024 * 1024) {
+          root.problem = strings.t("missing").arg("no output")
+          return
+        }
+        try {
+          root.report = JSON.parse(raw)
+          root.problem = ""
+        } catch (e) {
+          root.problem = strings.t("missing").arg("unreadable output")
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) root.problem = strings.t("missing").arg("exit " + exitCode)
+      if (root.refreshAgain) { root.refreshAgain = false; Qt.callLater(root.refresh) }
+    }
+  }
+
+  Process {
+    id: accountsProc
+    command: ["allot", "accounts", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "")
+        if (raw.length === 0 || raw.length > 256 * 1024) return
+        try {
+          var parsed = JSON.parse(raw)
+          var list = Array.isArray(parsed.accounts) ? parsed.accounts : []
+          root.accounts = list.filter(function(a) { return a && typeof a.id === "string" }).slice(0, 8)
+            .map(function(a) { return { id: a.id, label: String(a.label || a.id).slice(0, 40), plan: String(a.plan || "").slice(0, 40), active: a.active === true } })
+        } catch (e) {}
+      }
+    }
+  }
+
+  Timer {
+    interval: 60000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: ""
+    tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.pct(root.windowOf("weekly") ? root.windowOf("weekly").percent : null))
+    opacity: root.problem !== "" ? 0.5 : 1
+    onPressed: function(code) {
+      if (code === Qt.RightButton) root.refresh()
+      else if (code === Qt.MiddleButton) root.openApp()
+      else root.toggle()
+    }
+  }
+
+  // Over budget turns the glyph the theme's urgent color, near it a dimmer one.
+  Rectangle {
+    visible: root.anyOver || root.anyNear
+    width: Style.space(5)
+    height: width
+    radius: width / 2
+    color: root.anyOver ? root.urgent : Qt.darker(root.urgent, 1.4)
+    anchors.right: button.right
+    anchors.top: button.top
+    anchors.margins: Style.space(3)
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    open: root.opened
+    focusTarget: panel.loadedContent
+    contentWidth: panel.fittedContentWidth(Style.space(400))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(600))
+
+    content: PanelKeyCatcher {
+      anchors.fill: parent
+      implicitHeight: column.implicitHeight
+      onMoveRequested: function(dx, dy) {
+        if (dx !== 0) root.shiftWindow(dx)
+        else if (dy !== 0 && root.view === "Pie") root.stepSlice(dy)
+      }
+      onActivateRequested: root.openApp()
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onTextKey: function(t) {
+        if (t === "r" || t === "R") root.refresh()
+        else if (t === "o" || t === "O") root.openApp()
+        else if (t === "a" || t === "A") root.nextAccount()
+        else if (t === "v" || t === "V") root.view = root.view === "Pie" ? "Bars" : "Pie"
+      }
+
+      Flickable {
+        id: flick
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        Column {
+          id: column
+          width: flick.width
+          spacing: Style.space(12)
+
+          PanelHero {
+            width: parent.width
+            title: strings.t("title")
+            meta: root.report && root.report.account
+                  ? root.report.account.label + (root.report.account.plan ? " · " + root.report.account.plan : "")
+                  : ""
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            iconComponent: Component {
+              Text {
+                textFormat: Text.PlainText
+                text: ""
+                color: root.anyOver ? root.urgent : root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.display
+              }
+            }
+          }
+
+          // One tab per account, shown once there's more than one.
+          Row {
+            visible: root.accounts.length > 1
+            spacing: Style.space(6)
+            Repeater {
+              model: root.accounts
+              delegate: Rectangle {
+                id: tab
+                required property var modelData
+                readonly property bool selected: root.report && root.report.account
+                                                 ? root.report.account.id === modelData.id
+                                                 : modelData.active
+                width: tabLabel.implicitWidth + Style.space(20)
+                height: tabLabel.implicitHeight + Style.space(10)
+                radius: Style.space(4)
+                color: selected ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) : "transparent"
+                border.width: 1
+                border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, selected ? 0.5 : 0.15)
+                PlainLabel {
+                  id: tabLabel
+                  anchors.centerIn: parent
+                  text: tab.modelData.label + (tab.modelData.active ? " •" : "")
+                  color: tab.selected ? root.foreground : root.dim
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.selectAccount(tab.modelData.id)
+                }
+              }
+            }
+          }
+
+          PlainLabel {
+            visible: root.problem !== ""
+            width: parent.width
+            text: root.problem
+            color: root.urgent
+            wrapMode: Text.WordWrap
+          }
+
+          PieView {
+            visible: root.view === "Pie"
+            width: parent.width
+          }
+
+          Column {
+            visible: root.view === "Bars"
+            width: parent.width
+            spacing: Style.space(12)
+
+            Repeater {
+              model: ["weekly", "session", "fable"]
+              delegate: WindowMeter {
+                required property string modelData
+                width: column.width
+                key: modelData
+                info: root.windowOf(modelData)
+              }
+            }
+
+            PanelSeparator { foreground: root.foreground }
+
+            PanelSectionHeader {
+              text: strings.t("projects")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            PlainLabel {
+              visible: root.projects.length === 0
+              width: parent.width
+              text: strings.t("noProjects")
+              color: root.dim
+            }
+
+            Repeater {
+              model: root.projects
+              delegate: ProjectRow {
+                required property var modelData
+                width: column.width
+                project: modelData
+              }
+            }
+          }
+
+          PanelSeparator { foreground: root.foreground }
+
+          PlainLabel {
+            width: parent.width
+            text: strings.t("viewHint")
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            color: root.dim
+            font.pixelSize: Style.font.caption
+          }
+        }
+      }
+    }
+  }
+
+  component PlainLabel: Text {
+    textFormat: Text.PlainText
+    color: root.foreground
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.bodySmall
+    elide: Text.ElideRight
+  }
+
+  // A thin meter, like the window's: fill to the percentage, the theme's
+  // urgent color past 90%.
+  component Meter: Item {
+    id: meter
+    property real value: -1
+    property real budget: -1
+    property bool over: false
+    implicitHeight: Style.space(4)
+    Rectangle { anchors.fill: parent; color: root.foreground; opacity: 0.12; radius: height / 2 }
+    Rectangle {
+      height: parent.height
+      width: meter.value <= 0 ? 0 : Math.max(height, Math.min(1, meter.value / 100) * meter.width)
+      radius: height / 2
+      color: meter.over ? root.urgent : root.foreground
+    }
+    Rectangle {
+      visible: meter.budget >= 0
+      x: Math.min(1, meter.budget / 100) * (meter.width - width)
+      y: -Style.space(2)
+      width: Style.space(2)
+      height: meter.height + Style.space(4)
+      color: root.urgent
+    }
+  }
+
+  component WindowMeter: Column {
+    id: meterRow
+    property string key: ""
+    // Not "data": that is every Item's list of children.
+    property var info: null
+    readonly property bool known: info !== null && info !== undefined && info.known === true
+    visible: key !== "fable" || known
+    spacing: Style.space(4)
+
+    RowLayout {
+      width: meterRow.width
+      PlainLabel { text: strings.t(meterRow.key) }
+      Item { Layout.fillWidth: true }
+      PlainLabel {
+        text: !meterRow.known ? strings.t("noReadings")
+              : root.pct(meterRow.info.percent)
+                + (meterRow.info.calibration && !meterRow.info.calibration.calibrated ? "  · " + strings.t("calibrating") : "")
+        color: meterRow.known ? root.foreground : root.dim
+      }
+    }
+    Meter {
+      width: meterRow.width
+      value: meterRow.known && meterRow.info.percent !== null ? meterRow.info.percent : -1
+      over: meterRow.known && meterRow.info.percent >= 90
+    }
+  }
+
+  component ProjectRow: Column {
+    id: projectRow
+    property var project: null
+    readonly property var weekly: project ? project.weekly : null
+    readonly property bool hasBudget: weekly !== null && weekly.budget !== null && weekly.budget !== undefined
+    spacing: Style.space(4)
+
+    RowLayout {
+      width: projectRow.width
+      PlainLabel {
+        Layout.fillWidth: true
+        text: projectRow.project ? projectRow.project.name : ""
+        font.pixelSize: Style.font.body
+      }
+      PlainLabel {
+        text: !projectRow.weekly ? "" : "~" + root.pct(projectRow.weekly.percent)
+              + (projectRow.hasBudget ? " / " + root.pct(projectRow.weekly.budget) : "")
+        color: projectRow.project && projectRow.project.state === "over" ? root.urgent : root.foreground
+      }
+    }
+    Meter {
+      width: projectRow.width
+      value: projectRow.weekly && projectRow.weekly.percent !== null ? projectRow.weekly.percent : -1
+      budget: projectRow.hasBudget ? projectRow.weekly.budget : -1
+      over: projectRow.project !== null && projectRow.project.state === "over"
+    }
+  }
+
+  // The whole plan as one pie: a segment per project, from the top, in
+  // order of use, then what's left. Pointing at a segment names it below.
+  component PieView: Column {
+    id: pieView
+    spacing: Style.space(10)
+
+    PlainLabel {
+      anchors.horizontalCenter: parent.horizontalCenter
+      text: strings.t(root.windowKey)
+      color: root.dim
+    }
+
+    Item {
+      id: pieBox
+      width: parent.width
+      height: Math.min(parent.width, Style.space(240))
+
+      Canvas {
+        id: canvas
+        anchors.centerIn: parent
+        width: pieBox.height
+        height: pieBox.height
+        readonly property var model: root.pie
+        readonly property int focused: root.focusSlice
+        readonly property var colors: root.palette
+        onModelChanged: requestPaint()
+        onFocusedChanged: requestPaint()
+        onColorsChanged: requestPaint()
+        onPaint: {
+          var ctx = getContext("2d")
+          ctx.reset()
+          var cx = width / 2, cy = height / 2
+          var radius = width / 2 - Style.space(6)
+          if (!model.known) {
+            ctx.fillStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.1)
+            ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill()
+            return
+          }
+          var angle = -Math.PI / 2
+          for (var i = 0; i < model.slices.length; i++) {
+            var sweep = model.slices[i].share / 100 * Math.PI * 2
+            if (sweep <= 0) continue
+            var r = i === focused ? radius + Style.space(5) : radius
+            ctx.fillStyle = root.sliceColor(i)
+            ctx.globalAlpha = focused < 0 || i === focused ? 1 : 0.55
+            ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, angle, angle + sweep); ctx.closePath(); ctx.fill()
+            // A hairline in the panel's background keeps neighbours apart.
+            ctx.globalAlpha = 1
+            ctx.strokeStyle = Commons.Color.popups.background
+            ctx.lineWidth = Math.max(1, Style.space(1.5))
+            ctx.stroke()
+            // A project past its budget gets an urgent edge.
+            if (model.slices[i].state === "over") {
+              ctx.strokeStyle = root.urgent
+              ctx.lineWidth = Style.space(2)
+              ctx.beginPath(); ctx.arc(cx, cy, r - Style.space(1), angle, angle + sweep); ctx.stroke()
+            }
+            angle += sweep
+          }
+        }
+
+        MouseArea {
+          anchors.fill: parent
+          hoverEnabled: true
+          onExited: root.focusSlice = -1
+          onPositionChanged: function(mouse) {
+            var dx = mouse.x - width / 2, dy = mouse.y - height / 2
+            if (Math.sqrt(dx * dx + dy * dy) > width / 2 || !root.pie.known) { root.focusSlice = -1; return }
+            // Angle clockwise from twelve o'clock, as a percentage of the turn.
+            var turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
+            var start = 0
+            for (var i = 0; i < root.pie.slices.length; i++) {
+              start += root.pie.slices[i].share
+              if (turn < start) { root.focusSlice = i; return }
+            }
+            root.focusSlice = root.pie.slices.length - 1
+          }
+          onClicked: root.openApp()
+        }
+      }
+    }
+
+    // What the pointer is on, or the whole plan when it's on nothing.
+    Column {
+      width: parent.width
+      spacing: Style.space(2)
+      readonly property var slice: root.focusSlice >= 0 ? root.pie.slices[root.focusSlice] : null
+
+      PlainLabel {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        font.pixelSize: Style.font.body
+        text: !root.pie.known ? strings.t("noReadings")
+              : parent.slice ? root.sliceName(parent.slice)
+              : strings.t("used").arg(root.pct(root.pie.used))
+        color: parent.slice && parent.slice.state === "over" ? root.urgent : root.foreground
+      }
+      PlainLabel {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        color: root.dim
+        text: {
+          var slice = parent.slice
+          if (!root.pie.known) return ""
+          if (!slice) {
+            var w = root.windowOf(root.windowKey)
+            var left = strings.t("remaining").arg(root.pct(100 - root.pie.used))
+            if (!w || !w.resetsAt) return left
+            var when = new Date(w.resetsAt)
+            return left + " · " + strings.t("resetsAt").arg(when.toLocaleString(Qt.locale(Commons.I18n.formatLocale), "ddd HH:mm"))
+          }
+          var text = (slice.kind === "left" ? "" : "~") + root.pct(slice.percent)
+          if (slice.budget !== null) text += " / " + strings.t("budget").arg(root.pct(slice.budget))
+          if (slice.state === "over") text += " · " + strings.t("over")
+          else if (slice.state === "near") text += " · " + strings.t("near")
+          return text
+        }
+      }
+    }
+  }
+}

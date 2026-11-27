@@ -1,6 +1,7 @@
 pkgname=allot
 pkgver=0.1.0
-pkgrel=2
+pkgrel=5
+install=allot.install
 pkgdesc="Each project's share of your Claude plan, with a budget Claude Code respects"
 arch=('x86_64' 'aarch64')
 license=('MIT')
@@ -22,4 +23,7 @@ package() {
   install -Dm644 "$startdir/allot.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/allot.svg"
   install -Dm644 "$startdir/allot.desktop" "$pkgdir/usr/share/applications/allot.desktop"
   install -Dm644 "$startdir/allot.service" "$pkgdir/usr/lib/systemd/user/allot.service"
+  # The Omarchy bar widget; `allot bar install` links it into the shell.
+  install -Dm644 -t "$pkgdir/usr/share/allot/omarchy-plugin" omarchy-plugin/manifest.json omarchy-plugin/Panel.qml omarchy-plugin/Model.js
+  install -Dm644 -t "$pkgdir/usr/share/allot/omarchy-plugin/i18n" omarchy-plugin/i18n/*.json
 }

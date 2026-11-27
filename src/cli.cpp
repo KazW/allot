@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QProcess>
 #include <QSqlQuery>
 #include <QTextStream>
 #include <cmath>
@@ -87,6 +88,7 @@ void usage() {
              "  allot claude setup [--replace-statusline]\n"
              "                                       Register the MCP server, hook, and status line\n"
              "  allot claude remove                  Undo claude setup\n"
+             "  allot bar install | remove           Put allot's widget on the Omarchy bar, or take it off\n"
              "  allot claude status [--json]         Whether Claude Code is connected\n"
              "  allot daemon                         Background service (systemctl --user enable --now allot)\n\n"
              "Run by Claude Code, not by hand:\n"
@@ -480,6 +482,67 @@ int hook() {
     return 0;
 }
 
+// The bar widget ships in the package (/usr/share/allot/omarchy-plugin);
+// the shell only loads plugins from ~/.config/omarchy/plugins, so install
+// links it there (pacman keeps owning and updating the files) and asks
+// Omarchy to put it on the bar beside its Agents icon.
+int barCommand(const QStringList &args) {
+    const bool json = args.contains("--json");
+    const QString action = args.value(0);
+    const QString source = qEnvironmentVariableIsEmpty("ALLOT_PLUGIN_SOURCE") ? QStringLiteral("/usr/share/allot/omarchy-plugin")
+                                                                             : qEnvironmentVariable("ALLOT_PLUGIN_SOURCE");
+    const QString configHome = qEnvironmentVariableIsEmpty("XDG_CONFIG_HOME") ? QDir::homePath() + "/.config"
+                                                                            : qEnvironmentVariable("XDG_CONFIG_HOME");
+    const QString link = configHome + "/omarchy/plugins/allot.bar";
+    auto run = [](const QString &program, const QStringList &arguments, QString *output) {
+        QProcess p;
+        p.start(program, arguments);
+        const bool ok = p.waitForFinished(20000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+        *output = QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError()).trimmed();
+        return ok;
+    };
+    QString output;
+    if (action == "install") {
+        if (!QFileInfo::exists(source + "/manifest.json"))
+            return fail("The bar widget isn't installed at " + source + "; reinstall the allot package", json);
+        const QFileInfo existing(link);
+        bool reinstall = false;
+        if (existing.isSymLink()) {
+            if (existing.symLinkTarget() != QFileInfo(source).absoluteFilePath())
+                return fail(link + " already links somewhere else; remove it first", json);
+            reinstall = true;
+        } else if (existing.exists()) {
+            return fail(link + " already exists and isn't allot's link; remove it first", json);
+        } else {
+            QDir().mkpath(QFileInfo(link).absolutePath());
+            if (!QFile::link(source, link))
+                return fail("Can't create " + link, json);
+        }
+        // The shell keeps a plugin's QML from when it first loaded it, and
+        // a package upgrade replaces the files behind the link without
+        // telling it, so loading a new version takes a shell restart.
+        if (reinstall)
+            run("omarchy-restart-shell", {}, &output);
+        else
+            run("omarchy-shell", {"shell", "rescanPlugins"}, &output);
+        if (!run("omarchy-plugin-enable", {"allot.bar", "--after", "omarchy.agents"}, &output)
+            && !run("omarchy-plugin-enable", {"allot.bar", "--section", "right"}, &output))
+            return fail("Omarchy didn't add the widget to the bar: " + output, json);
+    } else if (action == "remove") {
+        run("omarchy-plugin-disable", {"allot.bar"}, &output);
+        if (QFileInfo(link).isSymLink() && !QFile::remove(link))
+            return fail("Can't remove " + link, json);
+        run("omarchy-shell", {"shell", "rescanPlugins"}, &output);
+    } else {
+        return fail("Use allot bar install or allot bar remove", json);
+    }
+    if (json)
+        printJson({{"ok", true}, {"link", link}});
+    else
+        out() << (action == "install" ? "allot is on the bar, next to Agents." : "Removed allot from the bar.") << Qt::endl;
+    return 0;
+}
+
 int claude(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0, "status");
@@ -526,7 +589,7 @@ QString tokens(qint64 count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status", "accounts", "budget", "scan", "calibration", "statusline", "hook", "mcp",
+    static const QStringList commands{"status", "accounts", "budget", "scan", "calibration", "statusline", "hook", "mcp", "bar",
                                       "daemon", "claude", "help", "--help", "-h", "--version"};
     return !args.isEmpty() && commands.contains(args.first());
 }
@@ -552,6 +615,8 @@ int run(const QStringList &args) {
         return McpServer(QDir::currentPath()).run();
     if (command == "claude")
         return claude(rest);
+    if (command == "bar")
+        return barCommand(rest);
     if (command == "--version") {
         out() << "allot " << QCoreApplication::applicationVersion() << Qt::endl;
         return 0;

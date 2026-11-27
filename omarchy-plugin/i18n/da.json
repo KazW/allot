@@ -1,0 +1,22 @@
+{
+  "weekly": "Ugentligt",
+  "session": "5 timer",
+  "projects": "Denne uge",
+  "noProjects": "Intet Claude Code-forbrug i denne uge.",
+  "noReadings": "Ingen aflæsninger af planen endnu",
+  "calibrating": "kalibrerer",
+  "budget": "budget %1",
+  "over": "over budget",
+  "near": "nær budget",
+  "open": "Åbn allot",
+  "resets": "nulstilles %1",
+  "missing": "allot er ikke installeret eller svarede ikke: %1",
+  "tooltip": "allot · ugentligt %1",
+  "elsewhere": "Andetsteds",
+  "left": "Tilbage",
+  "other": "Andre projekter",
+  "viewHint": "←/→ vindue · ↑/↓ segment · A konto · V søjler eller cirkel · Enter åbner allot",
+  "used": "%1 brugt",
+  "remaining": "%1 tilbage",
+  "resetsAt": "nulstilles %1"
+}
