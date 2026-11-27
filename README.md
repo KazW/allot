@@ -21,9 +21,10 @@ prompts in a project once it's spent.
   that started them, and `.claude/worktrees/*` sessions into their project.
 - **Percentages are calibrated estimates.** Anthropic doesn't publish how
   tokens turn into plan usage. allot's status line receives the plan's
-  official percentages (0.1% resolution) from the rate-limit headers of every
-  response, at no extra request; Omarchy's Agents panel adds readings while no
-  session is open. Each time the official percentage steps up, allot sums the
+  official percentages from the rate-limit headers of every
+  response (1% resolution), at no extra request; Omarchy's Agents panel adds
+  readings while no session is open, and every "you've hit your limit"
+  message in a transcript is an exact 100%. Each time the official percentage steps up, allot sums the
   tokens each model family used in that interval and fits — non-negative
   least squares over the last two weeks — how many points one cost unit of
   each family is worth. Steps that rose far more than local usage explains
@@ -31,6 +32,33 @@ prompts in a project once it's spent.
   as **elsewhere**.
 - Until there are six steps, the official percentage is split between
   projects by API price ratios, and the window says it's calibrating.
+
+## Accounts
+
+Omarchy's account switcher runs several Claude accounts (say, a personal Max
+plan and a work Pro plan) over the same transcripts. allot attributes each
+response to the account its session was running as: from each account's
+`session-env` folders, from the account the hook and status line run under
+(`CLAUDE_CONFIG_DIR`), and from "you've hit your weekly limit" messages,
+whose reset time names the account, after which that account can't answer
+until it resets. Each account has its own readings, calibration, and report
+(`--account`, or Tab in the window), and a budget is held against the plan of
+the account the session runs on.
+
+## How accurate
+
+Token counts are exact. The percentages are checked with
+`allot calibration --check`, which predicts every long rise of the official
+percentage (a window from its reset to a "you've hit your limit", or to now)
+from the others. On the history this was built against:
+
+- **Fable's allowance**: within about 9 points per week.
+- **The weekly limit**: off by 6 to 56 points per week when one week is
+  predicted from the others. Each week is consistent with itself, but the
+  plan's rate per token moved between weeks by up to 1.5x, more than any
+  fixed weighting of the models explains. So allot learns the current week's
+  rate from the current week once it has six steps of its own, and the
+  window says "calibrating" until then.
 
 ## Budgets
 
@@ -62,7 +90,8 @@ allot status                     # this directory's project
 allot status --all --json        # every project
 allot budget set ~/Work/app --weekly 25 --session 40
 allot budget clear ~/Work/app
-allot calibration                # what one million output tokens costs, per model
+allot calibration [--check]      # the fitted rate; --check tests it against past limit hits
+allot accounts                   # the Claude accounts, * marks the one new sessions use
 allot claude setup | remove | status
 ```
 
