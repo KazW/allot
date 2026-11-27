@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run every test: the Qt Test unit suite, then the shell suite"
+set -euo pipefail
+
+mise run test-unit
+mise run test-cli

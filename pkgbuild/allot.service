@@ -1,0 +1,12 @@
+[Unit]
+Description=allot: reads Claude Code transcripts and warns when a project nears its budget
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/allot daemon
+Restart=on-failure
+RestartSec=10
+Nice=10
+
+[Install]
+WantedBy=default.target

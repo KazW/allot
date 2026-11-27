@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Build the Arch package and install it, so allot shows up in the app launcher"
+#MISE depends=["doctor"]
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root/pkgbuild"
+makepkg -fsi --noconfirm "$@"

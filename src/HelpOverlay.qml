@@ -1,0 +1,67 @@
+import QtQuick
+import QtQuick.Layouts
+
+// Every shortcut, shown with ?.
+Rectangle {
+    id: help
+    signal dismissed()
+    anchors.fill: parent
+    color: Qt.rgba(0, 0, 0, 0.55)
+
+    readonly property var keys: [
+        ["↑ ↓  J K", qsTr("Select a project")],
+        ["Space  Enter", qsTr("Set the selected project's budget")],
+        ["Delete", qsTr("Remove its budget")],
+        ["Ctrl+Z", qsTr("Undo a budget change")],
+        ["Ctrl+Shift+Z", qsTr("Redo")],
+        ["R", qsTr("Refresh now")],
+        ["C", qsTr("Connect Claude Code (MCP server, hook, status line)")],
+        ["?", qsTr("Show or hide this help")],
+        ["Q", qsTr("Quit")]
+    ]
+
+    MouseArea { anchors.fill: parent; onClicked: help.dismissed() }
+
+    Rectangle {
+        anchors.centerIn: parent
+        width: 520
+        height: grid.implicitHeight + 70
+        color: theme.surface
+        border.color: theme.muted
+        radius: theme.radius
+
+        Text {
+            id: title
+            x: 22; y: 18
+            text: qsTr("Keyboard")
+            color: theme.foreground
+            font.family: theme.fontFamily
+            font.pixelSize: 15
+            font.bold: true
+        }
+        GridLayout {
+            id: grid
+            anchors.top: title.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 22
+            anchors.topMargin: 14
+            columns: 2
+            columnSpacing: 22
+            rowSpacing: 8
+            Repeater {
+                model: help.keys.length * 2
+                delegate: Text {
+                    required property int index
+                    readonly property var entry: help.keys[Math.floor(index / 2)]
+                    text: index % 2 === 0 ? entry[0] : entry[1]
+                    color: index % 2 === 0 ? theme.accent : theme.soft
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    Layout.fillWidth: index % 2 === 1
+                    wrapMode: Text.WordWrap
+                }
+            }
+        }
+    }
+}

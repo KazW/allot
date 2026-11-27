@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Run the shell test suite against build/allot (statusline, hook, budgets, MCP, setup)"
+#MISE depends=["build"]
+set -euo pipefail
+
+# Each tests/cli/*.sh drives the real binary inside its own temp HOME, so no
+# test ever reads or writes the user's ~/.claude or allot state.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+export ALLOT_BIN="$root/build/allot"
+
+failed=0
+for test in "$root"/tests/cli/*.sh; do
+  name="$(basename "$test" .sh)"
+  if bash "$test"; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name"
+    failed=1
+  fi
+done
+exit "$failed"

@@ -1,0 +1,30 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QString>
+
+// allot's MCP server on stdio (newline-delimited JSON-RPC). Tools report the
+// budgets; the budget skill is served over MCP (the io.modelcontextprotocol/skills
+// extension), so registering the server once at user scope gives every
+// Claude Code session both, with nothing installed per project.
+class McpServer {
+public:
+    explicit McpServer(const QString &directory);
+
+    int run();  // until stdin closes
+    // One request (or notification) in, one response out; an empty object
+    // means no response. Public so the tests can drive it without pipes.
+    QJsonObject handle(const QJsonObject &request);
+
+    static QJsonObject capabilities();
+
+private:
+    QJsonObject dispatch(const QJsonObject &request);
+    QJsonObject result(const QJsonValue &id, const QJsonObject &result) const;
+    QJsonObject error(const QJsonValue &id, int code, const QString &message) const;
+    QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
+    QJsonObject skillEntry() const;
+
+    QString m_directory;
+    QByteArray m_skill;
+};

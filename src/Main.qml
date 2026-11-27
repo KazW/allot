@@ -1,0 +1,403 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    width: 1000
+    height: 700
+    minimumWidth: 760
+    minimumHeight: 480
+    visible: true
+    title: "allot"
+    color: theme.background
+    font.family: theme.fontFamily
+
+    Material.theme: theme.dark ? Material.Dark : Material.Light
+    Material.accent: theme.accent
+    Material.background: theme.surface
+    Material.foreground: theme.foreground
+    Material.roundedScale: theme.radius
+
+    property bool helpVisible: false
+    property int selected: 0
+    property string toast: ""
+    readonly property bool overlay: helpVisible || editor.visible
+    readonly property var current: backend.projects.length > 0
+        ? backend.projects[Math.min(selected, backend.projects.length - 1)] : null
+
+    function pct(v, digits) {
+        return v === null || v === undefined ? "–" : Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 1 : digits) + "%"
+    }
+    function when(iso) {
+        translator.language  // Re-render on a language switch.
+        if (!iso)
+            return "–"
+        return new Date(iso).toLocaleString(Qt.locale(), "ddd HH:mm")
+    }
+    // Bars share one scale per window, so a project using 5% of the plan
+    // still reads, and the busiest one or the largest budget fills the width.
+    function scaleFor(key) {
+        let top = 5
+        for (const p of backend.projects) {
+            if (p[key].percent !== null && p[key].percent !== undefined) top = Math.max(top, p[key].percent)
+            if (p[key].budget !== null && p[key].budget !== undefined) top = Math.max(top, p[key].budget)
+        }
+        return Math.min(100, top * 1.15)
+    }
+    function move(step) {
+        if (backend.projects.length > 0)
+            selected = Math.max(0, Math.min(backend.projects.length - 1, selected + step))
+    }
+    function flash(text) { toast = text; toastTimer.restart() }
+
+    Connections {
+        target: backend
+        function onMessage(text) { win.flash(text) }
+    }
+    Timer { id: toastTimer; interval: 4000; onTriggered: win.toast = "" }
+
+    Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: Qt.quit() }
+    Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
+    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: editor.open(win.current) }
+    Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(-1) }
+    Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(1) }
+    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.redo() }
+    Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
+    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectClaude() }
+
+    // Right-to-left languages mirror the window; the Translator sets the
+    // application's layout direction.
+    Item {
+        anchors.fill: parent
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 22
+            spacing: 14
+
+            // ── Header ───────────────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "allot"
+                    color: theme.accent
+                    font.family: theme.fontFamily
+                    font.pixelSize: 20
+                    font.bold: true
+                }
+                Text {
+                    Layout.leftMargin: 10
+                    Layout.fillWidth: true
+                    text: qsTr("each project's share of your Claude plan")
+                    color: theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                }
+                Text {
+                    visible: backend.busy && !backend.loaded
+                    text: qsTr("reading transcripts %1").arg(win.pct(backend.progress * 100, 0))
+                    color: theme.soft
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                }
+                Text {
+                    text: qsTr("? help")
+                    color: theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                }
+            }
+
+            // ── Problems ─────────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                visible: backend.problem !== "" || !backend.claude.connected
+                implicitHeight: notice.implicitHeight + 16
+                color: "transparent"
+                border.color: backend.problem !== "" ? theme.danger : theme.warning
+                radius: Math.min(4, theme.radius)
+                Text {
+                    id: notice
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    anchors.leftMargin: 12
+                    wrapMode: Text.WordWrap
+                    color: backend.problem !== "" ? theme.danger : theme.warning
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    text: backend.problem !== "" ? backend.problem
+                        : backend.claude.otherStatusLine
+                          ? qsTr("Claude Code has another status line, so allot can't read the plan's usage. Run `allot claude setup --replace-statusline` to swap it.")
+                          : qsTr("Claude Code isn't connected: no plan readings, no budget hook, no MCP server. Press C to connect.")
+                }
+            }
+
+            // ── Plan ─────────────────────────────────────────────────
+            Text {
+                text: qsTr("PLAN")
+                color: theme.dim
+                font.family: theme.fontFamily
+                font.pixelSize: 11
+                font.letterSpacing: 1.5
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 4
+                columnSpacing: 18
+                rowSpacing: 10
+                Repeater {
+                    model: [[qsTr("weekly"), backend.weekly], [qsTr("session"), backend.session]]
+                    delegate: Item {
+                        required property var modelData
+                        Layout.columnSpan: 4
+                        Layout.fillWidth: true
+                        implicitHeight: planRow.implicitHeight
+                        readonly property var w: modelData[1]
+                        RowLayout {
+                            id: planRow
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            spacing: 18
+                            Text {
+                                Layout.preferredWidth: 80
+                                text: modelData[0]
+                                color: theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 13
+                            }
+                            Meter {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 8
+                                value: w.percent === null || w.percent === undefined ? -1 : w.percent
+                            }
+                            Text {
+                                Layout.preferredWidth: 64
+                                horizontalAlignment: Text.AlignRight
+                                text: win.pct(w.percent)
+                                color: theme.foreground
+                                font.family: theme.fontFamily
+                                font.pixelSize: 13
+                                font.bold: true
+                            }
+                            Text {
+                                Layout.preferredWidth: 180
+                                text: qsTr("resets %1").arg(win.when(w.resetsAt))
+                                color: theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
+                            }
+                            Text {
+                                Layout.preferredWidth: 240
+                                elide: Text.ElideRight
+                                color: theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
+                                text: !w.known ? qsTr("no readings yet")
+                                    : w.calibration && w.calibration.calibrated
+                                      ? qsTr("calibrated · %1 steps · ±%2 pts")
+                                            .arg(w.calibration.steps).arg(Number(w.calibration.error).toLocaleString(Qt.locale(), 'f', 1))
+                                      : qsTr("calibrating · %1 of %2 steps").arg(w.calibration ? w.calibration.steps : 0).arg(6)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: theme.muted }
+
+            // ── Projects ─────────────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 14
+                Layout.rightMargin: 14
+                spacing: 18
+                Repeater {
+                    model: [[qsTr("PROJECT"), 220, false], [qsTr("WEEKLY"), 200, true], [qsTr("SESSION"), 200, true], [qsTr("TOKENS THIS WEEK"), 170, false]]
+                    delegate: Text {
+                        required property var modelData
+                        required property int index
+                        Layout.preferredWidth: modelData[1]
+                        Layout.fillWidth: modelData[2]
+                        horizontalAlignment: index === 3 ? Text.AlignRight : Text.AlignLeft
+                        text: modelData[0]
+                        color: theme.dim
+                        font.family: theme.fontFamily
+                        font.pixelSize: 11
+                        font.letterSpacing: 1.5
+                    }
+                }
+            }
+
+            ListView {
+                id: list
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 2
+                model: backend.projects
+                currentIndex: win.selected
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Item {
+                    required property var modelData
+                    required property int index
+                    width: list.width
+                    height: row.implicitHeight
+                    ProjectLine {
+                        id: row
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        project: modelData
+                        selected: index === win.selected
+                        weeklyScale: win.scaleFor("weekly")
+                        sessionScale: win.scaleFor("session")
+                        onClicked: win.selected = index
+                        onActivated: { win.selected = index; editor.open(modelData) }
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: backend.loaded && backend.projects.length === 0
+                    text: qsTr("No Claude Code usage this week.")
+                    color: theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 13
+                }
+            }
+
+            // ── Elsewhere ────────────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 14
+                visible: backend.weekly.calibration !== undefined && backend.weekly.calibration.calibrated
+                Text {
+                    text: qsTr("elsewhere")
+                    color: theme.soft
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    font.italic: true
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("~%1 weekly, ~%2 session: claude.ai, other machines, anything without a transcript here")
+                          .arg(win.pct(backend.weekly.elsewhere)).arg(win.pct(backend.session.elsewhere))
+                    color: theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: theme.muted }
+
+            // ── Selected project ─────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                visible: win.current !== null
+                spacing: 28
+                ColumnLayout {
+                    Layout.preferredWidth: 300
+                    spacing: 4
+                    Text {
+                        text: win.current ? win.current.name : ""
+                        color: theme.foreground
+                        font.family: theme.fontFamily
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+                    Text {
+                        text: win.current
+                              ? qsTr("budget  weekly %1 · session %2")
+                                    .arg(win.current.weekly.budget === null ? "–" : win.pct(win.current.weekly.budget, win.current.weekly.budget % 1 ? 1 : 0))
+                                    .arg(win.current.session.budget === null ? "–" : win.pct(win.current.session.budget, win.current.session.budget % 1 ? 1 : 0))
+                              : ""
+                        color: theme.soft
+                        font.family: theme.fontFamily
+                        font.pixelSize: 12
+                    }
+                    Text {
+                        text: qsTr("space to edit · delete to remove")
+                        color: theme.dim
+                        font.family: theme.fontFamily
+                        font.pixelSize: 11
+                    }
+                }
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 5
+                    columnSpacing: 18
+                    rowSpacing: 3
+                    Repeater {
+                        model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
+                        delegate: Text {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: index === 0
+                            horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
+                            text: modelData
+                            color: theme.dim
+                            font.family: theme.fontFamily
+                            font.pixelSize: 11
+                        }
+                    }
+                    Repeater {
+                        model: {
+                            const rows = []
+                            if (!win.current) return rows
+                            const models = win.current.weeklyByModel
+                            for (const name of Object.keys(models).sort()) {
+                                const t = models[name]
+                                rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
+                                          backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                            }
+                            return rows
+                        }
+                        delegate: Text {
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: index % 5 === 0
+                            horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
+                            text: modelData
+                            color: index % 5 === 1 ? theme.foreground : theme.soft
+                            font.family: theme.fontFamily
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+            }
+
+            // ── Footer ───────────────────────────────────────────────
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: win.toast !== "" ? win.toast
+                        : qsTr("↑↓ select   space budget   r refresh   c connect   ? help   q quit")
+                    color: win.toast !== "" ? theme.accent : theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
+                Text {
+                    text: qsTr("estimates: the plan's accounting isn't published")
+                    color: theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 11
+                }
+            }
+        }
+
+        HelpOverlay {
+            visible: win.helpVisible
+            onDismissed: win.helpVisible = false
+        }
+        BudgetEditor { id: editor }
+    }
+}

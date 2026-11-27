@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Allot
+Name[da]=Allot
+Comment=Each project's share of your Claude plan, and its budget
+Comment[da]=Hvert projekts andel af din Claude-plan og dets budget
+Exec=allot open
+Icon=allot
+Terminal=false
+Categories=Utility;Development;
+Keywords=claude;ai;agent;usage;tokens;budget;limit;
+StartupWMClass=allot

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Build build/allot with qmake6 and make"
+set -euo pipefail
+
+# Plain bash on purpose: pkgbuild/PKGBUILD runs this script directly, and
+# makepkg's environment has no mise.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mkdir -p "$root/build"
+cd "$root/build"
+qmake6 "$root/allot.pro" >/dev/null
+make -j"$(nproc)" --no-print-directory >/dev/null
+echo "Built $root/build/allot"

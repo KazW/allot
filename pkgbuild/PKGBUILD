@@ -1,0 +1,25 @@
+pkgname=allot
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Each project's share of your Claude plan, with a budget Claude Code respects"
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libnotify')
+makedepends=('gcc' 'make')
+optdepends=('claude-code: the sessions allot measures and budgets')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./.mise/tasks/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/allot "$pkgdir/usr/bin/allot"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/allot.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/allot.svg"
+  install -Dm644 "$startdir/allot.desktop" "$pkgdir/usr/share/applications/allot.desktop"
+  install -Dm644 "$startdir/allot.service" "$pkgdir/usr/lib/systemd/user/allot.service"
+}

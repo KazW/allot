@@ -1,0 +1,184 @@
+#include "backend.h"
+
+#include "claudesetup.h"
+#include "paths.h"
+#include "readings.h"
+#include "report.h"
+#include "scanner.h"
+#include "store.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QLocale>
+#include <QMetaObject>
+#include <QPointer>
+#include <QtConcurrent>
+
+Backend::Backend(QObject *parent) : QObject(parent) {
+    connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
+        m_busy = false;
+        emit busyChanged();
+        apply(m_watcher.result());
+        if (m_again) {
+            m_again = false;
+            refresh();
+        }
+    });
+    m_timer.setInterval(20000);
+    connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
+    m_timer.start();
+    refreshClaude();
+    refresh();
+}
+
+void Backend::refresh() {
+    if (m_busy) {
+        m_again = true;
+        return;
+    }
+    m_busy = true;
+    m_progress = 0;
+    emit busyChanged();
+    QPointer<Backend> self(this);
+    // The first run reads every transcript (gigabytes on a busy machine), so
+    // it happens on a worker thread with its own database connection and
+    // reports progress back.
+    m_watcher.setFuture(QtConcurrent::run([self]() -> QJsonObject {
+        Store store;
+        if (!store.ok())
+            return {{"error", store.error()}};
+        Scanner(store, Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
+            QMetaObject::invokeMethod(self.data(), [self, done, total] {
+                if (self && total > 0) {
+                    self->m_progress = double(done) / double(total);
+                    emit self->busyChanged();
+                }
+            }, Qt::QueuedConnection);
+        });
+        Readings::importOmarchy(store);
+        Budgets budgets;
+        QString error;
+        if (!budgets.load(&error))
+            return {{"error", error}};
+        return Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch()).toJson();
+    }));
+    refreshClaude();
+}
+
+void Backend::apply(const QJsonObject &report) {
+    if (report.contains("error")) {
+        setProblem(report.value("error").toString());
+        return;
+    }
+    setProblem({});
+    QVariantList projects;
+    // Projects that did nothing this week and have no budget stay out of the
+    // list; they'd only push the active ones down.
+    for (const auto &value : report.value("projects").toArray()) {
+        const QJsonObject p = value.toObject();
+        const bool active = p.value("weekly").toObject().value("tokens").toObject().value("total").toDouble() > 0;
+        const bool budgeted = !p.value("weekly").toObject().value("budget").isNull()
+                           || !p.value("session").toObject().value("budget").isNull();
+        if (active || budgeted)
+            projects.append(p.toVariantMap());
+    }
+    m_projects = projects;
+    m_weekly = report.value("weekly").toObject().toVariantMap();
+    m_session = report.value("session").toObject().toVariantMap();
+    m_loaded = true;
+    emit reportChanged();
+}
+
+void Backend::setProblem(const QString &problem) {
+    if (problem == m_problem)
+        return;
+    m_problem = problem;
+    emit problemChanged();
+}
+
+void Backend::refreshClaude() {
+    const QVariantMap claude = ClaudeSetup::status().toJson().toVariantMap();
+    if (claude != m_claude) {
+        m_claude = claude;
+        emit claudeChanged();
+    }
+}
+
+bool Backend::change(const std::function<void(Budgets &)> &edit) {
+    Budgets budgets;
+    QString error;
+    if (!budgets.load(&error)) {
+        setProblem(error);
+        return false;
+    }
+    const QJsonObject before = budgets.toJson();
+    edit(budgets);
+    if (budgets.toJson() == before)
+        return true;
+    if (!budgets.save(&error)) {
+        setProblem(error);
+        return false;
+    }
+    m_undo.append(before);
+    m_redo.clear();
+    emit historyChanged();
+    refresh();
+    return true;
+}
+
+bool Backend::setBudget(const QString &project, double weekly, double session) {
+    return change([&](Budgets &b) { b.set(project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1}); });
+}
+
+bool Backend::clearBudget(const QString &project) {
+    return change([&](Budgets &b) { b.clear(project); });
+}
+
+void Backend::undo() {
+    if (m_undo.isEmpty())
+        return;
+    Budgets budgets;
+    budgets.load();
+    m_redo.append(budgets.toJson());
+    budgets.fromJson(m_undo.takeLast());
+    QString error;
+    if (!budgets.save(&error))
+        setProblem(error);
+    emit historyChanged();
+    refresh();
+}
+
+void Backend::redo() {
+    if (m_redo.isEmpty())
+        return;
+    Budgets budgets;
+    budgets.load();
+    m_undo.append(budgets.toJson());
+    budgets.fromJson(m_redo.takeLast());
+    QString error;
+    if (!budgets.save(&error))
+        setProblem(error);
+    emit historyChanged();
+    refresh();
+}
+
+void Backend::connectClaude() {
+    QString error;
+    QStringList done;
+    if (!ClaudeSetup::setup(QCoreApplication::applicationFilePath(), false, &error, &done))
+        setProblem(error);
+    else
+        emit message(tr("Connected to Claude Code. New sessions get the budget hook, status line, and MCP server."));
+    refreshClaude();
+}
+
+// The window formats with the language's separators; the CLI stays in the
+// C locale so scripts can parse it.
+QString Backend::tokens(double count) const {
+    const QLocale locale;
+    for (const auto &[size, suffix] : {std::pair<double, const char *>{1e9, "B"}, {1e6, "M"}, {1e3, "K"}})
+        if (count >= size)
+            return locale.toString(count / size, 'f', size == 1e3 ? 0 : 1) + QLatin1String(suffix);
+    return locale.toString(qint64(count));
+}

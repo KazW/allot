@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build and open the allot window from the build tree"
+#MISE depends=["build"]
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+exec "$root/build/allot" open "$@"
