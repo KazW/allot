@@ -21,9 +21,13 @@ Panel {
   property string problem: ""
   // "Pie" or "Bars", from the widget's settings; V switches while open.
   property string view: setting("view", "Pie") === "Bars" ? "Bars" : "Pie"
-  readonly property var windowKeys: ["weekly", "session", "fable"]
+  // The 5-hour window only for accounts that have one; older accounts
+  // report none, or 0%.
+  readonly property bool hasSession: !!(report && report.session && report.session.shown === true)
+  readonly property bool hasFable: !!(report && report.fable && report.fable.known === true)
+  readonly property var windowKeys: ["weekly"].concat(hasSession ? ["session"] : []).concat(hasFable ? ["fable"] : [])
   property int windowIndex: 0
-  readonly property string windowKey: windowKeys[windowIndex]
+  readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)]
   readonly property var pie: Model.slices(report, windowKey)
   // The segment under the pointer or the keyboard cursor, -1 for none.
   property int focusSlice: -1
@@ -312,7 +316,7 @@ Panel {
             spacing: Style.space(12)
 
             Repeater {
-              model: ["weekly", "session", "fable"]
+              model: root.windowKeys
               delegate: WindowMeter {
                 required property string modelData
                 width: column.width
@@ -497,6 +501,7 @@ Panel {
             ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, angle, angle + sweep); ctx.closePath(); ctx.fill()
             // A hairline in the panel's background keeps neighbours apart.
             ctx.globalAlpha = 1
+            ctx.lineJoin = "round"
             ctx.strokeStyle = Commons.Color.popups.background
             ctx.lineWidth = Math.max(1, Style.space(1.5))
             ctx.stroke()

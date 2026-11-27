@@ -64,5 +64,7 @@
   "↑↓ select   space budget   v pie   tab account   r refresh   c connect   ? help   q quit": "↑↓ vælg   mellemrum budget   v cirkel   tab konto   r opdater   c forbind   ? hjælp   q afslut",
   "Select a project, or a segment of the pie": "Vælg et projekt eller et udsnit af cirklen",
   "Weekly, 5-hour, or Fable pie": "Ugentlig, 5-timers eller Fable-cirkel",
-  "Switch between the pie and the bars": "Skift mellem cirklen og søjlerne"
+  "Switch between the pie and the bars": "Skift mellem cirklen og søjlerne",
+  "~%1 weekly: claude.ai, other machines, anything without a transcript here": "~%1 ugentligt: claude.ai, andre maskiner, alt uden en transskription her",
+  "budget  weekly %1 · fable %2": "budget  ugentligt %1 · fable %2"
 }

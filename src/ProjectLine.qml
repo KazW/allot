@@ -9,6 +9,8 @@ Rectangle {
     property bool selected: false
     property real weeklyScale: 100
     property real sessionScale: 100
+    // Off for accounts without a 5-hour window.
+    property bool showSession: true
     property real fableScale: 100
     signal clicked()
     signal activated()
@@ -63,7 +65,8 @@ Rectangle {
         }
 
         Repeater {
-            model: [["weekly", line.weeklyScale], ["session", line.sessionScale], ["fable", line.fableScale]]
+            model: line.showSession ? [["weekly", line.weeklyScale], ["session", line.sessionScale], ["fable", line.fableScale]]
+                                    : [["weekly", line.weeklyScale], ["fable", line.fableScale]]
             delegate: ColumnLayout {
                 required property var modelData
                 readonly property var usage: line.project[modelData[0]]

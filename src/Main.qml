@@ -32,7 +32,9 @@ ApplicationWindow {
         location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/allot.conf"
         property alias view: win.view
     }
-    readonly property var windowKeys: backend.fable.known ? ["weekly", "session", "fable"] : ["weekly", "session"]
+    // The 5-hour window only for accounts that have one (see WindowState::shown).
+    readonly property bool hasSession: backend.session.shown === true
+    readonly property var windowKeys: ["weekly"].concat(hasSession ? ["session"] : []).concat(backend.fable.known ? ["fable"] : [])
     property int windowIndex: 0
     readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)]
     readonly property var pie: Model.slices({ weekly: backend.weekly, session: backend.session, fable: backend.fable,
@@ -234,9 +236,9 @@ ApplicationWindow {
                 rowSpacing: 10
                 Repeater {
                     // Fable's own allowance shows once there is a reading for it.
-                    model: backend.fable.known
-                           ? [[qsTr("weekly"), backend.weekly], [qsTr("session"), backend.session], [qsTr("fable"), backend.fable]]
-                           : [[qsTr("weekly"), backend.weekly], [qsTr("session"), backend.session]]
+                    model: [[qsTr("weekly"), backend.weekly]]
+                           .concat(win.hasSession ? [[qsTr("session"), backend.session]] : [])
+                           .concat(backend.fable.known ? [[qsTr("fable"), backend.fable]] : [])
                     delegate: Item {
                         required property var modelData
                         Layout.columnSpan: 4
@@ -467,13 +469,15 @@ ApplicationWindow {
                     Layout.rightMargin: 14
                     spacing: 18
                     Repeater {
-                        model: [[qsTr("PROJECT"), 200, false], [qsTr("WEEKLY"), 160, true], [qsTr("SESSION"), 160, true], [qsTr("FABLE"), 160, true], [qsTr("TOKENS THIS WEEK"), 150, false]]
+                        model: [[qsTr("PROJECT"), 200, false], [qsTr("WEEKLY"), 160, true]]
+                               .concat(win.hasSession ? [[qsTr("SESSION"), 160, true]] : [])
+                               .concat([[qsTr("FABLE"), 160, true], [qsTr("TOKENS THIS WEEK"), 150, false]])
                         delegate: Text {
                             required property var modelData
                             required property int index
                             Layout.preferredWidth: modelData[1]
                             Layout.fillWidth: modelData[2]
-                            horizontalAlignment: index === 4 ? Text.AlignRight : Text.AlignLeft
+                            horizontalAlignment: modelData[1] === 150 ? Text.AlignRight : Text.AlignLeft
                             text: modelData[0]
                             color: theme.dim
                             font.family: theme.fontFamily
@@ -506,6 +510,7 @@ ApplicationWindow {
                             selected: index === win.selected
                             weeklyScale: win.scaleFor("weekly")
                             sessionScale: win.scaleFor("session")
+                            showSession: win.hasSession
                             fableScale: win.scaleFor("fable")
                             onClicked: win.selected = index
                             onActivated: { win.selected = index; editor.open(modelData) }
@@ -535,8 +540,11 @@ ApplicationWindow {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: qsTr("~%1 weekly, ~%2 session: claude.ai, other machines, anything without a transcript here")
-                              .arg(win.pct(backend.weekly.elsewhere)).arg(win.pct(backend.session.elsewhere))
+                        text: win.hasSession
+                              ? qsTr("~%1 weekly, ~%2 session: claude.ai, other machines, anything without a transcript here")
+                                    .arg(win.pct(backend.weekly.elsewhere)).arg(win.pct(backend.session.elsewhere))
+                              : qsTr("~%1 weekly: claude.ai, other machines, anything without a transcript here")
+                                    .arg(win.pct(backend.weekly.elsewhere))
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 11
@@ -564,10 +572,14 @@ ApplicationWindow {
                     }
                     Text {
                         text: win.current
-                              ? qsTr("budget  weekly %1 · session %2 · fable %3")
-                                    .arg(win.budgetText(win.current.weekly.budget))
-                                    .arg(win.budgetText(win.current.session.budget))
-                                    .arg(win.budgetText(win.current.fable.budget))
+                              ? (win.hasSession
+                                 ? qsTr("budget  weekly %1 · session %2 · fable %3")
+                                       .arg(win.budgetText(win.current.weekly.budget))
+                                       .arg(win.budgetText(win.current.session.budget))
+                                       .arg(win.budgetText(win.current.fable.budget))
+                                 : qsTr("budget  weekly %1 · fable %2")
+                                       .arg(win.budgetText(win.current.weekly.budget))
+                                       .arg(win.budgetText(win.current.fable.budget)))
                               : ""
                         color: theme.soft
                         font.family: theme.fontFamily

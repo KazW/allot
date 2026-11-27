@@ -75,7 +75,7 @@ QJsonObject Report::projectJson(const ProjectUsage &p) {
 }
 
 QJsonObject Report::windowJson(const WindowState &w) {
-    return {{"known", w.known}, {"percent", maybe(w.current)}, {"lastReading", maybe(w.reading)},
+    return {{"known", w.known}, {"shown", w.shown()}, {"percent", maybe(w.current)}, {"lastReading", maybe(w.reading)},
             {"lastReadingAt", iso(w.readingAt)}, {"start", iso(w.start)}, {"resetsAt", iso(w.resetsAt)},
             {"local", maybe(w.local)}, {"elsewhere", maybe(w.elsewhere)},
             {"calibration", QJsonObject{{"calibrated", w.fit.calibrated}, {"steps", w.fit.intervals},

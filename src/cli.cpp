@@ -98,11 +98,13 @@ void usage() {
           << Qt::flush;
 }
 
-void printProject(const ProjectUsage &p) {
+void printProject(const ProjectUsage &p, bool session) {
     out() << p.name << "  " << p.path << "\n";
     for (const auto &[label, u] : {std::pair<const char *, const WindowUsage *>{"weekly ", &p.weekly},
                                    {"session", &p.session}, {"fable  ", &p.fable}}) {
         if (u == &p.fable && u->tokens.total() == 0 && u->budget < 0)
+            continue;
+        if (u == &p.session && !session && u->budget < 0)
             continue;
         out() << "  " << label << "  " << est(u->percent) << " of plan";
         if (u->budget >= 0)
@@ -116,13 +118,14 @@ void printProject(const ProjectUsage &p) {
 
 void printPlan(const Report &r) {
     out() << "Account   " << r.account.label << (r.account.plan.isEmpty() ? QString() : " (" + r.account.plan + ")") << "\n";
-    out() << "Plan      weekly " << pct(r.weekly.current) << " (resets " << when(r.weekly.resetsAt) << ")   session "
-          << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")";
+    out() << "Plan      weekly " << pct(r.weekly.current) << " (resets " << when(r.weekly.resetsAt) << ")";
+    if (r.session.shown())
+        out() << "   session " << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")";
     if (r.fable.known)
         out() << "   fable " << pct(r.fable.current) << " (resets " << when(r.fable.resetsAt) << ")";
     out() << "\n";
     for (const WindowState *w : r.windows()) {
-        if (w == &r.fable && !w->known)
+        if ((w == &r.fable && !w->known) || (w == &r.session && !w->shown()))
             continue;
         out() << "          " << w->window << ": ";
         if (!w->known)
@@ -162,7 +165,7 @@ int status(const QStringList &args) {
                 if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0 && p.fable.budget < 0)
                     continue;
                 out() << "\n";
-                printProject(p);
+                printProject(p, r.session.shown());
             }
             out() << Qt::flush;
         }
@@ -179,7 +182,7 @@ int status(const QStringList &args) {
     printPlan(r);
     out() << "\n";
     if (p)
-        printProject(*p);
+        printProject(*p, r.session.shown());
     else
         out() << "No Claude Code usage recorded under " << QDir(directory).absolutePath() << " yet.\n";
     out() << Qt::flush;
@@ -418,14 +421,17 @@ int statusLine() {
                 s += dim + "/" + pct(u.budget) + reset;
             return s + dim + " " + label + reset;
         };
-        line += p->name + " " + part(p->weekly, "wk") + "  " + part(p->session, "5h");
+        line += p->name + " " + part(p->weekly, "wk");
+        if (r.session.shown() || p->session.budget >= 0)
+            line += "  " + part(p->session, "5h");
         // Fable's allowance only shows where it's budgeted; it would crowd
         // every other project's line.
         if (p->fable.budget >= 0)
             line += "  " + part(p->fable, "fable");
     }
     if (r.weekly.current >= 0)
-        line += dim + "  · plan " + pct(r.weekly.current) + " wk " + pct(r.session.current) + " 5h"
+        line += dim + "  · plan " + pct(r.weekly.current) + " wk"
+              + (r.session.shown() ? " " + pct(r.session.current) + " 5h" : QString())
               + (r.fable.known ? " " + pct(r.fable.current) + " fable" : QString()) + reset;
     out() << line << Qt::endl;
     return 0;

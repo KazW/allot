@@ -68,6 +68,9 @@ Item {
                 ctx.fillStyle = chart.colorFor(i)
                 ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, angle, angle + sweep); ctx.closePath(); ctx.fill()
                 ctx.globalAlpha = 1
+                // A miter join where a thin wedge's edges meet at the center
+                // sticks out past it as a dark spike; round joins don't.
+                ctx.lineJoin = "round"
                 ctx.strokeStyle = chart.gap
                 ctx.lineWidth = 2
                 ctx.stroke()

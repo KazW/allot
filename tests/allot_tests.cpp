@@ -309,6 +309,25 @@ private slots:
         QVERIFY(!r.find("/elsewhere"));
     }
 
+    // Older accounts have no 5-hour window (the endpoint reports none, or
+    // 0%), so it only shows with use in it; the weekly window always shows.
+    void hidesTheFiveHourWindowWithoutUse() {
+        WindowState session;
+        session.window = "session";
+        QVERIFY(!session.shown());
+        session.known = true;
+        session.current = 0;
+        QVERIFY(!session.shown());
+        session.current = 12;
+        QVERIFY(session.shown());
+        WindowState weekly;
+        weekly.window = "weekly";
+        weekly.known = true;
+        weekly.current = 0;
+        QVERIFY(weekly.shown());
+        QCOMPARE(Report::windowJson(session).value("shown").toBool(), true);
+    }
+
     void budgetsRoundTripAtomically() {
         QTemporaryDir dir;
         Budgets budgets(dir.filePath("nested/budgets.json"));

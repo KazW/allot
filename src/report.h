@@ -27,6 +27,10 @@ struct WindowState {
     Fit fit;
     // Fable's allowance counts only Fable responses.
     bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
+    // Whether to show the window at all. Anthropic dropped the 5-hour
+    // window for older accounts, whose usage endpoint reports none (or 0%),
+    // so it only shows when the account has 5-hour use to show.
+    bool shown() const { return known && (window != "session" || current > 0); }
 };
 
 struct WindowUsage {
