@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "accounts.h"
 #include "budgets.h"
 #include "calibration.h"
 #include "mcpserver.h"
@@ -40,7 +41,7 @@ const char *StatusLineFixture = R"({"rate_limits":{
             "seven_day":{"used_percentage":89.1,"resets_at":"2026-12-03T13:00:00Z"}}})";
 const char *OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limits":[
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
-            {"label":"Fable Weekly","percent":0.94}]})json";
+            {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
 
 void write(const QString &path, const QByteArray &contents, bool append = false) {
     QDir().mkpath(QFileInfo(path).absolutePath());
@@ -131,31 +132,106 @@ private slots:
         QCOMPARE(clamped[0], 0.0);
     }
 
-    // Synthetic history with known weights: opus 2e-6 and sonnet 1e-6 points
-    // per unit. The fit must recover them, and a step inflated by usage from
-    // elsewhere must be dropped rather than bend the fit.
-    void calibrationRecoversKnownWeights() {
+    // Synthetic history on a known scale (opus 2e-6 points per unit, so
+    // sonnet at its 3:5 price ratio is 1.2e-6). The fit must recover it, and
+    // a step inflated by usage from elsewhere must be dropped rather than
+    // bend the fit.
+    void calibrationRecoversTheScale() {
         QVector<Sample> samples;
         QVector<Reading> readings;
         double percent = 0;
-        const qint64 reset = 100 * Hour;
-        qint64 t = 0;
+        const qint64 reset = 200 * Hour;
+        qint64 t = reset - 7 * 24 * Hour;  // The window opens at 0%.
         for (int step = 0; step < 20; ++step) {
             const double opus = 300000 + 50000 * (step % 4), sonnet = 200000 + 90000 * (step % 3);
             samples.append({t + Hour / 4, "opus", opus});
             samples.append({t + Hour / 2, "sonnet", sonnet});
-            percent += 2e-6 * opus + 1e-6 * sonnet + (step == 7 ? 5.0 : 0.0);
+            percent += 2e-6 * opus + 1.2e-6 * sonnet + (step == 7 ? 5.0 : 0.0);
             t += Hour;
             readings.append({t, "weekly", percent, reset, "statusline"});
         }
-        readings.prepend({0, "weekly", 0, reset, "statusline"});
         const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 1);
         QVERIFY2(qAbs(fit.perUnit.value("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.value("opus"))));
-        QVERIFY(qAbs(fit.perUnit.value("sonnet") - 1e-6) < 2e-8);
-        // A family it never saw is priced from the ones it did.
+        QVERIFY(qAbs(fit.perUnit.value("sonnet") - 1.2e-6) < 2e-8);
         QVERIFY(fit.percentFor("haiku", 1e6) > 0);
+    }
+
+    // A session's status line repeats its own last header, which can be
+    // older and lower than another session's: only new highs make steps.
+    void stepsIgnoreStaleReadings() {
+        const qint64 reset = 1000 * Hour;
+        const QVector<Reading> readings{{10 * Hour, "session", 10, reset, "statusline"},
+                                        {11 * Hour, "session", 9, reset, "statusline"},
+                                        {12 * Hour, "session", 11, reset, "statusline"},
+                                        {13 * Hour, "session", 10, reset, "statusline"},
+                                        {14 * Hour, "session", 12, reset, "statusline"}};
+        const auto steps = Calibration::steps(readings, 1.0);
+        QCOMPARE(steps.size(), 2);
+        QCOMPARE(steps[0].from, 10 * Hour);
+        QCOMPARE(steps[0].to, 12 * Hour);
+        QCOMPARE(steps[1].delta, 1.0);
+    }
+
+    // A window's first reading is a step from 0% at its reset.
+    void stepsStartAtTheReset() {
+        const qint64 reset = 300 * Hour;
+        const auto steps = Calibration::steps({{200 * Hour, "weekly", 40, reset, "omarchy"}}, 1.0);
+        QCOMPARE(steps.size(), 1);
+        QCOMPARE(steps[0].from, reset - 7 * 24 * Hour);
+        QCOMPARE(steps[0].delta, 40.0);
+    }
+
+    void readsLimitMessages() {
+        const qint64 at = QDateTime::fromString("2026-11-26T13:42:33Z", Qt::ISODate).toMSecsSinceEpoch();
+        const auto r = Readings::fromLimitMessage(
+            "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", at, "s1");
+        QCOMPARE(r.size(), 2);
+        QCOMPARE(r[1].percent, 100.0);
+        QCOMPARE(r[1].session, QString("s1"));
+        // The time zone database has Edmonton at UTC-6 in December 2026, so
+        // 10pm there is 04:00 UTC, which is what Anthropic's endpoint reports.
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(r[1].resetsAt).toUTC(), QDateTime::fromString("2026-12-02T04:00:00Z", Qt::ISODate));
+        QCOMPARE(r[0].ts, r[1].resetsAt - 7 * 24 * Hour);
+        QCOMPARE(r[0].percent, 0.0);
+
+        const auto session = Readings::fromLimitMessage("You've hit your 5-hour limit · resets 6:50pm (America/Edmonton)",
+                                                        QDateTime::fromString("2026-11-24T23:23:45Z", Qt::ISODate).toMSecsSinceEpoch(), "s");
+        QCOMPARE(session.size(), 2);
+        QCOMPARE(session[1].window, QString("session"));
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(session[1].resetsAt).toUTC(), QDateTime::fromString("2026-11-25T00:50:00Z", Qt::ISODate));
+        QCOMPARE(Readings::fromLimitMessage("You've hit your Fable limit · resets Nov 26, 7am (America/Edmonton)", at - 6 * 24 * Hour, "s")
+                     .value(1).window, QString("fable"));
+        QVERIFY(Readings::fromLimitMessage("You've hit your monthly spend limit · raise it", at, "s").isEmpty());
+    }
+
+    // Two accounts over the same transcripts: a hit message names its
+    // account by its reset schedule, and an exhausted account can't answer.
+    void attributesResponsesToAccounts() {
+        QTemporaryDir dir;
+        qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
+        qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("usage.json").toUtf8());
+        const QString workHome = dir.filePath("work");
+        QDir().mkpath(workHome + "/session-env/s1");
+        write(dir.filePath("accounts.json"), QJsonDocument(QJsonObject{{"active", "main"}, {"accounts", QJsonArray{
+            QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+            QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}}).toJson());
+        const qint64 workReset = QDateTime::fromString("2026-12-02T04:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
+        write(dir.filePath("usage.json"), QJsonDocument(QJsonObject{{"accounts", QJsonArray{
+            QJsonObject{{"id", "work"}, {"stale", true}, {"fetchedAt", 1}, {"limits", QJsonArray{QJsonObject{
+                {"label", "Weekly (7-day)"}, {"percent", 1.0}, {"resetsAt", "2026-12-02T04:00:00Z"}}}}}}}}).toJson());
+        Store store(dir.filePath("allot.db"));
+        const qint64 hit = workReset - 3 * 24 * Hour;
+        Readings::record(store, Readings::fromLimitMessage("You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
+
+        const Reports::Attribution attribution(store, Accounts::load());
+        QCOMPARE(attribution.owner(workReset), QString("work"));
+        QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
+        QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
+        QCOMPARE(attribution.account("other", hit - Hour), QString("main"));
+        qunsetenv("ALLOT_ACCOUNTS");
+        qunsetenv("ALLOT_OMARCHY_USAGE");
     }
 
     void uncalibratedFitUsesPriceRatios() {
@@ -175,7 +251,7 @@ private slots:
 
         const QJsonObject record = QJsonDocument::fromJson(OmarchyFixture).object();
         const auto omarchy = Readings::fromOmarchyRecord(record);
-        QCOMPARE(omarchy.size(), 2);
+        QCOMPARE(omarchy.size(), 2);  // Top level: one account, two windows.
         QCOMPARE(omarchy[0].percent, 89.0);
         // Fable's own allowance is a window of its own.
         QCOMPARE(omarchy[1].window, QString("fable"));

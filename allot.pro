@@ -6,6 +6,7 @@ TEMPLATE = app
 
 HEADERS += \
     src/paths.h \
+    src/accounts.h \
     src/store.h \
     src/usage.h \
     src/scanner.h \
@@ -24,6 +25,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/paths.cpp \
+    src/accounts.cpp \
     src/store.cpp \
     src/usage.cpp \
     src/scanner.cpp \

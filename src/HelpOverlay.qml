@@ -14,6 +14,7 @@ Rectangle {
         ["Delete", qsTr("Remove its budget")],
         ["Ctrl+Z", qsTr("Undo a budget change")],
         ["Ctrl+Shift+Z", qsTr("Redo")],
+        ["Tab", qsTr("Next Claude account")],
         ["R", qsTr("Refresh now")],
         ["C", qsTr("Connect Claude Code (MCP server, hook, status line)")],
         ["?", qsTr("Show or hide this help")],

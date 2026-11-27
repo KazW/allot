@@ -68,6 +68,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
     Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.redo() }
+    Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectClaude() }
 
@@ -101,6 +102,28 @@ ApplicationWindow {
                     font.family: theme.fontFamily
                     font.pixelSize: 12
                 }
+                // Each account is its own plan; Tab moves between them.
+                    Repeater {
+                        model: backend.accounts.length > 1 ? backend.accounts : []
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool current: modelData.id === backend.account
+                            implicitWidth: accountLabel.implicitWidth + 16
+                            implicitHeight: accountLabel.implicitHeight + 8
+                            radius: Math.min(4, theme.radius)
+                            color: current ? theme.selection : "transparent"
+                            border.color: current ? theme.accent : theme.muted
+                            Text {
+                                id: accountLabel
+                                anchors.centerIn: parent
+                                text: modelData.label + (modelData.plan ? " · " + modelData.plan : "") + (modelData.active ? " •" : "")
+                                color: parent.current ? theme.foreground : theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
+                            }
+                            TapHandler { onTapped: backend.account = modelData.id }
+                        }
+                    }
                 Text {
                     visible: backend.busy && !backend.loaded
                     text: qsTr("reading transcripts %1").arg(win.pct(backend.progress * 100, 0))
@@ -385,7 +408,7 @@ ApplicationWindow {
                 Text {
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
-                        : qsTr("↑↓ select   space budget   r refresh   c connect   ? help   q quit")
+                        : qsTr("↑↓ select   space budget   tab account   r refresh   c connect   ? help   q quit")
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11

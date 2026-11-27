@@ -38,7 +38,7 @@ bool Store::migrate() {
     q.exec("PRAGMA synchronous=NORMAL");
     q.exec("PRAGMA user_version");
     const int version = q.next() ? q.value(0).toInt() : 0;
-    if (version >= 1)
+    if (version >= 2)
         return true;
 
     // files: how far each transcript has been read, so a scan only reads
@@ -59,14 +59,33 @@ bool Store::migrate() {
         "CREATE TABLE IF NOT EXISTS notified(project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
         " PRIMARY KEY(project, window, resets_at, level))",
         "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
-        "PRAGMA user_version=1",
     };
-    for (const char *statement : schema) {
+    // Version 2: readings know their session and account (the switcher
+    // runs two accounts over the same transcripts), and session_accounts
+    // records which account each session ran as, from when.
+    const char *accounts[] = {
+        "ALTER TABLE readings ADD COLUMN session TEXT",
+        "ALTER TABLE readings ADD COLUMN account TEXT",
+        "CREATE TABLE IF NOT EXISTS session_accounts(session TEXT NOT NULL, account TEXT NOT NULL, since INTEGER NOT NULL,"
+        " PRIMARY KEY(session, account))",
+        // Version 1 readings couldn't tell accounts or stale sessions apart.
+        "DELETE FROM readings",
+        "DELETE FROM meta WHERE key LIKE 'fit.%'",
+        // Read every transcript again for the "you've hit your limit" lines.
+        "DELETE FROM files",
+        "PRAGMA user_version=2",
+    };
+    if (version < 1)
+        for (const char *statement : schema)
+            if (!q.exec(statement)) {
+                m_error = q.lastError().text();
+                return false;
+            }
+    for (const char *statement : accounts)
         if (!q.exec(statement)) {
             m_error = q.lastError().text();
             return false;
         }
-    }
     return true;
 }
 

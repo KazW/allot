@@ -1,5 +1,6 @@
 #include "mcpserver.h"
 
+#include "accounts.h"
 #include "budgets.h"
 #include "paths.h"
 #include "readings.h"
@@ -78,14 +79,15 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return {{"error", store.error()}};
     }
     Scanner(store, Paths::claudeProjects()).scanAll();
-    Readings::importOmarchy(store);
+    Readings::importOmarchy(store, Accounts::load().primary());
     Budgets budgets;
     QString problem;
     if (!budgets.load(&problem)) {
         *isError = true;
         return {{"error", problem}};
     }
-    const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch());
+    // Claude Code starts the server with the session's CLAUDE_CONFIG_DIR.
+    const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), Accounts::load().current());
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);

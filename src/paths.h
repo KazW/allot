@@ -22,4 +22,6 @@ QString configDir();
 QString budgets();
 // The Claude record Omarchy's Agents panel collects every few minutes.
 QString omarchyUsage();
+// Omarchy's Claude account registry (the account switcher's state).
+QString omarchyAccounts();
 }

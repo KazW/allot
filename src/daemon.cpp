@@ -46,7 +46,7 @@ void Daemon::tick() {
     const QFileInfo omarchy(Paths::omarchyUsage());
     if (omarchy.exists() && omarchy.lastModified().toMSecsSinceEpoch() != m_omarchyModified) {
         m_omarchyModified = omarchy.lastModified().toMSecsSinceEpoch();
-        Readings::importOmarchy(store);
+        Readings::importOmarchy(store, Accounts::load().primary());
     }
 
     Budgets budgets;
@@ -55,7 +55,9 @@ void Daemon::tick() {
         QTextStream(stderr) << "allot daemon: " << error << Qt::endl;
         return;
     }
-    const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), true);
+    // Every account: the switcher can be running sessions on more than one.
+    for (const Account &account : Accounts::load().all()) {
+    const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), account.id, true);
     for (const auto &p : report.projects) {
         const QPair<const WindowUsage *, const WindowState *> windows[] = {
             {&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}};
@@ -66,7 +68,7 @@ void Daemon::tick() {
             const int level = state == "over" ? 2 : 1;
             QSqlQuery q(store.db());
             q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
-            q.addBindValue(p.path);
+            q.addBindValue(account.id + ":" + p.path);
             q.addBindValue(window->window);
             q.addBindValue(window->resetsAt);
             q.addBindValue(level);
@@ -82,5 +84,6 @@ void Daemon::tick() {
                                      .arg(percent(usage->percent), percent(usage->budget));
             notify(title, body, level == 2);
         }
+    }
     }
 }

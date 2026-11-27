@@ -22,6 +22,8 @@ class Backend : public QObject {
     Q_PROPERTY(double progress READ progress NOTIFY busyChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
     Q_PROPERTY(QVariantMap claude READ claude NOTIFY claudeChanged)
+    Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountChanged)
+    Q_PROPERTY(QString account READ account WRITE setAccount NOTIFY accountChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
@@ -37,6 +39,11 @@ public:
     double progress() const { return m_progress; }
     QString problem() const { return m_problem; }
     QVariantMap claude() const { return m_claude; }
+    QVariantList accounts() const;
+    QString account() const { return m_account; }
+    void setAccount(const QString &account);
+    // Tab: the next account's report.
+    Q_INVOKABLE void nextAccount();
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
 
@@ -55,6 +62,7 @@ signals:
     void problemChanged();
     void claudeChanged();
     void historyChanged();
+    void accountChanged();
     void message(const QString &text);
 
 private:
@@ -69,6 +77,7 @@ private:
     double m_progress = 0;
     QString m_problem;
     QList<QJsonObject> m_undo, m_redo;
+    QString m_account;
     QFutureWatcher<QJsonObject> m_watcher;
     QTimer m_timer;
 };

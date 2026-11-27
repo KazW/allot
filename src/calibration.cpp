@@ -1,5 +1,6 @@
 #include "calibration.h"
 
+#include "readings.h"
 #include "usage.h"
 
 #include <QJsonArray>
@@ -73,130 +74,188 @@ QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y
     return x;
 }
 
-namespace {
-struct Step { qint64 from, to; double delta; };
-
 QVector<Step> steps(QVector<Reading> readings, double minStep) {
     std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
     QVector<Step> out;
-    int anchor = -1;
-    for (int i = 0; i < readings.size(); ++i) {
-        const Reading &r = readings[i];
-        if (anchor < 0) {
-            anchor = i;
-            continue;
+    qint64 resetsAt = 0, anchorAt = 0;
+    double anchor = -1, level = -1;
+    for (const Reading &r : readings) {
+        // Sources disagree about a reset by up to an hour (a time zone
+        // rendered in a message), so readings within two hours of the same
+        // reset describe the same window.
+        if (anchor < 0 || std::llabs(r.resetsAt - resetsAt) > 2LL * 3600 * 1000) {
+            if (anchor >= 0 && r.resetsAt < resetsAt)
+                continue;  // A late reading of a window already over.
+            // A window starts at 0% when it resets, so its first reading is
+            // already a step from there.
+            resetsAt = r.resetsAt;
+            const qint64 start = r.resetsAt - Readings::windowLength(r.window);
+            anchor = level = 0;
+            anchorAt = start;
+            if (r.ts < start || r.resetsAt <= 0) {
+                anchor = level = r.percent;
+                anchorAt = r.ts;
+                continue;
+            }
         }
-        const Reading &a = readings[anchor];
-        // A new reset time is a new window; a long silence can't be pinned
-        // to the transcripts closely enough to fit.
-        const bool sameWindow = std::llabs(r.resetsAt - a.resetsAt) < 10 * 60 * 1000;
-        const double delta = r.percent - a.percent;
-        if (!sameWindow || r.ts - a.ts > 6LL * 3600 * 1000 || delta < 0) {
-            anchor = i;
+        if (r.percent <= level)
             continue;
-        }
-        if (delta >= minStep) {
-            out.append({a.ts, r.ts, delta});
-            anchor = i;
+        level = r.percent;
+        if (level - anchor >= minStep) {
+            out.append({anchorAt, r.ts, level - anchor});
+            anchor = level;
+            anchorAt = r.ts;
         }
     }
     return out;
 }
+
+namespace {
+// Each family's cost between two times, from running totals.
+struct Usage {
+    QStringList families;
+    QVector<qint64> times;
+    QVector<QVector<double>> cumulative;
+
+    explicit Usage(const QVector<Sample> &samples) {
+        for (const auto &s : samples)
+            if (!families.contains(s.family))
+                families.append(s.family);
+        families.sort();
+        cumulative.resize(families.size());
+        QVector<double> running(families.size(), 0);
+        times.reserve(samples.size());
+        for (const auto &s : samples) {
+            running[families.indexOf(s.family)] += s.units;
+            times.append(s.ts);
+            for (int f = 0; f < families.size(); ++f)
+                cumulative[f].append(running[f]);
+        }
+    }
+    double at(qint64 t, int f) const {
+        const auto it = std::upper_bound(times.begin(), times.end(), t);
+        const int index = int(it - times.begin()) - 1;
+        return index < 0 ? 0.0 : cumulative[f][index];
+    }
+    // One column: every family's cost weighted by its API price, in millions
+    // of units. The plan's accounting is fitted as one scale on top of the
+    // price ratios: a few weeks of limit hits can't pin down a weight per
+    // model (they disagree by more than the models differ), but they do
+    // pin down the scale, and what it can't explain is usage elsewhere.
+    QVector<double> row(const Step &s) const {
+        double weighted = 0;
+        for (int f = 0; f < families.size(); ++f)
+            weighted += priorPrice(families[f]) * (at(s.to, f) - at(s.from, f));
+        return {weighted / 1e6};
+    }
+};
+
+double dot(const QVector<double> &a, const QVector<double> &b) {
+    double sum = 0;
+    for (int i = 0; i < a.size(); ++i)
+        sum += a[i] * b[i];
+    return sum;
+}
+
+// Fits rows to deltas with one pass of outlier removal: a step that rose far
+// more than local usage explains was mostly someone else (claude.ai, another
+// machine), so it's dropped and the fit runs again.
+QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<double> &deltas, int *kept,
+                          int *outliers, double *rmse) {
+    auto solve = [](const QVector<QVector<double>> &a, const QVector<double> &y, double *error) {
+        const QVector<double> x = nnls(a, y);
+        double sum = 0;
+        for (int r = 0; r < a.size(); ++r)
+            sum += (y[r] - dot(a[r], x)) * (y[r] - dot(a[r], x));
+        *error = a.isEmpty() ? 0 : std::sqrt(sum / a.size());
+        return x;
+    };
+    QVector<double> x = solve(rows, deltas, rmse);
+    QVector<QVector<double>> keptRows;
+    QVector<double> keptDeltas;
+    *outliers = 0;
+    for (int r = 0; r < rows.size(); ++r) {
+        if (deltas[r] - dot(rows[r], x) > std::max(0.5, 2.5 * *rmse)) {
+            ++*outliers;
+            continue;
+        }
+        keptRows.append(rows[r]);
+        keptDeltas.append(deltas[r]);
+    }
+    if (*outliers > 0)
+        x = solve(keptRows, keptDeltas, rmse);
+    *kept = keptRows.size();
+    return x;
+}
+}
+
+QVector<Check> crossValidate(const QVector<Reading> &readings, const QVector<Sample> &samples, double minStep,
+                             double minimum) {
+    const Usage usage(samples);
+    const QVector<Step> all = steps(readings, minStep);
+    QVector<Check> checks;
+    for (int held = 0; held < all.size(); ++held) {
+        if (all[held].delta < minimum)
+            continue;
+        QVector<QVector<double>> rows;
+        QVector<double> deltas;
+        for (int i = 0; i < all.size(); ++i) {
+            // Training steps must not overlap the held-out span, or the
+            // check would peek at its own usage.
+            if (i == held || (all[i].from < all[held].to && all[i].to > all[held].from))
+                continue;
+            const QVector<double> row = usage.row(all[i]);
+            double local = 0;
+            for (double v : row)
+                local += v;
+            if (local > 0) {
+                rows.append(row);
+                deltas.append(all[i].delta);
+            }
+        }
+        Check check{all[held], -1, 0};
+        if (!rows.isEmpty()) {
+            int kept = 0, outliers = 0;
+            double rmse = 0;
+            const QVector<double> x = robustFit(rows, deltas, &kept, &outliers, &rmse);
+            check.predicted = dot(usage.row(all[held]), x);
+            check.trainedOn = kept;
+        }
+        checks.append(check);
+    }
+    return checks;
 }
 
 Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<Sample> &samples, double minStep) {
     Fit result;
     result.window = window;
+    const Usage usage(samples);
 
-    // Families in a stable order, and running totals of each family's cost
-    // so a step's usage is two lookups.
-    QStringList families;
-    for (const auto &s : samples)
-        if (!families.contains(s.family))
-            families.append(s.family);
-    families.sort();
-    QVector<qint64> times;
-    QVector<QVector<double>> cumulative(families.size());
-    QVector<double> running(families.size(), 0);
-    times.reserve(samples.size());
-    for (const auto &s : samples) {
-        running[families.indexOf(s.family)] += s.units;
-        times.append(s.ts);
-        for (int f = 0; f < families.size(); ++f)
-            cumulative[f].append(running[f]);
-    }
-    auto usageAt = [&](qint64 t, int f) {
-        const auto it = std::upper_bound(times.begin(), times.end(), t);
-        const int index = int(it - times.begin()) - 1;
-        return index < 0 ? 0.0 : cumulative[f][index];
-    };
-
-    // Rows in millions of units, so the solver works with sane magnitudes.
     QVector<QVector<double>> rows;
     QVector<double> deltas;
     for (const auto &step : steps(readings, minStep)) {
-        QVector<double> row(families.size(), 0);
+        const QVector<double> row = usage.row(step);
         double local = 0;
-        for (int f = 0; f < families.size(); ++f) {
-            row[f] = (usageAt(step.to, f) - usageAt(step.from, f)) / 1e6;
-            local += row[f];
-        }
+        for (double v : row)
+            local += v;
         if (local <= 0)
             continue;  // Nothing local to attribute; it was all elsewhere.
         rows.append(row);
         deltas.append(step.delta);
     }
 
-    auto solve = [&](const QVector<QVector<double>> &a, const QVector<double> &y, double *rmse) {
-        const QVector<double> x = nnls(a, y);
-        double sum = 0;
-        for (int r = 0; r < a.size(); ++r) {
-            double predicted = 0;
-            for (int f = 0; f < x.size(); ++f)
-                predicted += a[r][f] * x[f];
-            sum += (y[r] - predicted) * (y[r] - predicted);
-        }
-        *rmse = a.isEmpty() ? 0 : std::sqrt(sum / a.size());
-        return x;
-    };
-
-    double rmse = 0;
-    QVector<double> x = solve(rows, deltas, &rmse);
-    // One pass of outlier removal: steps far above what local usage predicts.
-    QVector<QVector<double>> keptRows;
-    QVector<double> keptDeltas;
-    for (int r = 0; r < rows.size(); ++r) {
-        double predicted = 0;
-        for (int f = 0; f < x.size(); ++f)
-            predicted += rows[r][f] * x[f];
-        if (deltas[r] - predicted > std::max(0.5, 2.5 * rmse)) {
-            ++result.outliers;
-            continue;
-        }
-        keptRows.append(rows[r]);
-        keptDeltas.append(deltas[r]);
-    }
-    if (result.outliers > 0)
-        x = solve(keptRows, keptDeltas, &rmse);
-
-    result.intervals = keptRows.size();
-    result.rmse = rmse;
-    QSet<QString> fitted;
-    for (int f = 0; f < families.size(); ++f) {
-        double seen = 0;
-        for (const auto &row : keptRows)
-            seen += row[f];
-        if (seen > 0 && x[f] > 0) {
-            result.perUnit.insert(families[f], x[f] / 1e6);
-            fitted.insert(families[f]);
-        }
-    }
-    result.calibrated = result.intervals >= MinimumIntervals && !fitted.isEmpty();
+    int kept = 0;
+    const QVector<double> x = robustFit(rows, deltas, &kept, &result.outliers, &result.rmse);
+    result.intervals = kept;
+    const double scale = x.value(0) / 1e6;
+    for (const auto &family : usage.families)
+        result.perUnit.insert(family, scale * priorPrice(family));
+    result.calibrated = result.intervals >= MinimumIntervals && scale > 0;
     if (!result.calibrated) {
         // The prior: relative API prices. Only the ratios matter until the
         // fit takes over; the report scales them to the official percentage.
         result.perUnit.clear();
-        for (const auto &family : families)
+        for (const auto &family : usage.families)
             result.perUnit.insert(family, priorPrice(family));
     }
     return result;

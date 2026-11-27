@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include "accounts.h"
 #include "claudesetup.h"
 #include "paths.h"
 #include "readings.h"
@@ -28,8 +29,39 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_timer.setInterval(20000);
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
+    m_account = Accounts::load().active();
     refreshClaude();
     refresh();
+}
+
+QVariantList Backend::accounts() const {
+    const Accounts a = Accounts::load();
+    QVariantList list;
+    for (const auto &account : a.all()) {
+        QVariantMap o = account.toJson().toVariantMap();
+        o.insert("active", account.id == a.active());
+        list.append(o);
+    }
+    return list;
+}
+
+void Backend::setAccount(const QString &account) {
+    if (account == m_account)
+        return;
+    m_account = account;
+    emit accountChanged();
+    refresh();
+}
+
+void Backend::nextAccount() {
+    const auto all = Accounts::load().all();
+    for (int i = 0; i < all.size(); ++i)
+        if (all[i].id == m_account) {
+            setAccount(all[(i + 1) % all.size()].id);
+            return;
+        }
+    if (!all.isEmpty())
+        setAccount(all.first().id);
 }
 
 void Backend::refresh() {
@@ -41,10 +73,11 @@ void Backend::refresh() {
     m_progress = 0;
     emit busyChanged();
     QPointer<Backend> self(this);
+    const QString account = m_account;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
     // reports progress back.
-    m_watcher.setFuture(QtConcurrent::run([self]() -> QJsonObject {
+    m_watcher.setFuture(QtConcurrent::run([self, account]() -> QJsonObject {
         Store store;
         if (!store.ok())
             return {{"error", store.error()}};
@@ -56,12 +89,12 @@ void Backend::refresh() {
                 }
             }, Qt::QueuedConnection);
         });
-        Readings::importOmarchy(store);
+        Readings::importOmarchy(store, Accounts::load().primary());
         Budgets budgets;
         QString error;
         if (!budgets.load(&error))
             return {{"error", error}};
-        return Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch()).toJson();
+        return Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), account).toJson();
     }));
     refreshClaude();
 }

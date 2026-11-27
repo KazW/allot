@@ -1,5 +1,6 @@
 #include "scanner.h"
 
+#include "readings.h"
 #include "store.h"
 
 #include <QDateTime>
@@ -155,6 +156,16 @@ ScanResult Scanner::scanFile(const QString &path) {
         if (!line.endsWith('\n'))
             break;
         position += line.size();
+        // Claude Code writes "You've hit your weekly limit · resets ..." when
+        // a limit stops a session: an exact 100% reading of that window.
+        if (line.contains("hit your") && line.contains("<synthetic>")) {
+            const QJsonObject o = QJsonDocument::fromJson(line).object();
+            const QString text = o.value("message").toObject().value("content").toArray().first()
+                                     .toObject().value("text").toString();
+            const qint64 ts = QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
+            Readings::record(m_store, Readings::fromLimitMessage(text, ts, o.value("sessionId").toString()));
+            continue;
+        }
         Message m;
         const bool billable = parseLine(line, m, &cwd);
         if (!cwd.isEmpty() && cwd != "known") {

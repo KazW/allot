@@ -48,4 +48,10 @@ QString omarchyUsage() {
         return env("ALLOT_OMARCHY_USAGE");
     return xdg("XDG_STATE_HOME", "/.local/state") + "/omarchy/agents/usage/claude.json";
 }
+
+QString omarchyAccounts() {
+    if (!env("ALLOT_ACCOUNTS").isEmpty())
+        return env("ALLOT_ACCOUNTS");
+    return xdg("XDG_STATE_HOME", "/.local/state") + "/omarchy/agents/accounts/claude.json";
+}
 }
