@@ -6,8 +6,10 @@
 #include "usage.h"
 
 #include <QJsonObject>
+#include <QHash>
 #include <QMap>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 class Store;
@@ -42,7 +44,9 @@ struct WindowUsage {
 
 struct ProjectUsage {
     QString path;
-    QString name;
+    QString name;           // the display name: set by the user, else the folder's
+    bool renamed = false;   // name was set with `allot project rename`
+    QStringList merged;     // projects whose usage counts here, nearest first
     qint64 lastActive = 0;
     Tokens total;
     WindowUsage weekly, session, fable;
@@ -57,10 +61,12 @@ struct Report {
     Account account;  // whose plan this is
     WindowState weekly, session, fable;
     QVector<ProjectUsage> projects;
+    QHash<QString, QString> merges;  // merged project -> the project it ends up in
     QVector<const WindowState *> windows() const { return {&weekly, &session, &fable}; }  // busiest this week first
 
     // The project a directory belongs to: the longest project path that is
-    // the directory or one of its parents.
+    // the directory or one of its parents. A merged project's paths resolve
+    // to the project it was merged into.
     const ProjectUsage *find(const QString &directory) const;
     QJsonObject toJson() const;
     static QJsonObject projectJson(const ProjectUsage &p);

@@ -33,6 +33,20 @@ bool Budgets::load(QString *error) {
 
 void Budgets::fromJson(const QJsonObject &o) {
     m_budgets.clear();
+    m_names.clear();
+    m_merges.clear();
+    const QJsonObject names = o.value("names").toObject();
+    for (auto it = names.begin(); it != names.end(); ++it)
+        if (!it.value().toString().trimmed().isEmpty())
+            m_names.insert(it.key(), it.value().toString().trimmed());
+    // A hand-edited file could hold a loop; drop the link that closes it so
+    // resolve() always ends.
+    const QJsonObject merges = o.value("merges").toObject();
+    for (auto it = merges.begin(); it != merges.end(); ++it) {
+        const QString into = it.value().toString();
+        if (!into.isEmpty() && it.key() != into && resolve(into) != it.key())
+            m_merges.insert(it.key(), into);
+    }
     const QJsonObject projects = o.value("projects").toObject();
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         const QJsonObject b = it.value().toObject();
@@ -54,7 +68,17 @@ QJsonObject Budgets::toJson() const {
             b.insert("fable", it->fable);
         projects.insert(it.key(), b);
     }
-    return {{"projects", projects}};
+    QJsonObject names, merges;
+    for (auto it = m_names.begin(); it != m_names.end(); ++it)
+        names.insert(it.key(), it.value());
+    for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
+        merges.insert(it.key(), it.value());
+    QJsonObject o{{"projects", projects}};
+    if (!names.isEmpty())
+        o.insert("names", names);
+    if (!merges.isEmpty())
+        o.insert("merges", merges);
+    return o;
 }
 
 bool Budgets::save(QString *error) const {
@@ -77,3 +101,63 @@ void Budgets::set(const QString &project, const Budget &budget) {
 }
 
 void Budgets::clear(const QString &project) { m_budgets.remove(project); }
+
+void Budgets::setName(const QString &project, const QString &name) {
+    if (name.trimmed().isEmpty())
+        m_names.remove(project);
+    else
+        m_names.insert(project, name.trimmed());
+}
+
+QString Budgets::resolve(const QString &project) const {
+    QString at = project;
+    // Bounded by the number of links, as a guard against a loop slipping in.
+    for (int i = 0; i <= m_merges.size() && m_merges.contains(at); ++i)
+        at = m_merges.value(at);
+    return at;
+}
+
+QStringList Budgets::mergedInto(const QString &target) const {
+    QStringList found, level{target};
+    while (!level.isEmpty()) {
+        QStringList next;
+        for (const QString &parent : level)
+            for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
+                if (it.value() == parent && !found.contains(it.key()))
+                    next.append(it.key());
+        next.sort();
+        found += next;
+        level = next;
+    }
+    return found;
+}
+
+Budget Budgets::effective(const QString &project) const {
+    const QString root = resolve(project);
+    if (m_budgets.value(root).isSet())
+        return m_budgets.value(root);
+    for (const QString &member : mergedInto(root))
+        if (m_budgets.value(member).isSet())
+            return m_budgets.value(member);
+    return {};
+}
+
+bool Budgets::merge(const QString &from, const QString &into, QString *error) {
+    auto refuse = [&](const QString &why) {
+        if (error)
+            *error = why;
+        return false;
+    };
+    if (from == into)
+        return refuse(QStringLiteral("%1 can't be merged into itself").arg(from));
+    // Walk INTO's chain: reaching FROM anywhere along it would close a loop.
+    bool loops = false;
+    for (QString at = into; m_merges.contains(at) && !loops; at = m_merges.value(at))
+        loops = m_merges.value(at) == from;
+    if (loops)
+        return refuse(QStringLiteral("%1 is already merged into %2 (directly or through other merges), so merging "
+                                     "it the other way would make a loop")
+                          .arg(into, from));
+    m_merges.insert(from, into);
+    return true;
+}

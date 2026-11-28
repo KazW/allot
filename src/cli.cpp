@@ -81,6 +81,12 @@ void usage() {
              "                                       or of Fable's own weekly allowance\n"
              "  allot budget clear DIR               Remove a project's budget\n"
              "  allot budget list [--json]           Every budget\n"
+             "  allot project rename DIR NAME        Show NAME for a project instead of its folder name\n"
+             "  allot project rename DIR --clear     Go back to the folder name\n"
+             "  allot project merge FROM INTO        Count FROM's usage, history and budget under INTO\n"
+             "                                       (INTO's budget wins when both have one)\n"
+             "  allot project unmerge FROM           Split FROM back out\n"
+             "  allot project list [--json]          Every name and merge\n"
              "  allot scan [--json]                  Read new transcript lines now\n"
              "  allot calibration [--check] [--json] [--account ID]\n"
              "                                       How the percentages are estimated; --check tests\n"
@@ -199,7 +205,7 @@ int budget(const QStringList &args) {
 
     if (action == "list") {
         if (json) {
-            printJson(budgets.toJson());
+            printJson({{"projects", budgets.toJson().value("projects").toObject()}});
         } else {
             const auto all = budgets.all();
             if (all.isEmpty())
@@ -219,6 +225,8 @@ int budget(const QStringList &args) {
     if (action == "clear") {
         budgets.clear(project);
     } else if (action == "set") {
+        if (budgets.merges().contains(project))
+            return fail(project + " is merged into " + budgets.resolve(project) + "; set the budget there", json);
         Budget b = budgets.get(project);
         bool any = false;
         for (const auto &[flag, field] : {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session},
@@ -253,6 +261,108 @@ int budget(const QStringList &args) {
     else
         out() << project << "  no budget" << Qt::endl;
     return 0;
+}
+
+int project(const QStringList &args) {
+    const bool json = args.contains("--json");
+    const QString action = args.value(0);
+    Budgets budgets;
+    QString error;
+    if (!budgets.load(&error))
+        return fail(error, json);
+
+    if (action == "list") {
+        if (json) {
+            const QJsonObject all = budgets.toJson();
+            printJson({{"names", all.value("names").toObject()}, {"merges", all.value("merges").toObject()}});
+            return 0;
+        }
+        const auto names = budgets.names();
+        const auto merges = budgets.merges();
+        if (names.isEmpty() && merges.isEmpty())
+            out() << "No names or merges. Try `allot project rename DIR NAME` or `allot project merge FROM INTO`.\n";
+        QStringList keys = names.keys();
+        keys.sort();
+        for (const QString &path : keys)
+            out() << path << "  named " << names.value(path) << "\n";
+        keys = merges.keys();
+        keys.sort();
+        for (const QString &path : keys)
+            out() << path << "  merged into " << merges.value(path) << "\n";
+        out() << Qt::flush;
+        return 0;
+    }
+
+    QStringList operands;
+    for (const QString &arg : args.mid(1))
+        if (arg != "--json" && arg != "--clear")
+            operands << arg;
+    const bool clear = args.contains("--clear");
+
+    if (action == "rename") {
+        if (operands.isEmpty())
+            return fail("Name the project directory: allot project rename DIR NAME", json);
+        const QString dir = projectPath(operands.value(0));
+        if (clear == (operands.size() > 1) || operands.size() > 2)
+            return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
+                              : "Give the new name: allot project rename DIR NAME (or --clear)", json);
+        if (budgets.merges().contains(dir))
+            return fail(dir + " is merged into " + budgets.resolve(dir) + "; rename that project instead", json);
+        const QString name = clear ? QString() : operands.value(1).trimmed();
+        if (!clear && name.isEmpty())
+            return fail("The name can't be empty; use --clear to go back to the folder name", json);
+        budgets.setName(dir, name);
+        if (!budgets.save(&error))
+            return fail(error, json);
+        const QString shown = name.isEmpty() ? Reports::displayName(dir) : name;
+        if (json)
+            printJson({{"ok", true}, {"project", dir}, {"name", name.isEmpty() ? QJsonValue() : QJsonValue(name)},
+                       {"displayName", shown}});
+        else
+            out() << dir << "  " << (name.isEmpty() ? "now named by its folder: " : "named ") << shown << Qt::endl;
+        return 0;
+    }
+
+    if (action == "merge") {
+        if (operands.size() != 2)
+            return fail("Name both projects: allot project merge FROM INTO", json);
+        const QString from = projectPath(operands.value(0)), into = projectPath(operands.value(1));
+        const bool bothBudgeted = budgets.get(from).isSet() && budgets.effective(into).isSet();
+        if (!budgets.merge(from, into, &error))
+            return fail(error, json);
+        if (!budgets.save(&error))
+            return fail(error, json);
+        const QString root = budgets.resolve(into);
+        const QString note = bothBudgeted
+            ? QStringLiteral("Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
+                  .arg(root, from)
+            : QString();
+        if (json)
+            printJson({{"ok", true}, {"from", from}, {"into", into}, {"project", root}, {"bothHadBudgets", bothBudgeted},
+                       {"note", note.isEmpty() ? QJsonValue() : QJsonValue(note)}});
+        else
+            out() << from << "  merged into " << into << (root != into ? " (counted under " + root + ")" : QString())
+                  << (note.isEmpty() ? QString() : "\n" + note) << Qt::endl;
+        return 0;
+    }
+
+    if (action == "unmerge") {
+        if (operands.size() != 1)
+            return fail("Name the merged project: allot project unmerge FROM", json);
+        const QString from = projectPath(operands.value(0));
+        if (!budgets.merges().contains(from))
+            return fail(from + " isn't merged into another project", json);
+        const QString into = budgets.merges().value(from);
+        budgets.unmerge(from);
+        if (!budgets.save(&error))
+            return fail(error, json);
+        if (json)
+            printJson({{"ok", true}, {"from", from}, {"was", into}});
+        else
+            out() << from << "  split from " << into << Qt::endl;
+        return 0;
+    }
+    return fail("Unknown project action " + action + "; use rename, merge, unmerge, or list", json);
 }
 
 int scan(const QStringList &args) {
@@ -595,7 +705,7 @@ QString tokens(qint64 count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status", "accounts", "budget", "scan", "calibration", "statusline", "hook", "mcp", "bar",
+    static const QStringList commands{"status", "accounts", "budget", "project", "scan", "calibration", "statusline", "hook", "mcp", "bar",
                                       "daemon", "claude", "help", "--help", "-h", "--version"};
     return !args.isEmpty() && commands.contains(args.first());
 }
@@ -607,6 +717,8 @@ int run(const QStringList &args) {
         return status(rest);
     if (command == "budget")
         return budget(rest);
+    if (command == "project")
+        return project(rest);
     if (command == "scan")
         return scan(rest);
     if (command == "calibration")

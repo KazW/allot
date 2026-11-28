@@ -140,7 +140,7 @@ void Backend::refreshClaude() {
     }
 }
 
-bool Backend::change(const std::function<void(Budgets &)> &edit) {
+bool Backend::change(const std::function<bool(Budgets &, QString &)> &edit) {
     Budgets budgets;
     QString error;
     if (!budgets.load(&error)) {
@@ -148,7 +148,10 @@ bool Backend::change(const std::function<void(Budgets &)> &edit) {
         return false;
     }
     const QJsonObject before = budgets.toJson();
-    edit(budgets);
+    if (!edit(budgets, error)) {
+        setProblem(error);
+        return false;
+    }
     if (budgets.toJson() == before)
         return true;
     if (!budgets.save(&error)) {
@@ -163,13 +166,35 @@ bool Backend::change(const std::function<void(Budgets &)> &edit) {
 }
 
 bool Backend::setBudget(const QString &project, double weekly, double session, double fable) {
-    return change([&](Budgets &b) {
+    return change([&](Budgets &b, QString &) {
         b.set(project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1, fable > 0 ? fable : -1});
+        return true;
     });
 }
 
 bool Backend::clearBudget(const QString &project) {
-    return change([&](Budgets &b) { b.clear(project); });
+    return change([&](Budgets &b, QString &) {
+        b.clear(project);
+        return true;
+    });
+}
+
+bool Backend::rename(const QString &project, const QString &name) {
+    return change([&](Budgets &b, QString &) {
+        b.setName(project, name);
+        return true;
+    });
+}
+
+bool Backend::merge(const QString &from, const QString &into) {
+    return change([&](Budgets &b, QString &error) { return b.merge(from, into, &error); });
+}
+
+bool Backend::unmerge(const QString &from) {
+    return change([&](Budgets &b, QString &) {
+        b.unmerge(from);
+        return true;
+    });
 }
 
 void Backend::undo() {
