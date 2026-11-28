@@ -168,12 +168,14 @@ bool Backend::finish(const BudgetEdit &edit) {
 }
 
 bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
-    Budget budget;
+    // The editor shows the windows it changes; the project's shares in any
+    // other window (another provider's) are left as they are.
+    QMap<QString, double> changed;
     for (auto it = shares.begin(); it != shares.end(); ++it) {
         const double share = it.value().toDouble();
-        budget.setShare(it.key(), share > 0 ? share : -1);
+        changed.insert(it.key(), share > 0 ? share : -1);
     }
-    return finish(m_runtime.budgets().setBudget(project, budget));
+    return finish(m_runtime.budgets().changeShares(project, changed));
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }

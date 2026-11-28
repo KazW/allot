@@ -30,6 +30,18 @@ BudgetEdit BudgetService::setBudget(const QString &project, const Budget &budget
     });
 }
 
+BudgetEdit BudgetService::changeShares(const QString &project, const QMap<QString, double> &shares) {
+    return edit([&](Budgets &b) {
+        if (b.merges().contains(project))
+            return project + " is merged into " + b.resolve(project) + "; set the budget there";
+        Budget budget = b.get(project);
+        for (auto it = shares.begin(); it != shares.end(); ++it)
+            budget.setShare(it.key(), it.value());
+        b.set(project, budget);
+        return QString();
+    });
+}
+
 BudgetEdit BudgetService::clearBudget(const QString &project) {
     return edit([&](Budgets &b) {
         b.clear(project);
