@@ -1,0 +1,69 @@
+# Contributing to allot
+
+Thanks for helping. allot is a small Qt app for [Omarchy](https://omarchy.org/),
+so most of what's below is about keeping it that way.
+
+## Issues
+
+Bugs and ideas go in [GitHub issues](https://github.com/KazW/allot/issues).
+Describe what you saw and what you expected, and leave out anything private:
+your project names, paths, account emails, or usage numbers you don't want
+public. Made-up names (`storefront`, `api`) work fine in examples.
+
+## Changes go through pull requests
+
+`master` is protected:
+
+- Nothing is pushed to `master` directly. Work on a branch and open a pull
+  request.
+- The `ci` check (`mise run ci`: lint and every test) has to pass.
+- A pull request needs one approving review. Pushing new commits to it
+  dismisses earlier approvals, so it's reviewed as it will land.
+- `master` can't be force-pushed or deleted.
+
+## Commit messages make the releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/),
+and they aren't just style: every merge to `master` is versioned from them.
+
+| Commit | Release |
+| --- | --- |
+| `fix: ...` | patch (0.1.0 → 0.1.1) |
+| `feat: ...` | minor (0.1.0 → 0.2.0) |
+| `feat!: ...` or a `BREAKING CHANGE:` footer | major |
+| `docs:`, `test:`, `ci:`, `chore:`, `refactor:`, ... | no release |
+
+A release is tagged `vX.Y.Z`, gets a GitHub release with the changelog, and
+is published to the AUR. Write the subject as you'd want it in that
+changelog: short, imperative, and about what changes for someone using allot.
+
+## Building and testing
+
+Tools are pinned with [mise](https://mise.jdx.dev/) (`mise.toml`); Qt 6 and a
+C++ compiler come from the system (`base-devel qt6-base qt6-declarative
+qt6-wayland`). Tasks are scripts in `.mise/tasks/`:
+
+```bash
+mise run build     # build/allot
+mise run test      # Qt unit tests and the CLI tests
+mise run lint      # shellcheck and packaging checks
+mise run ci        # what the ci check runs
+mise run install   # build the Arch package and install it with pacman
+```
+
+Every change comes with tests: Qt Test cases in `tests/allot_tests.cpp` for the
+logic, shell tests in `tests/cli/` for the commands, and
+`tests/bar/ModelTest.qml` for the bar widget's pie logic. Tests run offscreen
+and never touch your real `~/.claude` or allot data.
+
+## Conventions
+
+- The window follows the Omarchy theme and language live, like Omarchy's own
+  apps. Visible strings go through `qsTr()` (QML) or `tr()` (C++), with `%1`
+  placeholders rather than glued sentences; add the Danish translation in
+  `src/i18n/da.json` when you add a string.
+- The bar widget in `omarchy-plugin/` runs inside Omarchy's shell: every
+  `Text` with data in it uses `textFormat: Text.PlainText`, and its strings
+  live in `omarchy-plugin/i18n/`.
+- Screenshots in issues, pull requests, or the README use made-up data.
+- Comments explain why, in full sentences.
