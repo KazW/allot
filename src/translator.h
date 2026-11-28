@@ -18,11 +18,13 @@ class Translator : public QTranslator {
     Q_PROPERTY(QString language READ language NOTIFY changed)
 
   public:
-    explicit Translator(const QString &languageFile = {}, const QString &catalogDirectory = ":/i18n",
+    explicit Translator(const QString &languageFile = {}, QString catalogDirectory = ":/i18n",
                         QObject *parent = nullptr);
 
-    QString language() const { return m_language; }
-    bool isEmpty() const override { return m_strings.isEmpty(); }
+    // The Q_PROPERTY QML binds to; nothing reads QTranslator's own language().
+    // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
+    [[nodiscard]] QString language() const { return m_language; }
+    [[nodiscard]] bool isEmpty() const override { return m_strings.isEmpty(); }
     QString translate(const char *context, const char *sourceText, const char *disambiguation = nullptr,
                       int n = -1) const override;
 

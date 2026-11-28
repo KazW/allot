@@ -10,8 +10,8 @@ Tokens &Tokens::operator+=(const Tokens &other) {
 }
 
 double Tokens::units() const {
-    return double(input) + 5.0 * double(output) + 1.25 * double(cacheWrite5m) + 2.0 * double(cacheWrite1h)
-           + 0.1 * double(cacheRead);
+    return static_cast<double>(input) + (5.0 * static_cast<double>(output)) + (1.25 * static_cast<double>(cacheWrite5m))
+           + (2.0 * static_cast<double>(cacheWrite1h)) + (0.1 * static_cast<double>(cacheRead));
 }
 
 QString modelFamily(const QString &model, const QString &speed) {

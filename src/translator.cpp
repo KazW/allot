@@ -1,5 +1,7 @@
 #include "translator.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,11 +10,12 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
+#include <utility>
 
-Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
+Translator::Translator(const QString &languageFile, QString catalogDirectory, QObject *parent)
     : QTranslator(parent),
       m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
-      m_catalogDirectory(catalogDirectory) {
+      m_catalogDirectory(std::move(catalogDirectory)) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -34,15 +37,14 @@ QString Translator::readLanguage(const QString &path) {
 // CLDR cardinal plural categories for whole counts, for Omarchy's languages
 // (the same rules as Omarchy's shell/Commons/Plural.js).
 QString Translator::pluralCategory(const QString &language, long long count) {
-    const long long n = count < 0 ? -count : count, n10 = n % 10, n100 = n % 100;
+    const long long n = count < 0 ? -count : count;
+    const long long n10 = n % 10;
+    const long long n100 = n % 100;
     const bool millions = n != 0 && n % 1000000 == 0;
     const bool teens = n100 >= 12 && n100 <= 14;
-    const QString code = language;
-    auto in = [&](std::initializer_list<const char *> codes) {
-        for (const char *c : codes)
-            if (code == QLatin1String(c))
-                return true;
-        return false;
+    const QString &code = language;
+    const auto in = [&](std::initializer_list<const char *> codes) {
+        return std::any_of(codes.begin(), codes.end(), [&](const char *c) { return code == QLatin1String(c); });
     };
     if (in({"ja", "ko", "zh-CN", "zh-TW", "th", "vi", "id", "ms"}))
         return "other";
@@ -102,7 +104,8 @@ QLocale Translator::formatLocale(const QString &language) {
     return QLocale(language);
 }
 
-QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
+QString Translator::translate(const char * /*context*/, const char *sourceText, const char * /*disambiguation*/,
+                              int n) const {
     // A null string tells Qt there is no translation, so it shows the English.
     const QJsonValue value = m_strings.value(QString::fromUtf8(sourceText));
     if (value.isString())
@@ -150,7 +153,7 @@ void Translator::reload() {
     }
 
     m_language = language;
-    m_strings = strings;
+    m_strings = std::move(strings);
     // Dates, numbers, and Qt's own day and month names follow the language
     // too, and right-to-left languages mirror the window.
     const QLocale locale = formatLocale(language);

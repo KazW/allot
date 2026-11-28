@@ -23,7 +23,7 @@
 #include "translator.h"
 
 namespace {
-const qint64 Hour = 3600 * 1000;
+const qint64 Hour = 3600LL * 1000;
 
 // A reading without a session or account, so each test names only what it checks.
 Reading reading(qint64 ts, const QString &window, double percent, qint64 resetsAt, const QString &source) {
@@ -57,10 +57,10 @@ QByteArray assistantLine(const QString &id, const QString &ts, qint64 out, const
     return QJsonDocument(line).toJson(QJsonDocument::Compact) + "\n";
 }
 
-const char *StatusLineFixture = R"({"rate_limits":{
+const char *const StatusLineFixture = R"({"rate_limits":{
             "five_hour":{"used_percentage":42.3,"resets_at":1796000000},
             "seven_day":{"used_percentage":89.1,"resets_at":"2026-12-03T13:00:00Z"}}})";
-const char *OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limits":[
+const char *const OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limits":[
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
             {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
 
@@ -70,8 +70,8 @@ void write(const QString &path, const QByteArray &contents, bool append = false)
     QVERIFY(file.open(append ? QIODevice::Append : QIODevice::WriteOnly));
     file.write(contents);
 }
-}
 
+// In the same anonymous namespace as the helpers: nothing else names it.
 class AllotTests : public QObject {
     Q_OBJECT
 
@@ -107,8 +107,9 @@ class AllotTests : public QObject {
     }
 
     void scansIncrementallyAndDeduplicates() {
-        QTemporaryDir dir;
-        const QString projects = dir.filePath("projects"), file = projects + "/-work-app/s1.jsonl";
+        const QTemporaryDir dir;
+        const QString projects = dir.filePath("projects");
+        const QString file = projects + "/-work-app/s1.jsonl";
         // Claude Code writes a streamed response more than once; one row counts.
         write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
                         + assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
@@ -125,7 +126,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(2).toString(), QString("/work/app"));
 
         // Only the appended line is read next time, and a half-written line waits.
-        write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + "{\"type\":\"assist", true);
+        write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + R"({"type":"assist)", true);
         const ScanResult second = scanner.scanAll();
         QCOMPARE(second.messages, 1);
         q.exec("SELECT COUNT(*) FROM messages");
@@ -134,7 +135,7 @@ class AllotTests : public QObject {
     }
 
     void subagentTranscriptsBelongToTheProject() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         const QString projects = dir.filePath("projects");
         write(projects + "/-work-app/s1.jsonl", assistantLine("msg_main", "2026-11-27T10:00:00.000Z", 1));
         write(projects + "/-work-app/s1/subagents/agent-1.jsonl",
@@ -165,12 +166,13 @@ class AllotTests : public QObject {
         QVector<Reading> readings;
         double percent = 0;
         const qint64 reset = 200 * Hour;
-        qint64 t = reset - 7 * 24 * Hour;  // The window opens at 0%.
+        qint64 t = reset - (7LL * 24 * Hour);  // The window opens at 0%.
         for (int step = 0; step < 20; ++step) {
-            const double opus = 300000 + 50000 * (step % 4), sonnet = 200000 + 90000 * (step % 3);
-            samples.append({t + Hour / 4, "opus", opus});
-            samples.append({t + Hour / 2, "sonnet", sonnet});
-            percent += 2e-6 * opus + 1.2e-6 * sonnet + (step == 7 ? 5.0 : 0.0);
+            const double opus = 300000 + (50000.0 * (step % 4));
+            const double sonnet = 200000 + (90000.0 * (step % 3));
+            samples.append({t + (Hour / 4), "opus", opus});
+            samples.append({t + (Hour / 2), "sonnet", sonnet});
+            percent += (2e-6 * opus) + (1.2e-6 * sonnet) + (step == 7 ? 5.0 : 0.0);
             t += Hour;
             readings.append(reading(t, "weekly", percent, reset, "statusline"));
         }
@@ -185,18 +187,19 @@ class AllotTests : public QObject {
     // Anthropic changes the allotment between weeks, so last week's rate
     // (here three times this week's) must not leak into this week's fit.
     void calibrationUsesOnlyTheCurrentWeek() {
-        const qint64 week = 7 * 24 * Hour, reset = 400 * Hour;
+        const qint64 week = 7LL * 24 * Hour;
+        const qint64 reset = 400 * Hour;
         QVector<Sample> samples;
         QVector<Reading> readings;
         for (int w = 0; w < 2; ++w) {
-            const qint64 base = reset - (1 - w) * week - week;  // window start
+            const qint64 base = reset - ((1 - w) * week) - week;  // window start
             const double rate = w == 0 ? 6e-6 : 2e-6;
             double percent = 0;
             for (int i = 0; i < 8; ++i) {
-                samples.append({base + i * Hour + Hour / 2, "opus", 500000});
+                samples.append({base + (i * Hour) + (Hour / 2), "opus", 500000});
                 percent += rate * 500000;
                 readings.append(
-                    reading(base + (i + 1) * Hour, "weekly", percent, reset - (1 - w) * week, "statusline"));
+                    reading(base + ((i + 1) * Hour), "weekly", percent, reset - ((1 - w) * week), "statusline"));
             }
         }
         const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
@@ -225,7 +228,7 @@ class AllotTests : public QObject {
         const qint64 reset = 300 * Hour;
         const auto steps = Calibration::steps({reading(200 * Hour, "weekly", 40, reset, "omarchy")}, 1.0);
         QCOMPARE(steps.size(), 1);
-        QCOMPARE(steps[0].from, reset - 7 * 24 * Hour);
+        QCOMPARE(steps[0].from, reset - (7LL * 24 * Hour));
         QCOMPARE(steps[0].delta, 40.0);
     }
 
@@ -240,7 +243,7 @@ class AllotTests : public QObject {
         // 10pm there is 04:00 UTC, which is what Anthropic's endpoint reports.
         QCOMPARE(QDateTime::fromMSecsSinceEpoch(r[1].resetsAt).toUTC(),
                  QDateTime::fromString("2026-12-02T04:00:00Z", Qt::ISODate));
-        QCOMPARE(r[0].ts, r[1].resetsAt - 7 * 24 * Hour);
+        QCOMPARE(r[0].ts, r[1].resetsAt - (7LL * 24 * Hour));
         QCOMPARE(r[0].percent, 0.0);
 
         const auto session = Readings::fromLimitMessage(
@@ -251,7 +254,7 @@ class AllotTests : public QObject {
         QCOMPARE(QDateTime::fromMSecsSinceEpoch(session[1].resetsAt).toUTC(),
                  QDateTime::fromString("2026-11-25T00:50:00Z", Qt::ISODate));
         QCOMPARE(Readings::fromLimitMessage("You've hit your Fable limit · resets Nov 26, 7am (America/Edmonton)",
-                                            at - 6 * 24 * Hour, "s")
+                                            at - (6LL * 24 * Hour), "s")
                      .value(1)
                      .window,
                  QString("fable"));
@@ -261,7 +264,7 @@ class AllotTests : public QObject {
     // Two accounts over the same transcripts: a hit message names its
     // account by its reset schedule, and an exhausted account can't answer.
     void attributesResponsesToAccounts() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
         qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("usage.json").toUtf8());
         const QString workHome = dir.filePath("work");
@@ -287,7 +290,7 @@ class AllotTests : public QObject {
                                                                          {"resetsAt", "2026-12-02T04:00:00Z"}}}}}}}})
                   .toJson());
         Store store(dir.filePath("allot.db"));
-        const qint64 hit = workReset - 3 * 24 * Hour;
+        const qint64 hit = workReset - (3LL * 24 * Hour);
         Readings::record(store, Readings::fromLimitMessage(
                                     "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
 
@@ -325,7 +328,7 @@ class AllotTests : public QObject {
     }
 
     void recordsOnlyChangedReadings() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         Store store(dir.filePath("allot.db"));
         QCOMPARE(Readings::record(store, {reading(1000, "weekly", 10, 5000, "statusline")}), 1);
         QCOMPARE(Readings::record(store, {reading(2000, "weekly", 10, 5000, "statusline")}), 0);
@@ -333,7 +336,7 @@ class AllotTests : public QObject {
     }
 
     void reportSplitsTheOfficialPercentage() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         const QString projects = dir.filePath("projects");
         const QDateTime now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate);
         write(projects + "/-work-a/s.jsonl", assistantLine("m1", "2026-11-27T11:00:00.000Z", 3000, "/work/a"));
@@ -341,7 +344,7 @@ class AllotTests : public QObject {
         Store store(dir.filePath("allot.db"));
         Scanner(store, projects).scanAll();
         Readings::record(store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40,
-                                         now.toMSecsSinceEpoch() + 24 * Hour, "omarchy")});
+                                         now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         Budgets budgets(dir.filePath("budgets.json"));
         budgets.set("/work/a", {20, -1});
         const Report r = Reports::build(store, budgets, now.toMSecsSinceEpoch());
@@ -492,7 +495,7 @@ class AllotTests : public QObject {
     }
 
     void budgetsRoundTripAtomically() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         Budgets budgets(dir.filePath("nested/budgets.json"));
         budgets.set("/work/a", {25, 40});
         QVERIFY(budgets.save());
@@ -519,7 +522,7 @@ class AllotTests : public QObject {
         store = new Store(dir.filePath("allot.db"));
         Scanner(*store, projects).scanAll();
         Readings::record(*store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60,
-                                          now.toMSecsSinceEpoch() + 24 * Hour, "omarchy")});
+                                          now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
         return Reports::build(*store, budgets, now.toMSecsSinceEpoch());
@@ -639,7 +642,7 @@ class AllotTests : public QObject {
     // The budget that governs a target is the first merged one, not the
     // alphabetically first: a later merge must not swap it.
     void laterMergeDoesNotChangeTheGoverningBudget() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         Budgets budgets(dir.filePath("budgets.json"));
         budgets.set("/work/z", {40, -1});
         budgets.set("/work/a", {25, -1});
@@ -679,7 +682,8 @@ class AllotTests : public QObject {
         QVERIFY(budgets.merge("/work/m", "/work/target"));
         QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
         const QJsonObject before = budgets.toJson();
-        const Budget aOwn = budgets.get("/work/a"), mOwn = budgets.get("/work/m");
+        const Budget aOwn = budgets.get("/work/a");
+        const Budget mOwn = budgets.get("/work/m");
         // Splitting the first one out hands the governing budget to the next
         // to have joined.
         budgets.unmerge("/work/z");
@@ -804,18 +808,18 @@ class AllotTests : public QObject {
     }
 
     void themeFallsBack() {
-        QTemporaryDir dir;
-        Theme theme(dir.path());
+        const QTemporaryDir dir;
+        const Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
         QVERIFY(theme.dark());
     }
 
     void themeReadsThePalette() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         write(dir.path() + "/theme/colors.toml",
               "mode = \"light\"\naccent = \"#112233\"\nbackground = \"#fafafa\"\nred = \"#aa0000\"\n");
-        Theme theme(dir.path());
+        const Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#112233"));
         QCOMPARE(theme.accentForeground(), QString("white"));
         QCOMPARE(theme.background(), QString("#fafafa"));
@@ -824,15 +828,16 @@ class AllotTests : public QObject {
     }
 
     void themeFollowsHyprlandRoundingAndFont() {
-        QTemporaryDir dir;
-        const QString response = dir.filePath("response.json"), command = dir.filePath("hyprctl"),
-                      font = dir.filePath("font");
+        const QTemporaryDir dir;
+        const QString response = dir.filePath("response.json");
+        const QString command = dir.filePath("hyprctl");
+        const QString font = dir.filePath("font");
         write(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n");
         write(font, "#!/bin/sh\necho 'Test Mono'\n");
         for (const auto &f : {command, font})
             QVERIFY(QFile::setPermissions(f, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         write(response, "{\"int\":0}");
-        Theme theme(dir.path(), nullptr, command, font);
+        const Theme theme(dir.path(), nullptr, command, font);
         QCOMPARE(theme.radius(), 0);
         write(response, "{\"int\":6}");
         QTRY_COMPARE(theme.radius(), 6);
@@ -840,18 +845,18 @@ class AllotTests : public QObject {
     }
 
     void translatorFallsBackToEnglish() {
-        QTemporaryDir dir;
-        Translator translator(dir.path() + "/language", dir.path());
+        const QTemporaryDir dir;
+        const Translator translator(dir.path() + "/language", dir.path());
         QCOMPARE(translator.language(), QString("en"));
         QVERIFY(translator.translate("Main", "Save").isNull());
     }
 
     void translatorFollowsTheLanguageFile() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         write(dir.path() + "/language", "pt-BR\n");
-        write(dir.path() + "/pt.json", "{\"Save\": \"Guardar\", \"Open\": \"Abrir\"}");
-        write(dir.path() + "/pt-BR.json", "{\"Save\": \"Salvar\"}");
-        Translator translator(dir.path() + "/language", dir.path());
+        write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})");
+        write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})");
+        const Translator translator(dir.path() + "/language", dir.path());
         QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
         QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
     }
@@ -866,6 +871,7 @@ class AllotTests : public QObject {
         }
     }
 };
+}  // namespace
 
 QTEST_MAIN(AllotTests)
 #include "allot_tests.moc"

@@ -14,21 +14,26 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QTextStream>
 #include <cstdio>
 #include <iostream>
 #include <string>
+#include <utility>
 
 namespace {
-const char *SkillUri = "skill://budget/SKILL.md";
+const char *const SkillUri = "skill://budget/SKILL.md";
 // 2026-07-28 is the revision that carries the skills extension; older
 // revisions are still answered for clients that negotiate with initialize.
-const QStringList Versions{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"};
-const char *Instructions =
+const QStringList &versions() {
+    static const QStringList all{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"};
+    return all;
+}
+const char *const Instructions =
     "allot tracks this machine's Claude Code usage per project folder and the budget (share of the Claude plan) "
     "the user gave each. Check budget_status before large work; stop when a project is over its budget.";
 }
 
-McpServer::McpServer(const QString &directory) : m_directory(directory) {
+McpServer::McpServer(QString directory) : m_directory(std::move(directory)) {
     QFile skill(":/skill/budget/SKILL.md");
     if (skill.open(QIODevice::ReadOnly))
         m_skill = skill.readAll();
@@ -135,7 +140,7 @@ QJsonObject McpServer::handle(const QJsonObject &request) {
                                 .toObject()
                                 .value("io.modelcontextprotocol/protocolVersion")
                                 .toString();
-    const bool stateless = request.value("method").toString() == "server/discover" || version >= Versions.first();
+    const bool stateless = request.value("method").toString() == "server/discover" || version >= versions().first();
     if (stateless && response.contains("result")) {
         QJsonObject result = response.value("result").toObject();
         QJsonObject meta = result.value("_meta").toObject();
@@ -164,13 +169,13 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
     const QJsonObject info{{"name", "allot"}, {"title", "allot"}, {"version", QCoreApplication::applicationVersion()}};
     if (method == "initialize") {
         const QString wanted = params.value("protocolVersion").toString();
-        return result(id, {{"protocolVersion", Versions.contains(wanted) ? wanted : Versions.first()},
+        return result(id, {{"protocolVersion", versions().contains(wanted) ? wanted : versions().first()},
                            {"capabilities", capabilities()},
                            {"serverInfo", info},
                            {"instructions", Instructions}});
     }
     if (method == "server/discover")
-        return result(id, {{"supportedVersions", QJsonArray::fromStringList(Versions)},
+        return result(id, {{"supportedVersions", QJsonArray::fromStringList(versions())},
                            {"capabilities", capabilities()},
                            {"serverInfo", info},
                            {"instructions", Instructions}});
@@ -239,7 +244,7 @@ int McpServer::run() {
     // ALLOT_MCP_LOG=<file> records the conversation, for diagnosing a client.
     QFile log(qEnvironmentVariable("ALLOT_MCP_LOG"));
     if (!log.fileName().isEmpty() && !log.open(QIODevice::Append))
-        std::fprintf(stderr, "allot mcp: can't write %s\n", qPrintable(log.fileName()));
+        QTextStream(stderr) << "allot mcp: can't write " << log.fileName() << "\n";
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.empty())
@@ -258,8 +263,9 @@ int McpServer::run() {
         const QByteArray out = QJsonDocument(response).toJson(QJsonDocument::Compact) + "\n";
         if (log.isOpen())
             log.write("< " + out), log.flush();
-        std::fwrite(out.constData(), 1, size_t(out.size()), stdout);
-        std::fflush(stdout);
+        // A client that went away shows as the end of its input on the next read.
+        static_cast<void>(std::fwrite(out.constData(), 1, static_cast<size_t>(out.size()), stdout));
+        static_cast<void>(std::fflush(stdout));
     }
     return 0;
 }

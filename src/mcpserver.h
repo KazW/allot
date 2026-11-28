@@ -9,7 +9,7 @@
 // Claude Code session both, with nothing installed per project.
 class McpServer {
   public:
-    explicit McpServer(const QString &directory);
+    explicit McpServer(QString directory);
 
     int run();  // until stdin closes
     // One request (or notification) in, one response out; an empty object
@@ -20,10 +20,10 @@ class McpServer {
 
   private:
     QJsonObject dispatch(const QJsonObject &request);
-    QJsonObject result(const QJsonValue &id, const QJsonObject &result) const;
-    QJsonObject error(const QJsonValue &id, int code, const QString &message) const;
+    [[nodiscard]] QJsonObject result(const QJsonValue &id, const QJsonObject &result) const;
+    [[nodiscard]] QJsonObject error(const QJsonValue &id, int code, const QString &message) const;
     QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
-    QJsonObject skillEntry() const;
+    [[nodiscard]] QJsonObject skillEntry() const;
 
     QString m_directory;
     QByteArray m_skill;

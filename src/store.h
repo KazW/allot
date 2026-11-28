@@ -13,12 +13,14 @@ class Store {
     ~Store();
     Store(const Store &) = delete;
     Store &operator=(const Store &) = delete;
+    Store(Store &&) = delete;
+    Store &operator=(Store &&) = delete;
 
-    bool ok() const { return m_error.isEmpty(); }
-    QString error() const { return m_error; }
+    [[nodiscard]] bool ok() const { return m_error.isEmpty(); }
+    [[nodiscard]] QString error() const { return m_error; }
     QSqlDatabase &db() { return m_db; }
 
-    QString meta(const QString &key) const;
+    [[nodiscard]] QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
 
   private:

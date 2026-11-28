@@ -42,7 +42,7 @@ const ProjectUsage *Report::find(const QString &directory) const {
     const QString dir = QDir::cleanPath(directory);
     const ProjectUsage *best = nullptr;
     qsizetype bestLength = -1;
-    auto consider = [&](const QString &path, const ProjectUsage &p) {
+    const auto consider = [&](const QString &path, const ProjectUsage &p) {
         if ((dir == path || dir.startsWith(path + "/")) && path.size() > bestLength) {
             best = &p;
             bestLength = path.size();
@@ -187,7 +187,8 @@ Attribution::Attribution(Store &store, const Accounts &accounts)
 }
 
 QString Attribution::owner(qint64 resetsAt) const {
-    const qint64 week = 7LL * 24 * 3600 * 1000, slack = 2LL * 3600 * 1000;
+    const qint64 week = 7LL * 24 * 3600 * 1000;
+    const qint64 slack = 2LL * 3600 * 1000;
     for (auto it = m_phase.begin(); it != m_phase.end(); ++it) {
         qint64 offset = (resetsAt - it.value()) % week;
         if (offset < 0)
@@ -201,10 +202,9 @@ QString Attribution::owner(qint64 resetsAt) const {
 bool Attribution::available(const QString &account, qint64 ts) const {
     if (m_born.contains(account) && ts < m_born.value(account))
         return false;
-    for (const auto &[from, to] : m_exhausted.value(account))
-        if (ts > from && ts < to)
-            return false;
-    return true;
+    const auto exhausted = m_exhausted.value(account);
+    return std::none_of(exhausted.begin(), exhausted.end(),
+                        [ts](const QPair<qint64, qint64> &span) { return ts > span.first && ts < span.second; });
 }
 
 QString Attribution::account(const QString &session, qint64 ts) const {
@@ -303,7 +303,7 @@ Fit cachedFit(Store &store, const QString &account, const QString &window, const
               const QVector<Row> &rows, qint64 now, bool refit) {
     const QString key = "fit." + account + "." + window;
     const qint64 at = store.meta(key + ".at").toLongLong();
-    if (!refit && now - at < 5 * 60 * 1000 && now >= at) {
+    if (!refit && now - at < 5LL * 60 * 1000 && now >= at) {
         const Fit cached = Fit::fromJson(QJsonDocument::fromJson(store.meta(key).toUtf8()).object());
         if (!cached.window.isEmpty())
             return cached;
@@ -365,9 +365,9 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
 void calibrationData(Store &store, const QString &account, const QString &window, qint64 now,
                      QVector<Reading> *readings, QVector<Sample> *samples) {
     const Attribution attribution(store, Accounts::load());
-    const qint64 since = now - 30LL * 24 * 3600 * 1000;
+    const qint64 since = now - (30LL * 24 * 3600 * 1000);
     *readings = loadReadings(store, window, since, account, attribution);
-    for (const Row &r : loadRows(store, since - 8LL * 24 * 3600 * 1000, account, attribution))
+    for (const Row &r : loadRows(store, since - (8LL * 24 * 3600 * 1000), account, attribution))
         if (window != "fable" || r.family.startsWith("fable"))
             samples->append({r.ts, r.family, r.units});
 }
@@ -387,7 +387,7 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
-    const QVector<Row> rows = loadRows(store, now - 31LL * 24 * 3600 * 1000, account, attribution, &budgets);
+    const QVector<Row> rows = loadRows(store, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
 
     QHash<QString, ProjectUsage> projects;
     QSqlQuery q(store.db());
@@ -426,14 +426,15 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 
     for (WindowState *w : {&report.weekly, &report.session, &report.fable}) {
         const QVector<Reading> readings =
-            loadReadings(store, w->window, now - 30LL * 24 * 3600 * 1000, account, attribution);
+            loadReadings(store, w->window, now - (30LL * 24 * 3600 * 1000), account, attribution);
         w->fit = cachedFit(store, account, w->window, readings, rows, now, refit);
         fillWindow(*w, readings, now);
 
         // Each project's cost in this window, in the fit's percentage points
         // (or prior price units until it's calibrated).
         QHash<QString, double> estimate;
-        double local = 0, sinceReading = 0;
+        double local = 0;
+        double sinceReading = 0;
         for (const auto &r : rows) {
             if (r.ts < w->start || r.ts > now || !w->counts(r.family))
                 continue;

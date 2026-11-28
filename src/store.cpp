@@ -7,6 +7,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include <array>
 
 Store::Store(const QString &path) : m_name("allot-" + QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     const QString file = path.isEmpty() ? Paths::database() : path;
@@ -45,7 +46,7 @@ bool Store::migrate() {
     // messages: one row per API response (Claude Code writes a response
     // several times while it streams; the id keeps one). readings: the plan's
     // official utilization over time, which the calibration fits against.
-    const char *schema[] = {
+    const std::array schema{
         "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER)",
         "CREATE TABLE IF NOT EXISTS projects(key TEXT PRIMARY KEY, path TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, project TEXT NOT NULL,"
@@ -62,11 +63,10 @@ bool Store::migrate() {
     // Version 2: readings know their session and account (the switcher
     // runs two accounts over the same transcripts), and session_accounts
     // records which account each session ran as, from when.
-    const char *accounts[] = {
+    const std::array accounts{
         "ALTER TABLE readings ADD COLUMN session TEXT",
         "ALTER TABLE readings ADD COLUMN account TEXT",
-        "CREATE TABLE IF NOT EXISTS session_accounts(session TEXT NOT NULL, account TEXT NOT NULL, since INTEGER NOT NULL,"
-        " PRIMARY KEY(session, account))",
+        "CREATE TABLE IF NOT EXISTS session_accounts(session TEXT NOT NULL, account TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(session, account))",
         // Version 1 readings couldn't tell accounts or stale sessions apart.
         "DELETE FROM readings",
         "DELETE FROM meta WHERE key LIKE 'fit.%'",

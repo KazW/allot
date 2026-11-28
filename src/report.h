@@ -28,18 +28,18 @@ struct WindowState {
     double elsewhere = 0;  // percent no local transcript explains
     Fit fit;
     // Fable's allowance counts only Fable responses.
-    bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
+    [[nodiscard]] bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
     // Whether to show the window at all. Anthropic dropped the 5-hour
     // window for older accounts, whose usage endpoint reports none (or 0%),
     // so it only shows when the account has 5-hour use to show.
-    bool shown() const { return known && (window != "session" || current > 0); }
+    [[nodiscard]] bool shown() const { return known && (window != "session" || current > 0); }
 };
 
 struct WindowUsage {
     double percent = -1;  // estimated percent of the plan's window; -1 unknown
     double budget = -1;   // the project's budget; -1 none
     Tokens tokens;
-    QString state() const;  // "none", "ok", "near" (80% of budget), "over"
+    [[nodiscard]] QString state() const;  // "none", "ok", "near" (80% of budget), "over"
 };
 
 struct ProjectUsage {
@@ -51,9 +51,9 @@ struct ProjectUsage {
     Tokens total;
     WindowUsage weekly, session, fable;
     QMap<QString, Tokens> weeklyByModel;
-    QString state() const;  // the worst of the windows
+    [[nodiscard]] QString state() const;  // the worst of the windows
     WindowUsage &usage(const QString &window);
-    const WindowUsage &usage(const QString &window) const;
+    [[nodiscard]] const WindowUsage &usage(const QString &window) const;
 };
 
 struct Report {
@@ -62,13 +62,15 @@ struct Report {
     WindowState weekly, session, fable;
     QVector<ProjectUsage> projects;
     QHash<QString, QString> merges;  // merged project -> the project it ends up in
-    QVector<const WindowState *> windows() const { return {&weekly, &session, &fable}; }  // busiest this week first
+    [[nodiscard]] QVector<const WindowState *> windows() const {
+        return {&weekly, &session, &fable};
+    }  // busiest this week first
 
     // The project a directory belongs to: the longest project path that is
     // the directory or one of its parents. A merged project's paths resolve
     // to the project it was merged into.
-    const ProjectUsage *find(const QString &directory) const;
-    QJsonObject toJson() const;
+    [[nodiscard]] const ProjectUsage *find(const QString &directory) const;
+    [[nodiscard]] QJsonObject toJson() const;
     static QJsonObject projectJson(const ProjectUsage &p);
     static QJsonObject windowJson(const WindowState &w);
 };
@@ -88,12 +90,12 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 class Attribution {
   public:
     Attribution(Store &store, const Accounts &accounts);
-    QString account(const QString &session, qint64 ts) const;
+    [[nodiscard]] QString account(const QString &session, qint64 ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
     // hit its weekly limit.
-    bool available(const QString &account, qint64 ts) const;
+    [[nodiscard]] bool available(const QString &account, qint64 ts) const;
     // The account whose weekly schedule a reset time matches.
-    QString owner(qint64 resetsAt) const;
+    [[nodiscard]] QString owner(qint64 resetsAt) const;
 
   private:
     QString m_primary;

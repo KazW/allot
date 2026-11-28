@@ -34,23 +34,28 @@ class Theme : public QObject {
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {},
                    const QString &fontCommand = {});
     ~Theme() override;
+    Theme(const Theme &) = delete;
+    Theme &operator=(const Theme &) = delete;
+    Theme(Theme &&) = delete;
+    Theme &operator=(Theme &&) = delete;
 
-    QString accent() const { return color("accent", "#FFD60A"); }
-    QString accentForeground() const;
-    int radius() const { return m_radius; }
-    bool dark() const { return m_dark; }
-    QString background() const { return color("background", m_dark ? "#0e0e10" : "#f6f6f4"); }
-    QString surface() const { return color("lighter_background", m_dark ? "#18181b" : "#ffffff"); }
-    QString sunken() const { return color("dark_background", m_dark ? "#0a0a0c" : "#ececea"); }
-    QString foreground() const { return color("foreground", m_dark ? "#e6e6e6" : "#1c1c1c"); }
-    QString dim() const { return color("dark_foreground", m_dark ? "#7a7a80" : "#7a7a80"); }
-    QString soft() const { return color("light_foreground", m_dark ? "#b8b8bc" : "#444448"); }
-    QString selection() const { return color("selection", m_dark ? "#2a2a30" : "#dcdcd8"); }
-    QString muted() const { return color("muted", m_dark ? "#34343a" : "#c8c8c4"); }
-    QString warning() const { return color("yellow", "#e5c07b"); }
-    QString danger() const { return color("red", "#e06c75"); }
-    QString fontFamily() const { return m_font; }
-    QVariantMap colors() const;
+    [[nodiscard]] QString accent() const { return color("accent", "#FFD60A"); }
+    [[nodiscard]] QString accentForeground() const;
+    [[nodiscard]] int radius() const { return m_radius; }
+    [[nodiscard]] bool dark() const { return m_dark; }
+    [[nodiscard]] QString background() const { return color("background", m_dark ? "#0e0e10" : "#f6f6f4"); }
+    [[nodiscard]] QString surface() const { return color("lighter_background", m_dark ? "#18181b" : "#ffffff"); }
+    [[nodiscard]] QString sunken() const { return color("dark_background", m_dark ? "#0a0a0c" : "#ececea"); }
+    [[nodiscard]] QString foreground() const { return color("foreground", m_dark ? "#e6e6e6" : "#1c1c1c"); }
+    // The same grey on both themes.
+    [[nodiscard]] QString dim() const { return color("dark_foreground", "#7a7a80"); }
+    [[nodiscard]] QString soft() const { return color("light_foreground", m_dark ? "#b8b8bc" : "#444448"); }
+    [[nodiscard]] QString selection() const { return color("selection", m_dark ? "#2a2a30" : "#dcdcd8"); }
+    [[nodiscard]] QString muted() const { return color("muted", m_dark ? "#34343a" : "#c8c8c4"); }
+    [[nodiscard]] QString warning() const { return color("yellow", "#e5c07b"); }
+    [[nodiscard]] QString danger() const { return color("red", "#e06c75"); }
+    [[nodiscard]] QString fontFamily() const { return m_font; }
+    [[nodiscard]] QVariantMap colors() const;
 
     // Every "#rrggbb" key in a colors.toml, and its mode = "light"/"dark".
     static QHash<QString, QString> readColors(const QString &path, bool *dark = nullptr);

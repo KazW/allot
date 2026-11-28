@@ -36,8 +36,8 @@ class Scanner {
     static QString decodeFolder(const QString &folder);
 
   private:
-    QString folderOf(const QString &path) const;
-    QString projectFor(const QString &folder) const;
+    [[nodiscard]] QString folderOf(const QString &path) const;
+    [[nodiscard]] QString projectFor(const QString &folder) const;
     void rememberProject(const QString &folder, const QString &path);
 
     Store &m_store;

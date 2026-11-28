@@ -56,7 +56,9 @@ void Scanner::rememberProject(const QString &folder, const QString &path) {
 }
 
 namespace {
-qint64 count(const QJsonObject &o, const char *key) { return qint64(o.value(QLatin1String(key)).toDouble()); }
+qint64 count(const QJsonObject &o, const char *key) {
+    return static_cast<qint64>(o.value(QLatin1String(key)).toDouble());
+}
 
 Tokens tokensOf(const QJsonObject &usage) {
     Tokens t;
@@ -216,7 +218,8 @@ ScanResult Scanner::scanAll(const Progress &progress) {
     QDirIterator it(m_root, {"*.jsonl"}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo info(it.next());
-        const qint64 size = info.size(), offset = offsets.value(info.absoluteFilePath(), 0);
+        const qint64 size = info.size();
+        const qint64 offset = offsets.value(info.absoluteFilePath(), 0);
         if (size == offset)
             continue;
         pending.append({info.absoluteFilePath(), size});

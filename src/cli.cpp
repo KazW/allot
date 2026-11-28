@@ -72,7 +72,7 @@ struct Context {
     Store store;
     Budgets budgets;
     QString error;
-    bool ok() const { return store.ok() && error.isEmpty(); }
+    [[nodiscard]] bool ok() const { return store.ok() && error.isEmpty(); }
 };
 
 void usage() {
@@ -154,7 +154,8 @@ void printPlan(const Report &r) {
 }
 
 int status(const QStringList &args) {
-    const bool json = args.contains("--json"), all = args.contains("--all");
+    const bool json = args.contains("--json");
+    const bool all = args.contains("--all");
     QString directory = QDir::currentPath();
     for (int i = 0; i < args.size(); ++i) {
         if (args[i] == "--account")
@@ -171,18 +172,18 @@ int status(const QStringList &args) {
     Readings::importOmarchy(c.store, Accounts::load().primary());
     const Report r = Reports::build(c.store, c.budgets, QDateTime::currentMSecsSinceEpoch(), accountArg(args));
     if (all) {
-        if (json)
+        if (json) {
             printJson(r.toJson());
-        else {
-            printPlan(r);
-            for (const auto &p : r.projects) {
-                if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0 && p.fable.budget < 0)
-                    continue;
-                out() << "\n";
-                printProject(p, r.session.shown());
-            }
-            out() << Qt::flush;
+            return 0;
         }
+        printPlan(r);
+        for (const auto &p : r.projects) {
+            if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0 && p.fable.budget < 0)
+                continue;
+            out() << "\n";
+            printProject(p, r.session.shown());
+        }
+        out() << Qt::flush;
         return 0;
     }
     const ProjectUsage *p = r.find(QDir(directory).absolutePath());
@@ -340,7 +341,8 @@ int project(const QStringList &args) {
     if (action == "merge") {
         if (operands.size() != 2)
             return fail("Name both projects: allot project merge FROM INTO", json);
-        const QString from = projectPath(operands.value(0)), into = projectPath(operands.value(1));
+        const QString from = projectPath(operands.value(0));
+        const QString into = projectPath(operands.value(1));
         const bool bothBudgeted = budgets.get(from).isSet() && budgets.effective(into).isSet();
         if (!budgets.merge(from, into, &error))
             return fail(error, json);
@@ -395,7 +397,9 @@ int scan(const QStringList &args) {
         return fail(store.error(), json);
     const ScanResult r = Scanner(store, Paths::claudeProjects()).scanAll([&](qint64 done, qint64 total) {
         if (!json && total > 0)
-            err() << "\rScanning transcripts " << int(100.0 * double(done) / double(total)) << "%" << Qt::flush;
+            err() << "\rScanning transcripts "
+                  << static_cast<int>(100.0 * static_cast<double>(done) / static_cast<double>(total)) << "%"
+                  << Qt::flush;
     });
     if (!json)
         err() << "\r" << Qt::flush;
@@ -547,11 +551,12 @@ int statusLine() {
     const ProjectUsage *p = sessionProject(r, input);
 
     // ANSI: the dim parts recede, and the project's state colors its numbers.
-    const QString dim = "\033[2m", reset = "\033[0m";
+    const QString dim = "\033[2m";
+    const QString reset = "\033[0m";
     QString line = dim + "allot" + reset + " ";
     if (p) {
         const QString color = p->state() == "over" ? "\033[31m" : p->state() == "near" ? "\033[33m" : "";
-        auto part = [&](const WindowUsage &u, const char *label) {
+        const auto part = [&](const WindowUsage &u, const char *label) {
             QString s = color + est(u.percent) + reset;
             if (u.budget >= 0)
                 s += dim + "/" + pct(u.budget) + reset;
@@ -594,7 +599,8 @@ int hook() {
     if (!p)
         return 0;
 
-    QStringList over, near;
+    QStringList over;
+    QStringList near;
     for (const auto &[u, label] : {std::pair<const WindowUsage *, QString>{&p->weekly, "weekly"},
                                    {&p->session, "5-hour session"},
                                    {&p->fable, "Fable weekly"}}) {
@@ -638,7 +644,7 @@ int barCommand(const QStringList &args) {
     const QString configHome = qEnvironmentVariableIsEmpty("XDG_CONFIG_HOME") ? QDir::homePath() + "/.config"
                                                                               : qEnvironmentVariable("XDG_CONFIG_HOME");
     const QString link = configHome + "/omarchy/plugins/allot.bar";
-    auto run = [](const QString &program, const QStringList &arguments, QString *output) {
+    const auto run = [](const QString &program, const QStringList &arguments, QString *output) {
         QProcess p;
         p.start(program, arguments);
         const bool ok = p.waitForFinished(20000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
@@ -728,7 +734,7 @@ int claude(const QStringList &args) {
 }
 
 QString tokens(qint64 count) {
-    const double n = double(count);
+    const auto n = static_cast<double>(count);
     if (n >= 1e9)
         return QString::number(n / 1e9, 'f', 1) + "B";
     if (n >= 1e6)

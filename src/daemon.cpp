@@ -15,6 +15,7 @@
 #include <QProcess>
 #include <QSqlQuery>
 #include <QTextStream>
+#include <array>
 
 Daemon::Daemon(QObject *parent) : QObject(parent) {
     m_timer.setInterval(30000);
@@ -63,8 +64,8 @@ void Daemon::tick(qint64 now) {
     for (const Account &account : Accounts::load().all()) {
         const Report report = Reports::build(store, budgets, now, account.id, true);
         for (const auto &p : report.projects) {
-            const QPair<const WindowUsage *, const WindowState *> windows[] = {
-                {&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}};
+            const std::array<QPair<const WindowUsage *, const WindowState *>, 3> windows{
+                {{&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}}};
             for (const auto &[usage, window] : windows) {
                 const QString state = usage->state();
                 if (state != "near" && state != "over")
