@@ -32,7 +32,7 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    const qint64 spoke = m_store.lastMessageAt(event.session);
+    const qint64 spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
     QVector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;

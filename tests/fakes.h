@@ -71,7 +71,7 @@ class FakeUsageStore : public UsageStore {
         return totals.values().toVector();
     }
 
-    [[nodiscard]] qint64 lastMessageAt(const QString &session) const override {
+    [[nodiscard]] qint64 lastMessageAt(const QString & /*provider*/, const QString &session) const override {
         qint64 last = 0;
         for (const Message &m : responses)
             if (m.session == session)

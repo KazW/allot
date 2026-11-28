@@ -432,6 +432,8 @@ int scan(const QStringList &args) {
     });
     if (!json)
         err() << "\r" << Qt::flush;
+    if (r.failed)
+        return fail("Couldn't store what was read; it will be read again next time", json);
     if (json)
         printJson({{"ok", true}, {"files", r.files}, {"bytes", r.bytes}, {"messages", r.messages}});
     else

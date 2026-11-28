@@ -8,9 +8,10 @@
 #include <functional>
 
 struct ScanResult {
-    int files = 0;     // units that had something new
-    qint64 bytes = 0;  // bytes read
-    int messages = 0;  // responses written (new or updated)
+    int files = 0;        // units that had something new
+    qint64 bytes = 0;     // bytes read
+    int messages = 0;     // responses written (new or updated)
+    bool failed = false;  // a batch could not be stored: the cursor stops before it, so it is read again
 };
 
 using ScanProgress = std::function<void(qint64 done, qint64 total)>;
@@ -23,7 +24,8 @@ struct UsageCursor {
     QHash<QString, QString> projects;  // which project each of the source's folders is
 };
 
-// Takes one batch to store; returns how many responses it stored.
+// Takes one batch to store, all or nothing; returns how many responses it
+// stored, or a negative number when it could not store the batch.
 using BatchSink = std::function<int(const ScanBatch &)>;
 
 // Finds the usage a coding agent has recorded since a cursor, as batches.

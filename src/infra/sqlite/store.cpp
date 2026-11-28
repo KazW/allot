@@ -91,14 +91,27 @@ bool SqliteStore::migrate() {
     // Version 3: usage, readings, sessions, alerts and the scan bookkeeping
     // belong to a provider. Everything recorded before was Claude Code's, so
     // the column's default (and the copies below) name it. The two tables
-    // whose primary key has to gain the provider are rebuilt; the fits cached
+    // whose primary key has to gain the provider (messages, readings, session
+    // accounts, alerts, projects) are rebuilt, the same way for a fresh database
+    // as for an old one, since both pass through here; the fits cached
     // in meta are dropped, since they were keyed without it and refit within
     // minutes. All or nothing: a half-migrated database would be unreadable.
     const std::array providers{
-        "ALTER TABLE messages ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
-        "CREATE INDEX IF NOT EXISTS messages_provider_ts ON messages(provider, ts)",
+        "CREATE TABLE messages_v3(provider TEXT NOT NULL, id TEXT NOT NULL, ts INTEGER NOT NULL,"
+        " project TEXT NOT NULL, session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER,"
+        " cw5m INTEGER, cw1h INTEGER, cr INTEGER, PRIMARY KEY(provider, id))",
+        "INSERT INTO messages_v3 SELECT 'claude', id, ts, project, session, model, family, input, output,"
+        " cw5m, cw1h, cr FROM messages",
+        "DROP TABLE messages",
+        "ALTER TABLE messages_v3 RENAME TO messages",
+        "CREATE INDEX messages_provider_ts ON messages(provider, ts)",
+        "CREATE INDEX messages_project_ts ON messages(project, ts)",
         "ALTER TABLE files ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
-        "ALTER TABLE session_accounts ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
+        "CREATE TABLE session_accounts_v3(provider TEXT NOT NULL, session TEXT NOT NULL, account TEXT NOT NULL,"
+        " since INTEGER NOT NULL, PRIMARY KEY(provider, session, account))",
+        "INSERT INTO session_accounts_v3 SELECT 'claude', session, account, since FROM session_accounts",
+        "DROP TABLE session_accounts",
+        "ALTER TABLE session_accounts_v3 RENAME TO session_accounts",
         "CREATE TABLE readings_v3(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
         " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
         " PRIMARY KEY(provider, ts, source, window))",
@@ -189,9 +202,10 @@ QVector<ProjectTotal> SqliteStore::projectTotals(const QString &provider) const 
     return totals;
 }
 
-qint64 SqliteStore::lastMessageAt(const QString &session) const {
+qint64 SqliteStore::lastMessageAt(const QString &provider, const QString &session) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT MAX(ts) FROM messages WHERE session = ?");
+    q.prepare("SELECT MAX(ts) FROM messages WHERE provider = ? AND session = ?");
+    q.addBindValue(provider);
     q.addBindValue(session);
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
 }
@@ -368,21 +382,30 @@ QHash<QString, QString> SqliteStore::projectFolders(const QString &provider) con
 }
 
 int SqliteStore::commit(const ScanBatch &batch) {
-    m_db.transaction();
+    if (!m_db.transaction())
+        return -1;
+    // All or nothing: one failed write undoes the batch, including the file's
+    // offset, so the next scan reads the same lines again instead of losing them.
+    const auto abandon = [this] {
+        m_db.rollback();
+        return -1;
+    };
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);
         q.prepare("INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
         q.addBindValue(batch.provider);
         q.addBindValue(link.folder);
         q.addBindValue(link.path);
-        q.exec();
+        if (!q.exec())
+            return abandon();
         // Rows written before the folder's real path was known used the
         // provisional name; move them over.
         q.prepare("UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
         q.addBindValue(link.path);
         q.addBindValue(batch.provider);
         q.addBindValue(link.provisional);
-        q.exec();
+        if (!q.exec())
+            return abandon();
     }
     int stored = 0;
     QSqlQuery insert(m_db);
@@ -402,8 +425,9 @@ int SqliteStore::commit(const ScanBatch &batch) {
         insert.addBindValue(m.tokens.cacheWrite5m);
         insert.addBindValue(m.tokens.cacheWrite1h);
         insert.addBindValue(m.tokens.cacheRead);
-        if (insert.exec())
-            ++stored;
+        if (!insert.exec())
+            return abandon();
+        ++stored;
     }
     for (const Reading &reading : batch.readings)
         insertReading(reading);
@@ -413,7 +437,7 @@ int SqliteStore::commit(const ScanBatch &batch) {
     done.addBindValue(batch.path);
     done.addBindValue(batch.size);
     done.addBindValue(batch.offset);
-    done.exec();
-    m_db.commit();
+    if (!done.exec() || !m_db.commit())
+        return abandon();
     return stored;
 }

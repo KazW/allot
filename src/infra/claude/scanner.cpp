@@ -163,7 +163,12 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
         batch.messages.append(m);
     }
     batch.offset = position;
-    result.messages = sink(batch);
+    const int stored = sink(batch);
+    if (stored < 0) {
+        result.failed = true;  // not stored, so not read: the next scan starts at the same line
+        return result;
+    }
+    result.messages = stored;
     cursor.positions.insert(batch.path, batch.offset);
     result.files = position > offset ? 1 : 0;
     result.bytes = position - offset;
@@ -200,6 +205,10 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         result.bytes += one.bytes;
         result.messages += one.messages;
         done += one.bytes;
+        if (one.failed) {
+            result.failed = true;
+            break;
+        }
         if (progress)
             progress(done, total);
     }

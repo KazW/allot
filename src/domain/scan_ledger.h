@@ -36,5 +36,7 @@ class ScanLedger {
     [[nodiscard]] virtual QHash<QString, qint64> offsets() const = 0;
     [[nodiscard]] virtual QHash<QString, QString> projectFolders(const QString &provider) const = 0;
     // Stores the batch in one step and returns how many responses were stored.
+    // All or nothing: when any write fails nothing is kept (the file stays
+    // unread past where it was) and the result is negative.
     virtual int commit(const ScanBatch &batch) = 0;
 };

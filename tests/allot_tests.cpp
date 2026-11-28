@@ -1437,7 +1437,7 @@ class AllotTests : public QObject {
             batch.provider = provider;
             batch.path = "/t/" + provider;
             Message m;
-            m.id = "same-id-" + provider;
+            m.id = "same-id";  // another provider may use the same ids
             m.ts = 100;
             m.project = "/p/a";
             m.tokens.output = provider == "claude" ? 1 : 20;
@@ -1452,8 +1452,28 @@ class AllotTests : public QObject {
             r.percent = provider == "claude" ? 10 : 90;
             QVERIFY(store.insertReading(r));
         }
+        QCOMPARE(store.messages("claude", 0).size(), 1);
         QCOMPARE(store.messages("claude", 0).first().tokens.output, qint64(1));
         QCOMPARE(store.messages("other", 0).first().tokens.output, qint64(20));
+        // The same session and account under two providers are two records.
+        store.recordSession({"s1", "main", 10, "claude"});
+        store.recordSession({"s1", "main", 20, "other"});
+        QCOMPARE(store.sessionAccounts("claude").size(), 1);
+        QCOMPARE(store.sessionAccounts("other").first().since, qint64(20));
+        QCOMPARE(store.lastMessageAt("claude", "s1"), qint64(0));
+        Message later;
+        later.id = "m2";
+        later.ts = 900;
+        later.project = "/p/a";
+        later.session = "s1";
+        later.tokens.output = 1;
+        ScanBatch more;
+        more.provider = "other";
+        more.path = "/t/more";
+        more.messages.append(later);
+        QCOMPARE(store.commit(more), 1);
+        QCOMPARE(store.lastMessageAt("other", "s1"), qint64(900));
+        QCOMPARE(store.lastMessageAt("claude", "s1"), qint64(0));
         QCOMPARE(store.projectFolders("other").value("-a"), QString("/p/other"));
         ReadingQuery query;
         query.window = "w";
@@ -1464,6 +1484,99 @@ class AllotTests : public QObject {
         store.save("claude", "main", "w", cached);
         QCOMPARE(store.load("claude", "main", "w").at, qint64(7));
         QCOMPARE(store.load("other", "main", "w").at, qint64(0));
+    }
+
+    // Fresh databases and migrated ones end with the same keys: a row belongs to a provider.
+    void freshAndMigratedDatabasesKeyRowsByProvider() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto keys = [](SqliteStore &store, const QString &table) {
+            QStringList columns;
+            QSqlQuery q(store.db());
+            q.exec("SELECT name FROM pragma_table_info('" + table + "') WHERE pk > 0 ORDER BY pk");
+            while (q.next())
+                columns << q.value(0).toString();
+            return columns;
+        };
+        SqliteStore fresh(dir.filePath("fresh.db"));
+        QVERIFY(fresh.ok());
+        const QString path = dir.filePath("old.db");
+        {
+            QSqlDatabase old = QSqlDatabase::addDatabase("QSQLITE", "legacy2");
+            old.setDatabaseName(path);
+            QVERIFY(old.open());
+            QSqlQuery q(old);
+            for (const char *sql : {
+                     "CREATE TABLE files(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER)",
+                     "CREATE TABLE projects(key TEXT PRIMARY KEY, path TEXT NOT NULL)",
+                     "CREATE TABLE messages(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, project TEXT NOT NULL,"
+                     " session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER, cw5m INTEGER,"
+                     " cw1h INTEGER, cr INTEGER)",
+                     "CREATE TABLE readings(ts INTEGER NOT NULL, source TEXT NOT NULL, window TEXT NOT NULL,"
+                     " percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
+                     " PRIMARY KEY(ts, source, window))",
+                     "CREATE TABLE notified(project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
+                     " PRIMARY KEY(project, window, resets_at, level))",
+                     "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
+                     "CREATE TABLE session_accounts(session TEXT NOT NULL, account TEXT NOT NULL,"
+                     " since INTEGER NOT NULL, PRIMARY KEY(session, account))",
+                     "PRAGMA user_version=2",
+                 })
+                QVERIFY2(q.exec(sql), sql);
+        }
+        QSqlDatabase::removeDatabase("legacy2");
+        SqliteStore migrated(path);
+        QVERIFY(migrated.ok());
+        for (const char *table : {"messages", "readings", "session_accounts", "notified", "projects"}) {
+            QVERIFY2(keys(fresh, table).value(0) == "provider", table);
+            QCOMPARE(keys(migrated, table), keys(fresh, table));
+        }
+    }
+
+    // A batch is stored whole or not at all, and a failed one leaves the file unread.
+    void aBatchThatFailsToStoreLeavesTheOffset() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SqliteStore store(dir.filePath("allot.db"));
+        QVERIFY(store.ok());
+        Message good;
+        good.id = "m1";
+        good.ts = 5;
+        good.project = "/p/a";
+        Message bad = good;
+        bad.id = "m2";
+        bad.project = QString();  // the project can't be NULL: this insert fails
+        ScanBatch batch;
+        batch.provider = "claude";
+        batch.path = "/t/a";
+        batch.size = 100;
+        batch.offset = 100;
+        batch.messages = {good, bad};
+        QVERIFY(store.commit(batch) < 0);
+        QCOMPARE(store.offset("/t/a"), qint64(0));
+        QVERIFY(store.messages("claude", 0).isEmpty());  // the good one was undone too
+
+        batch.messages = {good};
+        QCOMPARE(store.commit(batch), 1);
+        QCOMPARE(store.offset("/t/a"), qint64(100));
+    }
+
+    // The scanner doesn't move its cursor past a batch the sink couldn't store.
+    void aScannerStopsAtABatchTheSinkRefuses() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("claude/projects/-a"));
+        const QString file = dir.filePath("claude/projects/-a/s.jsonl");
+        write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100, "/w/a"));
+        Scanner scanner(dir.filePath("claude/projects"));
+        UsageCursor cursor;
+        const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
+        QVERIFY(refused.failed);
+        QVERIFY(cursor.positions.isEmpty());
+        const ScanResult taken =
+            scanner.scanAll(cursor, [](const ScanBatch &batch) { return static_cast<int>(batch.messages.size()); });
+        QVERIFY(!taken.failed);
+        QCOMPARE(taken.messages, 1);
     }
 
     void aSetupStatusSpeaksInParts() {
