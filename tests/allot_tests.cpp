@@ -5,12 +5,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlQuery>
+#include <QtConcurrent>
+#include <QMutex>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "accounts.h"
 #include "budgets.h"
 #include "calibration.h"
+#include "daemon.h"
 #include "mcpserver.h"
 #include "readings.h"
 #include "report.h"
@@ -307,6 +310,102 @@ private slots:
         QVERIFY(qAbs(a->weekly.percent + r.find("/work/b")->weekly.percent - 40) < 1e-6);
         QCOMPARE(a->weekly.state(), QString("over"));
         QVERIFY(!r.find("/elsewhere"));
+    }
+
+    // The daemon alerts once per project, window, and level. A window's reset
+    // time drifts between readings, and new usage and readings, a restart (new
+    // objects over the same database) and a recalibration must not repeat it.
+    void notifiesOncePerWindow_data() {
+        QTest::addColumn<QString>("window");
+        QTest::addColumn<qint64>("length");
+        QTest::addColumn<double>("budget");
+        QTest::newRow("weekly over") << "weekly" << 7 * 24 * Hour << 20.0;
+        QTest::newRow("weekly near") << "weekly" << 7 * 24 * Hour << 24.0;
+        QTest::newRow("session over") << "session" << 5 * Hour << 20.0;
+        QTest::newRow("session near") << "session" << 5 * Hour << 24.0;
+    }
+
+    void notifiesOncePerWindow() {
+        QFETCH(QString, window);
+        QFETCH(qint64, length);
+        QFETCH(double, budget);
+        QTemporaryDir dir;
+        qputenv("ALLOT_CLAUDE_DIR", dir.filePath("claude").toUtf8());
+        qputenv("ALLOT_STATE_DIR", dir.filePath("state").toUtf8());
+        qputenv("ALLOT_CONFIG_DIR", dir.filePath("config").toUtf8());
+        qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("omarchy.json").toUtf8());
+        qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
+        const QString transcript = dir.filePath("claude/projects/-work-a/s.jsonl");
+        write(transcript, assistantLine("m0", "2026-11-27T11:00:00.000Z", 3000, "/work/a"));
+        Budgets budgets;
+        Budget b;
+        (window == "weekly" ? b.weekly : b.session) = budget;
+        budgets.set("/work/a", b);
+        QVERIFY(budgets.save());
+
+        QStringList sent;
+        auto notifier = [&sent](const QString &title, const QString &, bool) { sent << title; };
+        // The percent used by /work/a is the whole reading (it's the only project).
+        const qint64 start = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
+        const qint64 resets = start + length - Hour;
+        const double percent = 22;  // 110% of a 20 budget (over), 92% of a 24 budget (near)
+        int n = 0;
+        // Each pass builds a new Daemon over the same database, as a restart does.
+        auto pass = [&](qint64 now, qint64 resetsAt, double level) {
+            {
+                Store store;
+                Readings::record(store, {{now - 1000, window, level, resetsAt, "statusline"}});
+            }
+            write(transcript, assistantLine(QString("m%1").arg(++n), QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"), 100, "/work/a"), true);
+            Daemon daemon;
+            daemon.setNotifier(notifier);
+            daemon.tick(now);
+        };
+        // Crossing the line, then many refreshes with more usage and readings
+        // whose reset time drifts by seconds: one alert.
+        for (int i = 0; i < 6; ++i)
+            pass(start + i * 60 * 1000, resets + (i % 3) * 7000 - 7000, percent + i * 0.1);
+        QCOMPARE(sent.size(), 1);
+        // The next window: one more, and only one.
+        const qint64 later = start + length + Hour;
+        for (int i = 0; i < 4; ++i)
+            pass(later + i * 60 * 1000, resets + length + (i % 2) * 5000, percent + i * 0.1);
+        QCOMPARE(sent.size(), 2);
+    }
+
+    // Two `allot daemon` processes can run at once. Each tick opens its own
+    // connection, so two threads ticking the same crossed window stand in for
+    // them: exactly one alert may go out.
+    void twoDaemonsNotifyOnce() {
+        QTemporaryDir dir;
+        qputenv("ALLOT_CLAUDE_DIR", dir.filePath("claude").toUtf8());
+        qputenv("ALLOT_STATE_DIR", dir.filePath("state").toUtf8());
+        qputenv("ALLOT_CONFIG_DIR", dir.filePath("config").toUtf8());
+        qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("omarchy.json").toUtf8());
+        qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
+        const qint64 now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
+        write(dir.filePath("claude/projects/-work-a/s.jsonl"),
+              assistantLine("m1", QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"),
+                            100, "/work/a"));
+        Budgets budgets;
+        budgets.set("/work/a", {20, -1});
+        QVERIFY(budgets.save());
+        {
+            Store store;
+            Readings::record(store, {{now - 1000, "weekly", 22, now + 24 * Hour, "statusline"}});
+        }
+        QMutex lock;
+        int sent = 0;
+        auto run = [&] {
+            Daemon daemon;
+            daemon.setNotifier([&](const QString &, const QString &, bool) { QMutexLocker l(&lock); ++sent; });
+            daemon.tick(now);
+        };
+        auto first = QtConcurrent::run(run);
+        auto second = QtConcurrent::run(run);
+        first.waitForFinished();
+        second.waitForFinished();
+        QCOMPARE(sent, 1);
     }
 
     // Older accounts have no 5-hour window (the endpoint reports none, or
