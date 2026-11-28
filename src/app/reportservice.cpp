@@ -15,10 +15,10 @@ struct Row {
     QString session;
 };
 
-QVector<Row> loadRows(const UsageReader &reader, qint64 since, const QString &account, const Attribution &attribution,
-                      const Budgets *budgets = nullptr) {
+QVector<Row> loadRows(const UsageReader &reader, const QString &provider, qint64 since, const QString &account,
+                      const Attribution &attribution, const Budgets *budgets = nullptr) {
     QVector<Row> rows;
-    for (const Message &m : reader.messages(since)) {
+    for (const Message &m : reader.messages(provider, since)) {
         Row r{m.ts, m.project, m.family, m.model, m.tokens, 0, m.session};
         if (attribution.account(r.session, r.ts) != account)
             continue;
@@ -30,10 +30,11 @@ QVector<Row> loadRows(const UsageReader &reader, qint64 since, const QString &ac
     return rows;
 }
 
-QVector<Reading> loadReadings(const UsageReader &reader, const QString &window, qint64 since, const QString &account,
-                              const Attribution &attribution) {
+QVector<Reading> loadReadings(const UsageReader &reader, const QString &provider, const QString &window, qint64 since,
+                              const QString &account, const Attribution &attribution) {
     QVector<Reading> kept;
     ReadingQuery query;
+    query.provider = provider;
     query.window = window;
     query.since = since;
     for (const Reading &r : reader.readings(query)) {
@@ -50,9 +51,10 @@ QVector<Reading> loadReadings(const UsageReader &reader, const QString &window, 
     return kept;
 }
 
-Fit cachedFit(FitCache &cache, const QString &account, const WindowSpec &window, const Prices &prices,
-              const QVector<Reading> &readings, const QVector<Row> &rows, qint64 now, bool refit) {
-    const CachedFit cached = cache.load(account, window.id);
+Fit cachedFit(FitCache &cache, const QString &provider, const QString &account, const WindowSpec &window,
+              const Prices &prices, const QVector<Reading> &readings, const QVector<Row> &rows, qint64 now,
+              bool refit) {
+    const CachedFit cached = cache.load(provider, account, window.id);
     if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.isEmpty())
         return cached.fit;
     QVector<Sample> samples;
@@ -61,7 +63,7 @@ Fit cachedFit(FitCache &cache, const QString &account, const WindowSpec &window,
         if (window.counts(r.family))
             samples.append({r.ts, r.family, r.units});
     const Fit fit = Calibration::fit(window, prices, readings, samples, 1.0);
-    cache.save(account, window.id, {fit, now});
+    cache.save(provider, account, window.id, {fit, now});
     return fit;
 }
 
@@ -110,11 +112,12 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
 
 CalibrationData ReportService::calibrationData(const QString &account, const WindowSpec &window) const {
     const qint64 now = m_clock.now();
-    const Attribution attribution(m_provider.info().primary(), m_reader, m_provider.plan(), m_provider.accounts());
+    const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const qint64 since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
-    data.readings = loadReadings(m_reader, window.id, since, account, attribution);
-    for (const Row &r : loadRows(m_reader, since - (8LL * 24 * 3600 * 1000), account, attribution))
+    data.readings = loadReadings(m_reader, m_provider.info().id, window.id, since, account, attribution);
+    for (const Row &r :
+         loadRows(m_reader, m_provider.info().id, since - (8LL * 24 * 3600 * 1000), account, attribution))
         if (window.counts(r.family))
             data.samples.append({r.ts, r.family, r.units});
     return data;
@@ -124,7 +127,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     const qint64 now = m_clock.now();
     const Accounts accounts = m_provider.accounts().accounts();
     const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
-    const Attribution attribution(m_provider.info().primary(), m_reader, m_provider.plan(), m_provider.accounts());
+    const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     Report report;
     report.now = now;
     report.account = accounts.get(account);
@@ -138,10 +141,11 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
 
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
-    const QVector<Row> rows = loadRows(m_reader, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
+    const QVector<Row> rows =
+        loadRows(m_reader, m_provider.info().id, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
 
     QHash<QString, ProjectUsage> projects;
-    for (const ProjectTotal &t : m_reader.projectTotals()) {
+    for (const ProjectTotal &t : m_reader.projectTotals(m_provider.info().id)) {
         // A merged project's history counts under the project it was merged into.
         const QString path = budgets.resolve(t.project);
         ProjectUsage &p = projects[path];
@@ -173,9 +177,10 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
 
     for (WindowState &window : report.windows) {
         WindowState *w = &window;
-        const QVector<Reading> readings =
-            loadReadings(m_reader, w->spec.id, now - (30LL * 24 * 3600 * 1000), account, attribution);
-        w->fit = cachedFit(m_cache, account, w->spec, m_provider.info().prices, readings, rows, now, request.refit);
+        const QVector<Reading> readings = loadReadings(m_reader, m_provider.info().id, w->spec.id,
+                                                       now - (30LL * 24 * 3600 * 1000), account, attribution);
+        w->fit = cachedFit(m_cache, m_provider.info().id, account, w->spec, m_provider.info().prices, readings, rows,
+                           now, request.refit);
         fillWindow(*w, readings, now);
 
         // Each project's cost in this window, in the fit's percentage points

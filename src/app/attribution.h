@@ -18,8 +18,8 @@
 // which that account can't answer until it resets.
 class Attribution {
   public:
-    // The primary window's schedule names the account a reset belongs to.
-    Attribution(const WindowSpec &primary, const UsageReader &reader, const PlanSource &source,
+    // The provider's primary window's schedule names the account a reset belongs to.
+    Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
                 const AccountSource &accounts);
     [[nodiscard]] QString account(const QString &session, qint64 ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
@@ -30,6 +30,7 @@ class Attribution {
 
   private:
     QString m_primary;
+    QString m_provider;
     QString m_window;  // the primary window's id
     qint64 m_length = 0;
     QHash<QString, qint64> m_phase, m_born;

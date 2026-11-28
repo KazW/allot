@@ -2,13 +2,13 @@
 
 #include <algorithm>
 
-Attribution::Attribution(const WindowSpec &primary, const UsageReader &reader, const PlanSource &source,
+Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
                          const AccountSource &accounts)
-    : m_primary(accounts.accounts().primary()), m_window(primary.id), m_length(primary.length),
-      m_spans(accounts.sessionSpans()) {
+    : m_primary(accounts.accounts().primary()), m_provider(provider.id), m_window(provider.primary().id),
+      m_length(provider.primary().length), m_spans(accounts.sessionSpans()) {
     for (const auto &account : accounts.accounts().all())
         m_accounts.append(account.id);
-    for (const SessionAccount &s : reader.sessionAccounts())
+    for (const SessionAccount &s : reader.sessionAccounts(m_provider))
         m_spans[s.session].append({s.since, s.account});
 
     // Each account's primary window resets on its own schedule (Omarchy reports
@@ -17,6 +17,7 @@ Attribution::Attribution(const WindowSpec &primary, const UsageReader &reader, c
     // the account at that moment, and the account can't answer anyone until
     // the reset.
     ReadingQuery scheduled;
+    scheduled.provider = m_provider;
     scheduled.window = m_window;
     scheduled.withAccount = true;
     scheduled.withReset = true;
@@ -35,6 +36,7 @@ Attribution::Attribution(const WindowSpec &primary, const UsageReader &reader, c
                 m_born[span.account] = span.since;
 
     ReadingQuery hits;
+    hits.provider = m_provider;
     hits.window = m_window;
     hits.source = Sources::LimitHit;
     hits.atLeast = 100;

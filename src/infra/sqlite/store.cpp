@@ -39,7 +39,7 @@ bool SqliteStore::migrate() {
     q.exec("PRAGMA synchronous=NORMAL");
     q.exec("PRAGMA user_version");
     const int version = q.next() ? q.value(0).toInt() : 0;
-    if (version >= 2)
+    if (version >= 3)
         return true;
 
     // files: how far each transcript has been read, so a scan only reads
@@ -81,11 +81,59 @@ bool SqliteStore::migrate() {
                 m_error = q.lastError().text();
                 return false;
             }
-    for (const char *statement : accounts)
+    if (version < 2)
+        for (const char *statement : accounts)
+            if (!q.exec(statement)) {
+                m_error = q.lastError().text();
+                return false;
+            }
+
+    // Version 3: usage, readings, sessions, alerts and the scan bookkeeping
+    // belong to a provider. Everything recorded before was Claude Code's, so
+    // the column's default (and the copies below) name it. The two tables
+    // whose primary key has to gain the provider are rebuilt; the fits cached
+    // in meta are dropped, since they were keyed without it and refit within
+    // minutes. All or nothing: a half-migrated database would be unreadable.
+    const std::array providers{
+        "ALTER TABLE messages ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
+        "CREATE INDEX IF NOT EXISTS messages_provider_ts ON messages(provider, ts)",
+        "ALTER TABLE files ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
+        "ALTER TABLE session_accounts ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
+        "CREATE TABLE readings_v3(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
+        " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
+        " PRIMARY KEY(provider, ts, source, window))",
+        "INSERT INTO readings_v3 SELECT 'claude', ts, source, window, percent, resets_at, session, account"
+        " FROM readings",
+        "DROP TABLE readings",
+        "ALTER TABLE readings_v3 RENAME TO readings",
+        "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+        "CREATE TABLE notified_v3(provider TEXT NOT NULL, project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
+        " PRIMARY KEY(provider, project, window, resets_at, level))",
+        "INSERT INTO notified_v3 SELECT 'claude', project, window, resets_at, level FROM notified",
+        "DROP TABLE notified",
+        "ALTER TABLE notified_v3 RENAME TO notified",
+        "CREATE TABLE projects_v3(provider TEXT NOT NULL, key TEXT NOT NULL, path TEXT NOT NULL,"
+        " PRIMARY KEY(provider, key))",
+        "INSERT INTO projects_v3 SELECT 'claude', key, path FROM projects",
+        "DROP TABLE projects",
+        "ALTER TABLE projects_v3 RENAME TO projects",
+        "DELETE FROM meta WHERE key LIKE 'fit.%'",
+        "PRAGMA user_version=3",
+    };
+    if (!q.exec("BEGIN IMMEDIATE")) {
+        m_error = q.lastError().text();
+        return false;
+    }
+    for (const char *statement : providers)
         if (!q.exec(statement)) {
             m_error = q.lastError().text();
+            q.exec("ROLLBACK");
             return false;
         }
+    if (!q.exec("COMMIT")) {
+        m_error = q.lastError().text();
+        return false;
+    }
     return true;
 }
 
@@ -104,11 +152,12 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
     q.exec();
 }
 
-QVector<Message> SqliteStore::messages(qint64 since) const {
+QVector<Message> SqliteStore::messages(const QString &provider, qint64 since) const {
     QVector<Message> rows;
     QSqlQuery q(m_db);
-    q.prepare(
-        "SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages WHERE ts >= ? ORDER BY ts");
+    q.prepare("SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages"
+              " WHERE provider = ? AND ts >= ? ORDER BY ts");
+    q.addBindValue(provider);
     q.addBindValue(since);
     q.exec();
     while (q.next()) {
@@ -125,11 +174,13 @@ QVector<Message> SqliteStore::messages(qint64 since) const {
     return rows;
 }
 
-QVector<ProjectTotal> SqliteStore::projectTotals() const {
+QVector<ProjectTotal> SqliteStore::projectTotals(const QString &provider) const {
     QVector<ProjectTotal> totals;
     QSqlQuery q(m_db);
-    q.exec(
-        "SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages GROUP BY project");
+    q.prepare("SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages"
+              " WHERE provider = ? GROUP BY project");
+    q.addBindValue(provider);
+    q.exec();
     while (q.next())
         totals.append({q.value(0).toString(),
                        {q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong(),
@@ -148,7 +199,7 @@ qint64 SqliteStore::lastMessageAt(const QString &session) const {
 QVector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
     QVector<Reading> readings;
     QString sql = "SELECT ts, percent, resets_at, source, IFNULL(session, ''), IFNULL(account, '') FROM readings"
-                  " WHERE window = ? AND ts >= ?";
+                  " WHERE provider = ? AND window = ? AND ts >= ?";
     if (!query.source.isEmpty())
         sql += " AND source = ?";
     if (query.withAccount)
@@ -160,6 +211,7 @@ QVector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
     sql += " ORDER BY ts";
     QSqlQuery q(m_db);
     q.prepare(sql);
+    q.addBindValue(query.provider);
     q.addBindValue(query.window);
     q.addBindValue(query.since);
     if (!query.source.isEmpty())
@@ -170,14 +222,15 @@ QVector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
         return readings;
     while (q.next())
         readings.append({q.value(0).toLongLong(), query.window, q.value(1).toDouble(), q.value(2).toLongLong(),
-                         q.value(3).toString(), q.value(4).toString(), q.value(5).toString()});
+                         q.value(3).toString(), q.value(4).toString(), q.value(5).toString(), query.provider});
     return readings;
 }
 
 std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT ts, percent, resets_at FROM readings WHERE window = ? AND source = ?"
+    q.prepare("SELECT ts, percent, resets_at FROM readings WHERE provider = ? AND window = ? AND source = ?"
               " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
+    q.addBindValue(series.provider);
     q.addBindValue(series.window);
     q.addBindValue(series.source);
     // An empty QString binds as NULL, which never equals ''.
@@ -192,19 +245,22 @@ std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
     return latest;
 }
 
-QVector<SessionAccount> SqliteStore::sessionAccounts() const {
+QVector<SessionAccount> SqliteStore::sessionAccounts(const QString &provider) const {
     QVector<SessionAccount> rows;
     QSqlQuery q(m_db);
-    q.exec("SELECT session, account, since FROM session_accounts");
+    q.prepare("SELECT session, account, since FROM session_accounts WHERE provider = ?");
+    q.addBindValue(provider);
+    q.exec();
     while (q.next())
-        rows.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toLongLong()});
+        rows.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toLongLong(), provider});
     return rows;
 }
 
 bool SqliteStore::insertReading(const Reading &reading) {
     QSqlQuery q(m_db);
-    q.prepare("INSERT OR IGNORE INTO readings(ts, source, window, percent, resets_at, session, account)"
-              " VALUES(?, ?, ?, ?, ?, ?, ?)");
+    q.prepare("INSERT OR IGNORE INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
+              " VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
+    q.addBindValue(reading.provider);
     q.addBindValue(reading.ts);
     q.addBindValue(reading.source);
     q.addBindValue(reading.window);
@@ -219,20 +275,22 @@ void SqliteStore::recordSession(const SessionAccount &session) {
     // A session's latest account wins from the moment it was first seen
     // running as it; a resumed session that switched gets a new row.
     QSqlQuery q(m_db);
-    q.prepare("INSERT OR IGNORE INTO session_accounts(session, account, since) VALUES(?, ?, ?)");
+    q.prepare("INSERT OR IGNORE INTO session_accounts(provider, session, account, since) VALUES(?, ?, ?, ?)");
+    q.addBindValue(session.provider);
     q.addBindValue(session.session);
     q.addBindValue(session.account);
     q.addBindValue(session.since);
     q.exec();
 }
 
-CachedFit SqliteStore::load(const QString &account, const QString &window) const {
-    const QString key = "fit." + account + "." + window;
+CachedFit SqliteStore::load(const QString &provider, const QString &account, const QString &window) const {
+    const QString key = "fit." + provider + "." + account + "." + window;
     return {Fit::fromJson(QJsonDocument::fromJson(meta(key).toUtf8()).object()), meta(key + ".at").toLongLong()};
 }
 
-void SqliteStore::save(const QString &account, const QString &window, const CachedFit &cached) {
-    const QString key = "fit." + account + "." + window;
+void SqliteStore::save(const QString &provider, const QString &account, const QString &window,
+                       const CachedFit &cached) {
+    const QString key = "fit." + provider + "." + account + "." + window;
     setMeta(key, QString::fromUtf8(QJsonDocument(cached.fit.toJson()).toJson(QJsonDocument::Compact)));
     setMeta(key + ".at", QString::number(cached.at));
 }
@@ -255,8 +313,9 @@ bool SqliteStore::firstTime(const Alert &alert) {
         return false;
     bool claimed = false;
     QSqlQuery seen(m_db);
-    seen.prepare("SELECT 1 FROM notified WHERE project = ? AND window = ? AND level = ?"
+    seen.prepare("SELECT 1 FROM notified WHERE provider = ? AND project = ? AND window = ? AND level = ?"
                  " AND ABS(resets_at - ?) <= ? LIMIT 1");
+    seen.addBindValue(alert.provider);
     seen.addBindValue(alert.project);
     seen.addBindValue(alert.window);
     seen.addBindValue(alert.level);
@@ -265,7 +324,8 @@ bool SqliteStore::firstTime(const Alert &alert) {
     if (seen.exec() && !seen.next()) {
         seen.finish();
         QSqlQuery q(m_db);
-        q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
+        q.prepare("INSERT OR IGNORE INTO notified(provider, project, window, resets_at, level) VALUES(?, ?, ?, ?, ?)");
+        q.addBindValue(alert.provider);
         q.addBindValue(alert.project);
         q.addBindValue(alert.window);
         q.addBindValue(alert.resetsAt);
@@ -296,10 +356,12 @@ QHash<QString, qint64> SqliteStore::offsets() const {
     return offsets;
 }
 
-QHash<QString, QString> SqliteStore::projectFolders() const {
+QHash<QString, QString> SqliteStore::projectFolders(const QString &provider) const {
     QHash<QString, QString> projects;
     QSqlQuery q(m_db);
-    q.exec("SELECT key, path FROM projects");
+    q.prepare("SELECT key, path FROM projects WHERE provider = ?");
+    q.addBindValue(provider);
+    q.exec();
     while (q.next())
         projects.insert(q.value(0).toString(), q.value(1).toString());
     return projects;
@@ -309,23 +371,26 @@ int SqliteStore::commit(const ScanBatch &batch) {
     m_db.transaction();
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);
-        q.prepare("INSERT OR REPLACE INTO projects(key, path) VALUES(?, ?)");
+        q.prepare("INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
+        q.addBindValue(batch.provider);
         q.addBindValue(link.folder);
         q.addBindValue(link.path);
         q.exec();
         // Rows written before the folder's real path was known used the
         // provisional name; move them over.
-        q.prepare("UPDATE messages SET project = ? WHERE project = ?");
+        q.prepare("UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
         q.addBindValue(link.path);
+        q.addBindValue(batch.provider);
         q.addBindValue(link.provisional);
         q.exec();
     }
     int stored = 0;
     QSqlQuery insert(m_db);
     insert.prepare(
-        "INSERT OR REPLACE INTO messages(id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        "INSERT OR REPLACE INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h,"
+        " cr) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const Message &m : batch.messages) {
+        insert.addBindValue(batch.provider);
         insert.addBindValue(m.id);
         insert.addBindValue(m.ts);
         insert.addBindValue(m.project);
@@ -343,7 +408,8 @@ int SqliteStore::commit(const ScanBatch &batch) {
     for (const Reading &reading : batch.readings)
         insertReading(reading);
     QSqlQuery done(m_db);
-    done.prepare("INSERT OR REPLACE INTO files(path, size, offset) VALUES(?, ?, ?)");
+    done.prepare("INSERT OR REPLACE INTO files(provider, path, size, offset) VALUES(?, ?, ?, ?)");
+    done.addBindValue(batch.provider);
     done.addBindValue(batch.path);
     done.addBindValue(batch.size);
     done.addBindValue(batch.offset);

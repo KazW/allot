@@ -32,7 +32,7 @@ QVector<Reading> limitsOf(const QJsonArray &limits, qint64 fetched, const QStrin
         const qint64 resets = Times::parse(limit.value("resetsAt"));
         if (resets <= 0)
             continue;  // A paused or unknown window says nothing about this one.
-        readings.append({fetched, window, percent, resets, "omarchy", {}, account});
+        readings.append({fetched, window, percent, resets, "omarchy", {}, account, {}});
     }
     return readings;
 }

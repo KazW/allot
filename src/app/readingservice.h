@@ -5,11 +5,13 @@
 #include "domain/usage_store.h"
 
 #include <QVector>
+#include <utility>
 
 // Takes the plan's official readings into the store.
 class ReadingService {
   public:
-    explicit ReadingService(UsageStore &store) : m_store(store) {}
+    // For one provider's readings: it stamps its id on what it records.
+    ReadingService(UsageStore &store, QString provider) : m_store(store), m_provider(std::move(provider)) {}
 
     // Stores the readings that changed since the last one of their series (or
     // are five minutes newer), so an idle status line doesn't flood the
@@ -20,4 +22,5 @@ class ReadingService {
 
   private:
     UsageStore &m_store;
+    QString m_provider;
 };

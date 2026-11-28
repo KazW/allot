@@ -5,7 +5,7 @@
 void SessionService::recordSession(const SessionEvent &event, const QString &account) {
     if (event.session.isEmpty() || account.isEmpty())
         return;
-    m_store.recordSession({event.session, account, m_clock.now()});
+    m_store.recordSession({event.session, account, m_clock.now(), m_provider.info().id});
 }
 
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {

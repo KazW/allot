@@ -1,9 +1,16 @@
 #include "app/syncservice.h"
 
-UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.projectFolders()}; }
+UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.projectFolders(m_provider.info().id)}; }
 
+// Everything a provider's source finds is stored as that provider's.
 BatchSink SyncService::sink() {
-    return [this](const ScanBatch &batch) { return m_ledger.commit(batch); };
+    return [this](const ScanBatch &found) {
+        ScanBatch batch = found;
+        batch.provider = m_provider.info().id;
+        for (Reading &reading : batch.readings)
+            reading.provider = batch.provider;
+        return m_ledger.commit(batch);
+    };
 }
 
 ScanResult SyncService::scan(const ScanProgress &progress) {

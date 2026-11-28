@@ -43,8 +43,12 @@ class Scan {
   public:
     Scan(ScanLedger &ledger, const QString &projects) : m_ledger(ledger), m_scanner(projects) {}
     ScanResult scanAll() {
-        UsageCursor cursor{m_ledger.offsets(), m_ledger.projectFolders()};
-        return m_scanner.scanAll(cursor, [this](const ScanBatch &batch) { return m_ledger.commit(batch); });
+        UsageCursor cursor{m_ledger.offsets(), m_ledger.projectFolders("claude")};
+        return m_scanner.scanAll(cursor, [this](const ScanBatch &found) {
+            ScanBatch batch = found;
+            batch.provider = "claude";
+            return m_ledger.commit(batch);
+        });
     }
 
   private:
@@ -351,11 +355,12 @@ class AllotTests : public QObject {
                   .toJson());
         SqliteStore store(dir.filePath("allot.db"));
         const qint64 hit = workReset - (3LL * 24 * Hour);
-        ReadingService(store).record(Readings::fromLimitMessage(
-            "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
+        ReadingService(store, "claude")
+            .record(Readings::fromLimitMessage("You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)",
+                                               hit, "s1"));
 
         const ClaudeProvider claude;
-        const Attribution attribution(claude.info().primary(), store, claude.plan(), claude.accounts());
+        const Attribution attribution(claude.info(), store, claude.plan(), claude.accounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
         QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
@@ -392,9 +397,9 @@ class AllotTests : public QObject {
     void recordsOnlyChangedReadings() {
         const QTemporaryDir dir;
         SqliteStore store(dir.filePath("allot.db"));
-        QCOMPARE(ReadingService(store).record({reading(1000, "weekly", 10, 5000, "statusline")}), 1);
-        QCOMPARE(ReadingService(store).record({reading(2000, "weekly", 10, 5000, "statusline")}), 0);
-        QCOMPARE(ReadingService(store).record({reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
+        QCOMPARE(ReadingService(store, "claude").record({reading(1000, "weekly", 10, 5000, "statusline")}), 1);
+        QCOMPARE(ReadingService(store, "claude").record({reading(2000, "weekly", 10, 5000, "statusline")}), 0);
+        QCOMPARE(ReadingService(store, "claude").record({reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
     }
 
     void reportSplitsTheOfficialPercentage() {
@@ -405,8 +410,9 @@ class AllotTests : public QObject {
         write(projects + "/-work-b/s.jsonl", assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/b"));
         SqliteStore store(dir.filePath("allot.db"));
         Scan(store, projects).scanAll();
-        ReadingService(store).record(
-            {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
+        ReadingService(store, "claude")
+            .record({reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour),
+                             "omarchy")});
         Budgets budgets;
         budgets.set("/work/a", Budget::of({{"weekly", 20}}));
         const Report r = ReportService(ClaudeProvider(), store, store, ProjectNames(GitWorkspace()),
@@ -461,7 +467,7 @@ class AllotTests : public QObject {
         // Each pass builds new objects over the same database, as a restart does.
         const auto pass = [&](qint64 now, qint64 resetsAt, double level) {
             SqliteStore store;
-            ReadingService(store).record({reading(now - 1000, window, level, resetsAt, "statusline")});
+            ReadingService(store, "claude").record({reading(now - 1000, window, level, resetsAt, "statusline")});
             write(transcript,
                   assistantLine(QString("m%1").arg(++n),
                                 QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"),
@@ -506,7 +512,8 @@ class AllotTests : public QObject {
         budgets.set("/work/a", Budget::of({{"weekly", 20}}));
         {
             SqliteStore store;
-            ReadingService(store).record({reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
+            ReadingService(store, "claude")
+                .record({reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
         }
         QMutex lock;
         int sent = 0;
@@ -610,8 +617,9 @@ class AllotTests : public QObject {
         delete store;
         store = new SqliteStore(dir.filePath("allot.db"));
         Scan(*store, projects).scanAll();
-        ReadingService(*store).record(
-            {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
+        ReadingService(*store, "claude")
+            .record({reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour),
+                             "omarchy")});
         if (keep)
             *keep = store;
         return ReportService(ClaudeProvider(), *store, *store, ProjectNames(GitWorkspace()),
@@ -1015,7 +1023,7 @@ class AllotTests : public QObject {
 
     void readingServiceSkipsUnchangedReadings() {
         FakeUsageStore store;
-        ReadingService service(store);
+        ReadingService service(store, "claude");
         Reading r;
         r.ts = 1'000'000;
         r.window = "weekly";
@@ -1034,7 +1042,7 @@ class AllotTests : public QObject {
     void syncServiceImportsOnlyWhenTheSourceChanged() {
         FakeUsageStore store;
         FakeScanLedger ledger;
-        ReadingService readings(store);
+        ReadingService readings(store, "fake");
         FakeProvider provider;
         Reading r;
         r.ts = 5000;
@@ -1062,7 +1070,7 @@ class AllotTests : public QObject {
         FakeScanLedger ledger;
         ledger.read.insert("/t/a", 30);
         ledger.folders.insert("-a", "/p/a");
-        ReadingService readings(store);
+        ReadingService readings(store, "fake");
         FakeProvider provider;
         ScanBatch batch;
         batch.path = "/t/a";
@@ -1088,7 +1096,7 @@ class AllotTests : public QObject {
         const FakeClock clock(10'000);
         const ProjectNames names(workspaces);
         const ReportService reports(provider, store, cache, names, clock);
-        ReadingService readings(store);
+        ReadingService readings(store, "fake");
         SyncService sync(provider, ledger, readings);
         BudgetService budgets(budgetStore);
         SessionService sessions(provider, sync, readings, store, reports, budgets, clock);
@@ -1204,6 +1212,7 @@ class AllotTests : public QObject {
         week.percent = 30;
         week.resetsAt = now + (24 * Hour);
         week.source = "poll";
+        week.provider = "fake";
         Reading day = week;
         day.window = "fake.day";
         day.percent = 50;
@@ -1266,6 +1275,7 @@ class AllotTests : public QObject {
         day.percent = 50;
         day.resetsAt = now - Hour;
         day.source = "poll";
+        day.provider = "fake";
         store.stored = {day};
         const Report r = ReportService(provider, store, cache, names, clock).build(Budgets());
         QVERIFY(!r.window("fake.day")->known);
@@ -1303,12 +1313,121 @@ class AllotTests : public QObject {
         day.percent = 10;
         day.resetsAt = now + Hour;
         day.source = "poll";
+        day.provider = "fake";
         store.stored = {day};
         const Report r = ReportService(provider, store, cache, names, clock).build(Budgets());
         const ProjectUsage *a = r.find("/p/a");
         QVERIFY(a);
         QCOMPARE(a->usage("fake.day").tokens.output, qint64(1000));
         QCOMPARE(a->usage("fake.week").tokens.output, qint64(2000));
+    }
+
+    // A database written before providers existed: everything in it was Claude's.
+    void aDatabaseFromBeforeProvidersMigratesToClaude() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("old.db");
+        {
+            QSqlDatabase old = QSqlDatabase::addDatabase("QSQLITE", "legacy");
+            old.setDatabaseName(path);
+            QVERIFY(old.open());
+            QSqlQuery q(old);
+            for (const char *sql : {
+                     "CREATE TABLE files(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER)",
+                     "CREATE TABLE projects(key TEXT PRIMARY KEY, path TEXT NOT NULL)",
+                     "CREATE TABLE messages(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, project TEXT NOT NULL,"
+                     " session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER, cw5m INTEGER,"
+                     " cw1h INTEGER, cr INTEGER)",
+                     "CREATE TABLE readings(ts INTEGER NOT NULL, source TEXT NOT NULL, window TEXT NOT NULL,"
+                     " percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
+                     " PRIMARY KEY(ts, source, window))",
+                     "CREATE TABLE notified(project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
+                     " PRIMARY KEY(project, window, resets_at, level))",
+                     "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)",
+                     "CREATE TABLE session_accounts(session TEXT NOT NULL, account TEXT NOT NULL,"
+                     " since INTEGER NOT NULL, PRIMARY KEY(session, account))",
+                     "INSERT INTO files VALUES('/t/a', 10, 10)",
+                     "INSERT INTO projects VALUES('-a', '/p/a')",
+                     "INSERT INTO messages VALUES('m1', 100, '/p/a', 's1', 'opus', 'opus', 1, 2, 3, 4, 5)",
+                     "INSERT INTO readings VALUES(200, 'statusline', 'weekly', 33, 900, 's1', 'main')",
+                     "INSERT INTO notified VALUES('/p/a', 'weekly', 900, 1)",
+                     "INSERT INTO session_accounts VALUES('s1', 'main', 50)",
+                     "INSERT INTO meta VALUES('fit.main.weekly', 'stale')",
+                     "INSERT INTO meta VALUES('other', 'kept')",
+                     "PRAGMA user_version=2",
+                 })
+                QVERIFY2(q.exec(sql), sql);
+        }
+        QSqlDatabase::removeDatabase("legacy");
+
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        QCOMPARE(store.messages("claude", 0).size(), 1);
+        QCOMPARE(store.messages("claude", 0).first().tokens.output, qint64(2));
+        QVERIFY(store.messages("other", 0).isEmpty());
+        QCOMPARE(store.projectTotals("claude").size(), 1);
+        QCOMPARE(store.projectFolders("claude").value("-a"), QString("/p/a"));
+        QVERIFY(store.projectFolders("other").isEmpty());
+        QCOMPARE(store.offset("/t/a"), qint64(10));
+        ReadingQuery query;
+        query.provider = "claude";
+        query.window = "weekly";
+        QCOMPARE(store.readings(query).size(), 1);
+        QCOMPARE(store.readings(query).first().account, QString("main"));
+        query.provider = "other";
+        QVERIFY(store.readings(query).isEmpty());
+        QCOMPARE(store.sessionAccounts("claude").size(), 1);
+        QVERIFY(store.sessionAccounts("other").isEmpty());
+        QVERIFY(!store.firstTime({"/p/a", "weekly", 900, 1, "claude"}));  // already told
+        QVERIFY(store.firstTime({"/p/a", "weekly", 900, 1, "other"}));
+        // Fits were keyed without a provider: dropped, so they fit again.
+        QCOMPARE(store.load("claude", "main", "weekly").at, qint64(0));
+        QSqlQuery q(store.db());
+        q.exec("SELECT value FROM meta WHERE key = 'other'");
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toString(), QString("kept"));
+        q.exec("PRAGMA user_version");
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 3);
+    }
+
+    void twoProvidersKeepTheirOwnUsageAndReadings() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SqliteStore store(dir.filePath("allot.db"));
+        QVERIFY(store.ok());
+        for (const QString &provider : QStringList{"claude", "other"}) {
+            ScanBatch batch;
+            batch.provider = provider;
+            batch.path = "/t/" + provider;
+            Message m;
+            m.id = "same-id-" + provider;
+            m.ts = 100;
+            m.project = "/p/a";
+            m.tokens.output = provider == "claude" ? 1 : 20;
+            batch.messages.append(m);
+            batch.projects.append({"-a", "/p/" + provider, "/p/a"});
+            QCOMPARE(store.commit(batch), 1);
+            Reading r;
+            r.provider = provider;
+            r.ts = 5;
+            r.source = "poll";
+            r.window = "w";
+            r.percent = provider == "claude" ? 10 : 90;
+            QVERIFY(store.insertReading(r));
+        }
+        QCOMPARE(store.messages("claude", 0).first().tokens.output, qint64(1));
+        QCOMPARE(store.messages("other", 0).first().tokens.output, qint64(20));
+        QCOMPARE(store.projectFolders("other").value("-a"), QString("/p/other"));
+        ReadingQuery query;
+        query.window = "w";
+        query.provider = "other";
+        QCOMPARE(store.readings(query).first().percent, 90.0);
+        CachedFit cached;
+        cached.at = 7;
+        store.save("claude", "main", "w", cached);
+        QCOMPARE(store.load("claude", "main", "w").at, qint64(7));
+        QCOMPARE(store.load("other", "main", "w").at, qint64(0));
     }
 
     void aSetupStatusSpeaksInParts() {

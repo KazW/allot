@@ -20,7 +20,7 @@ bool Runtime::open() {
     }
     Provider &provider = *m_providers.front();
     m_reports = std::make_unique<ReportService>(provider, *m_store, *m_store, m_names, m_clock);
-    m_readings = std::make_unique<ReadingService>(*m_store);
+    m_readings = std::make_unique<ReadingService>(*m_store, provider.info().id);
     m_sync = std::make_unique<SyncService>(provider, *m_store, *m_readings);
     m_alerts = std::make_unique<NotificationService>(provider, *m_reports, *m_store, m_notifier);
     m_sessions =

@@ -4,7 +4,8 @@
 
 int ReadingService::record(const QVector<Reading> &readings) {
     int written = 0;
-    for (const auto &r : readings) {
+    for (Reading r : readings) {
+        r.provider = m_provider;
         // Polled sources repeat themselves; only a change (or five minutes)
         // is worth a row. A limit message is a fact, and always counts.
         if (r.source != Sources::LimitHit) {

@@ -20,4 +20,5 @@ struct Reading {
     QString source;       // where it came from: an adapter's own label, or Sources::LimitHit
     QString session;      // the agent session it came from, when known
     QString account;      // the account it describes; empty: the session's account at ts
+    QString provider;     // whose plan it is; the reading service sets it
 };

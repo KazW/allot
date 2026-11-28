@@ -17,7 +17,8 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                 if (state != "near" && state != "over")
                     continue;
                 const int level = state == "over" ? 2 : 1;
-                if (!m_log.firstTime({account.id + ":" + p.path, window.spec.id, window.resetsAt, level}))
+                if (!m_log.firstTime(
+                        {account.id + ":" + p.path, window.spec.id, window.resetsAt, level, m_provider.info().id}))
                     continue;
                 const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.label));
                 const QString title =
