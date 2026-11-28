@@ -1,4 +1,4 @@
-// allot – each project's share of your Claude plan, and a budget for it.
+// allot – each project's share of your coding agent's plan, and a budget for it.
 
 #include <QCoreApplication>
 #include <QGuiApplication>

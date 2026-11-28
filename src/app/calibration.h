@@ -19,7 +19,7 @@ constexpr int MinimumIntervals = 6;
 // scale that turns cost into percentage points. Only the latest window
 // counts: Anthropic changes the allotment from week to week, so other
 // weeks' rates say nothing about this one. A step that rose far more
-// than local usage explains was mostly someone else (claude.ai, another
+// than local usage explains was mostly someone else (another app, another
 // machine), so it's dropped and the fit runs again.
 Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
         const QVector<Sample> &samples, double minStep);

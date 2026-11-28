@@ -64,7 +64,7 @@ QByteArray readStdin() {
     return in.readAll();
 }
 
-// "  weekly 25.0%  session –  fable –": a budget's share in each window.
+// "  weekly 25.0%  session –": a budget's share in each window.
 QString budgetText(const ProviderInfo &provider, const Budget &budget) {
     QString text;
     for (const WindowSpec &w : provider.windows)
@@ -79,7 +79,7 @@ QStringList windowIds(const ProviderInfo &provider) {
     return ids;
 }
 
-// "--weekly N, --session N, --fable N", as the provider declares them.
+// "--weekly N, --session N", as the provider declares them.
 QString windowFlags(const ProviderInfo &provider) {
     QStringList flags;
     for (const QString &id : windowIds(provider))

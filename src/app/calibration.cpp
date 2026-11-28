@@ -129,7 +129,7 @@ double dot(const QVector<double> &a, const QVector<double> &b) {
 }
 
 // Fits rows to deltas with one pass of outlier removal: a step that rose far
-// more than local usage explains was mostly someone else (claude.ai, another
+// more than local usage explains was mostly someone else (another app, another
 // machine), so it's dropped and the fit runs again.
 QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<double> &deltas, int *kept, int *outliers,
                           double *rmse) {

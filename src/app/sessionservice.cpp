@@ -24,7 +24,7 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     if (!event.transcript.isEmpty())
         m_sync.scanUnit(event.transcript);
 
-    // The status line runs with the session's CLAUDE_CONFIG_DIR, so this is
+    // The status line runs in the session's environment, so this is
     // the account whose plan the numbers describe.
     const QString account = m_provider.accounts().currentAccount();
     const qint64 now = m_clock.now();

@@ -32,7 +32,7 @@ struct Budget {
 
 // The budgets, names and merges, keyed by project path, as the budgets file
 // (~/.config/allot/budgets.json) holds them:
-// {"projects": {"/home/me/Work/app": {"weekly": 25, "session": 40, "fable": 30}},
+// {"projects": {"/home/me/Work/app": {"weekly": 25, "session": 40}},
 //  (each project maps window ids to percents; the keys are the ids the
 //  providers declare, which for the first provider are the names this file
 //  has always used, so a file from before windows were declared reads as it is)

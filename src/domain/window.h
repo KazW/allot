@@ -60,9 +60,9 @@ struct Prices {
 
 // What a provider is, as far as the rest of allot needs to know.
 struct ProviderInfo {
-    QString id;        // "claude": stored with every row
-    QString name;      // "Claude Code": what to call the agent
-    QString planName;  // "Claude plan": what its limits are the limits of
+    QString id;        // "codex": stored with every row
+    QString name;      // "Codex CLI": what to call the agent
+    QString planName;  // "Codex plan": what its limits are the limits of
     QVector<WindowSpec> windows;
     Prices prices;
 

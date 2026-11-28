@@ -11,8 +11,8 @@
 #include <QStringList>
 #include <QVector>
 
-// Which account a response came from. Transcripts are shared between
-// accounts, so this pieces it together from every account's session-env
+// Which account a response came from. The agent's records are shared
+// between accounts, so this pieces it together from every account's session-env
 // folders, what the hook and status line recorded, and the "you've hit your
 // weekly limit" messages, whose reset time names the account and after
 // which that account can't answer until it resets.
