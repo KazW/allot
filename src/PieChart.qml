@@ -11,6 +11,8 @@ Item {
     property var slices: []
     property bool known: true
     property int focused: -1
+    // Whether the segments other than the focused one fade.
+    property bool dimOthers: true
     property var colorFor: function(index) { return "gray" }
     property color gap: "black"
     property color over: "red"
@@ -39,6 +41,7 @@ Item {
 
     onSlicesChanged: canvas.requestPaint()
     onFocusedChanged: canvas.requestPaint()
+    onDimOthersChanged: canvas.requestPaint()
     onPaletteRevisionChanged: canvas.requestPaint()
     onKnownChanged: canvas.requestPaint()
 
@@ -60,7 +63,7 @@ Item {
                 return
             }
             Model.paint(ctx, {
-                cx: cx, cy: cy, radius: radius, pull: pull, slices: chart.slices, focused: chart.focused,
+                cx: cx, cy: cy, radius: radius, pull: pull, slices: chart.slices, focused: chart.focused, dim: chart.dimOthers,
                 color: chart.colorFor, gap: chart.gap, over: chart.over, lineWidth: 2
             })
         }

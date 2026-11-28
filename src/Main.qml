@@ -341,6 +341,9 @@ ApplicationWindow {
                         slices: win.pie.slices
                         known: win.pie.known
                         focused: win.pieFocus
+                        // The selection is always there, so it is pulled out
+                        // without fading the rest; pointing at one fades them.
+                        dimOthers: win.pieHover >= 0
                         colorFor: win.sliceColor
                         paletteRevision: win.segmentColors.length + (theme.dark ? 100 : 0) + theme.background.length
                         gap: theme.background
@@ -358,7 +361,7 @@ ApplicationWindow {
                         font.family: theme.fontFamily
                         font.pixelSize: 14
                         font.bold: true
-                        color: win.pieSlice && win.pieSlice.state === "over" ? theme.danger : theme.foreground
+                        color: win.pieHover >= 0 && win.pieSlice && win.pieSlice.state === "over" ? theme.danger : theme.foreground
                         text: !win.pie.known ? qsTr("no readings yet")
                               : win.pieHover >= 0 && win.pieSlice ? win.sliceName(win.pieSlice)
                               : qsTr("%1 used").arg(win.pct(win.pie.used))

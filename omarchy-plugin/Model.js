@@ -83,13 +83,18 @@ function parseColors(toml) {
   return colors
 }
 
+// For themes (or desktops without Omarchy) that name too few colors to tell
+// segments apart, a palette of its own fills in after the theme's.
+var FallbackColors = ["#7aa2f7", "#bb9af7", "#7dcfff", "#9ece6a", "#e0af68", "#f7768e", "#73daca", "#ff9e64"]
+
 function palette(colors) {
   var seen = {}
   var out = []
-  PaletteKeys.forEach(function(k) {
-    var c = colors[k]
+  var add = function(c) {
     if (c && !seen[c.toLowerCase()]) { seen[c.toLowerCase()] = true; out.push(c) }
-  })
+  }
+  PaletteKeys.forEach(function(k) { add(colors ? colors[k] : null) })
+  if (out.length < 4) FallbackColors.forEach(add)
   return out
 }
 
@@ -97,17 +102,19 @@ function palette(colors) {
 // window both draw with it. Each segment is filled from the center and edged
 // in the background color; slices() folds anything thin enough for those
 // edges to swallow into one segment, so every segment reads to the center.
-//   o: { cx, cy, radius, pull, slices, focused, color(i), gap, over, lineWidth }
+//   o: { cx, cy, radius, pull, slices, focused, dim, color(i), gap, over, lineWidth }
+// The focused segment is pulled out; with dim (the default) the rest fade.
 function paint(ctx, o) {
   var lineWidth = o.lineWidth || 2
   var sweeps = o.slices.map(function(s) { return Math.max(0, s.share) / 100 * Math.PI * 2 })
   var radiusOf = function(i) { return i === o.focused ? o.radius + o.pull : o.radius }
   var drawn = sweeps.filter(function(w) { return w > 0 }).length
+  var dim = o.dim !== false && o.focused >= 0
 
   var angle = -Math.PI / 2
   for (var i = 0; i < o.slices.length; i++) {
     if (sweeps[i] > 0) {
-      ctx.globalAlpha = o.focused < 0 || i === o.focused ? 1 : 0.6
+      ctx.globalAlpha = !dim || i === o.focused ? 1 : 0.6
       ctx.fillStyle = o.color(i)
       ctx.beginPath()
       ctx.moveTo(o.cx, o.cy)

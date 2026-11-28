@@ -63,8 +63,13 @@ Item {
 
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')
     var palette = Model.palette(colors)
-    check("palette takes theme hex colors only, without repeats",
-          palette.length === 2 && palette[0] === "#82FB9C" && palette[1] === "#829dd4")
+    check("palette takes theme hex colors first, without repeats",
+          palette[0] === "#82FB9C" && palette[1] === "#829dd4" && palette.indexOf("<img src=x>") < 0
+          && palette.filter(function(c) { return c.toLowerCase() === "#82fb9c" }).length === 1)
+    check("a theme with too few colors gets the fallback palette", Model.palette({ accent: "#FFD60A" }).length >= 4
+          && Model.palette({}).length >= 4)
+    var rich = {}; Model.PaletteKeys.forEach(function(k, i) { rich[k] = "#0000" + (10 + i) })
+    check("a full theme uses only its own colors", Model.palette(rich).length === Model.PaletteKeys.length)
     Qt.quit()
   }
 }
