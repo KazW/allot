@@ -10,17 +10,28 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "accounts.h"
-#include "budgets.h"
-#include "calibration.h"
-#include "daemon.h"
-#include "mcpserver.h"
-#include "readings.h"
-#include "report.h"
-#include "scanner.h"
-#include "store.h"
-#include "theme.h"
-#include "translator.h"
+#include "app/attribution.h"
+#include "app/budgetservice.h"
+#include "app/budgethistory.h"
+#include "app/calibration.h"
+#include "app/notificationservice.h"
+#include "app/projectnames.h"
+#include "app/readingservice.h"
+#include "app/reportservice.h"
+#include "app/sessionservice.h"
+#include "app/syncservice.h"
+#include "domain/budgets.h"
+#include "fakes.h"
+#include "infra/claude/accounts.h"
+#include "infra/claude/readings.h"
+#include "infra/claude/scanner.h"
+#include "infra/config/budgetfile.h"
+#include "infra/omarchy/theme.h"
+#include "infra/omarchy/translator.h"
+#include "infra/omarchy/usage.h"
+#include "infra/sqlite/store.h"
+#include "infra/workspace/gitworkspace.h"
+#include "mcp/mcpserver.h"
 
 namespace {
 const qint64 Hour = 3600LL * 1000;
@@ -64,6 +75,9 @@ const char *const OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limi
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
             {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
 
+bool saveBudgets(const Budgets &budgets, const QString &path) { return BudgetFile(path).save(budgets).ok(); }
+bool loadBudgets(Budgets &budgets, const QString &path) { return BudgetFile(path).load(budgets).ok(); }
+
 void write(const QString &path, const QByteArray &contents, bool append = false) {
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile file(path);
@@ -106,6 +120,21 @@ class AllotTests : public QObject {
         QCOMPARE(Scanner::canonicalProject("/home/me/app/"), QString("/home/me/app"));
     }
 
+    // Report::find cleans paths without QDir, which the domain doesn't use.
+    void findsProjectsLikeQDirCleansPaths() {
+        ProjectUsage app;
+        app.path = "/work/app";
+        Report report;
+        report.projects = {app};
+        const QStringList directories{"/work/app",          "/work/app/src", "/work//app/./src/..", "/work/app/",
+                                      "/work/other/../app", "/work/app/..",  "/work/apple",         "/../work/app"};
+        for (const QString &directory : directories) {
+            const QString clean = QDir::cleanPath(directory);
+            const bool inside = clean == "/work/app" || clean.startsWith("/work/app/");
+            QVERIFY2((report.find(directory) != nullptr) == inside, qPrintable(directory));
+        }
+    }
+
     void scansIncrementallyAndDeduplicates() {
         const QTemporaryDir dir;
         const QString projects = dir.filePath("projects");
@@ -114,7 +143,7 @@ class AllotTests : public QObject {
         write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
                         + assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
                         + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50));
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         QVERIFY(store.ok());
         Scanner scanner(store, projects);
         scanner.scanAll();
@@ -140,7 +169,7 @@ class AllotTests : public QObject {
         write(projects + "/-work-app/s1.jsonl", assistantLine("msg_main", "2026-11-27T10:00:00.000Z", 1));
         write(projects + "/-work-app/s1/subagents/agent-1.jsonl",
               assistantLine("msg_sub", "2026-11-27T10:00:00.000Z", 2));
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         Scanner(store, projects).scanAll();
         QSqlQuery q(store.db());
         q.exec("SELECT COUNT(DISTINCT project), COUNT(*) FROM messages");
@@ -289,12 +318,12 @@ class AllotTests : public QObject {
                                                                          {"percent", 1.0},
                                                                          {"resetsAt", "2026-12-02T04:00:00Z"}}}}}}}})
                   .toJson());
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         const qint64 hit = workReset - (3LL * 24 * Hour);
-        Readings::record(store, Readings::fromLimitMessage(
-                                    "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
+        ReadingService(store).record(Readings::fromLimitMessage(
+            "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
 
-        const Reports::Attribution attribution(store, Accounts::load());
+        const Attribution attribution(store, OmarchyUsage(), ClaudeAccounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
         QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
@@ -319,7 +348,7 @@ class AllotTests : public QObject {
         QCOMPARE(readings[1].window, QString("weekly"));
 
         const QJsonObject record = QJsonDocument::fromJson(OmarchyFixture).object();
-        const auto omarchy = Readings::fromOmarchyRecord(record);
+        const auto omarchy = OmarchyUsage::fromRecord(record);
         QCOMPARE(omarchy.size(), 2);  // Top level: one account, two windows.
         QCOMPARE(omarchy[0].percent, 89.0);
         // Fable's own allowance is a window of its own.
@@ -329,10 +358,10 @@ class AllotTests : public QObject {
 
     void recordsOnlyChangedReadings() {
         const QTemporaryDir dir;
-        Store store(dir.filePath("allot.db"));
-        QCOMPARE(Readings::record(store, {reading(1000, "weekly", 10, 5000, "statusline")}), 1);
-        QCOMPARE(Readings::record(store, {reading(2000, "weekly", 10, 5000, "statusline")}), 0);
-        QCOMPARE(Readings::record(store, {reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
+        SqliteStore store(dir.filePath("allot.db"));
+        QCOMPARE(ReadingService(store).record({reading(1000, "weekly", 10, 5000, "statusline")}), 1);
+        QCOMPARE(ReadingService(store).record({reading(2000, "weekly", 10, 5000, "statusline")}), 0);
+        QCOMPARE(ReadingService(store).record({reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
     }
 
     void reportSplitsTheOfficialPercentage() {
@@ -341,13 +370,15 @@ class AllotTests : public QObject {
         const QDateTime now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate);
         write(projects + "/-work-a/s.jsonl", assistantLine("m1", "2026-11-27T11:00:00.000Z", 3000, "/work/a"));
         write(projects + "/-work-b/s.jsonl", assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/b"));
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         Scanner(store, projects).scanAll();
-        Readings::record(store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40,
-                                         now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
-        Budgets budgets(dir.filePath("budgets.json"));
+        ReadingService(store).record(
+            {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
+        Budgets budgets;
         budgets.set("/work/a", {20, -1});
-        const Report r = Reports::build(store, budgets, now.toMSecsSinceEpoch());
+        const Report r = ReportService(store, store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
+                                       FakeClock(now.toMSecsSinceEpoch()))
+                             .build(budgets);
         QVERIFY(r.weekly.known);
         QCOMPARE(r.weekly.current, 40.0);
         const ProjectUsage *a = r.find("/work/a/src");
@@ -387,40 +418,41 @@ class AllotTests : public QObject {
         Budget b;
         (window == "weekly" ? b.weekly : b.session) = budget;
         budgets.set("/work/a", b);
-        QVERIFY(budgets.save());
 
-        QStringList sent;
-        auto notifier = [&sent](const QString &title, const QString &, bool) { sent << title; };
+        FakeNotifier notifier;
         // The percent used by /work/a is the whole reading (it's the only project).
         const qint64 start = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
         const qint64 resets = start + length - Hour;
         const double percent = 22;  // 110% of a 20 budget (over), 92% of a 24 budget (near)
         int n = 0;
-        // Each pass builds a new Daemon over the same database, as a restart does.
+        // Each pass builds new objects over the same database, as a restart does.
         const auto pass = [&](qint64 now, qint64 resetsAt, double level) {
-            {
-                Store store;
-                Readings::record(store, {reading(now - 1000, window, level, resetsAt, "statusline")});
-            }
+            SqliteStore store;
+            ReadingService(store).record({reading(now - 1000, window, level, resetsAt, "statusline")});
             write(transcript,
                   assistantLine(QString("m%1").arg(++n),
                                 QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"),
                                 100, "/work/a"),
                   true);
-            Daemon daemon;
-            daemon.setNotifier(notifier);
-            daemon.tick(now);
+            Scanner(store, dir.filePath("claude/projects")).scanAll();
+            const FakeClock clock(now);
+            const OmarchyUsage readings;
+            const ClaudeAccounts accounts;
+            const GitWorkspace workspaces;
+            const ProjectNames names(workspaces);
+            const ReportService reports(store, store, readings, accounts, names, clock);
+            NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
         };
         // Crossing the line, then many refreshes with more usage and readings
         // whose reset time drifts by seconds: one alert.
         for (int i = 0; i < 6; ++i)
             pass(start + (i * 60LL * 1000), resets + ((i % 3) * 7000LL) - 7000, percent + (i * 0.1));
-        QCOMPARE(sent.size(), 1);
+        QCOMPARE(notifier.sent.size(), 1);
         // The next window: one more, and only one.
         const qint64 later = start + length + Hour;
         for (int i = 0; i < 4; ++i)
             pass(later + (i * 60LL * 1000), resets + length + ((i % 2) * 5000LL), percent + (i * 0.1));
-        QCOMPARE(sent.size(), 2);
+        QCOMPARE(notifier.sent.size(), 2);
     }
 
     // Two `allot daemon` processes can run at once. Each tick opens its own
@@ -440,20 +472,25 @@ class AllotTests : public QObject {
                             "/work/a"));
         Budgets budgets;
         budgets.set("/work/a", {20, -1});
-        QVERIFY(budgets.save());
         {
-            Store store;
-            Readings::record(store, {reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
+            SqliteStore store;
+            ReadingService(store).record({reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
         }
         QMutex lock;
         int sent = 0;
         const auto run = [&] {
-            Daemon daemon;
-            daemon.setNotifier([&](const QString &, const QString &, bool) {
-                const QMutexLocker l(&lock);
-                ++sent;
-            });
-            daemon.tick(now);
+            SqliteStore store;
+            Scanner(store, dir.filePath("claude/projects")).scanAll();
+            const FakeClock clock(now);
+            const OmarchyUsage readings;
+            const ClaudeAccounts accounts;
+            const GitWorkspace workspaces;
+            const ProjectNames names(workspaces);
+            const ReportService reports(store, store, readings, accounts, names, clock);
+            FakeNotifier notifier;
+            NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
+            const QMutexLocker l(&lock);
+            sent += static_cast<int>(notifier.sent.size());
         };
         auto first = QtConcurrent::run(run);
         auto second = QtConcurrent::run(run);
@@ -484,23 +521,23 @@ class AllotTests : public QObject {
     // Plans by their current names (Oct 30 2026: Max 20x became Ultra, Max
     // 5x became Max), and an upgrade wins over the login's older plan.
     void namesPlansTheWayAnthropicDoesNow() {
-        QCOMPARE(Accounts::planName(QJsonObject{{"planDisplayName", "Ultra"}}, "Pro"), QString("Ultra"));
-        QCOMPARE(Accounts::planName(QJsonObject{{"organizationRateLimitTier", "default_claude_max_20x"}}),
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"planDisplayName", "Ultra"}}, "Pro"), QString("Ultra"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"organizationRateLimitTier", "default_claude_max_20x"}}),
                  QString("Ultra"));
-        QCOMPARE(Accounts::planName(QJsonObject{{"userRateLimitTier", "default_claude_max_5x"}}), QString("Max"));
-        QCOMPARE(Accounts::planName(QJsonObject{{"organizationType", "claude_pro"}}), QString("Pro"));
-        QCOMPARE(Accounts::planName(QJsonObject{}, "Max 20x"), QString("Ultra"));
-        QCOMPARE(Accounts::planName(QJsonObject{}, "Max 5x"), QString("Max"));
-        QCOMPARE(Accounts::planName(QJsonObject{}, "Pro"), QString("Pro"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"userRateLimitTier", "default_claude_max_5x"}}), QString("Max"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"organizationType", "claude_pro"}}), QString("Pro"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{}, "Max 20x"), QString("Ultra"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{}, "Max 5x"), QString("Max"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{}, "Pro"), QString("Pro"));
     }
 
     void budgetsRoundTripAtomically() {
         const QTemporaryDir dir;
-        Budgets budgets(dir.filePath("nested/budgets.json"));
+        Budgets budgets;
         budgets.set("/work/a", {25, 40});
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("nested/budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("nested/budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("nested/budgets.json")));
         QCOMPARE(loaded.get("/work/a").weekly, 25.0);
         QCOMPARE(loaded.get("/work/a").session, 40.0);
         loaded.set("/work/a", {});
@@ -509,7 +546,7 @@ class AllotTests : public QObject {
 
     // Three projects with usage (storefront and its old folder, and api),
     // and a reading, for the rename and merge tests.
-    static Report projectsReport(QTemporaryDir &dir, const Budgets &budgets, Store **keep = nullptr) {
+    static Report projectsReport(QTemporaryDir &dir, const Budgets &budgets, SqliteStore **keep = nullptr) {
         const QString projects = dir.filePath("projects");
         const QDateTime now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate);
         write(projects + "/-work-storefront/s.jsonl",
@@ -517,29 +554,31 @@ class AllotTests : public QObject {
         write(projects + "/-work-old-storefront/s.jsonl",
               assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/old-storefront"));
         write(projects + "/-work-api/s.jsonl", assistantLine("m3", "2026-11-27T11:00:00.000Z", 2000, "/work/api"));
-        static Store *store = nullptr;
+        static SqliteStore *store = nullptr;
         delete store;
-        store = new Store(dir.filePath("allot.db"));
+        store = new SqliteStore(dir.filePath("allot.db"));
         Scanner(*store, projects).scanAll();
-        Readings::record(*store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60,
-                                          now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
+        ReadingService(*store).record(
+            {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
-        return Reports::build(*store, budgets, now.toMSecsSinceEpoch());
+        return ReportService(*store, *store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
+                             FakeClock(now.toMSecsSinceEpoch()))
+            .build(budgets);
     }
 
     void renamesAndClearsAName() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/api", {30, -1});
         const Report before = projectsReport(dir, budgets);
         QCOMPARE(before.find("/work/api")->name, QString("api"));
         QVERIFY(!before.find("/work/api")->renamed);
 
         budgets.setName("/work/api", "  payments ");
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
         QCOMPARE(loaded.name("/work/api"), QString("payments"));
         const Report named = projectsReport(dir, loaded);
         const ProjectUsage *p = named.find("/work/api");
@@ -558,7 +597,7 @@ class AllotTests : public QObject {
 
     void mergeFoldsUsageAndBudgets() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         const Report split = projectsReport(dir, budgets);
         const double old = split.find("/work/old-storefront")->weekly.percent;
         const double current = split.find("/work/storefront")->weekly.percent;
@@ -585,7 +624,7 @@ class AllotTests : public QObject {
 
     void mergeTargetBudgetWins() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/old-storefront", {25, 5});
         budgets.set("/work/storefront", {40, -1});
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
@@ -600,15 +639,15 @@ class AllotTests : public QObject {
 
     void unmergeRestoresTheSplit() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/old-storefront", {25, -1});
         budgets.setName("/work/storefront", "shop");
         const Report before = projectsReport(dir, budgets);
         const QJsonObject snapshot = budgets.toJson();
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
         QCOMPARE(loaded.resolve("/work/old-storefront"), QString("/work/storefront"));
         loaded.unmerge("/work/old-storefront");
         QCOMPARE(loaded.toJson(), snapshot);
@@ -623,7 +662,7 @@ class AllotTests : public QObject {
 
     void mergesChainAndKeepTheTargetsName() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.setName("/work/api", "payments");
         budgets.set("/work/old-storefront", {10, -1});
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
@@ -643,7 +682,7 @@ class AllotTests : public QObject {
     // alphabetically first: a later merge must not swap it.
     void laterMergeDoesNotChangeTheGoverningBudget() {
         const QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/z", {40, -1});
         budgets.set("/work/a", {25, -1});
         QVERIFY(budgets.merge("/work/z", "/work/target"));
@@ -654,9 +693,9 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.mergedInto("/work/target"), (QStringList{"/work/z", "/work/a"}));
         QCOMPARE(budgets.effective("/work/a").weekly, 40.0);
         // The order survives a save and load.
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
         QCOMPARE(loaded.effective("/work/target").weekly, 40.0);
         // The target's own budget still beats both.
         loaded.set("/work/target", {10, -1});
@@ -707,7 +746,7 @@ class AllotTests : public QObject {
     // later merge order may survive.
     void restoringASnapshotRestoresTheMergeOrder() {
         const QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/z", {40, -1});
         budgets.set("/work/a", {25, -1});
         budgets.setName("/work/target", "shop");
@@ -723,9 +762,9 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.toJson(), saved);
 
         // The window's path: load the later file, then restore the snapshot.
-        QVERIFY(budgets.save());
-        Budgets later(dir.filePath("budgets.json"));
-        QVERIFY(later.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets later;
+        QVERIFY(loadBudgets(later, dir.filePath("budgets.json")));
         later.unmerge("/work/z");
         later.merge("/work/z", "/work/target");  // z now joined last: order a, z
         QCOMPARE(later.effective("/work/target").weekly, 25.0);
@@ -870,6 +909,210 @@ class AllotTests : public QObject {
             QJsonDocument::fromJson(file.readAll(), &error);
             QVERIFY2(error.error == QJsonParseError::NoError, qPrintable(name));
         }
+    }
+
+    // The services against the fakes in fakes.h: no files, database or clock.
+    void budgetServiceStoresOnlyRealChanges() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        Budget budget;
+        budget.weekly = 20;
+        QVERIFY(service.setBudget("/p/a", budget).changed);
+        QCOMPARE(store.saves, 1);
+        const BudgetEdit again = service.setBudget("/p/a", budget);
+        QVERIFY(again.ok());
+        QVERIFY(!again.changed);
+        QCOMPARE(store.saves, 1);
+        QVERIFY(service.clearBudget("/p/a").changed);
+        QCOMPARE(store.saves, 2);
+    }
+
+    void budgetServiceReportsStoreFailures() {
+        FakeBudgetStore store;
+        store.failure = "disk full";
+        BudgetService service(store);
+        Budget budget;
+        budget.weekly = 10;
+        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        QVERIFY(!edit.ok());
+        QCOMPARE(edit.error, QString("disk full"));
+    }
+
+    void budgetServiceRefusesBudgetsOnMergedProjects() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.merge("/p/a", "/p/b").edit.ok());
+        Budget budget;
+        budget.weekly = 5;
+        QVERIFY(!service.setBudget("/p/a", budget).ok());
+        QVERIFY(service.unmerge("/p/a").ok());
+        QVERIFY(service.setBudget("/p/a", budget).ok());
+    }
+
+    void budgetServiceRestoresASnapshot() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        Budget budget;
+        budget.weekly = 30;
+        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        QVERIFY(service.restore(edit.before).ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QVERIFY(!loaded.get("/p/a").isSet());
+    }
+
+    void readingServiceSkipsUnchangedReadings() {
+        FakeUsageStore store;
+        ReadingService service(store);
+        Reading r;
+        r.ts = 1'000'000;
+        r.window = "weekly";
+        r.percent = 12;
+        r.source = "statusline";
+        r.account = "main";
+        QCOMPARE(service.record({r}), 1);
+        r.ts += 1000;
+        QCOMPARE(service.record({r}), 0);
+        r.percent = 13;
+        r.ts += 1000;
+        QCOMPARE(service.record({r}), 1);
+        QCOMPARE(store.stored.size(), 2);
+    }
+
+    void syncServiceImportsOnlyWhenTheSourceChanged() {
+        FakeUsageStore store;
+        ReadingService readings(store);
+        FakeScanner scanner;
+        FakeReadingSource source;
+        const FakeAccounts accounts;
+        Reading r;
+        r.ts = 5000;
+        r.window = "weekly";
+        r.percent = 40;
+        r.source = "omarchy";
+        r.account = "main";
+        source.held = {r};
+        source.changed = 100;
+        SyncService sync(scanner, readings, source, accounts);
+        qint64 seen = 0;
+        QCOMPARE(sync.importReadingsChangedSince(seen), 1);
+        QCOMPARE(seen, qint64(100));
+        QCOMPARE(sync.importReadingsChangedSince(seen), 0);
+        QVERIFY(!source.askedFor.isEmpty());
+        sync.refresh();
+        QCOMPARE(scanner.scans, 1);
+        sync.scanTranscript("/t/x.jsonl");
+        QCOMPARE(scanner.files, QStringList{"/t/x.jsonl"});
+    }
+
+    void sessionServiceLetsPromptsThroughWhenBudgetsCannotBeRead() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeReadingSource source;
+        const FakeAccounts accounts;
+        const FakeWorkspaces workspaces;
+        const FakeProjects projects;
+        FakeScanner scanner;
+        FakeBudgetStore budgetStore;
+        const FakeClock clock(10'000);
+        const ProjectNames names(workspaces);
+        const ReportService reports(store, cache, source, accounts, names, clock);
+        ReadingService readings(store);
+        SyncService sync(scanner, readings, source, accounts);
+        BudgetService budgets(budgetStore);
+        SessionService sessions(sync, readings, store, reports, budgets, accounts, projects, clock);
+        SessionEvent event;
+        event.session = "s1";
+        event.transcript = "/t/s1.jsonl";
+        event.directories = {"/p/a"};
+
+        budgetStore.failure = "unreadable";
+        QVERIFY(!sessions.promptSubmitted(event).has_value());
+
+        budgetStore.failure.clear();
+        const std::optional<SessionView> view = sessions.promptSubmitted(event);
+        QVERIFY(view.has_value());
+        QVERIFY(view && !view->project.has_value());
+        QCOMPARE(scanner.files, QStringList({"/t/s1.jsonl", "/t/s1.jsonl"}));
+        QCOMPARE(store.sessions.size(), 1);
+        QCOMPARE(store.sessions.first().account, QString("main"));
+    }
+
+    void projectNamesPrefixCheckoutsInAWorkspace() {
+        FakeWorkspaces workspaces;
+        workspaces.workspaces.insert("/w/app");
+        const ProjectNames names(workspaces);
+        QCOMPARE(names.displayName("/w/app/master"), QString("app/master"));
+        QCOMPARE(names.displayName("/w/other/master"), QString("master"));
+    }
+
+    void notificationServiceStaysQuietWithNothingBudgeted() {
+        const FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeReadingSource source;
+        const FakeAccounts accounts;
+        const FakeWorkspaces workspaces;
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        const FakeClock clock(10'000);
+        const ProjectNames names(workspaces);
+        const ReportService reports(store, cache, source, accounts, names, clock);
+        NotificationService service(reports, accounts, log, notifier);
+        QCOMPARE(service.notifyBudgets(Budgets()), 0);
+        QCOMPARE(service.notifyBudgets(Budgets()), 0);
+        QVERIFY(notifier.sent.isEmpty());
+    }
+
+    void failedUndoAndRedoLeaveTheHistoryAlone() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        BudgetHistory history(service);
+        Budget budget;
+        budget.weekly = 25;
+        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        history.record(edit.before);
+        QVERIFY(history.canUndo());
+
+        store.failure = "unreadable";
+        QVERIFY(!history.undo().ok());
+        QVERIFY(history.canUndo());
+        QVERIFY(!history.canRedo());
+
+        store.failure.clear();
+        QVERIFY(history.undo().ok());
+        QVERIFY(!history.canUndo());
+        QVERIFY(history.canRedo());
+
+        store.failure = "unreadable";
+        QVERIFY(!history.redo().ok());
+        QVERIFY(history.canRedo());
+        QVERIFY(!history.canUndo());
+
+        // A later redo puts the budget back; it never applies an empty snapshot.
+        store.failure.clear();
+        QVERIFY(history.redo().ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QCOMPARE(loaded.get("/p/a").weekly, 25.0);
+    }
+
+    void historyFlagsFollowEditsUndoAndRedo() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        BudgetHistory history(service);
+        QVERIFY(!history.canUndo());
+        QVERIFY(!history.canRedo());
+        Budget budget;
+        budget.weekly = 10;
+        history.record(service.setBudget("/p/a", budget).before);
+        QVERIFY(history.canUndo());
+        QVERIFY(!history.canRedo());
+        QVERIFY(history.undo().ok());
+        QVERIFY(!history.canUndo());
+        QVERIFY(history.canRedo());
+        QVERIFY(history.redo().ok());
+        QVERIFY(history.canUndo());
+        QVERIFY(!history.canRedo());
     }
 };
 }  // namespace

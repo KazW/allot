@@ -16,4 +16,4 @@ done < <(sed -n '/^Checks:/,/^WarningsAsErrors/p' .clang-tidy | grep -oE '^  -[a
 
 # One run per source file: the unit-test build compiles the same sources
 # again, so each is listed once here.
-printf "%s\n" src/*.cpp tests/allot_tests.cpp | xargs -P "${ALLOT_JOBS:-4}" -n 3 clang-tidy --quiet -p build/compdb
+{ find src -name "*.cpp"; echo tests/allot_tests.cpp; } | sort | xargs -P "${ALLOT_JOBS:-4}" -n 3 clang-tidy --quiet -p build/compdb

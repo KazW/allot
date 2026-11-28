@@ -1,15 +1,15 @@
 <RCC>
     <qresource prefix="/">
-        <file alias="Main.qml">Main.qml</file>
-        <file alias="Meter.qml">Meter.qml</file>
-        <file alias="ProjectLine.qml">ProjectLine.qml</file>
-        <file alias="BudgetEditor.qml">BudgetEditor.qml</file>
-        <file alias="NameEditor.qml">NameEditor.qml</file>
-        <file alias="ProjectPicker.qml">ProjectPicker.qml</file>
-        <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
-        <file alias="PieChart.qml">PieChart.qml</file>
+        <file alias="Main.qml">ui/Main.qml</file>
+        <file alias="Meter.qml">ui/Meter.qml</file>
+        <file alias="ProjectLine.qml">ui/ProjectLine.qml</file>
+        <file alias="BudgetEditor.qml">ui/BudgetEditor.qml</file>
+        <file alias="NameEditor.qml">ui/NameEditor.qml</file>
+        <file alias="ProjectPicker.qml">ui/ProjectPicker.qml</file>
+        <file alias="HelpOverlay.qml">ui/HelpOverlay.qml</file>
+        <file alias="PieChart.qml">ui/PieChart.qml</file>
         <file alias="Model.js">../omarchy-plugin/Model.js</file>
-        <file alias="skill/budget/SKILL.md">skill/SKILL.md</file>
+        <file alias="skill/budget/SKILL.md">mcp/skill/SKILL.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>

@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-#MISE description="Run every linter: compiler warnings, clang-tidy, clang-format, qmllint, actionlint, shellcheck, packaging"
-#MISE depends=["lint:cpp", "lint:tidy", "lint:format", "lint:qml", "lint:actions", "lint:shell", "lint:packaging"]
+#MISE description="Run every linter: compiler warnings, clang-tidy, clang-format, qmllint, actionlint, shellcheck, packaging, layers"
+#MISE depends=["lint:cpp", "lint:tidy", "lint:format", "lint:qml", "lint:actions", "lint:shell", "lint:packaging", "lint:layers"]
 set -euo pipefail

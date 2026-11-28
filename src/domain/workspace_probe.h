@@ -1,0 +1,13 @@
+#pragma once
+
+#include <QString>
+
+// Looks at how a project's folder sits among its neighbours.
+class WorkspaceProbe {
+  public:
+    virtual ~WorkspaceProbe() = default;
+    // Whether a folder is a workspace of worktrees: it holds a bare
+    // repository, so each of its subfolders is a checkout named after its
+    // branch.
+    [[nodiscard]] virtual bool holdsCheckouts(const QString &directory) const = 0;
+};

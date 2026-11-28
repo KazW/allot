@@ -1,0 +1,21 @@
+#pragma once
+
+#include "domain/reading.h"
+
+#include <QJsonObject>
+#include <QString>
+#include <QVector>
+
+namespace Readings {
+// Claude Code hands its status line the plan's utilization from the
+// rate-limit headers of every API response (rate_limits.five_hour and
+// .seven_day, 0.1% resolution), so recording them costs no extra requests.
+QVector<Reading> fromStatusLine(const QJsonObject &input, qint64 now);
+// "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)"
+// pins the window at exactly 100% at that moment, and at 0% when the window
+// began. Returns both readings, or none for any other text.
+QVector<Reading> fromLimitMessage(const QString &text, qint64 ts, const QString &session);
+// When a window resetting at the given text ("Nov 26, 7am", "6:50pm") ends,
+// seen from ts, in the named zone.
+qint64 parseReset(const QString &when, const QString &zone, qint64 ts);
+}

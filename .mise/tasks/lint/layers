@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#MISE description="Check the layers: src/domain includes no infrastructure, and src/app includes nothing from src/infra"
+set -euo pipefail
+
+# The dependency rule (see AGENTS.md): domain imports nothing but Qt's value
+# types, app imports domain, and the adapters (infra, cli, mcp, ui) import
+# both. A forbidden include fails the check; the fix is a port in domain and
+# an adapter behind it, not an exception here.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+
+# Qt headers that touch files, processes, SQL, the network, QML or the event
+# loop's I/O; none belongs in the domain or in a service.
+# Class names and Qt's own headers differ only by the module prefix
+# (<QtCore/QFile> is <QFile>), so the pattern allows an optional Qt<Module>/.
+io='QFile|QDir|QFileInfo|QSaveFile|QDirIterator|QTemporaryFile|QTemporaryDir|QProcess|QStandardPaths|QFileSystemWatcher|QSettings|QIODevice|QTextStream|QThread|QtConcurrent|QFuture[A-Za-z]*|QTimer|QDBus[A-Za-z]*|QLocalSocket|QSql[A-Za-z]*|QNetwork[A-Za-z]*|QQml[A-Za-z]*|QQuick[A-Za-z]*|QGuiApplication'
+# Whole modules that are infrastructure whatever header is asked for.
+modules='QtSql|QtNetwork|QtQml|QtQuick|QtGui|QtConcurrent|QtDBus'
+qt="#include <((Qt[A-Za-z]+/)?($io)|($modules)/[A-Za-z]+)>"
+
+status=0
+# check <folder> <extra pattern for forbidden Qt headers> <quoted include pattern> <rule>
+check() {
+  local folder="$1" qtpattern="$2" quoted="$3" rule="$4" hits
+  hits=$(grep -rnE --include='*.h' --include='*.cpp' "$qtpattern|#include \"($quoted)" "$folder" || true)
+  if [[ -n $hits ]]; then
+    echo "$rule" >&2
+    echo "$hits" >&2
+    status=1
+  fi
+}
+
+check src/domain "$qt" 'infra/|app/|cli/|mcp/|ui/|runtime\.h' \
+  "src/domain must not include infrastructure (files, processes, SQL, network, QML, the GUI), the services, or the adapters:"
+check src/app "$qt" 'infra/|cli/|mcp/|ui/|runtime\.h' \
+  "src/app must not include src/infra, the driving adapters, or Qt's file, process, SQL, network and QML headers:"
+(( status == 0 )) && echo "lint:layers: domain and app include no infrastructure"
+exit "$status"

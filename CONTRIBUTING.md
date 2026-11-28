@@ -67,10 +67,11 @@ mise run install   # build the Arch package and install it with pacman
 | --- | --- |
 | `lint:cpp` | builds the app and tests with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion ...` and `-Werror` (`ALLOT_WERROR=1`; package builds never use it) |
 | `lint:tidy` | clang-tidy, per `.clang-tidy`, every finding an error |
-| `lint:format` | clang-format, per `.clang-format` (`clang-format -i src/*.cpp src/*.h tests/*.cpp` fixes it) |
-| `lint:qml` | qmllint over `src/*.qml` and `omarchy-plugin/*.qml` |
+| `lint:format` | clang-format, per `.clang-format` (`clang-format -i` on the files it names fixes it) |
+| `lint:qml` | qmllint over `src/ui/*.qml` and `omarchy-plugin/*.qml` |
 | `lint:actions` | actionlint over `.github/workflows/` |
 | `lint:shell`, `lint:packaging` | shellcheck, and the two packages agreeing |
+| `lint:layers` | `src/domain` includes no infrastructure (files, processes, SQL, network, QML) and `src/app` includes nothing from `src/infra` |
 
 A check that misfires on a Qt idiom gets a `NOLINT(check): reason` on that
 line. Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
