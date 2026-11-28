@@ -1324,6 +1324,137 @@ class AllotTests : public QObject {
         QCOMPARE(scheduled.window("fake.day")->reading, 0.0);
     }
 
+    // A window that starts with the next response, and ended: what was sent
+    // before its reset doesn't count towards the one running now, whatever the
+    // fit says it cost, so a budget on it can't hold up work for old usage.
+    void anEndedOnUseWindowDoesNotCountUsageFromBeforeItsReset() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        // A calibrated fit: 0.01 points per unit, 5 units per output token.
+        Fit fit;
+        fit.window = "fake.day";
+        fit.perUnit = {{"any", 0.01}};
+        fit.calibrated = true;
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        Reading day;
+        day.ts = now - (3 * Hour);
+        day.window = "fake.day";
+        day.percent = 90;
+        day.resetsAt = now - Hour;
+        day.source = "poll";
+        day.provider = "fake";
+        store.stored = {day};
+        Message heavy;
+        heavy.ts = now - (2 * Hour);
+        heavy.project = "/p/a";
+        heavy.session = "s1";
+        heavy.family = "any";
+        heavy.tokens.output = 1000;  // 50 points
+        store.responses = {heavy};
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.day", 40}}));
+        const ReportService reports(provider, store, cache, names, clock);
+
+        Report r = reports.build(budgets);
+        QVERIFY(!r.window("fake.day")->known);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").percent, 0.0);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(0));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
+
+        // The first response after the reset starts the next window, and only it counts.
+        Message fresh = heavy;
+        fresh.ts = now - (30LL * 60 * 1000);
+        fresh.tokens.output = 100;  // 5 points
+        store.responses = {heavy, fresh};
+        r = reports.build(budgets);
+        QVERIFY(qAbs(r.find("/p/a")->usage("fake.day").percent - 5) < 1e-6);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(100));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
+
+        // A window that began after the reset and has run out too is over: nothing counts.
+        fresh.ts = now - (25 * Hour);  // the window is a day long
+        day.resetsAt = now - (26 * Hour);
+        store.stored = {day};
+        heavy.ts = now - (27 * Hour);
+        store.responses = {heavy, fresh};
+        r = reports.build(budgets);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(0));
+    }
+
+    // An alert is told apart by the window's reset time, so a window worked out
+    // from its first response (no reading of it) has to have its own.
+    void eachInferredOnUseWindowHasItsOwnResetTime() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        Fit fit;
+        fit.window = "fake.day";
+        fit.perUnit = {{"any", 0.01}};
+        fit.calibrated = true;
+        Reading day;
+        day.ts = now - (3 * Hour);
+        day.window = "fake.day";
+        day.percent = 90;
+        day.resetsAt = now - Hour;
+        day.source = "poll";
+        day.provider = "fake";
+        store.stored = {day};
+        Message first;
+        first.ts = now - (30LL * 60 * 1000);
+        first.project = "/p/a";
+        first.session = "s1";
+        first.family = "any";
+        first.tokens.output = 1000;
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.day", 40}}));
+        FakeNotificationLog log;
+        const auto alertFor = [&](const Report &r) {
+            const WindowState *w = r.window("fake.day");
+            return log.firstTime({"main:/p/a", "fake.day", w->resetsAt, 2, "fake"});
+        };
+
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        store.responses = {first};
+        const Report one = ReportService(provider, store, cache, names, FakeClock(now)).build(budgets);
+        QVERIFY(!one.window("fake.day")->known);
+        QCOMPARE(one.find("/p/a")->usage("fake.day").state(), QString("over"));
+        QCOMPARE(one.window("fake.day")->resetsAt, first.ts + (24 * Hour));
+        QVERIFY(alertFor(one));
+        // Refreshed: the same window, the same alert.
+        const Report again = ReportService(provider, store, cache, names, FakeClock(now + Hour)).build(budgets);
+        QCOMPARE(again.window("fake.day")->resetsAt, one.window("fake.day")->resetsAt);
+        QVERIFY(!alertFor(again));
+
+        // With no reading of the window at all nothing is inferred, so no reset time is made up.
+        store.stored = {};
+        const Report none = ReportService(provider, store, cache, names, FakeClock(now)).build(budgets);
+        QCOMPARE(none.window("fake.day")->resetsAt, qint64(0));
+        store.stored = {day};
+
+        // A day later the first window is over; the next response starts another.
+        Message second = first;
+        second.ts = now + (24 * Hour) + Hour;
+        store.responses = {first, second};
+        const qint64 later = second.ts + (10LL * 60 * 1000);
+        cache.fits.insert("fake.main.fake.day", {fit, later});
+        const Report next = ReportService(provider, store, cache, names, FakeClock(later)).build(budgets);
+        QCOMPARE(next.find("/p/a")->usage("fake.day").state(), QString("over"));
+        QCOMPARE(next.window("fake.day")->resetsAt, second.ts + (24 * Hour));
+        QVERIFY(alertFor(next));
+    }
+
     void aModelFilterCountsOnlyTheModelsItNames() {
         FakeUsageStore store;
         FakeFitCache cache;

@@ -95,6 +95,9 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
         w.reading = -1;
         w.readingAt = 0;
         w.resetsAt = 0;
+        // What was sent before the reset belongs to the window that ended.
+        if (w.spec.reset == WindowSpec::Reset::OnUse)
+            w.start = last.resetsAt;
         return;
     }
     if (last.resetsAt > 0 && now >= last.resetsAt) {
@@ -107,6 +110,27 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
         w.start = last.resetsAt - length;
     }
     w.known = true;
+}
+
+// A window that starts with the next response and has ended: the one running
+// now began with the first response after the last window's reset (or, when
+// that window has run out too, with the first one after its end), and no
+// response before that counts.
+qint64 startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, qint64 since, qint64 now) {
+    QVector<qint64> times;
+    for (const auto &r : rows)
+        if (r.ts >= since && r.ts <= now && spec.counts(r.family))
+            times.append(r.ts);
+    std::sort(times.begin(), times.end());
+    qint64 start = since;
+    qint64 end = 0;  // 0: no window has started since the reset
+    for (const qint64 t : std::as_const(times))
+        if (end == 0 || t >= end) {
+            start = t;
+            end = t + spec.length;
+        }
+    // None has started, or the last has ended too: nothing is running, so nothing counts.
+    return end == 0 || end <= now ? now + 1 : start;
 }
 }
 
@@ -187,6 +211,13 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         w->fit = cachedFit(m_cache, m_provider.info().id, account, w->spec, m_provider.info().prices, readings, rows,
                            now, request.refit);
         fillWindow(*w, readings, now);
+        if (!w->known && w->spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty())
+            w->start = startOfUseWindow(rows, w->spec, w->start, now);
+        // A window worked out from its first response still resets a length
+        // later; alerts are told apart by that time, so each one gets its own.
+        // It stays unknown: no reading says so.
+        if (!w->known && w->spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty() && w->start <= now)
+            w->resetsAt = w->start + w->spec.length;
 
         // Each project's cost in this window, in the fit's percentage points
         // (or prior price units until it's calibrated).
