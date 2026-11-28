@@ -133,9 +133,14 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     report.account = accounts.get(account);
     if (report.account.id.isEmpty())
         report.account = {account, account, {}, {}, false};
+    // The primary window is decided once, with the provider's fallback to its
+    // first window, and the report's windows say so: everything downstream
+    // reads spec.primary and agrees with Report::primary().
+    const QString primaryId = m_provider.info().primary().id;
     for (const WindowSpec &spec : m_provider.info().windows) {
         WindowState state;
         state.spec = spec;
+        state.spec.primary = spec.id == primaryId;
         report.windows.append(state);
     }
 
