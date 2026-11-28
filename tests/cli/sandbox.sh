@@ -74,6 +74,22 @@ ln -s "$sandbox/outside" "$reused/home/.claude/projects/escape"
 if bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>"$sandbox/err"; then fail "a destination symlink out was accepted"; fi
 grep -q 'outside the sandbox' "$sandbox/err" || fail "no reason for the destination symlink: $(cat "$sandbox/err")"
 
+# Files the sandbox appends or copies to must not be links or directories.
+name="guard-$$-files"
+reused="$root/build/sandbox/$name"
+trap 'rm -rf "$sandbox" "$root/build/sandbox/guard-$$" "$root/build/sandbox/guard-$$-seed" "$reused"' EXIT
+bash "$task" --name "$name" --version >/dev/null 2>&1 || fail "named sandbox didn't start"
+: >"$reused/real-log"
+ln -s "$reused/real-log" "$reused/stub.log"
+if bash "$task" --name "$name" --version >/dev/null 2>"$sandbox/err"; then fail "a stub.log symlink was accepted"; fi
+grep -q 'stub.log is a symlink' "$sandbox/err" || fail "no reason for the stub.log link: $(cat "$sandbox/err")"
+[[ ! -s $reused/real-log ]] || fail "stub.log was written through the link"
+mv "$reused/stub.log" "$sandbox/moved-log"
+mkdir -p "$reused/home/.config/allot/budgets.json"
+if bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>"$sandbox/err"; then fail "a directory budgets.json was accepted"; fi
+grep -q 'budgets.json is a directory' "$sandbox/err" || fail "no reason for the directory: $(cat "$sandbox/err")"
+[[ -z $(ls -A "$reused/home/.config/allot/budgets.json") ]] || fail "the seed was copied into the directory"
+
 # A binary that never takes the screenshot is cut off, not waited for.
 printf '#!/bin/sh\nsleep 30\n' >"$sandbox/hang"
 chmod +x "$sandbox/hang"
