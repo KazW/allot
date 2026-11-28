@@ -15,7 +15,8 @@ struct Budget {
     bool operator==(const Budget &o) const { return weekly == o.weekly && session == o.session && fable == o.fable; }
 };
 
-// The budgets file (~/.config/allot/budgets.json), keyed by project path:
+// The budgets, names and merges, keyed by project path, as the budgets file
+// (~/.config/allot/budgets.json) holds them:
 // {"projects": {"/home/me/Work/app": {"weekly": 25, "session": 40, "fable": 30}},
 //  "names":    {"/home/me/Work/app": "storefront"},
 //  "merges":   {"/home/me/Work/old-app": "/home/me/Work/app"},
@@ -26,13 +27,6 @@ struct Budget {
 // removed from "projects", so unmerging restores the earlier split exactly.
 class Budgets {
   public:
-    explicit Budgets(const QString &path = {});
-
-    bool load(QString *error = nullptr);
-    // Written beside the target and renamed over it, so a crash never leaves
-    // half a file.
-    bool save(QString *error = nullptr) const;
-
     [[nodiscard]] QHash<QString, Budget> all() const { return m_budgets; }
     [[nodiscard]] Budget get(const QString &project) const { return m_budgets.value(project); }
     void set(const QString &project, const Budget &budget);
@@ -70,7 +64,6 @@ class Budgets {
     void fromJson(const QJsonObject &o);
 
   private:
-    QString m_path;
     QHash<QString, Budget> m_budgets;
     QHash<QString, QString> m_names, m_merges;
     QStringList m_order;  // merged projects, oldest merge first

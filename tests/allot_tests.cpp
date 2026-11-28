@@ -18,6 +18,7 @@
 #include "domain/budgets.h"
 #include "fakes.h"
 #include "infra/claude/accounts.h"
+#include "infra/config/budgetfile.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
 #include "infra/omarchy/theme.h"
@@ -67,6 +68,9 @@ const char *const StatusLineFixture = R"({"rate_limits":{
 const char *const OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limits":[
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
             {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
+
+bool saveBudgets(const Budgets &budgets, const QString &path) { return BudgetFile(path).save(budgets).ok(); }
+bool loadBudgets(Budgets &budgets, const QString &path) { return BudgetFile(path).load(budgets).ok(); }
 
 void write(const QString &path, const QByteArray &contents, bool append = false) {
     QDir().mkpath(QFileInfo(path).absolutePath());
@@ -364,7 +368,7 @@ class AllotTests : public QObject {
         Scanner(store, projects).scanAll();
         ReadingService(store).record(
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/a", {20, -1});
         const Report r = ReportService(store, store, OmarchyUsage(), FakeClock(now.toMSecsSinceEpoch())).build(budgets);
         QVERIFY(r.weekly.known);
@@ -406,7 +410,7 @@ class AllotTests : public QObject {
         Budget b;
         (window == "weekly" ? b.weekly : b.session) = budget;
         budgets.set("/work/a", b);
-        QVERIFY(budgets.save());
+        QVERIFY(BudgetFile().save(budgets).ok());
 
         QStringList sent;
         auto notifier = [&sent](const QString &title, const QString &, bool) { sent << title; };
@@ -459,7 +463,7 @@ class AllotTests : public QObject {
                             "/work/a"));
         Budgets budgets;
         budgets.set("/work/a", {20, -1});
-        QVERIFY(budgets.save());
+        QVERIFY(BudgetFile().save(budgets).ok());
         {
             SqliteStore store;
             ReadingService(store).record({reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
@@ -515,11 +519,11 @@ class AllotTests : public QObject {
 
     void budgetsRoundTripAtomically() {
         const QTemporaryDir dir;
-        Budgets budgets(dir.filePath("nested/budgets.json"));
+        Budgets budgets;
         budgets.set("/work/a", {25, 40});
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("nested/budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("nested/budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("nested/budgets.json")));
         QCOMPARE(loaded.get("/work/a").weekly, 25.0);
         QCOMPARE(loaded.get("/work/a").session, 40.0);
         loaded.set("/work/a", {});
@@ -549,16 +553,16 @@ class AllotTests : public QObject {
 
     void renamesAndClearsAName() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/api", {30, -1});
         const Report before = projectsReport(dir, budgets);
         QCOMPARE(before.find("/work/api")->name, QString("api"));
         QVERIFY(!before.find("/work/api")->renamed);
 
         budgets.setName("/work/api", "  payments ");
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
         QCOMPARE(loaded.name("/work/api"), QString("payments"));
         const Report named = projectsReport(dir, loaded);
         const ProjectUsage *p = named.find("/work/api");
@@ -577,7 +581,7 @@ class AllotTests : public QObject {
 
     void mergeFoldsUsageAndBudgets() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         const Report split = projectsReport(dir, budgets);
         const double old = split.find("/work/old-storefront")->weekly.percent;
         const double current = split.find("/work/storefront")->weekly.percent;
@@ -604,7 +608,7 @@ class AllotTests : public QObject {
 
     void mergeTargetBudgetWins() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/old-storefront", {25, 5});
         budgets.set("/work/storefront", {40, -1});
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
@@ -619,15 +623,15 @@ class AllotTests : public QObject {
 
     void unmergeRestoresTheSplit() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/old-storefront", {25, -1});
         budgets.setName("/work/storefront", "shop");
         const Report before = projectsReport(dir, budgets);
         const QJsonObject snapshot = budgets.toJson();
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
         QCOMPARE(loaded.resolve("/work/old-storefront"), QString("/work/storefront"));
         loaded.unmerge("/work/old-storefront");
         QCOMPARE(loaded.toJson(), snapshot);
@@ -642,7 +646,7 @@ class AllotTests : public QObject {
 
     void mergesChainAndKeepTheTargetsName() {
         QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.setName("/work/api", "payments");
         budgets.set("/work/old-storefront", {10, -1});
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
@@ -662,7 +666,7 @@ class AllotTests : public QObject {
     // alphabetically first: a later merge must not swap it.
     void laterMergeDoesNotChangeTheGoverningBudget() {
         const QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/z", {40, -1});
         budgets.set("/work/a", {25, -1});
         QVERIFY(budgets.merge("/work/z", "/work/target"));
@@ -673,9 +677,9 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.mergedInto("/work/target"), (QStringList{"/work/z", "/work/a"}));
         QCOMPARE(budgets.effective("/work/a").weekly, 40.0);
         // The order survives a save and load.
-        QVERIFY(budgets.save());
-        Budgets loaded(dir.filePath("budgets.json"));
-        QVERIFY(loaded.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets loaded;
+        QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
         QCOMPARE(loaded.effective("/work/target").weekly, 40.0);
         // The target's own budget still beats both.
         loaded.set("/work/target", {10, -1});
@@ -726,7 +730,7 @@ class AllotTests : public QObject {
     // later merge order may survive.
     void restoringASnapshotRestoresTheMergeOrder() {
         const QTemporaryDir dir;
-        Budgets budgets(dir.filePath("budgets.json"));
+        Budgets budgets;
         budgets.set("/work/z", {40, -1});
         budgets.set("/work/a", {25, -1});
         budgets.setName("/work/target", "shop");
@@ -742,9 +746,9 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.toJson(), saved);
 
         // The window's path: load the later file, then restore the snapshot.
-        QVERIFY(budgets.save());
-        Budgets later(dir.filePath("budgets.json"));
-        QVERIFY(later.load());
+        QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
+        Budgets later;
+        QVERIFY(loadBudgets(later, dir.filePath("budgets.json")));
         later.unmerge("/work/z");
         later.merge("/work/z", "/work/target");  // z now joined last: order a, z
         QCOMPARE(later.effective("/work/target").weekly, 25.0);

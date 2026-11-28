@@ -6,6 +6,7 @@
 #include "infra/claude/scanner.h"
 #include "infra/claude/setup.h"
 #include "infra/paths.h"
+#include "infra/config/budgetfile.h"
 #include "runtime.h"
 
 #include <QCoreApplication>
@@ -95,9 +96,8 @@ void Backend::refresh() {
         });
         runtime.sync().importReadings();
         Budgets budgets;
-        QString error;
-        if (!budgets.load(&error))
-            return {{"error", error}};
+        if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok())
+            return {{"error", loaded.error}};
         return runtime.reports().build(budgets, {account}).toJson();
     }));
     refreshClaude();
@@ -145,10 +145,11 @@ void Backend::refreshClaude() {
 }
 
 bool Backend::change(const std::function<bool(Budgets &, QString &)> &edit) {
+    BudgetFile file;
     Budgets budgets;
     QString error;
-    if (!budgets.load(&error)) {
-        setProblem(error);
+    if (const Outcome loaded = file.load(budgets); !loaded.ok()) {
+        setProblem(loaded.error);
         return false;
     }
     const QJsonObject before = budgets.toJson();
@@ -158,8 +159,8 @@ bool Backend::change(const std::function<bool(Budgets &, QString &)> &edit) {
     }
     if (budgets.toJson() == before)
         return true;
-    if (!budgets.save(&error)) {
-        setProblem(error);
+    if (const Outcome saved = file.save(budgets); !saved.ok()) {
+        setProblem(saved.error);
         return false;
     }
     m_undo.append(before);
@@ -212,13 +213,13 @@ bool Backend::unmerge(const QString &from) {
 void Backend::undo() {
     if (m_undo.isEmpty())
         return;
+    BudgetFile file;
     Budgets budgets;
-    budgets.load();
+    file.load(budgets);
     m_redo.append(budgets.toJson());
     budgets.fromJson(m_undo.takeLast());
-    QString error;
-    if (!budgets.save(&error))
-        setProblem(error);
+    if (const Outcome saved = file.save(budgets); !saved.ok())
+        setProblem(saved.error);
     emit historyChanged();
     refresh();
 }
@@ -226,13 +227,13 @@ void Backend::undo() {
 void Backend::redo() {
     if (m_redo.isEmpty())
         return;
+    BudgetFile file;
     Budgets budgets;
-    budgets.load();
+    file.load(budgets);
     m_undo.append(budgets.toJson());
     budgets.fromJson(m_redo.takeLast());
-    QString error;
-    if (!budgets.save(&error))
-        setProblem(error);
+    if (const Outcome saved = file.save(budgets); !saved.ok())
+        setProblem(saved.error);
     emit historyChanged();
     refresh();
 }

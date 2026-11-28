@@ -50,9 +50,8 @@ void Daemon::tick(qint64 now) {
     runtime.sync().importReadingsChangedSince(m_omarchyModified);
 
     Budgets budgets;
-    QString error;
-    if (!budgets.load(&error)) {
-        QTextStream(stderr) << "allot daemon: " << error << Qt::endl;
+    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok()) {
+        QTextStream(stderr) << "allot daemon: " << loaded.error << Qt::endl;
         return;
     }
     // Every account: the switcher can be running sessions on more than one.

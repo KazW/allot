@@ -22,6 +22,9 @@ HEADERS += \
     $$PWD/src/infra/claude/scanner.h \
     $$PWD/src/app/calibration.h \
     $$PWD/src/domain/budgets.h \
+    $$PWD/src/domain/budget_store.h \
+    $$PWD/src/domain/outcome.h \
+    $$PWD/src/infra/config/budgetfile.h \
     $$PWD/src/app/reportservice.h \
     $$PWD/src/app/attribution.h \
     $$PWD/src/app/readingservice.h \
@@ -55,6 +58,7 @@ SOURCES += \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \
     $$PWD/src/domain/budgets.cpp \
+    $$PWD/src/infra/config/budgetfile.cpp \
     $$PWD/src/app/reportservice.cpp \
     $$PWD/src/app/attribution.cpp \
     $$PWD/src/app/readingservice.cpp \

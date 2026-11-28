@@ -1,37 +1,7 @@
 #include "domain/budgets.h"
 
-#include "infra/paths.h"
-
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <algorithm>
-#include <QSaveFile>
-
-Budgets::Budgets(const QString &path) : m_path(path.isEmpty() ? Paths::budgets() : path) {}
-
-bool Budgets::load(QString *error) {
-    m_budgets.clear();
-    QFile file(m_path);
-    if (!file.exists())
-        return true;
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = QStringLiteral("Can't read %1").arg(m_path);
-        return false;
-    }
-    QJsonParseError parse;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parse);
-    if (parse.error != QJsonParseError::NoError) {
-        if (error)
-            *error = QStringLiteral("%1 isn't valid JSON: %2").arg(m_path, parse.errorString());
-        return false;
-    }
-    fromJson(doc.object());
-    return true;
-}
 
 void Budgets::fromJson(const QJsonObject &o) {
     m_budgets.clear();
@@ -95,18 +65,6 @@ QJsonObject Budgets::toJson() const {
         o.insert("mergeOrder", QJsonArray::fromStringList(m_order));
     }
     return o;
-}
-
-bool Budgets::save(QString *error) const {
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QSaveFile file(m_path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(toJson()).toJson(QJsonDocument::Indented)) < 0
-        || !file.commit()) {
-        if (error)
-            *error = QStringLiteral("Can't write %1").arg(m_path);
-        return false;
-    }
-    return true;
 }
 
 void Budgets::set(const QString &project, const Budget &budget) {

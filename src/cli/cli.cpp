@@ -164,8 +164,8 @@ int status(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), json);
-    if (!c.budgets.load(&c.error))
-        return fail(c.error, json);
+    if (const Outcome loaded = c.runtime.budgetStore().load(c.budgets); !loaded.ok())
+        return fail(loaded.error, json);
     c.runtime.sync().scan();
     c.runtime.sync().importReadings();
     const Report r = c.runtime.reports().build(c.budgets, {accountArg(args)});
@@ -207,10 +207,10 @@ int status(const QStringList &args) {
 int budget(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
+    Runtime runtime;
     Budgets budgets;
-    QString error;
-    if (!budgets.load(&error))
-        return fail(error, json);
+    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok())
+        return fail(loaded.error, json);
 
     if (action == "list") {
         if (json) {
@@ -256,8 +256,8 @@ int budget(const QStringList &args) {
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
     }
-    if (!budgets.save(&error))
-        return fail(error, json);
+    if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
+        return fail(saved.error, json);
     const Budget b = budgets.get(project);
     if (json)
         printJson({{"ok", true},
@@ -276,10 +276,11 @@ int budget(const QStringList &args) {
 int project(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
+    Runtime runtime;
     Budgets budgets;
     QString error;
-    if (!budgets.load(&error))
-        return fail(error, json);
+    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok())
+        return fail(loaded.error, json);
 
     if (action == "list") {
         if (json) {
@@ -323,8 +324,8 @@ int project(const QStringList &args) {
         if (!clear && name.isEmpty())
             return fail("The name can't be empty; use --clear to go back to the folder name", json);
         budgets.setName(dir, name);
-        if (!budgets.save(&error))
-            return fail(error, json);
+        if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
+            return fail(saved.error, json);
         const QString shown = name.isEmpty() ? ReportService::displayName(dir) : name;
         if (json)
             printJson({{"ok", true},
@@ -344,8 +345,8 @@ int project(const QStringList &args) {
         const bool bothBudgeted = budgets.get(from).isSet() && budgets.effective(into).isSet();
         if (!budgets.merge(from, into, &error))
             return fail(error, json);
-        if (!budgets.save(&error))
-            return fail(error, json);
+        if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
+            return fail(saved.error, json);
         const QString root = budgets.resolve(into);
         // Whose entry governs now: the target's own, or the one that joined it first.
         const QString governs = budgets.governing(root);
@@ -377,8 +378,8 @@ int project(const QStringList &args) {
             return fail(from + " isn't merged into another project", json);
         const QString into = budgets.merges().value(from);
         budgets.unmerge(from);
-        if (!budgets.save(&error))
-            return fail(error, json);
+        if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
+            return fail(saved.error, json);
         if (json)
             printJson({{"ok", true}, {"from", from}, {"was", into}});
         else
@@ -470,7 +471,7 @@ int calibration(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
-    c.budgets.load();
+    c.runtime.budgetStore().load(c.budgets);
     c.runtime.sync().importReadings();
     const QString account = accountArg(args);
     if (args.contains("--check"))
@@ -535,7 +536,7 @@ int statusLine() {
     runtime.readings().record(readings);
 
     Budgets budgets;
-    budgets.load();
+    runtime.budgetStore().load(budgets);
     const Report r = runtime.reports().build(budgets, {account});
     const ProjectUsage *p = sessionProject(r, input);
 
@@ -578,7 +579,7 @@ int hook() {
     if (!transcript.isEmpty())
         runtime.sync().scanTranscript(transcript);
     Budgets budgets;
-    if (!budgets.load())
+    if (!runtime.budgetStore().load(budgets).ok())
         return 0;
     // Budgets are held against the plan of the account this session runs as.
     const QString account = Accounts::load().current();

@@ -89,10 +89,9 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     runtime.sync().scan();
     runtime.sync().importReadings();
     Budgets budgets;
-    QString problem;
-    if (!budgets.load(&problem)) {
+    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok()) {
         *isError = true;
-        return {{"error", problem}};
+        return {{"error", loaded.error}};
     }
     // Claude Code starts the server with the session's CLAUDE_CONFIG_DIR.
     const Report report = runtime.reports().build(budgets, {Accounts::load().current()});
