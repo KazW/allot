@@ -7,6 +7,19 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "$root/build"
 cd "$root/build"
+
+# The version is the release tag: the AUR package passes it as ALLOT_VERSION,
+# and a checkout asks git. version.h is only rewritten when it changes, so
+# make rebuilds what includes it exactly then.
+version="${ALLOT_VERSION:-}"
+if [[ -z $version ]]; then
+  version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
+fi
+version="${version#v}"
+header="#define ALLOT_VERSION \"$version\""
+if [[ ! -f version.h || $(<version.h) != "$header" ]]; then
+  printf '%s\n' "$header" >version.h
+fi
 qmake6 "$root/allot.pro" >/dev/null
 make -j"$(nproc)" --no-print-directory >/dev/null
 echo "Built $root/build/allot"

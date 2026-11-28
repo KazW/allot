@@ -13,7 +13,9 @@
 #include "theme.h"
 #include "translator.h"
 
-static const char *Version = "0.1.0";
+// The release tag, without its "v"; the build writes it into version.h.
+#include "version.h"
+static const char *Version = ALLOT_VERSION;
 
 int main(int argc, char *argv[]) {
     QStringList args;
