@@ -13,12 +13,17 @@ Rectangle {
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.55)
 
-    // One field per window the provider declares, in its order.
+    // One field per window the provider declares, in its order. The list is
+    // taken when the editor opens and stays as it was: a report refresh while
+    // someone types replaces backend.windows, and fields built from that
+    // would be rebuilt empty (or end up beside the wrong window).
+    property var windowList: []
     function field(i) { return fields.itemAt(i) }
     function open(p) {
         project = p
+        windowList = backend.windows.map(w => ({ id: w.id, budgetName: w.budgetName }))
         for (let i = 0; i < fields.count; ++i) {
-            const budget = p[backend.windows[i].id].budget
+            const budget = (p[windowList[i].id] || {}).budget
             field(i).text = budget === null || budget === undefined ? "" : String(budget)
         }
         field(0).forceActiveFocus()
@@ -51,7 +56,7 @@ Rectangle {
             return
         const shares = {}
         for (let i = 0; i < fields.count; ++i)
-            shares[backend.windows[i].id] = parse(field(i).text)
+            shares[windowList[i].id] = parse(field(i).text)
         backend.setBudget(project.path, shares)
         close()
     }
@@ -91,7 +96,7 @@ Rectangle {
             }
             Repeater {
                 id: fields
-                model: backend.windows
+                model: editor.windowList
                 delegate: TextField {
                     required property var modelData
                     required property int index
