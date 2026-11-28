@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-#MISE description="Check the C++ against .clang-format (fix with: clang-format -i on the files it names)"
+#MISE description="Check the C++ against .clang-format (fix with: ALLOT_FORMAT_FIX=1 mise run lint:format)"
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-find src tests \( -name "*.cpp" -o -name "*.h" \) | sort | xargs clang-format --dry-run --Werror
+files=$(find src tests \( -name "*.cpp" -o -name "*.h" \) | sort)
+if [[ ${ALLOT_FORMAT_FIX:-0} == 1 ]]; then
+  # shellcheck disable=SC2086 # the file names have no spaces
+  clang-format -i $files
+else
+  # shellcheck disable=SC2086
+  clang-format --dry-run --Werror $files
+fi
