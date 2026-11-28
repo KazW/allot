@@ -258,8 +258,10 @@ int budget(const QStringList &args) {
     }
     if (!edit.ok())
         return fail(edit.error, json);
+    // The edit is stored by now; a failure to read it back is a separate error.
     Budgets saved;
-    runtime.budgets().load(saved);
+    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
+        return fail("The budget was saved, but reading it back failed: " + readBack.error, json);
     const Budget b = saved.get(project);
     if (json)
         printJson({{"ok", true},
