@@ -7,6 +7,7 @@
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
 #include "infra/claude/scanner.h"
+#include "infra/claude/accounts.h"
 #include "infra/config/budgetfile.h"
 #include "infra/notify/notifysend.h"
 #include "infra/omarchy/usage.h"
@@ -38,12 +39,14 @@ class Runtime {
     Clock &clock() { return m_clock; }
     // The budgets file needs no database, so this works before open().
     NotificationService &alerts() { return *m_alerts; }
+    [[nodiscard]] const AccountSource &accounts() const { return m_accounts; }
     BudgetService &budgets() { return m_budgets; }
 
   private:
     SystemClock m_clock;
     OmarchyUsage m_readingSource;
     NotifySend m_notifier;
+    ClaudeAccounts m_accounts;
     BudgetFile m_budgetFile;
     BudgetService m_budgets{m_budgetFile};
     QString m_error;

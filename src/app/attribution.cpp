@@ -2,9 +2,9 @@
 
 #include <algorithm>
 
-Attribution::Attribution(const UsageReader &reader, const ReadingSource &source, const Accounts &accounts)
-    : m_primary(accounts.primary()), m_spans(accounts.sessionSpans()) {
-    for (const auto &account : accounts.all())
+Attribution::Attribution(const UsageReader &reader, const ReadingSource &source, const AccountSource &accounts)
+    : m_primary(accounts.accounts().primary()), m_spans(accounts.sessionSpans()) {
+    for (const auto &account : accounts.accounts().all())
         m_accounts.append(account.id);
     for (const SessionAccount &s : reader.sessionAccounts())
         m_spans[s.session].append({s.since, s.account});
@@ -45,7 +45,7 @@ Attribution::Attribution(const UsageReader &reader, const ReadingSource &source,
     }
     for (auto &list : m_spans)
         std::sort(list.begin(), list.end(),
-                  [](const Accounts::Span &x, const Accounts::Span &y) { return x.since < y.since; });
+                  [](const SessionSpan &x, const SessionSpan &y) { return x.since < y.since; });
 }
 
 QString Attribution::owner(qint64 resetsAt) const {
@@ -70,7 +70,7 @@ bool Attribution::available(const QString &account, qint64 ts) const {
 }
 
 QString Attribution::account(const QString &session, qint64 ts) const {
-    const QVector<Accounts::Span> spans = m_spans.value(session);
+    const QVector<SessionSpan> spans = m_spans.value(session);
     // The latest account the session was seen running as, unless that
     // account had already hit its weekly limit: then the response came from
     // another one (the switcher moved the session, or it was resumed there).

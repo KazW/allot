@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/readingservice.h"
+#include "domain/account_source.h"
 #include "domain/reading_source.h"
 #include "domain/usage_scanner.h"
 
@@ -10,8 +11,9 @@
 // polling have written since it last looked.
 class SyncService {
   public:
-    SyncService(UsageScanner &scanner, ReadingService &readings, const ReadingSource &source)
-        : m_scanner(scanner), m_readings(readings), m_source(source) {}
+    SyncService(UsageScanner &scanner, ReadingService &readings, const ReadingSource &source,
+                const AccountSource &accounts)
+        : m_scanner(scanner), m_readings(readings), m_source(source), m_accounts(accounts) {}
 
     // Reads the new usage, with progress for a first run that reads gigabytes.
     ScanResult scan(const ScanProgress &progress = {});
@@ -27,4 +29,5 @@ class SyncService {
     UsageScanner &m_scanner;
     ReadingService &m_readings;
     const ReadingSource &m_source;
+    const AccountSource &m_accounts;
 };

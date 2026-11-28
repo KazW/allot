@@ -17,6 +17,7 @@ HEADERS += \
     $$PWD/src/domain/reading.h \
     $$PWD/src/domain/window.h \
     $$PWD/src/domain/account.h \
+    $$PWD/src/domain/account_source.h \
     $$PWD/src/domain/fit.h \
     $$PWD/src/domain/report.h \
     $$PWD/src/infra/claude/scanner.h \
@@ -57,6 +58,7 @@ SOURCES += \
     $$PWD/src/infra/sqlite/store.cpp \
     $$PWD/src/domain/usage.cpp \
     $$PWD/src/domain/fit.cpp \
+    $$PWD/src/domain/account.cpp \
     $$PWD/src/domain/report.cpp \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \

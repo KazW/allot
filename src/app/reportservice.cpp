@@ -122,7 +122,7 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
 
 CalibrationData ReportService::calibrationData(const QString &account, const QString &window) const {
     const qint64 now = m_clock.now();
-    const Attribution attribution(m_reader, m_readings, Accounts::load());
+    const Attribution attribution(m_reader, m_readings, m_accounts);
     const qint64 since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
     data.readings = loadReadings(m_reader, window, since, account, attribution);
@@ -134,9 +134,9 @@ CalibrationData ReportService::calibrationData(const QString &account, const QSt
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
     const qint64 now = m_clock.now();
-    const Accounts accounts = Accounts::load();
-    const QString account = request.account.isEmpty() ? accounts.current() : request.account;
-    const Attribution attribution(m_reader, m_readings, accounts);
+    const Accounts accounts = m_accounts.accounts();
+    const QString account = request.account.isEmpty() ? m_accounts.currentAccount() : request.account;
+    const Attribution attribution(m_reader, m_readings, m_accounts);
     Report report;
     report.now = now;
     report.account = accounts.get(account);

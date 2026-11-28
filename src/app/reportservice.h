@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/calibration.h"
+#include "domain/account_source.h"
 #include "domain/budgets.h"
 #include "domain/clock.h"
 #include "domain/fit_cache.h"
@@ -26,8 +27,9 @@ struct CalibrationData {
 // Builds the reports: each project's share of the plan.
 class ReportService {
   public:
-    ReportService(const UsageReader &reader, FitCache &cache, const ReadingSource &readings, const Clock &clock)
-        : m_reader(reader), m_cache(cache), m_readings(readings), m_clock(clock) {}
+    ReportService(const UsageReader &reader, FitCache &cache, const ReadingSource &readings,
+                  const AccountSource &accounts, const Clock &clock)
+        : m_reader(reader), m_cache(cache), m_readings(readings), m_accounts(accounts), m_clock(clock) {}
 
     // One account's report: only the responses its sessions made, against its
     // own plan's readings. The calibration is cached per account and refitted
@@ -43,5 +45,6 @@ class ReportService {
     const UsageReader &m_reader;
     FitCache &m_cache;
     const ReadingSource &m_readings;
+    const AccountSource &m_accounts;
     const Clock &m_clock;
 };

@@ -1,7 +1,5 @@
 #include "app/notificationservice.h"
 
-#include "infra/claude/accounts.h"
-
 #include <QCoreApplication>
 #include <array>
 
@@ -11,7 +9,7 @@ QString percent(double value) { return QString::number(value, 'f', 1) + "%"; }
 
 int NotificationService::notifyBudgets(const Budgets &budgets) {
     int sent = 0;
-    for (const Account &account : Accounts::load().all()) {
+    for (const Account &account : m_accounts.accounts().all()) {
         const Report report = m_reports.build(budgets, {account.id, true});
         for (const auto &p : report.projects) {
             const std::array<QPair<const WindowUsage *, const WindowState *>, 3> windows{

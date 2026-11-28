@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/reportservice.h"
+#include "domain/account_source.h"
 #include "domain/notification_log.h"
 #include "domain/notifier.h"
 
@@ -8,8 +9,9 @@
 // window.
 class NotificationService {
   public:
-    NotificationService(const ReportService &reports, NotificationLog &log, Notifier &notifier)
-        : m_reports(reports), m_log(log), m_notifier(notifier) {}
+    NotificationService(const ReportService &reports, const AccountSource &accounts, NotificationLog &log,
+                        Notifier &notifier)
+        : m_reports(reports), m_accounts(accounts), m_log(log), m_notifier(notifier) {}
 
     // One pass over every account (the switcher can be running sessions on
     // more than one), refitting each one's calibration. Returns how many
@@ -18,6 +20,7 @@ class NotificationService {
 
   private:
     const ReportService &m_reports;
+    const AccountSource &m_accounts;
     NotificationLog &m_log;
     Notifier &m_notifier;
 };

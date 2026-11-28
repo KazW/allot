@@ -29,13 +29,13 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_timer.setInterval(20000);
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
-    m_account = Accounts::load().active();
+    m_account = m_runtime.accounts().accounts().active();
     refreshClaude();
     refresh();
 }
 
 QVariantList Backend::accounts() const {
-    const Accounts a = Accounts::load();
+    const Accounts a = m_runtime.accounts().accounts();
     QVariantList list;
     for (const auto &account : a.all()) {
         QVariantMap o = account.toJson().toVariantMap();
@@ -54,7 +54,7 @@ void Backend::setAccount(const QString &account) {
 }
 
 void Backend::nextAccount() {
-    const auto all = Accounts::load().all();
+    const auto all = m_runtime.accounts().accounts().all();
     for (int i = 0; i < all.size(); ++i)
         if (all[i].id == m_account) {
             setAccount(all[(i + 1) % all.size()].id);

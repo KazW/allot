@@ -2,7 +2,7 @@
 
 #include "domain/reading_source.h"
 #include "domain/usage_store.h"
-#include "infra/claude/accounts.h"
+#include "domain/account_source.h"
 
 #include <QHash>
 #include <QPair>
@@ -17,7 +17,7 @@
 // which that account can't answer until it resets.
 class Attribution {
   public:
-    Attribution(const UsageReader &reader, const ReadingSource &source, const Accounts &accounts);
+    Attribution(const UsageReader &reader, const ReadingSource &source, const AccountSource &accounts);
     [[nodiscard]] QString account(const QString &session, qint64 ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
     // hit its weekly limit.
@@ -29,6 +29,6 @@ class Attribution {
     QString m_primary;
     QHash<QString, qint64> m_phase, m_born;
     QStringList m_accounts;
-    QHash<QString, QVector<Accounts::Span>> m_spans;
+    QHash<QString, QVector<SessionSpan>> m_spans;
     QHash<QString, QVector<QPair<qint64, qint64>>> m_exhausted;
 };

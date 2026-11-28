@@ -317,7 +317,7 @@ class AllotTests : public QObject {
         ReadingService(store).record(Readings::fromLimitMessage(
             "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
 
-        const Attribution attribution(store, OmarchyUsage(), Accounts::load());
+        const Attribution attribution(store, OmarchyUsage(), ClaudeAccounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
         QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
@@ -370,7 +370,9 @@ class AllotTests : public QObject {
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         Budgets budgets;
         budgets.set("/work/a", {20, -1});
-        const Report r = ReportService(store, store, OmarchyUsage(), FakeClock(now.toMSecsSinceEpoch())).build(budgets);
+        const Report r =
+            ReportService(store, store, OmarchyUsage(), ClaudeAccounts(), FakeClock(now.toMSecsSinceEpoch()))
+                .build(budgets);
         QVERIFY(r.weekly.known);
         QCOMPARE(r.weekly.current, 40.0);
         const ProjectUsage *a = r.find("/work/a/src");
@@ -429,8 +431,9 @@ class AllotTests : public QObject {
             Scanner(store, dir.filePath("claude/projects")).scanAll();
             const FakeClock clock(now);
             const OmarchyUsage readings;
-            const ReportService reports(store, store, readings, clock);
-            NotificationService(reports, store, notifier).notifyBudgets(budgets);
+            const ClaudeAccounts accounts;
+            const ReportService reports(store, store, readings, accounts, clock);
+            NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
         };
         // Crossing the line, then many refreshes with more usage and readings
         // whose reset time drifts by seconds: one alert.
@@ -472,9 +475,10 @@ class AllotTests : public QObject {
             Scanner(store, dir.filePath("claude/projects")).scanAll();
             const FakeClock clock(now);
             const OmarchyUsage readings;
-            const ReportService reports(store, store, readings, clock);
+            const ClaudeAccounts accounts;
+            const ReportService reports(store, store, readings, accounts, clock);
             FakeNotifier notifier;
-            NotificationService(reports, store, notifier).notifyBudgets(budgets);
+            NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
             const QMutexLocker l(&lock);
             sent += static_cast<int>(notifier.sent.size());
         };
@@ -507,14 +511,14 @@ class AllotTests : public QObject {
     // Plans by their current names (Oct 30 2026: Max 20x became Ultra, Max
     // 5x became Max), and an upgrade wins over the login's older plan.
     void namesPlansTheWayAnthropicDoesNow() {
-        QCOMPARE(Accounts::planName(QJsonObject{{"planDisplayName", "Ultra"}}, "Pro"), QString("Ultra"));
-        QCOMPARE(Accounts::planName(QJsonObject{{"organizationRateLimitTier", "default_claude_max_20x"}}),
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"planDisplayName", "Ultra"}}, "Pro"), QString("Ultra"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"organizationRateLimitTier", "default_claude_max_20x"}}),
                  QString("Ultra"));
-        QCOMPARE(Accounts::planName(QJsonObject{{"userRateLimitTier", "default_claude_max_5x"}}), QString("Max"));
-        QCOMPARE(Accounts::planName(QJsonObject{{"organizationType", "claude_pro"}}), QString("Pro"));
-        QCOMPARE(Accounts::planName(QJsonObject{}, "Max 20x"), QString("Ultra"));
-        QCOMPARE(Accounts::planName(QJsonObject{}, "Max 5x"), QString("Max"));
-        QCOMPARE(Accounts::planName(QJsonObject{}, "Pro"), QString("Pro"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"userRateLimitTier", "default_claude_max_5x"}}), QString("Max"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{{"organizationType", "claude_pro"}}), QString("Pro"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{}, "Max 20x"), QString("Ultra"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{}, "Max 5x"), QString("Max"));
+        QCOMPARE(ClaudeAccounts::planName(QJsonObject{}, "Pro"), QString("Pro"));
     }
 
     void budgetsRoundTripAtomically() {
@@ -548,7 +552,8 @@ class AllotTests : public QObject {
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
-        return ReportService(*store, *store, OmarchyUsage(), FakeClock(now.toMSecsSinceEpoch())).build(budgets);
+        return ReportService(*store, *store, OmarchyUsage(), ClaudeAccounts(), FakeClock(now.toMSecsSinceEpoch()))
+            .build(budgets);
     }
 
     void renamesAndClearsAName() {

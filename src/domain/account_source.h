@@ -1,0 +1,25 @@
+#pragma once
+
+#include "domain/account.h"
+
+#include <QHash>
+#include <QString>
+#include <QVector>
+
+// Where the accounts, and which one is running, come from. Transcripts are
+// shared between accounts, so a response belongs to whichever account its
+// session was running as at the time.
+class AccountSource {
+  public:
+    virtual ~AccountSource() = default;
+    [[nodiscard]] virtual Accounts accounts() const = 0;
+    // The account this process runs as: the agent passes its own to hooks and
+    // the status line.
+    [[nodiscard]] virtual QString currentAccount() const = 0;
+    // For a person at the command line or in the window: the session's
+    // account inside the agent, otherwise the one new sessions start as.
+    [[nodiscard]] virtual QString commandLineAccount() const = 0;
+    // When each session started running as each account, from what the agent
+    // leaves behind for every account.
+    [[nodiscard]] virtual QHash<QString, QVector<SessionSpan>> sessionSpans() const = 0;
+};

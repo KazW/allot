@@ -52,9 +52,9 @@ QString when(qint64 ms) {
 }
 
 // --account ID, or whoever this command runs as.
-QString accountArg(const QStringList &args) {
+QString accountArg(const AccountSource &accounts, const QStringList &args) {
     const qsizetype at = args.indexOf("--account");
-    return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : Accounts::load().forCommandLine();
+    return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : accounts.commandLineAccount();
 }
 
 QString projectPath(const QString &directory) { return Scanner::canonicalProject(QDir(directory).absolutePath()); }
@@ -168,7 +168,7 @@ int status(const QStringList &args) {
         return fail(loaded.error, json);
     c.runtime.sync().scan();
     c.runtime.sync().importReadings();
-    const Report r = c.runtime.reports().build(c.budgets, {accountArg(args)});
+    const Report r = c.runtime.reports().build(c.budgets, {accountArg(c.runtime.accounts(), args)});
     if (all) {
         if (json) {
             printJson(r.toJson());
@@ -443,7 +443,8 @@ int calibrationCheck(const ReportService &reports, const QString &account, bool 
 }
 
 int accounts(const QStringList &args) {
-    const Accounts a = Accounts::load();
+    const Runtime runtime;
+    const Accounts a = runtime.accounts().accounts();
     if (args.contains("--json")) {
         QJsonArray list;
         for (const auto &account : a.all()) {
@@ -467,7 +468,7 @@ int calibration(const QStringList &args) {
         return fail(c.runtime.error(), args.contains("--json"));
     c.runtime.budgets().load(c.budgets);
     c.runtime.sync().importReadings();
-    const QString account = accountArg(args);
+    const QString account = accountArg(c.runtime.accounts(), args);
     if (args.contains("--check"))
         return calibrationCheck(c.runtime.reports(), account, args.contains("--json"));
     const Report r = c.runtime.reports().build(c.budgets, {account, true});
@@ -517,7 +518,7 @@ int statusLine() {
     // The status line runs with the session's CLAUDE_CONFIG_DIR, so this is
     // the account whose plan the numbers describe.
     const QString session = input.value("session_id").toString();
-    const QString account = Accounts::load().current();
+    const QString account = runtime.accounts().currentAccount();
     const qint64 now = runtime.clock().now();
     runtime.sessions().recordSession({session, account, now});
     // The numbers are the headers of this session's last response, so they
@@ -576,7 +577,7 @@ int hook() {
     if (!runtime.budgets().load(budgets).ok())
         return 0;
     // Budgets are held against the plan of the account this session runs as.
-    const QString account = Accounts::load().current();
+    const QString account = runtime.accounts().currentAccount();
     runtime.sessions().recordSession({input.value("session_id").toString(), account, runtime.clock().now()});
     const Report r = runtime.reports().build(budgets, {account});
     const ProjectUsage *p = sessionProject(r, input);

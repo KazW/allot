@@ -53,7 +53,7 @@ QString stateFile(const Account &account, const QString &primary) {
 }
 
 QStringList accountsWithoutMcp() {
-    const Accounts accounts = Accounts::load();
+    const Accounts accounts = ClaudeAccounts().accounts();
     QStringList missing;
     for (const auto &account : accounts.all())
         if (!readJson(stateFile(account, accounts.primary())).value("mcpServers").toObject().contains("allot"))
@@ -135,7 +135,7 @@ bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStrin
     }
 
     if (!before.mcp) {
-        const Accounts accounts = Accounts::load();
+        const Accounts accounts = ClaudeAccounts().accounts();
         for (const QString &id : accountsWithoutMcp()) {
             const Account account = accounts.get(id);
             if (!runClaude({"mcp", "add", "--scope", "user", "allot", "--", binary, "mcp"}, error,
@@ -172,7 +172,7 @@ bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStrin
 
 bool remove(QString *error, QStringList *done) {
     const Status before = status();
-    const Accounts accounts = Accounts::load();
+    const Accounts accounts = ClaudeAccounts().accounts();
     const QStringList missing = accountsWithoutMcp();
     for (const auto &account : accounts.all()) {
         if (missing.contains(account.id))

@@ -94,7 +94,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return {{"error", loaded.error}};
     }
     // Claude Code starts the server with the session's CLAUDE_CONFIG_DIR.
-    const Report report = runtime.reports().build(budgets, {Accounts::load().current()});
+    const Report report = runtime.reports().build(budgets, {runtime.accounts().currentAccount()});
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);
