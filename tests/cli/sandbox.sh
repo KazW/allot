@@ -77,7 +77,7 @@ grep -q 'outside the sandbox' "$sandbox/err" || fail "no reason for the destinat
 # Files the sandbox appends or copies to must not be links or directories.
 name="guard-$$-files"
 reused="$root/build/sandbox/$name"
-trap 'rm -rf "$sandbox" "$root/build/sandbox/guard-$$" "$root/build/sandbox/guard-$$-seed" "$reused"' EXIT
+trap 'rm -rf "$sandbox" "$root/build/sandbox/guard-$$" "$root/build/sandbox/guard-$$-seed" "$root/build/sandbox/guard-$$-outside" "$reused"' EXIT
 bash "$task" --name "$name" --version >/dev/null 2>&1 || fail "named sandbox didn't start"
 : >"$reused/real-log"
 ln -s "$reused/real-log" "$reused/stub.log"
@@ -89,6 +89,20 @@ mkdir -p "$reused/home/.config/allot/budgets.json"
 if bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>"$sandbox/err"; then fail "a directory budgets.json was accepted"; fi
 grep -q 'budgets.json is a directory' "$sandbox/err" || fail "no reason for the directory: $(cat "$sandbox/err")"
 [[ -z $(ls -A "$reused/home/.config/allot/budgets.json") ]] || fail "the seed was copied into the directory"
+
+# A hard link to a file elsewhere (a scratch file on the same filesystem) is
+# refused, and the file is left alone.
+outside="$root/build/sandbox/guard-$$-outside"
+mkdir -p "$outside"
+echo original >"$outside/file"
+rmdir "$reused/home/.config/allot/budgets.json"
+ln "$outside/file" "$reused/home/.config/allot/budgets.json"
+if bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>"$sandbox/err"; then fail "a hard-linked budgets.json was accepted"; fi
+grep -q 'more than one hard link' "$sandbox/err" || fail "no reason for the hard link: $(cat "$sandbox/err")"
+expect "hard-linked file" "$(cat "$outside/file")" original
+unlink "$reused/home/.config/allot/budgets.json"
+bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>&1 || fail "a single-link budgets.json was refused"
+expect "hard-linked file after" "$(cat "$outside/file")" original
 
 # A binary that never takes the screenshot is cut off, not waited for.
 printf '#!/bin/sh\nsleep 30\n' >"$sandbox/hang"
