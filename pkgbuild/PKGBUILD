@@ -18,7 +18,7 @@ build() {
 package() {
   cd "$startdir/.."
   install -Dm755 build/allot "$pkgdir/usr/bin/allot"
-  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/allot.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/allot.svg"
   install -Dm644 "$startdir/allot.desktop" "$pkgdir/usr/share/applications/allot.desktop"
   install -Dm644 "$startdir/allot.service" "$pkgdir/usr/lib/systemd/user/allot.service"
