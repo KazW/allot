@@ -5,14 +5,24 @@ set -euo pipefail
 # The Qt tool, not whatever qmllint is first on PATH. Its text output leaves
 # out some warnings that still fail the run, so read the JSON and print every
 # one as file:line:column.
-qmllint="$(qmake6 -query QT_INSTALL_BINS)/qmllint"
+qmllint="${QMLLINT:-$(qmake6 -query QT_INSTALL_BINS)/qmllint}"
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 
 status=0
 check() {
   local json
-  json=$("$qmllint" --json - "$@") || true
+  # qmllint exits non-zero when it finds warnings, so the exit code can't tell
+  # that from a crash or a missing binary. What can: it must have written
+  # JSON that names every file it was given.
+  json=$("$qmllint" --json - "$@" 2>/dev/null) || true
+  local files=$#
+  [[ $1 == --resource ]] && files=$(($# - 2))
+  if ! jq -e --argjson n "$files" '.files | length == $n' <<<"$json" >/dev/null 2>&1; then
+    echo "lint:qml: $qmllint gave no usable result for: $*" >&2
+    status=1
+    return
+  fi
   jq -r '.files[] | .filename as $f | .warnings[] | "\($f):\(.line):\(.column): \(.id): \(.message | split("\n")[0])"' <<<"$json" >&2
   if [[ $(jq '[.files[].warnings[]] | length' <<<"$json") -gt 0 ]]; then status=1; fi
 }
