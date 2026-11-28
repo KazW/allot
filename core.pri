@@ -26,6 +26,8 @@ HEADERS += \
     $$PWD/src/app/attribution.h \
     $$PWD/src/app/readingservice.h \
     $$PWD/src/app/sessionservice.h \
+    $$PWD/src/app/syncservice.h \
+    $$PWD/src/domain/usage_scanner.h \
     $$PWD/src/domain/clock.h \
     $$PWD/src/domain/reading_source.h \
     $$PWD/src/domain/usage_store.h \
@@ -57,6 +59,7 @@ SOURCES += \
     $$PWD/src/app/attribution.cpp \
     $$PWD/src/app/readingservice.cpp \
     $$PWD/src/app/sessionservice.cpp \
+    $$PWD/src/app/syncservice.cpp \
     $$PWD/src/infra/time.cpp \
     $$PWD/src/infra/system/clock.cpp \
     $$PWD/src/infra/omarchy/usage.cpp \

@@ -166,8 +166,8 @@ int status(const QStringList &args) {
         return fail(c.runtime.error(), json);
     if (!c.budgets.load(&c.error))
         return fail(c.error, json);
-    Scanner(c.runtime.store(), Paths::claudeProjects()).scanAll();
-    c.runtime.readings().import(c.runtime.readingSource(), Accounts::load().primary());
+    c.runtime.sync().scan();
+    c.runtime.sync().importReadings();
     const Report r = c.runtime.reports().build(c.budgets, {accountArg(args)});
     if (all) {
         if (json) {
@@ -393,7 +393,7 @@ int scan(const QStringList &args) {
     Runtime runtime;
     if (!runtime.open())
         return fail(runtime.error(), json);
-    const ScanResult r = Scanner(runtime.store(), Paths::claudeProjects()).scanAll([&](qint64 done, qint64 total) {
+    const ScanResult r = runtime.sync().scan([&](qint64 done, qint64 total) {
         if (!json && total > 0)
             err() << "\rScanning transcripts "
                   << static_cast<int>(100.0 * static_cast<double>(done) / static_cast<double>(total)) << "%"
@@ -471,7 +471,7 @@ int calibration(const QStringList &args) {
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
     c.budgets.load();
-    c.runtime.readings().import(c.runtime.readingSource(), Accounts::load().primary());
+    c.runtime.sync().importReadings();
     const QString account = accountArg(args);
     if (args.contains("--check"))
         return calibrationCheck(c.runtime.reports(), account, args.contains("--json"));
@@ -516,9 +516,8 @@ int statusLine() {
         return 0;
     }
     const QString transcript = input.value("transcript_path").toString();
-    Scanner scanner(runtime.store(), Paths::claudeProjects());
     if (!transcript.isEmpty())
-        scanner.scanFile(transcript);
+        runtime.sync().scanTranscript(transcript);
 
     // The status line runs with the session's CLAUDE_CONFIG_DIR, so this is
     // the account whose plan the numbers describe.
@@ -577,7 +576,7 @@ int hook() {
         return 0;
     const QString transcript = input.value("transcript_path").toString();
     if (!transcript.isEmpty())
-        Scanner(runtime.store(), Paths::claudeProjects()).scanFile(transcript);
+        runtime.sync().scanTranscript(transcript);
     Budgets budgets;
     if (!budgets.load())
         return 0;

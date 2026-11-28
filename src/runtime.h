@@ -3,6 +3,8 @@
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
+#include "app/syncservice.h"
+#include "infra/claude/scanner.h"
 #include "infra/omarchy/usage.h"
 #include "infra/sqlite/store.h"
 #include "infra/system/clock.h"
@@ -25,10 +27,10 @@ class Runtime {
 
     // Everything below needs open() to have succeeded.
     SqliteStore &store() { return *m_store; }
+    SyncService &sync() { return *m_sync; }
     ReportService &reports() { return *m_reports; }
     ReadingService &readings() { return *m_readings; }
     SessionService &sessions() { return *m_sessions; }
-    ReadingSource &readingSource() { return m_readingSource; }
     Clock &clock() { return m_clock; }
 
   private:
@@ -37,6 +39,8 @@ class Runtime {
     QString m_error;
     std::unique_ptr<SqliteStore> m_store;
     std::unique_ptr<ReportService> m_reports;
+    std::unique_ptr<Scanner> m_scanner;
     std::unique_ptr<ReadingService> m_readings;
+    std::unique_ptr<SyncService> m_sync;
     std::unique_ptr<SessionService> m_sessions;
 };

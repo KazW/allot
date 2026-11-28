@@ -1,5 +1,7 @@
 #include "runtime.h"
 
+#include "infra/paths.h"
+
 bool Runtime::open() {
     m_store = std::make_unique<SqliteStore>();
     if (!m_store->ok()) {
@@ -8,7 +10,9 @@ bool Runtime::open() {
         return false;
     }
     m_reports = std::make_unique<ReportService>(*m_store, *m_store, m_readingSource, m_clock);
+    m_scanner = std::make_unique<Scanner>(*m_store, Paths::claudeProjects());
     m_readings = std::make_unique<ReadingService>(*m_store);
+    m_sync = std::make_unique<SyncService>(*m_scanner, *m_readings, m_readingSource);
     m_sessions = std::make_unique<SessionService>(*m_store);
     return true;
 }

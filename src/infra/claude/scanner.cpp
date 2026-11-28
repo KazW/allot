@@ -1,7 +1,6 @@
 #include "infra/claude/scanner.h"
 
 #include "infra/claude/readings.h"
-#include "infra/sqlite/store.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -11,15 +10,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSqlQuery>
 
-Scanner::Scanner(SqliteStore &store, const QString &projectsDir)
-    : m_store(store), m_root(QDir(projectsDir).absolutePath()) {
-    QSqlQuery q(m_store.db());
-    q.exec("SELECT key, path FROM projects");
-    while (q.next())
-        m_projects.insert(q.value(0).toString(), q.value(1).toString());
-}
+Scanner::Scanner(ScanLedger &ledger, const QString &projectsDir)
+    : m_ledger(ledger), m_root(QDir(projectsDir).absolutePath()), m_projects(ledger.projectFolders()) {}
 
 QString Scanner::canonicalProject(const QString &cwd) {
     QString path = QDir::cleanPath(cwd);
@@ -39,21 +32,18 @@ QString Scanner::folderOf(const QString &path) const { return QDir(m_root).relat
 
 QString Scanner::projectFor(const QString &folder) const { return m_projects.value(folder, decodeFolder(folder)); }
 
-void Scanner::rememberProject(const QString &folder, const QString &path) {
+void Scanner::rememberProject(const QString &folder, const QString &path, ScanBatch &batch) {
     if (m_projects.value(folder) == path)
         return;
     m_projects.insert(folder, path);
-    QSqlQuery q(m_store.db());
-    q.prepare("INSERT OR REPLACE INTO projects(key, path) VALUES(?, ?)");
-    q.addBindValue(folder);
-    q.addBindValue(path);
-    q.exec();
     // Rows written before the folder's real path was known used the decoded
-    // folder name; move them over.
-    q.prepare("UPDATE messages SET project = ? WHERE project = ?");
-    q.addBindValue(path);
-    q.addBindValue(decodeFolder(folder));
-    q.exec();
+    // folder name; the ledger moves the stored ones over, and so do the ones
+    // of this batch.
+    const QString provisional = decodeFolder(folder);
+    batch.projects.append({folder, path, provisional});
+    for (Message &m : batch.messages)
+        if (m.project == provisional)
+            m.project = path;
 }
 
 namespace {
@@ -123,12 +113,7 @@ ScanResult Scanner::scanFile(const QString &path) {
     if (!info.isFile() || !info.absoluteFilePath().startsWith(m_root + "/"))
         return result;
 
-    QSqlQuery q(m_store.db());
-    q.prepare("SELECT size, offset FROM files WHERE path = ?");
-    q.addBindValue(info.absoluteFilePath());
-    qint64 offset = 0;
-    if (q.exec() && q.next())
-        offset = q.value(1).toLongLong();
+    qint64 offset = m_ledger.offset(info.absoluteFilePath());
     const qint64 size = info.size();
     if (size < offset)  // Rewritten or truncated: read it again from the top.
         offset = 0;
@@ -142,11 +127,9 @@ ScanResult Scanner::scanFile(const QString &path) {
     const QString folder = folderOf(info.absoluteFilePath());
     QString cwd = m_projects.contains(folder) ? QStringLiteral("known") : QString();
 
-    m_store.db().transaction();
-    QSqlQuery insert(m_store.db());
-    insert.prepare(
-        "INSERT OR REPLACE INTO messages(id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    ScanBatch batch;
+    batch.path = info.absoluteFilePath();
+    batch.size = size;
     qint64 position = offset;
     while (!file.atEnd()) {
         const QByteArray line = file.readLine();
@@ -163,55 +146,33 @@ ScanResult Scanner::scanFile(const QString &path) {
                 o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
             const qint64 ts =
                 QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
-            for (const Reading &reading : Readings::fromLimitMessage(text, ts, o.value("sessionId").toString()))
-                m_store.insertReading(reading);
+            batch.readings += Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
             continue;
         }
         Message m;
         const bool billable = parseLine(line, m, &cwd);
         if (!cwd.isEmpty() && cwd != "known") {
-            rememberProject(folder, canonicalProject(cwd));
+            rememberProject(folder, canonicalProject(cwd), batch);
             cwd = "known";
         }
         if (!billable)
             continue;
-        insert.addBindValue(m.id);
-        insert.addBindValue(m.ts);
-        insert.addBindValue(projectFor(folder));
-        insert.addBindValue(m.session);
-        insert.addBindValue(m.model);
-        insert.addBindValue(m.family);
-        insert.addBindValue(m.tokens.input);
-        insert.addBindValue(m.tokens.output);
-        insert.addBindValue(m.tokens.cacheWrite5m);
-        insert.addBindValue(m.tokens.cacheWrite1h);
-        insert.addBindValue(m.tokens.cacheRead);
-        if (insert.exec())
-            ++result.messages;
+        m.project = projectFor(folder);
+        batch.messages.append(m);
     }
-    QSqlQuery done(m_store.db());
-    done.prepare("INSERT OR REPLACE INTO files(path, size, offset) VALUES(?, ?, ?)");
-    done.addBindValue(info.absoluteFilePath());
-    done.addBindValue(size);
-    done.addBindValue(position);
-    done.exec();
-    m_store.db().commit();
-
+    batch.offset = position;
+    result.messages = m_ledger.commit(batch);
     result.files = position > offset ? 1 : 0;
     result.bytes = position - offset;
     return result;
 }
 
-ScanResult Scanner::scanAll(const Progress &progress) {
+ScanResult Scanner::scanAll(const ScanProgress &progress) {
     struct Pending {
         QString path;
         qint64 size;
     };
-    QHash<QString, qint64> offsets;
-    QSqlQuery q(m_store.db());
-    q.exec("SELECT path, offset FROM files");
-    while (q.next())
-        offsets.insert(q.value(0).toString(), q.value(1).toLongLong());
+    const QHash<QString, qint64> offsets = m_ledger.offsets();
 
     // Only files that grew (or shrank) are opened, so an idle scan is one
     // stat per transcript.

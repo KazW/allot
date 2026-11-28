@@ -81,7 +81,7 @@ void Backend::refresh() {
         Runtime runtime;
         if (!runtime.open())
             return {{"error", runtime.error()}};
-        Scanner(runtime.store(), Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
+        runtime.sync().scan([self](qint64 done, qint64 total) {
             QMetaObject::invokeMethod(
                 self.data(),
                 [self, done, total] {
@@ -93,7 +93,7 @@ void Backend::refresh() {
                 },
                 Qt::QueuedConnection);
         });
-        runtime.readings().import(runtime.readingSource(), Accounts::load().primary());
+        runtime.sync().importReadings();
         Budgets budgets;
         QString error;
         if (!budgets.load(&error))

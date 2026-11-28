@@ -86,8 +86,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         *isError = true;
         return {{"error", runtime.error()}};
     }
-    Scanner(runtime.store(), Paths::claudeProjects()).scanAll();
-    runtime.readings().import(runtime.readingSource(), Accounts::load().primary());
+    runtime.sync().scan();
+    runtime.sync().importReadings();
     Budgets budgets;
     QString problem;
     if (!budgets.load(&problem)) {

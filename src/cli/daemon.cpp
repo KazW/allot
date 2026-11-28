@@ -46,13 +46,8 @@ void Daemon::tick(qint64 now) {
         QTextStream(stderr) << "allot daemon: " << runtime.error() << Qt::endl;
         return;
     }
-    Scanner(runtime.store(), Paths::claudeProjects()).scanAll();
-
-    const qint64 changed = runtime.readingSource().changedAt();
-    if (changed != 0 && changed != m_omarchyModified) {
-        m_omarchyModified = changed;
-        runtime.readings().import(runtime.readingSource(), Accounts::load().primary());
-    }
+    runtime.sync().scan();
+    runtime.sync().importReadingsChangedSince(m_omarchyModified);
 
     Budgets budgets;
     QString error;
