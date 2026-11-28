@@ -126,9 +126,13 @@ jobs:
             su builder -c "cd /pkg && makepkg --printsrcinfo > .SRCINFO"
           '
 
+      # The AUR knows the account by its SSH key; the username and email
+      # (repository variables) only sign the AUR commits.
       - name: Push to AUR
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ vars.AUR_USERNAME }}
+          AUR_EMAIL: ${{ vars.AUR_EMAIL }}
           TAG: ${{ needs.tag.outputs.new_tag }}
         run: |
           mkdir -p ~/.ssh
@@ -142,8 +146,8 @@ jobs:
           cp aur/PKGBUILD aur/allot.install aur/.SRCINFO aur-repo/
 
           cd aur-repo
-          git config user.name "Kaz Walker"
-          git config user.email "me@kaz.codes"
+          git config user.name "${AUR_USERNAME}"
+          git config user.email "${AUR_EMAIL}"
           git add PKGBUILD allot.install .SRCINFO
           if ! git diff --cached --quiet; then
             git commit -m "Update to ${TAG}"
