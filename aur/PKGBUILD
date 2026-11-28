@@ -10,7 +10,6 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/KazW/allot'
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libnotify')
-makedepends=('gcc' 'make')
 optdepends=('claude-code: the sessions allot measures and budgets')
 install=allot.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
