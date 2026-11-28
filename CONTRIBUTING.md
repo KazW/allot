@@ -71,6 +71,7 @@ mise run install   # build the Arch package and install it with pacman
 | `lint:qml` | qmllint over `src/*.qml` and `omarchy-plugin/*.qml` |
 | `lint:actions` | actionlint over `.github/workflows/` |
 | `lint:shell`, `lint:packaging` | shellcheck, and the two packages agreeing |
+| `lint:layers` | `src/domain` includes no infrastructure (files, processes, SQL, network, QML) and `src/app` includes nothing from `src/infra` |
 
 A check that misfires on a Qt idiom gets a `NOLINT(check): reason` on that
 line. Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
