@@ -7,6 +7,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSaveFile>
 #include <QTimer>
 #include <QUrl>
 
@@ -76,7 +77,10 @@ int main(int argc, char *argv[]) {
     if (qEnvironmentVariableIsSet("ALLOT_SCREENSHOT")) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QTimer::singleShot(3000, &app, [window] {
-            const bool saved = window != nullptr && window->grabWindow().save(qEnvironmentVariable("ALLOT_SCREENSHOT"));
+            QSaveFile file(qEnvironmentVariable("ALLOT_SCREENSHOT"));
+            bool saved = window != nullptr && file.open(QIODevice::WriteOnly);
+            saved = saved && window->grabWindow().save(&file, "PNG");
+            saved = saved && file.commit();
             QCoreApplication::exit(saved ? 0 : 1);
         });
     }
