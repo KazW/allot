@@ -17,6 +17,8 @@ jobs:
     container: archlinux:latest
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      # The tests build with -Werror; the package builds never do.
+      ALLOT_WERROR: 1
     steps:
       - name: Install build dependencies
         run: pacman -Syu --noconfirm --needed base-devel git qt6-base qt6-declarative qt6-wayland libnotify

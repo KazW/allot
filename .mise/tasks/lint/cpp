@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Build the app and the unit tests with every warning on and -Werror (in build/werror)"
+set -euo pipefail
+
+# The normal build (build/) isn't reused: its objects were compiled with
+# whatever flags were set then, and make doesn't notice a flag change.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+out="$root/build/werror"
+mkdir -p "$out/app" "$out/tests"
+
+# allot.pro includes the build directory for version.h, which the build task
+# generates; any content will do for a compile check.
+[[ -f $out/app/version.h ]] || echo '#define ALLOT_VERSION "lint"' >"$out/app/version.h"
+
+for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
+  dir="$out/${target%%:*}"
+  (
+    cd "$dir"
+    qmake6 ALLOT_WERROR=1 "$root/${target#*:}" >/dev/null
+    make -j"$(nproc)" --no-print-directory >/dev/null
+  )
+done
+echo "lint:cpp: no compiler warnings"
