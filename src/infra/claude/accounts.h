@@ -20,7 +20,7 @@ class ClaudeAccounts : public AccountSource {
     static QString planName(const QJsonObject &oauthAccount, const QString &fallback = {});
 
     // Reads the registry; without Omarchy's switcher there is one account,
-    // "main", at Paths::claudeDir().
+    // "main", at ClaudePaths::dir().
     [[nodiscard]] Accounts accounts() const override;
     // Claude Code passes its CLAUDE_CONFIG_DIR to hooks and the status line,
     // and Omarchy's launcher pins OMARCHY_AGENT_CLAUDE_HOME (empty for the

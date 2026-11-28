@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QString>
+#include "domain/window.h"
 
 // A response reduced to what the calibration needs.
 struct Sample {
@@ -21,7 +22,7 @@ struct Fit {
     double rmse = 0;                 // percentage points per step
     bool calibrated = false;         // false: perUnit holds prior price ratios
 
-    [[nodiscard]] double percentFor(const QString &family, double units) const;
+    [[nodiscard]] double percentFor(const QString &family, double units, const Prices &prices) const;
     [[nodiscard]] QJsonObject toJson() const;
     static Fit fromJson(const QJsonObject &o);
 };

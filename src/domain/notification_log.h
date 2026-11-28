@@ -9,6 +9,7 @@ struct Alert {
     QString window;
     qint64 resetsAt = 0;  // the window's reset, so the next run alerts again
     int level = 0;        // 1 near, 2 over
+    QString provider;
 };
 
 // Remembers which alerts went out, so each is sent once per window.

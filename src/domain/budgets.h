@@ -2,24 +2,40 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
+#include <initializer_list>
+#include <utility>
 
-// A project's share of the plan, in percent of each limit window. A negative
-// value means no budget for that window.
+// A project's share of the plan, in percent of each limit window, by window
+// id (see WindowSpec). A window with no entry has no budget.
 struct Budget {
-    double weekly = -1;
-    double session = -1;
-    double fable = -1;  // share of Fable's own weekly allowance
+    QMap<QString, double> shares;
+    static Budget of(std::initializer_list<std::pair<QString, double>> shares) {
+        return {QMap<QString, double>(shares)};
+    }
     // Whether a number is a share of the plan one can budget: above 0, at most 100.
     static bool validShare(double percent) { return percent > 0 && percent <= 100; }
-    [[nodiscard]] bool isSet() const { return weekly >= 0 || session >= 0 || fable >= 0; }
-    bool operator==(const Budget &o) const { return weekly == o.weekly && session == o.session && fable == o.fable; }
+    // The share for a window, or a negative number when it has none.
+    [[nodiscard]] double share(const QString &window) const { return shares.value(window, -1); }
+    // A negative percent removes the window's share.
+    void setShare(const QString &window, double percent) {
+        if (percent < 0)
+            shares.remove(window);
+        else
+            shares.insert(window, percent);
+    }
+    [[nodiscard]] bool isSet() const { return !shares.isEmpty(); }
+    bool operator==(const Budget &o) const { return shares == o.shares; }
 };
 
 // The budgets, names and merges, keyed by project path, as the budgets file
 // (~/.config/allot/budgets.json) holds them:
-// {"projects": {"/home/me/Work/app": {"weekly": 25, "session": 40, "fable": 30}},
+// {"projects": {"/home/me/Work/app": {"weekly": 25, "session": 40}},
+//  (each project maps window ids to percents; the keys are the ids the
+//  providers declare, which for the first provider are the names this file
+//  has always used, so a file from before windows were declared reads as it is)
 //  "names":    {"/home/me/Work/app": "storefront"},
 //  "merges":   {"/home/me/Work/old-app": "/home/me/Work/app"},
 //  "mergeOrder": ["/home/me/Work/old-app"]}  // oldest merge first

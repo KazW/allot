@@ -1,12 +1,14 @@
 #pragma once
 
+#include "domain/window.h"
+
 #include <QJsonObject>
 #include <QString>
 
 // allot's MCP server on stdio (newline-delimited JSON-RPC). Tools report the
 // budgets; the budget skill is served over MCP (the io.modelcontextprotocol/skills
 // extension), so registering the server once at user scope gives every
-// Claude Code session both, with nothing installed per project.
+// session of the provider both, with nothing installed per project.
 class McpServer {
   public:
     explicit McpServer(QString directory);
@@ -25,6 +27,8 @@ class McpServer {
     QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
     [[nodiscard]] QJsonObject skillEntry() const;
 
+    ProviderInfo m_info;  // what the texts say about the agent and its limits
     QString m_directory;
     QByteArray m_skill;
+    QString m_instructions;
 };

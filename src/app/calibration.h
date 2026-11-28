@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/fit.h"
+#include "domain/window.h"
 #include "domain/reading.h"
 
 #include <QHash>
@@ -18,9 +19,10 @@ constexpr int MinimumIntervals = 6;
 // scale that turns cost into percentage points. Only the latest window
 // counts: Anthropic changes the allotment from week to week, so other
 // weeks' rates say nothing about this one. A step that rose far more
-// than local usage explains was mostly someone else (claude.ai, another
+// than local usage explains was mostly someone else (another app, another
 // machine), so it's dropped and the fit runs again.
-Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<Sample> &samples, double minStep);
+Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
+        const QVector<Sample> &samples, double minStep);
 // Non-negative least squares for A x = y, small and dense; exposed for tests.
 QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y);
 
@@ -33,7 +35,7 @@ struct Step {
     double delta = 0;
     qint64 resetsAt = 0;
 };
-QVector<Step> steps(QVector<Reading> readings, double minStep);
+QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLength);
 
 // Leave-one-out within one window: each step predicted by a fit of the
 // window's other steps. Anthropic changes a plan's allotment from week to
@@ -44,6 +46,6 @@ struct Check {
     double predicted = -1;
     int trainedOn = 0;
 };
-QVector<Check> crossValidate(const QVector<Reading> &readings, const QVector<Sample> &samples, double minStep,
-                             double minimum);
+QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
+                             const QVector<Sample> &samples, double minStep, double minimum);
 }

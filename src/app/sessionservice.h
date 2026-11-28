@@ -4,9 +4,8 @@
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/syncservice.h"
-#include "domain/account_source.h"
 #include "domain/clock.h"
-#include "domain/project_resolver.h"
+#include "domain/provider.h"
 #include "domain/session.h"
 #include "domain/usage_store.h"
 
@@ -17,11 +16,10 @@
 // account's plan), takes in what it learned, and answers from the report.
 class SessionService {
   public:
-    SessionService(SyncService &sync, ReadingService &readings, UsageStore &store, const ReportService &reports,
-                   BudgetService &budgets, const AccountSource &accounts, const ProjectResolver &projects,
-                   const Clock &clock)
-        : m_sync(sync), m_readings(readings), m_store(store), m_reports(reports), m_budgets(budgets),
-          m_accounts(accounts), m_projects(projects), m_clock(clock) {}
+    SessionService(const Provider &provider, SyncService &sync, ReadingService &readings, UsageStore &store,
+                   const ReportService &reports, BudgetService &budgets, const Clock &clock)
+        : m_provider(provider), m_sync(sync), m_readings(readings), m_store(store), m_reports(reports),
+          m_budgets(budgets), m_clock(clock) {}
 
     // The status line: records the session's readings, then the report. A
     // budgets file that can't be read leaves the report without budgets.
@@ -34,12 +32,11 @@ class SessionService {
     void recordSession(const SessionEvent &event, const QString &account);
     [[nodiscard]] SessionView view(const SessionEvent &event, const Budgets &budgets, const QString &account) const;
 
+    const Provider &m_provider;
     SyncService &m_sync;
     ReadingService &m_readings;
     UsageStore &m_store;
     const ReportService &m_reports;
     BudgetService &m_budgets;
-    const AccountSource &m_accounts;
-    const ProjectResolver &m_projects;
     const Clock &m_clock;
 };

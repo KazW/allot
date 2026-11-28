@@ -1,6 +1,6 @@
-#include "infra/omarchy/usage.h"
+#include "infra/claude/plan.h"
 
-#include "infra/paths.h"
+#include "infra/claude/paths.h"
 #include "infra/time.h"
 
 #include <QFile>
@@ -32,13 +32,13 @@ QVector<Reading> limitsOf(const QJsonArray &limits, qint64 fetched, const QStrin
         const qint64 resets = Times::parse(limit.value("resetsAt"));
         if (resets <= 0)
             continue;  // A paused or unknown window says nothing about this one.
-        readings.append({fetched, window, percent, resets, "omarchy", {}, account});
+        readings.append({fetched, window, percent, resets, "omarchy", {}, account, {}});
     }
     return readings;
 }
 }
 
-QVector<Reading> OmarchyUsage::fromRecord(const QJsonObject &record, const QString &primary) {
+QVector<Reading> ClaudePlan::fromRecord(const QJsonObject &record, const QString &primary) {
     // Each account the switcher knows has its own limits; a record from
     // before accounts lists only the one account at the top level.
     const QJsonArray accounts = record.value("accounts").toArray();
@@ -59,21 +59,21 @@ QVector<Reading> OmarchyUsage::fromRecord(const QJsonObject &record, const QStri
     return readings;
 }
 
-QVector<Reading> OmarchyUsage::readings(const QString &primary) const {
-    QFile file(Paths::omarchyUsage());
+QVector<Reading> ClaudePlan::readings(const QString &primary) const {
+    QFile file(ClaudePaths::omarchyUsage());
     if (!file.open(QIODevice::ReadOnly))
         return {};
     return fromRecord(QJsonDocument::fromJson(file.readAll()).object(), primary);
 }
 
-qint64 OmarchyUsage::changedAt() const {
-    const QFileInfo file(Paths::omarchyUsage());
+qint64 ClaudePlan::changedAt() const {
+    const QFileInfo file(ClaudePaths::omarchyUsage());
     return file.exists() ? file.lastModified().toMSecsSinceEpoch() : 0;
 }
 
-QHash<QString, qint64> OmarchyUsage::weeklyResets() const {
+QHash<QString, qint64> ClaudePlan::scheduleResets() const {
     QHash<QString, qint64> resets;
-    QFile record(Paths::omarchyUsage());
+    QFile record(ClaudePaths::omarchyUsage());
     if (!record.open(QIODevice::ReadOnly))
         return resets;
     for (const auto &value : QJsonDocument::fromJson(record.readAll()).object().value("accounts").toArray()) {

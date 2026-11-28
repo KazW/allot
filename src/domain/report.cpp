@@ -16,28 +16,62 @@ QString WindowUsage::state() const {
 QString ProjectUsage::state() const {
     const QStringList order{"none", "ok", "near", "over"};
     QString worst = "none";
-    for (const WindowUsage *u : {&weekly, &session, &fable})
-        if (order.indexOf(u->state()) > order.indexOf(worst))
-            worst = u->state();
+    for (const WindowUsage &u : windows)
+        if (order.indexOf(u.state()) > order.indexOf(worst))
+            worst = u.state();
     return worst;
 }
 
 double ProjectUsage::remaining() const {
     double remaining = -1;
-    for (const WindowUsage *u : {&weekly, &session, &fable})
-        if (u->budget >= 0 && u->percent >= 0) {
-            const double left = std::max(0.0, u->budget - u->percent);
+    for (const WindowUsage &u : windows)
+        if (u.budget >= 0 && u.percent >= 0) {
+            const double left = std::max(0.0, u.budget - u.percent);
             remaining = remaining < 0 ? left : std::min(remaining, left);
         }
     return remaining;
 }
 
-WindowUsage &ProjectUsage::usage(const QString &window) {
-    return window == "session" ? session : window == "fable" ? fable : weekly;
+bool ProjectUsage::lists(const WindowState &window) const {
+    const WindowUsage u = usage(window.spec.id);
+    if (window.spec.primary || u.budget >= 0)
+        return true;
+    return window.spec.modelFilter.isEmpty() ? window.shown() : u.tokens.total() > 0;
 }
 
-const WindowUsage &ProjectUsage::usage(const QString &window) const {
-    return window == "session" ? session : window == "fable" ? fable : weekly;
+bool ProjectUsage::listsCompactly(const WindowState &window) const {
+    const WindowUsage u = usage(window.spec.id);
+    if (window.spec.primary || u.budget >= 0)
+        return true;
+    return window.spec.modelFilter.isEmpty() && window.shown();
+}
+
+const WindowState *Report::window(const QString &id) const {
+    for (const WindowState &w : windows)
+        if (w.spec.id == id)
+            return &w;
+    return nullptr;
+}
+
+const WindowState &Report::primary() const {
+    for (const WindowState &w : windows)
+        if (w.spec.primary)
+            return w;
+    return windows.first();
+}
+
+bool Report::active(const ProjectUsage &p) const {
+    if (p.usage(primary().spec.id).tokens.total() > 0)
+        return true;
+    return std::any_of(p.windows.begin(), p.windows.end(), [](const WindowUsage &u) { return u.budget >= 0; });
+}
+
+QVector<const WindowState *> Report::shownWindows() const {
+    QVector<const WindowState *> shown;
+    for (const WindowState &w : windows)
+        if (w.spec.primary || w.shown())
+            shown.append(&w);
+    return shown;
 }
 
 namespace {
@@ -107,21 +141,19 @@ QJsonObject usageJson(const WindowUsage &u) {
 QString iso(qint64 ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate) : QString(); }
 }
 
-QJsonObject Report::projectJson(const ProjectUsage &p) {
+QJsonObject Report::projectJson(const ProjectUsage &p) const {
     QJsonObject models;
-    for (auto it = p.weeklyByModel.begin(); it != p.weeklyByModel.end(); ++it)
+    for (auto it = p.primaryByModel.begin(); it != p.primaryByModel.end(); ++it)
         models.insert(it.key(), tokensJson(it.value()));
-    return {{"path", p.path},
-            {"name", p.name},
-            {"renamed", p.renamed},
-            {"merged", QJsonArray::fromStringList(p.merged)},
-            {"state", p.state()},
-            {"lastActive", iso(p.lastActive)},
-            {"weekly", usageJson(p.weekly)},
-            {"session", usageJson(p.session)},
-            {"fable", usageJson(p.fable)},
-            {"weeklyByModel", models},
-            {"allTime", tokensJson(p.total)}};
+    QJsonObject o{{"path", p.path},       {"name", p.name},
+                  {"renamed", p.renamed}, {"merged", QJsonArray::fromStringList(p.merged)},
+                  {"state", p.state()},   {"lastActive", iso(p.lastActive)},
+                  {"byModel", models},    {"allTime", tokensJson(p.total)}};
+    if (!windows.isEmpty())
+        o.insert(primary().spec.id + "ByModel", models);
+    for (auto it = p.windows.begin(); it != p.windows.end(); ++it)
+        o.insert(it.key(), usageJson(it.value()));
+    return o;
 }
 
 QJsonObject Report::windowJson(const WindowState &w) {
@@ -140,10 +172,29 @@ QJsonObject Report::windowJson(const WindowState &w) {
                                         {"error", std::round(w.fit.rmse * 100) / 100}}}};
 }
 
+QJsonObject Report::windowsJson() const {
+    QJsonObject o;
+    QJsonArray list;
+    for (const WindowState &w : windows) {
+        o.insert(w.spec.id, windowJson(w));
+        list.append(QJsonObject{{"id", w.spec.id},
+                                {"label", w.spec.label},
+                                {"shortLabel", w.spec.shortLabel},
+                                {"budgetName", w.spec.budgetName},
+                                {"primary", w.spec.primary},
+                                {"listed", w.spec.primary || w.shown()}});
+    }
+    o.insert("windows", list);
+    return o;
+}
+
 QJsonObject Report::toJson() const {
     QJsonArray list;
     for (const auto &p : projects)
         list.append(projectJson(p));
-    return {{"generatedAt", iso(now)},        {"account", account.toJson()}, {"weekly", windowJson(weekly)},
-            {"session", windowJson(session)}, {"fable", windowJson(fable)},  {"projects", list}};
+    QJsonObject o = windowsJson();
+    o.insert("generatedAt", iso(now));
+    o.insert("account", account.toJson());
+    o.insert("projects", list);
+    return o;
 }

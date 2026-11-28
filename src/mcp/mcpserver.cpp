@@ -2,9 +2,6 @@
 
 #include "app/reportservice.h"
 #include "domain/budgets.h"
-#include "infra/claude/accounts.h"
-#include "infra/claude/readings.h"
-#include "infra/claude/scanner.h"
 #include "infra/paths.h"
 #include "runtime.h"
 
@@ -28,15 +25,52 @@ const QStringList &versions() {
     static const QStringList all{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"};
     return all;
 }
-const char *const Instructions =
-    "allot tracks this machine's Claude Code usage per project folder and the budget (share of the Claude plan) "
-    "the user gave each. Check budget_status before large work; stop when a project is over its budget.";
+
+// "weekly, daily and monthly": the provider's limits in a sentence.
+QString limitNames(const ProviderInfo &info) {
+    QStringList names;
+    for (const WindowSpec &w : info.windows)
+        names << w.limitName;
+    const QString last = names.takeLast();
+    return names.isEmpty() ? last : names.join(", ") + " and " + last;
 }
 
-McpServer::McpServer(QString directory) : m_directory(std::move(directory)) {
+// "`weekly.percent` / `session.percent`": a field of every window.
+QString fields(const ProviderInfo &info, const QString &field) {
+    QStringList each;
+    for (const WindowSpec &w : info.windows)
+        each << w.id + "." + field;
+    return each.join("` / `");
+}
+
+QString instructions(const ProviderInfo &info) {
+    return "allot tracks this machine's " + info.name + " usage per project folder and the budget (share of the "
+           + info.planName + ") the user gave each. Check budget_status before large work; stop when a project is "
+           + "over its budget.";
+}
+
+// The skill is a template over the provider's declaration: no window is named in it.
+QByteArray skillFor(const ProviderInfo &info, QString text) {
+    QStringList hints;
+    for (const WindowSpec &w : info.windows)
+        if (!w.hint.isEmpty())
+            hints << "- `" + w.id + "`: " + w.limitName + ", " + w.hint + ".";
+    text.replace("@PLAN@", info.planName);
+    text.replace("@AGENT@", info.name);
+    text.replace("@LIMITS@", limitNames(info));
+    text.replace("@PERCENTS@", fields(info, "percent"));
+    text.replace("@BUDGETS@", fields(info, "budget"));
+    text.replace("@HINTS@", hints.join("\n"));
+    text.replace("@FIRST@", info.primary().id);
+    return text.toUtf8();
+}
+}
+
+McpServer::McpServer(QString directory)
+    : m_info(Runtime().info()), m_directory(std::move(directory)), m_instructions(instructions(m_info)) {
     QFile skill(":/skill/budget/SKILL.md");
     if (skill.open(QIODevice::ReadOnly))
-        m_skill = skill.readAll();
+        m_skill = skillFor(m_info, QString::fromUtf8(skill.readAll()));
 }
 
 QJsonObject McpServer::capabilities() {
@@ -56,12 +90,14 @@ QJsonObject McpServer::error(const QJsonValue &id, int code, const QString &mess
 QJsonObject McpServer::skillEntry() const {
     const QString digest = "sha256:" + QCryptographicHash::hash(m_skill, QCryptographicHash::Sha256).toHex();
     return {{"uri", SkillUri},
-            {"frontmatter", QJsonObject{{"name", "budget"},
-                                        {"description", "Check this project's share of the Claude plan before starting "
-                                                        "large work, and stop when allot says the project is over its "
-                                                        "budget. Use at the start of any multi-step task, before "
-                                                        "spawning subagents, and whenever the user asks how much "
-                                                        "usage is left."}}},
+            {"frontmatter",
+             QJsonObject{
+                 {"name", "budget"},
+                 {"description", "Check this project's share of the " + m_info.planName
+                                     + " before starting large work, and stop when allot says the project is over its "
+                                       "budget. Use at the start of any multi-step task, before "
+                                       "spawning subagents, and whenever the user asks how much "
+                                       "usage is left."}}},
             {"resources", QJsonArray{QJsonObject{{"uri", SkillUri}, {"digest", digest}, {"size", m_skill.size()}}}}};
 }
 
@@ -92,23 +128,21 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         *isError = true;
         return {{"error", loaded.error}};
     }
-    // Claude Code starts the server with the session's CLAUDE_CONFIG_DIR.
-    const Report report = runtime.reports().build(budgets, {runtime.accounts().currentAccount()});
+    // The agent starts the server in the session's environment, which names the account.
+    const Report report = runtime.reports().build(budgets, {runtime.provider().accounts().currentAccount()});
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);
         const ProjectUsage *p = report.find(directory);
-        QJsonObject out{{"directory", directory},
-                        {"plan", QJsonObject{{"weekly", Report::windowJson(report.weekly)},
-                                             {"session", Report::windowJson(report.session)},
-                                             {"fable", Report::windowJson(report.fable)}}}};
+        QJsonObject plan = report.windowsJson();
+        QJsonObject out{{"directory", directory}, {"plan", plan}};
         if (!p) {
             out.insert("project", QJsonValue());
             out.insert("state", "none");
-            out.insert("note", "No Claude Code usage recorded for this directory yet, and no budget set.");
+            out.insert("note", "No " + m_info.name + " usage recorded for this directory yet, and no budget set.");
             return out;
         }
-        out.insert("project", Report::projectJson(*p));
+        out.insert("project", report.projectJson(*p));
         out.insert("state", p->state());
         const double remaining = p->remaining();
         out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
@@ -124,7 +158,7 @@ QJsonObject McpServer::handle(const QJsonObject &request) {
     QJsonObject response = dispatch(request);
     // 2026-07-28 is stateless: each request names its protocol version in
     // _meta, and every result carries the server's identity and how long it
-    // may be cached. Claude Code only asks a server for skills once it has
+    // may be cached. A client only asks a server for skills once it has
     // seen results in this shape.
     const QString version = request.value("params")
                                 .toObject()
@@ -164,13 +198,13 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
         return result(id, {{"protocolVersion", versions().contains(wanted) ? wanted : versions().first()},
                            {"capabilities", capabilities()},
                            {"serverInfo", info},
-                           {"instructions", Instructions}});
+                           {"instructions", m_instructions}});
     }
     if (method == "server/discover")
         return result(id, {{"supportedVersions", QJsonArray::fromStringList(versions())},
                            {"capabilities", capabilities()},
                            {"serverInfo", info},
-                           {"instructions", Instructions}});
+                           {"instructions", m_instructions}});
     if (method == "ping")
         return result(id, {});
 
@@ -178,24 +212,21 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
         const QJsonObject directory{{"type", "string"},
                                     {"description", "A project directory; defaults to the session's project"}};
         return result(
-            id,
-            {{"tools",
-              QJsonArray{
-                  QJsonObject{
-                      {"name", "budget_status"},
-                      {"title", "Project budget status"},
-                      {"description",
-                       "How much of the Claude plan this project has used this week and this "
-                       "5-hour session (and of Fable's own weekly allowance), its budgets, and whether it is ok, near, or over."},
-                      {"inputSchema", toolSchema({{"directory", directory}})},
-                      {"annotations", QJsonObject{{"readOnlyHint", true}}}},
-                  QJsonObject{{"name", "usage_report"},
-                              {"title", "Usage by project"},
-                              {"description",
-                               "Every project's estimated share of the plan's weekly and session limits, "
-                               "with token counts by kind and model."},
-                              {"inputSchema", toolSchema({})},
-                              {"annotations", QJsonObject{{"readOnlyHint", true}}}}}}});
+            id, {{"tools",
+                  QJsonArray{
+                      QJsonObject{{"name", "budget_status"},
+                                  {"title", "Project budget status"},
+                                  {"description", "How much of the " + m_info.planName + " this project has used in "
+                                                      + limitNames(m_info)
+                                                      + " windows, its budgets, and whether it is ok, near, or over."},
+                                  {"inputSchema", toolSchema({{"directory", directory}})},
+                                  {"annotations", QJsonObject{{"readOnlyHint", true}}}},
+                      QJsonObject{{"name", "usage_report"},
+                                  {"title", "Usage by project"},
+                                  {"description", "Every project's estimated share of the plan's " + limitNames(m_info)
+                                                      + " limits, with token counts by kind and model."},
+                                  {"inputSchema", toolSchema({})},
+                                  {"annotations", QJsonObject{{"readOnlyHint", true}}}}}}});
     }
     if (method == "tools/call") {
         bool isError = false;

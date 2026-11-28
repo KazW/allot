@@ -32,3 +32,9 @@ digest="sha256:$(printf '%s' "$skill" | sha256sum | cut -d' ' -f1)"
 listed="$(by_id 5 | jq -r '.result.skills[0].resources[0].digest')"
 # printf drops the trailing newline the file has; compare against both forms.
 [[ $listed == "$digest" || $listed == "sha256:$(printf '%s\n' "$skill" | sha256sum | cut -d' ' -f1)" ]] || fail "digest mismatch"
+
+# The skill is a template over the provider's windows: all filled in, none missing.
+[[ $skill != *@[A-Z]*@* ]] || fail "skill has an unfilled placeholder"
+for field in weekly.percent session.budget fable.percent; do
+  [[ $skill == *"$field"* ]] || fail "skill doesn't name $field"
+done

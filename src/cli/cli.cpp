@@ -3,10 +3,6 @@
 #include "app/reportservice.h"
 #include "cli/daemon.h"
 #include "domain/budgets.h"
-#include "infra/claude/accounts.h"
-#include "infra/claude/hookinput.h"
-#include "infra/claude/scanner.h"
-#include "infra/claude/setup.h"
 #include "infra/paths.h"
 #include "mcp/mcpserver.h"
 #include "runtime.h"
@@ -68,6 +64,29 @@ QByteArray readStdin() {
     return in.readAll();
 }
 
+// "  weekly 25.0%  session –": a budget's share in each window.
+QString budgetText(const ProviderInfo &provider, const Budget &budget) {
+    QString text;
+    for (const WindowSpec &w : provider.windows)
+        text += "  " + w.label + " " + pct(budget.share(w.id));
+    return text;
+}
+
+QStringList windowIds(const ProviderInfo &provider) {
+    QStringList ids;
+    for (const WindowSpec &w : provider.windows)
+        ids << w.id;
+    return ids;
+}
+
+// "--weekly N, --session N", as the provider declares them.
+QString windowFlags(const ProviderInfo &provider) {
+    QStringList flags;
+    for (const QString &id : windowIds(provider))
+        flags << "--" + id + " N";
+    return flags.join(", ");
+}
+
 // Opens the store and budgets and builds the report; nullopt-style via ok.
 struct Context {
     Runtime runtime;
@@ -76,74 +95,81 @@ struct Context {
 };
 
 void usage() {
-    out() << "allot – each project's share of your Claude plan\n\n"
-             "Usage:\n"
-             "  allot [open]                         Open the window\n"
-             "  allot status [DIR] [--all] [--json] [--account ID]\n"
-             "                                       Usage and budget for a project (default: here)\n"
-             "  allot accounts [--json]              The Claude accounts and their plans\n"
-             "  allot budget set DIR [--weekly N] [--session N] [--fable N]\n"
-             "                                       Allot N% of the plan's weekly or 5-hour limit,\n"
-             "                                       or of Fable's own weekly allowance\n"
-             "  allot budget clear DIR               Remove a project's budget\n"
-             "  allot budget list [--json]           Every budget\n"
-             "  allot project rename DIR NAME        Show NAME for a project instead of its folder name\n"
-             "  allot project rename DIR --clear     Go back to the folder name\n"
-             "  allot project merge FROM INTO        Count FROM's usage, history and budget under INTO\n"
-             "                                       (INTO's budget wins when both have one)\n"
-             "  allot project unmerge FROM           Split FROM back out\n"
-             "  allot project list [--json]          Every name and merge\n"
-             "  allot scan [--json]                  Read new transcript lines now\n"
-             "  allot calibration [--check] [--json] [--account ID]\n"
-             "                                       How the percentages are estimated; --check tests\n"
-             "                                       them against the limits the account actually hit\n"
-             "  allot claude setup [--replace-statusline]\n"
-             "                                       Register the MCP server, hook, and status line\n"
-             "  allot claude remove                  Undo claude setup\n"
-             "  allot bar install | remove           Put allot's widget on the Omarchy bar, or take it off\n"
-             "  allot claude status [--json]         Whether Claude Code is connected\n"
-             "  allot daemon                         Background service (systemctl --user enable --now allot)\n\n"
-             "Run by Claude Code, not by hand:\n"
-             "  allot statusline                     Status line: records the plan's readings\n"
-             "  allot hook                           UserPromptSubmit hook: blocks prompts over budget\n"
-             "  allot mcp                            MCP server with the budget tools and skill\n"
-          << Qt::flush;
+    const Runtime runtime;
+    const ProviderInfo &info = runtime.info();
+    // A left column of 39 characters, then what the line does.
+    const auto line = [](const QString &command, const QString &what = {}) {
+        return what.isEmpty() ? "  allot " + command + "\n" : ("  allot " + command).leftJustified(39) + what + "\n";
+    };
+    const QString pad(39, ' ');
+    QString flags;
+    for (const WindowSpec &w : info.windows)
+        flags += " [--" + w.id + " N]";
+    QStringList ids;
+    for (const WindowSpec &w : info.windows)
+        ids << w.id;
+    const QString p = info.id;
+    const QString text =
+        "allot – each project's share of your " + info.planName
+        + "\n\n"
+          "Usage:\n"
+        + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
+        + "Usage and budget for a project (default: here)\n" + line("accounts [--json]", "The accounts and their plans")
+        + line("budget set DIR" + flags + " [--window ID=N]") + pad
+        + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n"
+        + line("budget clear DIR", "Remove a project's budget") + line("budget list [--json]", "Every budget")
+        + line("project rename DIR NAME", "Show NAME for a project instead of its folder name")
+        + line("project rename DIR --clear", "Go back to the folder name")
+        + line("project merge FROM INTO", "Count FROM's usage, history and budget under INTO") + pad
+        + "(INTO's budget wins when both have one)\n" + line("project unmerge FROM", "Split FROM back out")
+        + line("project list [--json]", "Every name and merge") + line("scan [--json]", "Read new usage now")
+        + line("calibration [--check] [--json] [--account ID]") + pad
+        + "How the percentages are estimated; --check tests\n" + pad
+        + "them against the limits the account actually hit\n" + line(p + " setup [--replace-statusline]") + pad
+        + "Register the MCP server, hook, and status line\n" + line(p + " remove", "Undo " + p + " setup")
+        + line("bar install | remove", "Put allot's widget on the Omarchy bar, or take it off")
+        + line(p + " status [--json]", "Whether " + info.name + " is connected")
+        + line("daemon", "Background service (systemctl --user enable --now allot)")
+        + "\n"
+          "Run by "
+        + info.name + ", not by hand:\n" + line("statusline", "Status line: records the plan's readings")
+        + line("hook", "UserPromptSubmit hook: blocks prompts over budget")
+        + line("mcp", "MCP server with the budget tools and skill");
+    out() << text << Qt::flush;
 }
 
-void printProject(const ProjectUsage &p, bool session) {
+void printProject(const Report &r, const ProjectUsage &p) {
     out() << p.name << "  " << p.path << "\n";
-    for (const auto &[label, u] : {std::pair<const char *, const WindowUsage *>{"weekly ", &p.weekly},
-                                   {"session", &p.session},
-                                   {"fable  ", &p.fable}}) {
-        if (u == &p.fable && u->tokens.total() == 0 && u->budget < 0)
+    qsizetype labelWidth = 0;
+    for (const WindowState &w : r.windows)
+        labelWidth = std::max(labelWidth, w.spec.label.size());
+    for (const WindowState &w : r.windows) {
+        if (!p.lists(w))
             continue;
-        if (u == &p.session && !session && u->budget < 0)
-            continue;
-        out() << "  " << label << "  " << est(u->percent) << " of plan";
-        if (u->budget >= 0)
-            out() << " · budget " << pct(u->budget) << "  " << u->state();
+        const WindowUsage u = p.usage(w.spec.id);
+        out() << "  " << w.spec.label.leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
+        if (u.budget >= 0)
+            out() << " · budget " << pct(u.budget) << "  " << u.state();
         out() << "\n";
     }
-    const Tokens &t = p.weekly.tokens;
+    const Tokens &t = p.usage(r.primary().spec.id).tokens;
     out() << "  this week " << tokens(t.output) << " out · " << tokens(t.input) << " in · "
           << tokens(t.cacheWrite5m + t.cacheWrite1h) << " cache write · " << tokens(t.cacheRead) << " cache read\n";
 }
 
-void printPlan(const Report &r) {
+void printPlan(const Report &r, const ProviderInfo &provider) {
     out() << "Account   " << r.account.label << (r.account.plan.isEmpty() ? QString() : " (" + r.account.plan + ")")
           << "\n";
-    out() << "Plan      weekly " << pct(r.weekly.current) << " (resets " << when(r.weekly.resetsAt) << ")";
-    if (r.session.shown())
-        out() << "   session " << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")";
-    if (r.fable.known)
-        out() << "   fable " << pct(r.fable.current) << " (resets " << when(r.fable.resetsAt) << ")";
+    const QVector<const WindowState *> shown = r.shownWindows();
+    out() << "Plan     ";
+    for (const WindowState *w : shown)
+        out() << (w == shown.first() ? " " : "   ") << w->spec.label << " " << pct(w->current) << " (resets "
+              << when(w->resetsAt) << ")";
     out() << "\n";
-    for (const WindowState *w : r.windows()) {
-        if ((w == &r.fable && !w->known) || (w == &r.session && !w->shown()))
-            continue;
-        out() << "          " << w->window << ": ";
+    for (const WindowState *w : shown) {
+        out() << "          " << w->spec.label << ": ";
         if (!w->known)
-            out() << "no readings yet; run `allot claude setup` and use Claude Code\n";
+            out() << "no readings yet; run `allot " << provider.id << " setup` and use " << provider.name << "\n";
         else if (w->fit.calibrated)
             out() << "calibrated from " << w->fit.intervals << " steps, ±" << QString::number(w->fit.rmse, 'f', 1)
                   << " pts · elsewhere " << pct(w->elsewhere) << "\n";
@@ -169,38 +195,38 @@ int status(const QStringList &args) {
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
         return fail(loaded.error, json);
     c.runtime.sync().refresh();
-    const Report r = c.runtime.reports().build(c.budgets, {accountArg(c.runtime.accounts(), args)});
+    const Report r = c.runtime.reports().build(c.budgets, {accountArg(c.runtime.provider().accounts(), args)});
     if (all) {
         if (json) {
             printJson(r.toJson());
             return 0;
         }
-        printPlan(r);
+        printPlan(r, c.runtime.info());
         for (const auto &p : r.projects) {
-            if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0 && p.fable.budget < 0)
+            if (!r.active(p))
                 continue;
             out() << "\n";
-            printProject(p, r.session.shown());
+            printProject(r, p);
         }
         out() << Qt::flush;
         return 0;
     }
     const ProjectUsage *p = r.find(QDir(directory).absolutePath());
     if (json) {
-        printJson({{"directory", QDir(directory).absolutePath()},
-                   {"account", r.account.toJson()},
-                   {"project", p ? Report::projectJson(*p) : QJsonValue()},
-                   {"weekly", Report::windowJson(r.weekly)},
-                   {"session", Report::windowJson(r.session)},
-                   {"fable", Report::windowJson(r.fable)}});
+        QJsonObject o = r.windowsJson();
+        o.insert("directory", QDir(directory).absolutePath());
+        o.insert("account", r.account.toJson());
+        o.insert("project", p ? r.projectJson(*p) : QJsonValue());
+        printJson(o);
         return 0;
     }
-    printPlan(r);
+    printPlan(r, c.runtime.info());
     out() << "\n";
     if (p)
-        printProject(*p, r.session.shown());
+        printProject(r, *p);
     else
-        out() << "No Claude Code usage recorded under " << QDir(directory).absolutePath() << " yet.\n";
+        out() << "No " << c.runtime.info().name << " usage recorded under " << QDir(directory).absolutePath()
+              << " yet.\n";
     out() << Qt::flush;
     return 0;
 }
@@ -221,8 +247,7 @@ int budget(const QStringList &args) {
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
-                out() << it.key() << "  weekly " << pct(it->weekly) << "  session " << pct(it->session) << "  fable "
-                      << pct(it->fable) << "\n";
+                out() << it.key() << budgetText(runtime.info(), *it) << "\n";
             out() << Qt::flush;
         }
         return 0;
@@ -230,28 +255,38 @@ int budget(const QStringList &args) {
 
     if (args.size() < 2 || args.value(1).startsWith("--"))
         return fail("Name the project directory: allot budget " + action + " DIR", json);
-    const QString project = projectPath(runtime.projects(), args.value(1));
+    const QString project = projectPath(runtime.provider().projects(), args.value(1));
 
     BudgetEdit edit;
     if (action == "clear") {
         edit = runtime.budgets().clearBudget(project);
     } else if (action == "set") {
         Budget b = budgets.get(project);
-        bool any = false;
-        for (const auto &[flag, field] :
-             {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session}, {"--fable", &b.fable}}) {
-            const qsizetype at = args.indexOf(flag);
-            if (at < 0)
-                continue;
-            bool ok = false;
-            const double value = args.value(at + 1).toDouble(&ok);
-            if (!ok || !Budget::validShare(value))
-                return fail(flag + " takes a percentage of the plan, above 0 and at most 100", json);
-            *field = value;
-            any = true;
+        // --ID N for each window the provider declares, and --window ID=N for any of them.
+        QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
+        for (const WindowSpec &w : runtime.info().windows) {
+            const qsizetype at = args.indexOf("--" + w.id);
+            if (at >= 0)
+                wanted.append({w.id, args.value(at + 1)});
         }
-        if (!any)
-            return fail("Give --weekly N, --session N, --fable N, or a mix", json);
+        for (qsizetype at = args.indexOf("--window"); at >= 0; at = args.indexOf("--window", at + 1)) {
+            if (at + 1 >= args.size())
+                return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.info()).join(", "), json);
+            const QString given = args.value(at + 1);
+            const QString id = given.section('=', 0, 0);
+            if (!runtime.info().window(id))
+                return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.info()).join(", "), json);
+            wanted.append({id, given.section('=', 1)});
+        }
+        for (const auto &[window, text] : wanted) {
+            bool ok = false;
+            const double value = text.toDouble(&ok);
+            if (!ok || !Budget::validShare(value))
+                return fail("--" + window + " takes a percentage of the plan, above 0 and at most 100", json);
+            b.setShare(window, value);
+        }
+        if (wanted.isEmpty())
+            return fail("Give " + windowFlags(runtime.info()) + ", or a mix", json);
         edit = runtime.budgets().setBudget(project, b);
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
@@ -263,17 +298,16 @@ int budget(const QStringList &args) {
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
         return fail("The budget was saved, but reading it back failed: " + readBack.error, json);
     const Budget b = saved.get(project);
-    if (json)
-        printJson({{"ok", true},
-                   {"project", project},
-                   {"weekly", b.weekly < 0 ? QJsonValue() : QJsonValue(b.weekly)},
-                   {"session", b.session < 0 ? QJsonValue() : QJsonValue(b.session)},
-                   {"fable", b.fable < 0 ? QJsonValue() : QJsonValue(b.fable)}});
-    else if (b.isSet())
-        out() << project << "  weekly " << pct(b.weekly) << "  session " << pct(b.session) << "  fable " << pct(b.fable)
-              << Qt::endl;
-    else
+    if (json) {
+        QJsonObject o{{"ok", true}, {"project", project}};
+        for (const WindowSpec &w : runtime.info().windows)
+            o.insert(w.id, b.share(w.id) < 0 ? QJsonValue() : QJsonValue(b.share(w.id)));
+        printJson(o);
+    } else if (b.isSet()) {
+        out() << project << budgetText(runtime.info(), b) << Qt::endl;
+    } else {
         out() << project << "  no budget" << Qt::endl;
+    }
     return 0;
 }
 
@@ -316,7 +350,7 @@ int project(const QStringList &args) {
     if (action == "rename") {
         if (operands.isEmpty())
             return fail("Name the project directory: allot project rename DIR NAME", json);
-        const QString dir = projectPath(runtime.projects(), operands.value(0));
+        const QString dir = projectPath(runtime.provider().projects(), operands.value(0));
         if (clear == (operands.size() > 1) || operands.size() > 2)
             return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
                               : "Give the new name: allot project rename DIR NAME (or --clear)",
@@ -340,8 +374,8 @@ int project(const QStringList &args) {
     if (action == "merge") {
         if (operands.size() != 2)
             return fail("Name both projects: allot project merge FROM INTO", json);
-        const QString from = projectPath(runtime.projects(), operands.value(0));
-        const QString into = projectPath(runtime.projects(), operands.value(1));
+        const QString from = projectPath(runtime.provider().projects(), operands.value(0));
+        const QString into = projectPath(runtime.provider().projects(), operands.value(1));
         const MergeEdit merged = runtime.budgets().merge(from, into);
         if (!merged.edit.ok())
             return fail(merged.edit.error, json);
@@ -371,7 +405,7 @@ int project(const QStringList &args) {
     if (action == "unmerge") {
         if (operands.size() != 1)
             return fail("Name the merged project: allot project unmerge FROM", json);
-        const QString from = projectPath(runtime.projects(), operands.value(0));
+        const QString from = projectPath(runtime.provider().projects(), operands.value(0));
         if (!budgets.merges().contains(from))
             return fail(from + " isn't merged into another project", json);
         const QString into = budgets.merges().value(from);
@@ -399,6 +433,8 @@ int scan(const QStringList &args) {
     });
     if (!json)
         err() << "\r" << Qt::flush;
+    if (r.failed)
+        return fail("Couldn't store what was read; it will be read again next time", json);
     if (json)
         printJson({{"ok", true}, {"files", r.files}, {"bytes", r.bytes}, {"messages", r.messages}});
     else
@@ -409,14 +445,14 @@ int scan(const QStringList &args) {
 // Leave-one-out against every long rise of the official percentage: each
 // window from its start to a "you've hit your limit" message, and the
 // current window from its start to now.
-int calibrationCheck(const ReportService &reports, const QString &account, bool json) {
+int calibrationCheck(const ProviderInfo &provider, const ReportService &reports, const QString &account, bool json) {
     QJsonArray windows;
-    for (const QString window : {"weekly", "session", "fable"}) {
+    for (const WindowSpec &window : provider.windows) {
         const CalibrationData data = reports.calibrationData(account, window);
-        const auto checks = Calibration::crossValidate(data.readings, data.samples, 1.0, 1.0);
+        const auto checks = Calibration::crossValidate(window, provider.prices, data.readings, data.samples, 1.0, 1.0);
         QJsonArray rows;
         if (!json && !checks.isEmpty())
-            out() << window << "\n";
+            out() << window.label << "\n";
         for (const auto &c : checks) {
             const QString from = QDateTime::fromMSecsSinceEpoch(c.step.from).toString("MMM d HH:mm");
             const QString to = QDateTime::fromMSecsSinceEpoch(c.step.to).toString("MMM d HH:mm");
@@ -436,7 +472,7 @@ int calibrationCheck(const ReportService &reports, const QString &account, bool 
                           << " other steps\n";
             }
         }
-        windows.append(QJsonObject{{"window", window}, {"checks", rows}});
+        windows.append(QJsonObject{{"window", window.id}, {"checks", rows}});
     }
     if (json)
         printJson({{"account", account}, {"windows", windows}});
@@ -446,8 +482,8 @@ int calibrationCheck(const ReportService &reports, const QString &account, bool 
 }
 
 int accounts(const QStringList &args) {
-    const Runtime runtime;
-    const Accounts a = runtime.accounts().accounts();
+    Runtime runtime;
+    const Accounts a = runtime.provider().accounts().accounts();
     if (args.contains("--json")) {
         QJsonArray list;
         for (const auto &account : a.all()) {
@@ -471,17 +507,20 @@ int calibration(const QStringList &args) {
         return fail(c.runtime.error(), args.contains("--json"));
     c.runtime.budgets().load(c.budgets);
     c.runtime.sync().importReadings();
-    const QString account = accountArg(c.runtime.accounts(), args);
+    const QString account = accountArg(c.runtime.provider().accounts(), args);
     if (args.contains("--check"))
-        return calibrationCheck(c.runtime.reports(), account, args.contains("--json"));
+        return calibrationCheck(c.runtime.info(), c.runtime.reports(), account, args.contains("--json"));
     const Report r = c.runtime.reports().build(c.budgets, {account, true});
     if (args.contains("--json")) {
-        printJson(
-            {{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}, {"fable", r.fable.fit.toJson()}});
+        QJsonObject fits;
+        for (const WindowState &w : r.windows)
+            fits.insert(w.spec.id, w.fit.toJson());
+        printJson(fits);
         return 0;
     }
-    for (const WindowState *w : r.windows()) {
-        out() << w->window << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
+    for (const WindowState &window : r.windows) {
+        const WindowState *w = &window;
+        out() << w->spec.label << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
               << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2)
               << " pts\n";
         for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {
@@ -496,8 +535,9 @@ int calibration(const QStringList &args) {
 }
 
 int statusLine() {
-    const SessionEvent event = ClaudeHook::parse(QJsonDocument::fromJson(readStdin()).object());
     Runtime runtime;
+    const SessionEvent event =
+        runtime.provider().integration().sessionEvent(QJsonDocument::fromJson(readStdin()).object());
     if (!runtime.open()) {
         out() << "allot: " << runtime.error() << Qt::endl;
         return 0;
@@ -512,24 +552,25 @@ int statusLine() {
     QString line = dim + "allot" + reset + " ";
     if (p) {
         const QString color = p->state() == "over" ? "\033[31m" : p->state() == "near" ? "\033[33m" : "";
-        const auto part = [&](const WindowUsage &u, const char *label) {
+        const auto part = [&](const WindowUsage &u, const QString &label) {
             QString s = color + est(u.percent) + reset;
             if (u.budget >= 0)
                 s += dim + "/" + pct(u.budget) + reset;
             return s + dim + " " + label + reset;
         };
-        line += p->name + " " + part(p->weekly, "wk");
-        if (r.session.shown() || p->session.budget >= 0)
-            line += "  " + part(p->session, "5h");
-        // Fable's allowance only shows where it's budgeted; it would crowd
-        // every other project's line.
-        if (p->fable.budget >= 0)
-            line += "  " + part(p->fable, "fable");
+        line += p->name;
+        // A window that only counts some models shows only where it's
+        // budgeted; it would crowd every other project's line.
+        for (const WindowState &w : r.windows)
+            if (p->listsCompactly(w))
+                line += (w.spec.primary ? " " : "  ") + part(p->usage(w.spec.id), w.spec.shortLabel);
     }
-    if (r.weekly.current >= 0)
-        line += dim + "  · plan " + pct(r.weekly.current) + " wk"
-                + (r.session.shown() ? " " + pct(r.session.current) + " 5h" : QString())
-                + (r.fable.known ? " " + pct(r.fable.current) + " fable" : QString()) + reset;
+    if (r.primary().current >= 0) {
+        line += dim + "  · plan";
+        for (const WindowState *w : r.shownWindows())
+            line += " " + pct(w->current) + " " + w->spec.shortLabel;
+        line += reset;
+    }
     out() << line << Qt::endl;
     return 0;
 }
@@ -537,8 +578,9 @@ int statusLine() {
 int hook() {
     // Never stop someone's work because allot itself broke: any failure here
     // lets the prompt through.
-    const SessionEvent event = ClaudeHook::parse(QJsonDocument::fromJson(readStdin()).object());
     Runtime runtime;
+    const SessionEvent event =
+        runtime.provider().integration().sessionEvent(QJsonDocument::fromJson(readStdin()).object());
     if (!runtime.open())
         return 0;
     const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
@@ -548,20 +590,19 @@ int hook() {
 
     QStringList over;
     QStringList near;
-    for (const auto &[u, label] : {std::pair<const WindowUsage *, QString>{&p->weekly, "weekly"},
-                                   {&p->session, "5-hour session"},
-                                   {&p->fable, "Fable weekly"}}) {
+    for (const WindowSpec &w : runtime.info().windows) {
+        const WindowUsage u = p->usage(w.id);
         const QString line =
-            QStringLiteral("%1 of the plan's %2 limit used, budget %3").arg(est(u->percent), label, pct(u->budget));
-        if (u->state() == "over")
+            QStringLiteral("%1 of the plan's %2 limit used, budget %3").arg(est(u.percent), w.limitName, pct(u.budget));
+        if (u.state() == "over")
             over << line;
-        else if (u->state() == "near")
+        else if (u.state() == "near")
             near << line;
     }
     if (!over.isEmpty()) {
         const QString reason = QStringLiteral("allot: %1 is over its budget (%2). Raise it in the allot app or with "
-                                              "`allot budget set %3 --weekly N`.")
-                                   .arg(p->name, over.join("; "), p->path);
+                                              "`allot budget set %3 --%4 N`.")
+                                   .arg(p->name, over.join("; "), p->path, runtime.info().primary().id);
         out() << QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", reason}}).toJson(QJsonDocument::Compact)
               << Qt::endl;
         return 0;
@@ -641,34 +682,33 @@ int barCommand(const QStringList &args) {
     return 0;
 }
 
-int claude(const QStringList &args) {
+// `allot <provider> setup | remove | status`: connects allot to the provider's agent.
+int providerCommand(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0, "status");
     Runtime runtime;
+    Provider *provider = runtime.provider(providerId);
+    if (!provider)
+        return fail("Unknown provider " + providerId, json);
+    Integration &integration = provider->integration();
     if (action == "status") {
-        const SetupStatus s = runtime.agentSetup().status();
+        const SetupStatus s = integration.status();
         if (json) {
             printJson(s.toJson());
         } else {
-            out() << "MCP server   " << (s.mcp ? "registered (user scope)" : "not registered") << "\n"
-                  << "Budget hook  " << (s.hook ? "installed" : "not installed") << "\n"
-                  << "Status line  "
-                  << (s.statusLine                  ? "allot"
-                      : s.otherStatusLine.isEmpty() ? "none"
-                                                    : "another: " + s.otherStatusLine)
-                  << "\n"
-                  << Qt::flush;
+            for (const SetupPart &part : s.parts)
+                out() << part.label.leftJustified(12) << " " << part.state << "\n";
+            out() << Qt::flush;
         }
         return s.connected() ? 0 : 1;
     }
     SetupResult result;
     if (action == "setup")
-        result = runtime.agentSetup().connect(
-            {QCoreApplication::applicationFilePath(), args.contains("--replace-statusline")});
+        result = integration.connect({QCoreApplication::applicationFilePath(), args.contains("--replace-statusline")});
     else if (action == "remove")
-        result = runtime.agentSetup().disconnect();
+        result = integration.disconnect();
     else
-        return fail("Unknown claude action " + action + "; use setup, remove, or status", json);
+        return fail("Unknown " + providerId + " action " + action + "; use setup, remove, or status", json);
     if (!result.ok())
         return fail(result.error, json);
     if (json)
@@ -691,10 +731,10 @@ QString tokens(qint64 count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status",     "accounts", "budget", "project",  "scan",   "calibration",
-                                      "statusline", "hook",     "mcp",    "bar",      "daemon", "claude",
-                                      "help",       "--help",   "-h",     "--version"};
-    return !args.isEmpty() && commands.contains(args.first());
+    static const QStringList commands{"status",      "accounts",   "budget", "project", "scan",
+                                      "calibration", "statusline", "hook",   "mcp",     "bar",
+                                      "daemon",      "help",       "--help", "-h",      "--version"};
+    return !args.isEmpty() && (commands.contains(args.first()) || Runtime::providerIds().contains(args.first()));
 }
 
 int run(const QStringList &args) {
@@ -718,8 +758,8 @@ int run(const QStringList &args) {
         return hook();
     if (command == "mcp")
         return McpServer(QDir::currentPath()).run();
-    if (command == "claude")
-        return claude(rest);
+    if (Runtime::providerIds().contains(command))
+        return providerCommand(command, rest);
     if (command == "bar")
         return barCommand(rest);
     if (command == "--version") {

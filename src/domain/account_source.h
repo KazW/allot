@@ -6,7 +6,7 @@
 #include <QString>
 #include <QVector>
 
-// Where the accounts, and which one is running, come from. Transcripts are
+// Where the accounts, and which one is running, come from. The records are
 // shared between accounts, so a response belongs to whichever account its
 // session was running as at the time.
 class AccountSource {

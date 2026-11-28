@@ -2,27 +2,30 @@
 
 #include <algorithm>
 
-Attribution::Attribution(const UsageReader &reader, const ReadingSource &source, const AccountSource &accounts)
-    : m_primary(accounts.accounts().primary()), m_spans(accounts.sessionSpans()) {
+Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
+                         const AccountSource &accounts)
+    : m_primary(accounts.accounts().primary()), m_provider(provider.id), m_window(provider.primary().id),
+      m_length(provider.primary().length), m_spans(accounts.sessionSpans()) {
     for (const auto &account : accounts.accounts().all())
         m_accounts.append(account.id);
-    for (const SessionAccount &s : reader.sessionAccounts())
+    for (const SessionAccount &s : reader.sessionAccounts(m_provider))
         m_spans[s.session].append({s.since, s.account});
 
-    // Each account's weekly limit resets on its own schedule (Omarchy reports
+    // Each account's primary window resets on its own schedule (Omarchy reports
     // it per account), so a "you've hit your weekly limit · resets <when>"
     // message names its account by the reset alone. That pins the session to
     // the account at that moment, and the account can't answer anyone until
     // the reset.
     ReadingQuery scheduled;
-    scheduled.window = "weekly";
+    scheduled.provider = m_provider;
+    scheduled.window = m_window;
     scheduled.withAccount = true;
     scheduled.withReset = true;
     for (const Reading &r : reader.readings(scheduled))
         m_phase.insert(r.account, r.resetsAt);
     // The schedule stays right even when the source's numbers for an account
     // are stale (a lapsed token), so it's read from its record directly.
-    const QHash<QString, qint64> resets = source.weeklyResets();
+    const QHash<QString, qint64> resets = source.scheduleResets();
     for (auto it = resets.begin(); it != resets.end(); ++it)
         if (!m_phase.contains(it.key()))
             m_phase.insert(it.key(), it.value());
@@ -33,8 +36,9 @@ Attribution::Attribution(const UsageReader &reader, const ReadingSource &source,
                 m_born[span.account] = span.since;
 
     ReadingQuery hits;
-    hits.window = "weekly";
-    hits.source = "limit";
+    hits.provider = m_provider;
+    hits.window = m_window;
+    hits.source = Sources::LimitHit;
     hits.atLeast = 100;
     for (const Reading &hit : reader.readings(hits)) {
         const QString account = owner(hit.resetsAt);
@@ -49,7 +53,7 @@ Attribution::Attribution(const UsageReader &reader, const ReadingSource &source,
 }
 
 QString Attribution::owner(qint64 resetsAt) const {
-    const qint64 week = 7LL * 24 * 3600 * 1000;
+    const qint64 week = m_length;
     const qint64 slack = 2LL * 3600 * 1000;
     for (auto it = m_phase.begin(); it != m_phase.end(); ++it) {
         qint64 offset = (resetsAt - it.value()) % week;

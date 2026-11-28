@@ -5,7 +5,7 @@
 void SessionService::recordSession(const SessionEvent &event, const QString &account) {
     if (event.session.isEmpty() || account.isEmpty())
         return;
-    m_store.recordSession({event.session, account, m_clock.now()});
+    m_store.recordSession({event.session, account, m_clock.now(), m_provider.info().id});
 }
 
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
@@ -15,24 +15,24 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
     // directories are the fallback.
     for (const QString &directory : event.directories)
         if (!result.project)
-            if (const ProjectUsage *p = result.report.find(m_projects.canonical(directory)))
+            if (const ProjectUsage *p = result.report.find(m_provider.projects().canonical(directory)))
                 result.project = *p;
     return result;
 }
 
 SessionView SessionService::statusLine(const SessionEvent &event) {
     if (!event.transcript.isEmpty())
-        m_sync.scanTranscript(event.transcript);
+        m_sync.scanUnit(event.transcript);
 
-    // The status line runs with the session's CLAUDE_CONFIG_DIR, so this is
+    // The status line runs in the session's environment, so this is
     // the account whose plan the numbers describe.
-    const QString account = m_accounts.currentAccount();
+    const QString account = m_provider.accounts().currentAccount();
     const qint64 now = m_clock.now();
     recordSession(event, account);
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    const qint64 spoke = m_store.lastMessageAt(event.session);
+    const qint64 spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
     QVector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
@@ -47,12 +47,12 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
 
 std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &event) {
     if (!event.transcript.isEmpty())
-        m_sync.scanTranscript(event.transcript);
+        m_sync.scanUnit(event.transcript);
     Budgets budgets;
     if (!m_budgets.load(budgets).ok())
         return std::nullopt;
     // Budgets are held against the plan of the account this session runs as.
-    const QString account = m_accounts.currentAccount();
+    const QString account = m_provider.accounts().currentAccount();
     recordSession(event, account);
     return view(event, budgets, account);
 }

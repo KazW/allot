@@ -1,5 +1,6 @@
 #include "infra/claude/scanner.h"
 
+#include "infra/claude/models.h"
 #include "infra/claude/readings.h"
 
 #include <QDateTime>
@@ -11,8 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
-Scanner::Scanner(ScanLedger &ledger, const QString &projectsDir)
-    : m_ledger(ledger), m_root(QDir(projectsDir).absolutePath()), m_projects(ledger.projectFolders()) {}
+Scanner::Scanner(const QString &projectsDir) : m_root(QDir(projectsDir).absolutePath()) {}
 
 QString Scanner::canonicalProject(const QString &cwd) {
     QString path = QDir::cleanPath(cwd);
@@ -30,12 +30,14 @@ QString Scanner::decodeFolder(const QString &folder) {
 
 QString Scanner::folderOf(const QString &path) const { return QDir(m_root).relativeFilePath(path).section('/', 0, 0); }
 
-QString Scanner::projectFor(const QString &folder) const { return m_projects.value(folder, decodeFolder(folder)); }
+QString Scanner::projectFor(const UsageCursor &cursor, const QString &folder) {
+    return cursor.projects.value(folder, decodeFolder(folder));
+}
 
-void Scanner::rememberProject(const QString &folder, const QString &path, ScanBatch &batch) {
-    if (m_projects.value(folder) == path)
+void Scanner::rememberProject(UsageCursor &cursor, const QString &folder, const QString &path, ScanBatch &batch) {
+    if (cursor.projects.value(folder) == path)
         return;
-    m_projects.insert(folder, path);
+    cursor.projects.insert(folder, path);
     // Rows written before the folder's real path was known used the decoded
     // folder name; the ledger moves the stored ones over, and so do the ones
     // of this batch.
@@ -102,18 +104,18 @@ bool Scanner::parseLine(const QByteArray &line, Message &message, QString *cwd) 
     message.ts = QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
     message.session = o.value("sessionId").toString();
     message.model = model;
-    message.family = modelFamily(model, usage.value("speed").toString());
+    message.family = ClaudeModels::family(model, usage.value("speed").toString());
     message.tokens = tokens;
     return message.ts > 0;
 }
 
-ScanResult Scanner::scanFile(const QString &path) {
+ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
-    const QFileInfo info(path);
+    const QFileInfo info(unit);
     if (!info.isFile() || !info.absoluteFilePath().startsWith(m_root + "/"))
         return result;
 
-    qint64 offset = m_ledger.offset(info.absoluteFilePath());
+    qint64 offset = cursor.positions.value(info.absoluteFilePath());
     const qint64 size = info.size();
     if (size < offset)  // Rewritten or truncated: read it again from the top.
         offset = 0;
@@ -124,8 +126,10 @@ ScanResult Scanner::scanFile(const QString &path) {
     if (!file.open(QIODevice::ReadOnly) || !file.seek(offset))
         return result;
 
+    // Restored if the batch is refused: what it learned of folders goes with it.
+    const QHash<QString, QString> projectsBefore = cursor.projects;
     const QString folder = folderOf(info.absoluteFilePath());
-    QString cwd = m_projects.contains(folder) ? QStringLiteral("known") : QString();
+    QString cwd = cursor.projects.contains(folder) ? QStringLiteral("known") : QString();
 
     ScanBatch batch;
     batch.path = info.absoluteFilePath();
@@ -152,27 +156,34 @@ ScanResult Scanner::scanFile(const QString &path) {
         Message m;
         const bool billable = parseLine(line, m, &cwd);
         if (!cwd.isEmpty() && cwd != "known") {
-            rememberProject(folder, canonicalProject(cwd), batch);
+            rememberProject(cursor, folder, canonicalProject(cwd), batch);
             cwd = "known";
         }
         if (!billable)
             continue;
-        m.project = projectFor(folder);
+        m.project = projectFor(cursor, folder);
         batch.messages.append(m);
     }
     batch.offset = position;
-    result.messages = m_ledger.commit(batch);
+    const int stored = sink(batch);
+    if (stored < 0) {
+        cursor.projects = projectsBefore;
+        result.failed = true;  // not stored, so not read: the next scan starts at the same line
+        return result;
+    }
+    result.messages = stored;
+    cursor.positions.insert(batch.path, batch.offset);
     result.files = position > offset ? 1 : 0;
     result.bytes = position - offset;
     return result;
 }
 
-ScanResult Scanner::scanAll(const ScanProgress &progress) {
+ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress) {
     struct Pending {
         QString path;
         qint64 size;
     };
-    const QHash<QString, qint64> offsets = m_ledger.offsets();
+    const QHash<QString, qint64> offsets = cursor.positions;
 
     // Only files that grew (or shrank) are opened, so an idle scan is one
     // stat per transcript.
@@ -192,11 +203,15 @@ ScanResult Scanner::scanAll(const ScanProgress &progress) {
     ScanResult result;
     qint64 done = 0;
     for (const auto &file : pending) {
-        const ScanResult one = scanFile(file.path);
+        const ScanResult one = scanUnit(file.path, cursor, sink);
         result.files += one.files;
         result.bytes += one.bytes;
         result.messages += one.messages;
         done += one.bytes;
+        if (one.failed) {
+            result.failed = true;
+            break;
+        }
         if (progress)
             progress(done, total);
     }

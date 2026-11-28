@@ -1,0 +1,21 @@
+#pragma once
+
+#include <QString>
+
+// Where Claude Code and Omarchy's Claude records live, each overridable from
+// the environment so the test suites can point the binary at a temp directory
+// instead of the user's real data.
+namespace ClaudePaths {
+// Claude Code's config directory: ALLOT_CLAUDE_DIR, CLAUDE_CONFIG_DIR, ~/.claude.
+QString dir();
+// Where transcripts live: <dir>/projects.
+QString projects();
+// Claude Code's settings file, where the hook and status line are registered.
+QString settings();
+// Claude Code's user-scope state file, where `claude mcp add -s user` writes.
+QString state();
+// The Claude record Omarchy's Agents panel collects every few minutes.
+QString omarchyUsage();
+// Omarchy's Claude account registry (the account switcher's state).
+QString omarchyAccounts();
+}
