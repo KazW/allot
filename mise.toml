@@ -5,7 +5,9 @@
 # are deliberately NOT pinned here: allot ships as an Arch package that links
 # against the system Qt at runtime, so it must be built against that same Qt.
 # pkgbuild/PKGBUILD names them as depends/makedepends, and `mise run doctor`
-# checks they are present before a build.
+# checks they are present before a build. The same goes for the linters that
+# have to match the system LLVM and Qt: clang-tidy and clang-format (the
+# `clang` package) and qmllint (qt6-declarative); `mise run lint` needs them.
 
 [tools]
 # The shell test suite (tests/cli/*.sh) asserts on the CLI's --json output.
