@@ -79,6 +79,7 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
     for (const Reading &r : readings)
         if (r.ts >= last.ts)
             last = r;
+    w.lastSeenAt = last.ts;  // the newest reading, whatever level the current one is taken from
     for (const Reading &r : readings) {
         if (std::llabs(r.resetsAt - last.resetsAt) > 2LL * 3600 * 1000)
             continue;
@@ -216,8 +217,12 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         // A window worked out from its first response still resets a length
         // later; alerts are told apart by that time, so each one gets its own.
         // It stays unknown: no reading says so.
-        if (!w->known && w->spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty() && w->start <= now)
+        if (!w->known && w->spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty() && w->start <= now) {
             w->resetsAt = w->start + w->spec.length;
+            // Running now, on an account that read the window lately: one
+            // that dropped it has only old readings, and no window runs.
+            w->inferredActive = now - w->lastSeenAt <= 2 * w->spec.length;
+        }
 
         // Each project's cost in this window, in the fit's percentage points
         // (or prior price units until it's calibrated).
@@ -261,7 +266,14 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
             WindowUsage &u = it->windows[w->spec.id];
             u.percent = scale < 0 ? -1 : estimate.value(it.key()) * scale;
             const Budget b = budgets.effective(it.key());
-            u.budget = b.share(w->spec.id);
+            u.budget = b.effective(w->spec.id, primaryId);
+            if (b.follows(w->spec.id, primaryId)) {
+                // A followed share holds only where the account has the window.
+                if (w->available())
+                    u.budgetFollows = primaryId;
+                else
+                    u.budget = -1;
+            }
         }
     }
 

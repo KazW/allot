@@ -96,6 +96,7 @@ Every command takes `--json`, exits 0 or 1, and writes errors to stderr:
 allot status                     # this directory's project
 allot status --all --json        # every project
 allot budget set ~/Work/app --weekly 25 --session 40
+allot budget set ~/Work/app --session clear  # a window with no share of its own follows the weekly one
 allot budget clear ~/Work/app
 allot project rename ~/Work/app storefront   # a display name; --clear brings back the folder's
 allot project merge ~/Work/old-app ~/Work/app  # count old-app's usage and budget under app

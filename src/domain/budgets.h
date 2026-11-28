@@ -9,7 +9,9 @@
 #include <utility>
 
 // A project's share of the plan, in percent of each limit window, by window
-// id (see WindowSpec). A window with no entry has no budget.
+// id (see WindowSpec): the shares set explicitly, which are all budgets.json
+// stores. A window with no entry follows the provider's primary window's
+// share (effective, follows), and has no budget when that has none either.
 struct Budget {
     QMap<QString, double> shares;
     static Budget of(std::initializer_list<std::pair<QString, double>> shares) {
@@ -19,6 +21,16 @@ struct Budget {
     static bool validShare(double percent) { return percent > 0 && percent <= 100; }
     // The share for a window, or a negative number when it has none.
     [[nodiscard]] double share(const QString &window) const { return shares.value(window, -1); }
+    // The share that applies in a window: its own when set, else the primary
+    // window's (an unset window follows it); negative when neither is set.
+    [[nodiscard]] double effective(const QString &window, const QString &primary) const {
+        const double own = share(window);
+        return own >= 0 ? own : share(primary);
+    }
+    // Whether the window has no share of its own and so follows the primary's.
+    [[nodiscard]] bool follows(const QString &window, const QString &primary) const {
+        return window != primary && share(window) < 0 && share(primary) >= 0;
+    }
     // A negative percent removes the window's share.
     void setShare(const QString &window, double percent) {
         if (percent < 0)
@@ -50,7 +62,9 @@ class Budgets {
     void set(const QString &project, const Budget &budget);
     void clear(const QString &project);
 
-    // The budget that governs a project: its own, or when it has none, that
+    // The budget that governs a project, as the shares set explicitly (a
+    // window that follows the primary one is resolved with Budget::effective):
+    // its own, or when it has none, that
     // of the project that joined it first and has one (see mergedInto), so a
     // later merge never changes which budget governs. A merged project's own
     // entry is kept but ignored while the merge lasts.

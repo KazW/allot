@@ -32,16 +32,26 @@ double ProjectUsage::remaining() const {
     return remaining;
 }
 
+namespace {
+// A budget worth showing the window for: one set for it, or one it follows
+// when the window is available (a followed budget on a window the plan hasn't
+// reported, or reports at 0% on a plan that dropped it, would only add a
+// column of dashes).
+bool budgeted(const WindowUsage &u, const WindowState &window) {
+    return u.budget >= 0 && (u.budgetFollows.isEmpty() || window.available());
+}
+}
+
 bool ProjectUsage::lists(const WindowState &window) const {
     const WindowUsage u = usage(window.spec.id);
-    if (window.spec.primary || u.budget >= 0)
+    if (window.spec.primary || budgeted(u, window))
         return true;
     return window.spec.modelFilter.isEmpty() ? window.shown() : u.tokens.total() > 0;
 }
 
 bool ProjectUsage::listsCompactly(const WindowState &window) const {
     const WindowUsage u = usage(window.spec.id);
-    if (window.spec.primary || u.budget >= 0)
+    if (window.spec.primary || budgeted(u, window))
         return true;
     return window.spec.modelFilter.isEmpty() && window.shown();
 }
@@ -132,10 +142,13 @@ QJsonObject tokensJson(const Tokens &t) {
 QJsonValue maybe(double value) { return value < 0 ? QJsonValue() : QJsonValue(std::round(value * 100) / 100); }
 
 QJsonObject usageJson(const WindowUsage &u) {
-    return {{"percent", maybe(u.percent)},
-            {"budget", maybe(u.budget)},
-            {"state", u.state()},
-            {"tokens", tokensJson(u.tokens)}};
+    return {
+        {"percent", maybe(u.percent)},
+        {"budget", maybe(u.budget)},
+        {"budgetSource", u.budget < 0 ? QJsonValue() : QJsonValue(u.budgetFollows.isEmpty() ? "explicit" : "follows")},
+        {"budgetFollows", u.budgetFollows.isEmpty() ? QJsonValue() : QJsonValue(u.budgetFollows)},
+        {"state", u.state()},
+        {"tokens", tokensJson(u.tokens)}};
 }
 
 QString iso(qint64 ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate) : QString(); }

@@ -3,11 +3,16 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Edits one project's budget: a share of each of the plan's limit windows. Enter saves, Esc cancels; an empty field means no budget there.
+// Edits one project's budget: a share of each of the plan's limit windows. Enter saves, Esc cancels; an empty field follows the primary window's share, or is no budget when that is empty too.
 Rectangle {
     id: editor
     property var project: null
     signal done()
+
+    // What the primary window's field holds, for the others' "follows" hint.
+    property string primaryText: ""
+    readonly property var primaryWindow: windowList.find(w => w.primary) || ({})
+    readonly property real primaryShare: parse(primaryText)
 
     visible: project !== null
     anchors.fill: parent
@@ -21,11 +26,17 @@ Rectangle {
     function field(i) { return fields.itemAt(i) }
     function open(p) {
         project = p
-        windowList = backend.windows.map(w => ({ id: w.id, budgetName: w.budgetName }))
+        windowList = backend.windows.map(w => ({ id: w.id, budgetName: w.budgetName, label: w.label, primary: w.primary }))
         for (let i = 0; i < fields.count; ++i) {
-            const budget = (p[windowList[i].id] || {}).budget
-            field(i).text = budget === null || budget === undefined ? "" : String(budget)
+            // Only a share set here is typed in: one that follows the primary window's stays empty.
+            const usage = p[windowList[i].id] || {}
+            const explicit = usage.budget !== null && usage.budget !== undefined && usage.budgetSource === "explicit"
+            field(i).text = explicit ? String(usage.budget) : ""
         }
+        primaryText = ""
+        for (let i = 0; i < fields.count; ++i)
+            if (windowList[i].primary)
+                primaryText = field(i).text
         field(0).forceActiveFocus()
         field(0).selectAll()
     }
@@ -101,7 +112,11 @@ Rectangle {
                     required property var modelData
                     required property int index
                     Layout.fillWidth: true
-                    placeholderText: qsTr("%1 (%)").arg(qsTr(modelData.budgetName))
+                    // An empty field follows the primary window's share, and says so.
+                    placeholderText: !modelData.primary && editor.primaryShare > 0 && editor.primaryShare <= 100
+                                     ? qsTr("%1% · follows %2").arg(editor.primaryShare).arg(qsTr(editor.primaryWindow.label))
+                                     : qsTr("%1 (%)").arg(qsTr(modelData.budgetName))
+                    onTextChanged: if (modelData.primary) editor.primaryText = text
                     inputMethodHints: Qt.ImhFormattedNumbersOnly
                     font.family: theme.fontFamily
                     Keys.onReturnPressed: editor.save()

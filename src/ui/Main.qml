@@ -612,7 +612,8 @@ ApplicationWindow {
                     }
                     Text {
                         text: win.current
-                              ? qsTr("budget  %1").arg(win.listedWindows.map(w => qsTr(w.label) + " " + win.budgetText(win.current[w.id].budget)).join(" · "))
+                              ? qsTr("budget  %1").arg(win.listedWindows.map(w => qsTr(w.label) + " " + win.budgetText(win.current[w.id].budget)
+                                                               + (win.current[w.id].budgetFollows ? " (" + qsTr("follows %1").arg(win.windowName(win.current[w.id].budgetFollows)) + ")" : "")).join(" · "))
                               : ""
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
