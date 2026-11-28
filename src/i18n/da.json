@@ -57,6 +57,8 @@
   "It goes back to being its own project, with its own history and budget.": "Det bliver igen et projekt for sig selv med egen historik og eget budget.",
   "includes %1": "omfatter %1",
   "There is no other project to merge into.": "Der er intet andet projekt at slå sammen med.",
+  "%1 is merged into %2; set the budget there": "%1 er slået sammen med %2; sæt budgettet dér",
+  "%1 is merged into %2; rename that project instead": "%1 er slået sammen med %2; omdøb det projekt i stedet",
   "Nothing is merged into this project.": "Intet er slået sammen med dette projekt.",
   "Name the selected project (empty: the folder's name)": "Giv det valgte projekt et navn (tomt: mappens navn)",
   "Merge it into another project, e.g. after its folder moved": "Slå det sammen med et andet projekt, fx efter at dets mappe er flyttet",

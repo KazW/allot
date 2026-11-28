@@ -1,5 +1,7 @@
 #include "app/budgetservice.h"
 
+#include <QCoreApplication>
+
 BudgetEdit BudgetService::edit(const std::function<QString(Budgets &)> &change) {
     BudgetEdit result;
     Budgets budgets;
@@ -24,7 +26,8 @@ BudgetEdit BudgetService::edit(const std::function<QString(Budgets &)> &change) 
 BudgetEdit BudgetService::setBudget(const QString &project, const Budget &budget) {
     return edit([&](Budgets &b) {
         if (b.merges().contains(project))
-            return project + " is merged into " + b.resolve(project) + "; set the budget there";
+            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; set the budget there")
+                .arg(project, b.resolve(project));
         b.set(project, budget);
         return QString();
     });
@@ -33,8 +36,11 @@ BudgetEdit BudgetService::setBudget(const QString &project, const Budget &budget
 BudgetEdit BudgetService::changeShares(const QString &project, const QMap<QString, double> &shares) {
     return edit([&](Budgets &b) {
         if (b.merges().contains(project))
-            return project + " is merged into " + b.resolve(project) + "; set the budget there";
-        Budget budget = b.get(project);
+            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; set the budget there")
+                .arg(project, b.resolve(project));
+        // From what the user sees: a project without a budget of its own
+        // is governed by the one it was merged with.
+        Budget budget = b.effective(project);
         for (auto it = shares.begin(); it != shares.end(); ++it)
             budget.setShare(it.key(), it.value());
         b.set(project, budget);
@@ -52,7 +58,8 @@ BudgetEdit BudgetService::clearBudget(const QString &project) {
 BudgetEdit BudgetService::rename(const QString &project, const QString &name) {
     return edit([&](Budgets &b) {
         if (b.merges().contains(project))
-            return project + " is merged into " + b.resolve(project) + "; rename that project instead";
+            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; rename that project instead")
+                .arg(project, b.resolve(project));
         b.setName(project, name);
         return QString();
     });
