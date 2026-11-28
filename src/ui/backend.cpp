@@ -6,7 +6,6 @@
 #include "infra/claude/scanner.h"
 #include "infra/claude/setup.h"
 #include "infra/paths.h"
-#include "infra/config/budgetfile.h"
 #include "runtime.h"
 
 #include <QCoreApplication>
@@ -96,7 +95,7 @@ void Backend::refresh() {
         });
         runtime.sync().importReadings();
         Budgets budgets;
-        if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok())
+        if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
             return {{"error", loaded.error}};
         return runtime.reports().build(budgets, {account}).toJson();
     }));
@@ -144,26 +143,14 @@ void Backend::refreshClaude() {
     }
 }
 
-bool Backend::change(const std::function<bool(Budgets &, QString &)> &edit) {
-    BudgetFile file;
-    Budgets budgets;
-    QString error;
-    if (const Outcome loaded = file.load(budgets); !loaded.ok()) {
-        setProblem(loaded.error);
+bool Backend::finish(const BudgetEdit &edit) {
+    if (!edit.ok()) {
+        setProblem(edit.error);
         return false;
     }
-    const QJsonObject before = budgets.toJson();
-    if (!edit(budgets, error)) {
-        setProblem(error);
-        return false;
-    }
-    if (budgets.toJson() == before)
+    if (!edit.changed)
         return true;
-    if (const Outcome saved = file.save(budgets); !saved.ok()) {
-        setProblem(saved.error);
-        return false;
-    }
-    m_undo.append(before);
+    m_undo.append(edit.before);
     m_redo.clear();
     emit historyChanged();
     refresh();
@@ -171,55 +158,34 @@ bool Backend::change(const std::function<bool(Budgets &, QString &)> &edit) {
 }
 
 bool Backend::setBudget(const QString &project, double weekly, double session, double fable) {
-    return change([&](Budgets &b, QString &) {
-        b.set(project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1, fable > 0 ? fable : -1});
-        return true;
-    });
+    return finish(m_runtime.budgets().setBudget(
+        project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1, fable > 0 ? fable : -1}));
 }
 
-bool Backend::clearBudget(const QString &project) {
-    return change([&](Budgets &b, QString &) {
-        b.clear(project);
-        return true;
-    });
-}
+bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }
 
 bool Backend::rename(const QString &project, const QString &name) {
-    return change([&](Budgets &b, QString &) {
-        b.setName(project, name);
-        return true;
-    });
+    return finish(m_runtime.budgets().rename(project, name));
 }
 
 bool Backend::merge(const QString &from, const QString &into) {
-    bool both = false;
-    const bool ok = change([&](Budgets &b, QString &error) {
-        both = b.get(from).isSet() && b.effective(into).isSet();
-        return b.merge(from, into, &error);
-    });
-    if (ok && both)
+    const MergeEdit merged = m_runtime.budgets().merge(from, into);
+    const bool ok = finish(merged.edit);
+    if (ok && merged.bothBudgeted)
         emit message(
             tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
     return ok;
 }
 
-bool Backend::unmerge(const QString &from) {
-    return change([&](Budgets &b, QString &) {
-        b.unmerge(from);
-        return true;
-    });
-}
+bool Backend::unmerge(const QString &from) { return finish(m_runtime.budgets().unmerge(from)); }
 
 void Backend::undo() {
     if (m_undo.isEmpty())
         return;
-    BudgetFile file;
-    Budgets budgets;
-    file.load(budgets);
-    m_redo.append(budgets.toJson());
-    budgets.fromJson(m_undo.takeLast());
-    if (const Outcome saved = file.save(budgets); !saved.ok())
-        setProblem(saved.error);
+    const BudgetEdit edit = m_runtime.budgets().restore(m_undo.takeLast());
+    m_redo.append(edit.before);
+    if (!edit.ok())
+        setProblem(edit.error);
     emit historyChanged();
     refresh();
 }
@@ -227,13 +193,10 @@ void Backend::undo() {
 void Backend::redo() {
     if (m_redo.isEmpty())
         return;
-    BudgetFile file;
-    Budgets budgets;
-    file.load(budgets);
-    m_undo.append(budgets.toJson());
-    budgets.fromJson(m_redo.takeLast());
-    if (const Outcome saved = file.save(budgets); !saved.ok())
-        setProblem(saved.error);
+    const BudgetEdit edit = m_runtime.budgets().restore(m_redo.takeLast());
+    m_undo.append(edit.before);
+    if (!edit.ok())
+        setProblem(edit.error);
     emit historyChanged();
     refresh();
 }

@@ -89,7 +89,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     runtime.sync().scan();
     runtime.sync().importReadings();
     Budgets budgets;
-    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok()) {
+    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {
         *isError = true;
         return {{"error", loaded.error}};
     }

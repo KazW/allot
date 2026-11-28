@@ -11,6 +11,8 @@ struct Budget {
     double weekly = -1;
     double session = -1;
     double fable = -1;  // share of Fable's own weekly allowance
+    // Whether a number is a share of the plan one can budget: above 0, at most 100.
+    static bool validShare(double percent) { return percent > 0 && percent <= 100; }
     [[nodiscard]] bool isSet() const { return weekly >= 0 || session >= 0 || fable >= 0; }
     bool operator==(const Budget &o) const { return weekly == o.weekly && session == o.session && fable == o.fable; }
 };

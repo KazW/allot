@@ -28,6 +28,7 @@ HEADERS += \
     $$PWD/src/app/reportservice.h \
     $$PWD/src/app/attribution.h \
     $$PWD/src/app/readingservice.h \
+    $$PWD/src/app/budgetservice.h \
     $$PWD/src/app/sessionservice.h \
     $$PWD/src/app/syncservice.h \
     $$PWD/src/domain/usage_scanner.h \
@@ -62,6 +63,7 @@ SOURCES += \
     $$PWD/src/app/reportservice.cpp \
     $$PWD/src/app/attribution.cpp \
     $$PWD/src/app/readingservice.cpp \
+    $$PWD/src/app/budgetservice.cpp \
     $$PWD/src/app/sessionservice.cpp \
     $$PWD/src/app/syncservice.cpp \
     $$PWD/src/infra/time.cpp \

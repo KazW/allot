@@ -164,7 +164,7 @@ int status(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), json);
-    if (const Outcome loaded = c.runtime.budgetStore().load(c.budgets); !loaded.ok())
+    if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
         return fail(loaded.error, json);
     c.runtime.sync().scan();
     c.runtime.sync().importReadings();
@@ -209,7 +209,7 @@ int budget(const QStringList &args) {
     const QString action = args.value(0);
     Runtime runtime;
     Budgets budgets;
-    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok())
+    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(loaded.error, json);
 
     if (action == "list") {
@@ -231,11 +231,10 @@ int budget(const QStringList &args) {
         return fail("Name the project directory: allot budget " + action + " DIR", json);
     const QString project = projectPath(args.value(1));
 
+    BudgetEdit edit;
     if (action == "clear") {
-        budgets.clear(project);
+        edit = runtime.budgets().clearBudget(project);
     } else if (action == "set") {
-        if (budgets.merges().contains(project))
-            return fail(project + " is merged into " + budgets.resolve(project) + "; set the budget there", json);
         Budget b = budgets.get(project);
         bool any = false;
         for (const auto &[flag, field] :
@@ -245,20 +244,22 @@ int budget(const QStringList &args) {
                 continue;
             bool ok = false;
             const double value = args.value(at + 1).toDouble(&ok);
-            if (!ok || value <= 0 || value > 100)
+            if (!ok || !Budget::validShare(value))
                 return fail(flag + " takes a percentage of the plan, above 0 and at most 100", json);
             *field = value;
             any = true;
         }
         if (!any)
             return fail("Give --weekly N, --session N, --fable N, or a mix", json);
-        budgets.set(project, b);
+        edit = runtime.budgets().setBudget(project, b);
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
     }
-    if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
-        return fail(saved.error, json);
-    const Budget b = budgets.get(project);
+    if (!edit.ok())
+        return fail(edit.error, json);
+    Budgets saved;
+    runtime.budgets().load(saved);
+    const Budget b = saved.get(project);
     if (json)
         printJson({{"ok", true},
                    {"project", project},
@@ -278,8 +279,7 @@ int project(const QStringList &args) {
     const QString action = args.value(0);
     Runtime runtime;
     Budgets budgets;
-    QString error;
-    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok())
+    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(loaded.error, json);
 
     if (action == "list") {
@@ -318,14 +318,11 @@ int project(const QStringList &args) {
             return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
                               : "Give the new name: allot project rename DIR NAME (or --clear)",
                         json);
-        if (budgets.merges().contains(dir))
-            return fail(dir + " is merged into " + budgets.resolve(dir) + "; rename that project instead", json);
         const QString name = clear ? QString() : operands.value(1).trimmed();
         if (!clear && name.isEmpty())
             return fail("The name can't be empty; use --clear to go back to the folder name", json);
-        budgets.setName(dir, name);
-        if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
-            return fail(saved.error, json);
+        if (const BudgetEdit edit = runtime.budgets().rename(dir, name); !edit.ok())
+            return fail(edit.error, json);
         const QString shown = name.isEmpty() ? ReportService::displayName(dir) : name;
         if (json)
             printJson({{"ok", true},
@@ -342,16 +339,14 @@ int project(const QStringList &args) {
             return fail("Name both projects: allot project merge FROM INTO", json);
         const QString from = projectPath(operands.value(0));
         const QString into = projectPath(operands.value(1));
-        const bool bothBudgeted = budgets.get(from).isSet() && budgets.effective(into).isSet();
-        if (!budgets.merge(from, into, &error))
-            return fail(error, json);
-        if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
-            return fail(saved.error, json);
-        const QString root = budgets.resolve(into);
+        const MergeEdit merged = runtime.budgets().merge(from, into);
+        if (!merged.edit.ok())
+            return fail(merged.edit.error, json);
+        const QString &root = merged.root;
         // Whose entry governs now: the target's own, or the one that joined it first.
-        const QString governs = budgets.governing(root);
+        const QString &governs = merged.governing;
         const QString note =
-            bothBudgeted
+            merged.bothBudgeted
                 ? QStringLiteral(
                       "Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
                       .arg(governs, from)
@@ -361,7 +356,7 @@ int project(const QStringList &args) {
                        {"from", from},
                        {"into", into},
                        {"project", root},
-                       {"bothHadBudgets", bothBudgeted},
+                       {"bothHadBudgets", merged.bothBudgeted},
                        {"budgetFrom", governs.isEmpty() ? QJsonValue() : QJsonValue(governs)},
                        {"note", note.isEmpty() ? QJsonValue() : QJsonValue(note)}});
         else
@@ -377,9 +372,8 @@ int project(const QStringList &args) {
         if (!budgets.merges().contains(from))
             return fail(from + " isn't merged into another project", json);
         const QString into = budgets.merges().value(from);
-        budgets.unmerge(from);
-        if (const Outcome saved = runtime.budgetStore().save(budgets); !saved.ok())
-            return fail(saved.error, json);
+        if (const BudgetEdit edit = runtime.budgets().unmerge(from); !edit.ok())
+            return fail(edit.error, json);
         if (json)
             printJson({{"ok", true}, {"from", from}, {"was", into}});
         else
@@ -471,7 +465,7 @@ int calibration(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
-    c.runtime.budgetStore().load(c.budgets);
+    c.runtime.budgets().load(c.budgets);
     c.runtime.sync().importReadings();
     const QString account = accountArg(args);
     if (args.contains("--check"))
@@ -536,7 +530,7 @@ int statusLine() {
     runtime.readings().record(readings);
 
     Budgets budgets;
-    runtime.budgetStore().load(budgets);
+    runtime.budgets().load(budgets);
     const Report r = runtime.reports().build(budgets, {account});
     const ProjectUsage *p = sessionProject(r, input);
 
@@ -579,7 +573,7 @@ int hook() {
     if (!transcript.isEmpty())
         runtime.sync().scanTranscript(transcript);
     Budgets budgets;
-    if (!runtime.budgetStore().load(budgets).ok())
+    if (!runtime.budgets().load(budgets).ok())
         return 0;
     // Budgets are held against the plan of the account this session runs as.
     const QString account = Accounts::load().current();

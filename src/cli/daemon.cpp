@@ -50,7 +50,7 @@ void Daemon::tick(qint64 now) {
     runtime.sync().importReadingsChangedSince(m_omarchyModified);
 
     Budgets budgets;
-    if (const Outcome loaded = runtime.budgetStore().load(budgets); !loaded.ok()) {
+    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {
         QTextStream(stderr) << "allot daemon: " << loaded.error << Qt::endl;
         return;
     }

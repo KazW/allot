@@ -1,6 +1,7 @@
 #pragma once
 
-#include "domain/budgets.h"
+#include "app/budgetservice.h"
+#include "runtime.h"
 
 #include <QFutureWatcher>
 #include <QJsonObject>
@@ -72,8 +73,8 @@ class Backend : public QObject {
 
   private:
     void apply(const QJsonObject &report);
-    // An edit returns false, with the reason in error, to refuse the change.
-    bool change(const std::function<bool(Budgets &, QString &)> &edit);
+    // Takes a change to the budgets into the undo history and reloads; false when it was refused.
+    bool finish(const BudgetEdit &edit);
     void setProblem(const QString &problem);
     void refreshClaude();
 
@@ -84,6 +85,7 @@ class Backend : public QObject {
     QString m_problem;
     QList<QJsonObject> m_undo, m_redo;
     QString m_account;
+    Runtime m_runtime;  // for the budgets file; the report is built on a runtime of its own
     QFutureWatcher<QJsonObject> m_watcher;
     QTimer m_timer;
 };
