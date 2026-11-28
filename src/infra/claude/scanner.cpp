@@ -1,5 +1,6 @@
 #include "infra/claude/scanner.h"
 
+#include "infra/claude/models.h"
 #include "infra/claude/readings.h"
 
 #include <QDateTime>
@@ -102,7 +103,7 @@ bool Scanner::parseLine(const QByteArray &line, Message &message, QString *cwd) 
     message.ts = QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
     message.session = o.value("sessionId").toString();
     message.model = model;
-    message.family = modelFamily(model, usage.value("speed").toString());
+    message.family = ClaudeModels::family(model, usage.value("speed").toString());
     message.tokens = tokens;
     return message.ts > 0;
 }

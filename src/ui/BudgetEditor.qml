@@ -3,8 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Edits one project's budget: a share of the plan's weekly and 5-hour
-// limits. Enter saves, Esc cancels; an empty field means no budget there.
+// Edits one project's budget: a share of each of the plan's limit windows. Enter saves, Esc cancels; an empty field means no budget there.
 Rectangle {
     id: editor
     property var project: null
@@ -14,19 +13,22 @@ Rectangle {
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.55)
 
+    // One field per window the provider declares, in its order.
+    function field(i) { return fields.itemAt(i) }
     function open(p) {
         project = p
-        weekly.text = p.weekly.budget === null || p.weekly.budget === undefined ? "" : String(p.weekly.budget)
-        session.text = p.session.budget === null || p.session.budget === undefined ? "" : String(p.session.budget)
-        fable.text = p.fable.budget === null || p.fable.budget === undefined ? "" : String(p.fable.budget)
-        weekly.forceActiveFocus()
-        weekly.selectAll()
+        for (let i = 0; i < fields.count; ++i) {
+            const budget = p[backend.windows[i].id].budget
+            field(i).text = budget === null || budget === undefined ? "" : String(budget)
+        }
+        field(0).forceActiveFocus()
+        field(0).selectAll()
     }
     // Hiding doesn't release keyboard focus: a hidden field would keep
     // eating the window's shortcuts, so hand focus back to the window.
     function close() {
-        for (const field of [weekly, session, fable])
-            field.focus = false
+        for (let i = 0; i < fields.count; ++i)
+            field(i).focus = false
         if (Window.window)
             Window.window.contentItem.forceActiveFocus()
         project = null
@@ -37,8 +39,8 @@ Rectangle {
         return text.trim() === "" ? -1 : v
     }
     readonly property bool valid: {
-        for (const field of [weekly, session, fable]) {
-            const v = parse(field.text)
+        for (let i = 0; i < fields.count; ++i) {
+            const v = parse(field(i).text)
             if (!(v === -1 || (v > 0 && v <= 100)))
                 return false
         }
@@ -47,7 +49,10 @@ Rectangle {
     function save() {
         if (!valid)
             return
-        backend.setBudget(project.path, parse(weekly.text), parse(session.text), parse(fable.text))
+        const shares = {}
+        for (let i = 0; i < fields.count; ++i)
+            shares[backend.windows[i].id] = parse(field(i).text)
+        backend.setBudget(project.path, shares)
         close()
     }
 
@@ -78,44 +83,27 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                text: qsTr("A share of your Claude plan, in percent. New prompts in this project are blocked once it's used up.")
+                text: qsTr("A share of your %1, in percent. New prompts in this project are blocked once it's used up.").arg(backend.provider.planName)
                 color: theme.dim
                 font.family: theme.fontFamily
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }
-            TextField {
-                id: weekly
-                Layout.fillWidth: true
-                placeholderText: qsTr("Weekly limit (%)")
-                inputMethodHints: Qt.ImhFormattedNumbersOnly
-                font.family: theme.fontFamily
-                Keys.onReturnPressed: editor.save()
-                Keys.onEnterPressed: editor.save()
-                Keys.onEscapePressed: editor.close()
-                KeyNavigation.tab: session
-            }
-            TextField {
-                id: session
-                Layout.fillWidth: true
-                placeholderText: qsTr("5-hour session limit (%)")
-                inputMethodHints: Qt.ImhFormattedNumbersOnly
-                font.family: theme.fontFamily
-                Keys.onReturnPressed: editor.save()
-                Keys.onEnterPressed: editor.save()
-                Keys.onEscapePressed: editor.close()
-                KeyNavigation.tab: fable
-            }
-            TextField {
-                id: fable
-                Layout.fillWidth: true
-                placeholderText: qsTr("Fable weekly allowance (%)")
-                inputMethodHints: Qt.ImhFormattedNumbersOnly
-                font.family: theme.fontFamily
-                Keys.onReturnPressed: editor.save()
-                Keys.onEnterPressed: editor.save()
-                Keys.onEscapePressed: editor.close()
-                KeyNavigation.tab: weekly
+            Repeater {
+                id: fields
+                model: backend.windows
+                delegate: TextField {
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("%1 (%)").arg(qsTr(modelData.budgetName))
+                    inputMethodHints: Qt.ImhFormattedNumbersOnly
+                    font.family: theme.fontFamily
+                    Keys.onReturnPressed: editor.save()
+                    Keys.onEnterPressed: editor.save()
+                    Keys.onEscapePressed: editor.close()
+                    KeyNavigation.tab: editor.field((index + 1) % fields.count)
+                }
             }
             Text {
                 visible: !editor.valid

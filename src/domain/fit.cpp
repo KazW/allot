@@ -4,17 +4,17 @@
 
 #include <QJsonObject>
 
-double Fit::percentFor(const QString &family, double units) const {
+double Fit::percentFor(const QString &family, double units, const Prices &prices) const {
     if (perUnit.contains(family))
         return perUnit.value(family) * units;
     // A family the fit hasn't seen is scaled from the ones it has by API price.
     double ratio = 0;
     double weight = 0;
     for (auto it = perUnit.begin(); it != perUnit.end(); ++it) {
-        ratio += it.value() / priorPrice(it.key());
+        ratio += it.value() / prices.of(it.key());
         weight += 1;
     }
-    return (weight > 0 ? ratio / weight : 0) * priorPrice(family) * units;
+    return (weight > 0 ? ratio / weight : 0) * prices.of(family) * units;
 }
 
 QJsonObject Fit::toJson() const {

@@ -33,13 +33,28 @@ ApplicationWindow {
         location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/allot.conf"
         property alias view: win.view
     }
-    // The 5-hour window only for accounts that have one (see WindowState::shown).
-    readonly property bool hasSession: backend.session.shown === true
-    readonly property var windowKeys: ["weekly"].concat(hasSession ? ["session"] : []).concat(backend.fable.known ? ["fable"] : [])
+    // The windows the provider declares that are worth showing: the primary
+    // one, and the others once there is something to show (see WindowState::shown).
+    readonly property var listedWindows: backend.windows.filter(w => w.listed)
+    readonly property var windowKeys: listedWindows.map(w => w.id)
     property int windowIndex: 0
-    readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)]
-    readonly property var pie: Model.slices({ weekly: backend.weekly, session: backend.session, fable: backend.fable,
-                                              projects: backend.projects }, windowKey)
+    readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)] || ""
+    readonly property var primaryWindow: backend.windows.find(w => w.primary) || ({})
+    // The report as the pie wants it: each window under its id, and the projects.
+    readonly property var planReport: {
+        const report = { projects: backend.projects }
+        for (const w of backend.windows)
+            report[w.id] = w
+        return report
+    }
+    readonly property var pie: Model.slices(planReport, windowKey)
+    // Bars share one scale per window (see scaleFor).
+    readonly property var scales: {
+        const result = {}
+        for (const w of backend.windows)
+            result[w.id] = scaleFor(w.id)
+        return result
+    }
     readonly property var segmentColors: Model.palette(theme.colors)
     property int pieSelected: 0
     property int pieHover: -1
@@ -72,7 +87,8 @@ ApplicationWindow {
         return qsTr("Left")
     }
     function windowName(key) {
-        return key === "weekly" ? qsTr("weekly") : key === "session" ? qsTr("session") : qsTr("fable")
+        const w = backend.windows.find(x => x.id === key)
+        return w ? qsTr(w.label) : key
     }
     function stepSlice(step) {
         if (pie.slices.length > 0)
@@ -144,7 +160,7 @@ ApplicationWindow {
     Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
                onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.pieSelected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
-    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectClaude() }
+    Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectAgent() }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -174,7 +190,7 @@ ApplicationWindow {
                 Text {
                     Layout.leftMargin: 10
                     Layout.fillWidth: true
-                    text: qsTr("each project's share of your Claude plan")
+                    text: qsTr("each project's share of your %1").arg(backend.provider.planName)
                     color: theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 12
@@ -219,7 +235,7 @@ ApplicationWindow {
             // ── Problems ─────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
-                visible: backend.problem !== "" || !backend.claude.connected
+                visible: backend.problem !== "" || !backend.integration.connected
                 implicitHeight: notice.implicitHeight + 16
                 color: "transparent"
                 border.color: backend.problem !== "" ? theme.danger : theme.warning
@@ -234,9 +250,11 @@ ApplicationWindow {
                     font.family: theme.fontFamily
                     font.pixelSize: 12
                     text: backend.problem !== "" ? backend.problem
-                        : backend.claude.otherStatusLine
-                          ? qsTr("Claude Code has another status line, so allot can't read the plan's usage. Run `allot claude setup --replace-statusline` to swap it.")
-                          : qsTr("Claude Code isn't connected: no plan readings, no budget hook, no MCP server. Press C to connect.")
+                        : backend.integration.otherStatusLine
+                          ? qsTr("%1 has another status line, so allot can't read the plan's usage. Run `allot %2 setup --replace-statusline` to swap it.")
+                                .arg(backend.provider.name).arg(backend.provider.id)
+                          : qsTr("%1 isn't connected: no plan readings, no budget hook, no MCP server. Press C to connect.")
+                                .arg(backend.provider.name)
                 }
             }
 
@@ -254,10 +272,7 @@ ApplicationWindow {
                 columnSpacing: 18
                 rowSpacing: 10
                 Repeater {
-                    // Fable's own allowance shows once there is a reading for it.
-                    model: [[qsTr("weekly"), backend.weekly]]
-                           .concat(win.hasSession ? [[qsTr("session"), backend.session]] : [])
-                           .concat(backend.fable.known ? [[qsTr("fable"), backend.fable]] : [])
+                    model: win.listedWindows.map(w => [qsTr(w.label), w])
                     delegate: Item {
                         required property var modelData
                         Layout.columnSpan: 4
@@ -402,7 +417,7 @@ ApplicationWindow {
                                 return line
                             }
                             return qsTr("%1 left").arg(win.pct(100 - win.pie.used)) + " · "
-                                   + qsTr("resets %1").arg(win.when(backend[win.windowKey].resetsAt))
+                                   + qsTr("resets %1").arg(win.when(win.windowKey === "" ? 0 : (backend.windows.find(w => w.id === win.windowKey) || {}).resetsAt))
                         }
                     }
                 }
@@ -492,9 +507,9 @@ ApplicationWindow {
                     Layout.rightMargin: 14
                     spacing: 18
                     Repeater {
-                        model: [[qsTr("PROJECT"), 200, false], [qsTr("WEEKLY"), 160, true]]
-                               .concat(win.hasSession ? [[qsTr("SESSION"), 160, true]] : [])
-                               .concat([[qsTr("FABLE"), 160, true], [qsTr("TOKENS THIS WEEK"), 150, false]])
+                        model: [[qsTr("PROJECT"), 200, false]]
+                               .concat(win.listedWindows.map(w => [qsTr(w.label).toLocaleUpperCase(), 160, true]))
+                               .concat([[qsTr("TOKENS THIS WEEK"), 150, false]])
                         delegate: Text {
                             required property var modelData
                             required property int index
@@ -531,10 +546,9 @@ ApplicationWindow {
                             anchors.right: parent.right
                             project: modelData
                             selected: index === win.selected
-                            weeklyScale: win.scaleFor("weekly")
-                            sessionScale: win.scaleFor("session")
-                            showSession: win.hasSession
-                            fableScale: win.scaleFor("fable")
+                            windows: win.listedWindows
+                            scales: win.scales
+                            primaryId: win.primaryWindow.id
                             onClicked: win.selected = index
                             onActivated: { win.selected = index; editor.open(modelData) }
                         }
@@ -542,7 +556,7 @@ ApplicationWindow {
                     Text {
                         anchors.centerIn: parent
                         visible: backend.loaded && backend.projects.length === 0
-                        text: qsTr("No Claude Code usage this week.")
+                        text: qsTr("No %1 usage this week.").arg(backend.provider.name)
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 13
@@ -553,7 +567,7 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 14
-                    visible: backend.weekly.calibration !== undefined && backend.weekly.calibration.calibrated
+                    visible: win.primaryWindow.calibration !== undefined && win.primaryWindow.calibration.calibrated
                     Text {
                         text: qsTr("elsewhere")
                         color: theme.soft
@@ -563,11 +577,8 @@ ApplicationWindow {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: win.hasSession
-                              ? qsTr("~%1 weekly, ~%2 session: claude.ai, other machines, anything without a transcript here")
-                                    .arg(win.pct(backend.weekly.elsewhere)).arg(win.pct(backend.session.elsewhere))
-                              : qsTr("~%1 weekly: claude.ai, other machines, anything without a transcript here")
-                                    .arg(win.pct(backend.weekly.elsewhere))
+                        text: qsTr("%1: other apps, other machines, anything allot has no record of here")
+                                  .arg(win.listedWindows.map(w => "~" + win.pct(w.elsewhere) + " " + qsTr(w.label)).join(", "))
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 11
@@ -601,14 +612,7 @@ ApplicationWindow {
                     }
                     Text {
                         text: win.current
-                              ? (win.hasSession
-                                 ? qsTr("budget  weekly %1 · session %2 · fable %3")
-                                       .arg(win.budgetText(win.current.weekly.budget))
-                                       .arg(win.budgetText(win.current.session.budget))
-                                       .arg(win.budgetText(win.current.fable.budget))
-                                 : qsTr("budget  weekly %1 · fable %2")
-                                       .arg(win.budgetText(win.current.weekly.budget))
-                                       .arg(win.budgetText(win.current.fable.budget)))
+                              ? qsTr("budget  %1").arg(win.listedWindows.map(w => qsTr(w.label) + " " + win.budgetText(win.current[w.id].budget)).join(" · "))
                               : ""
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -656,7 +660,7 @@ ApplicationWindow {
                         model: {
                             const rows = []
                             if (!win.current) return rows
-                            const models = win.current.weeklyByModel
+                            const models = win.current.byModel
                             for (const name of Object.keys(models).sort()) {
                                 const t = models[name]
                                 rows.push(name, backend.tokens(t.output), backend.tokens(t.input),

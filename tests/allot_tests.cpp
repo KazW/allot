@@ -23,6 +23,7 @@
 #include "domain/budgets.h"
 #include "fakes.h"
 #include "infra/claude/accounts.h"
+#include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
 #include "infra/config/budgetfile.h"
@@ -35,6 +36,21 @@
 
 namespace {
 const qint64 Hour = 3600LL * 1000;
+const qint64 Week = 7LL * 24 * Hour;
+const ProviderInfo &claudeInfo() {
+    static const ProviderInfo info = ClaudeProvider::info();
+    return info;
+}
+const ProviderInfo
+    &Claude =  // NOLINT(bugprone-throwing-static-initialization,cert-err58-cpp): a throw ends the test run anyway
+    claudeInfo();
+
+const WindowSpec &claudeWindow(const QString &id) {
+    for (const WindowSpec &w : Claude.windows)
+        if (w.id == id)
+            return w;
+    return Claude.windows.first();
+}
 
 // A reading without a session or account, so each test names only what it checks.
 Reading reading(qint64 ts, const QString &window, double percent, qint64 resetsAt, const QString &source) {
@@ -205,12 +221,12 @@ class AllotTests : public QObject {
             t += Hour;
             readings.append(reading(t, "weekly", percent, reset, "statusline"));
         }
-        const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 1);
         QVERIFY2(qAbs(fit.perUnit.value("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.value("opus"))));
         QVERIFY(qAbs(fit.perUnit.value("sonnet") - 1.2e-6) < 2e-8);
-        QVERIFY(fit.percentFor("haiku", 1e6) > 0);
+        QVERIFY(fit.percentFor("haiku", 1e6, Claude.prices) > 0);
     }
 
     // Anthropic changes the allotment between weeks, so last week's rate
@@ -231,7 +247,7 @@ class AllotTests : public QObject {
                     reading(base + ((i + 1) * Hour), "weekly", percent, reset - ((1 - w) * week), "statusline"));
             }
         }
-        const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
         QVERIFY(fit.calibrated);
         QVERIFY2(qAbs(fit.perUnit.value("opus") - 2e-6) < 1e-8, qPrintable(QString::number(fit.perUnit.value("opus"))));
     }
@@ -245,7 +261,7 @@ class AllotTests : public QObject {
                                         reading(12 * Hour, "session", 11, reset, "statusline"),
                                         reading(13 * Hour, "session", 10, reset, "statusline"),
                                         reading(14 * Hour, "session", 12, reset, "statusline")};
-        const auto steps = Calibration::steps(readings, 1.0);
+        const auto steps = Calibration::steps(readings, 1.0, Week);
         QCOMPARE(steps.size(), 2);
         QCOMPARE(steps[0].from, 10 * Hour);
         QCOMPARE(steps[0].to, 12 * Hour);
@@ -255,7 +271,7 @@ class AllotTests : public QObject {
     // A window's first reading is a step from 0% at its reset.
     void stepsStartAtTheReset() {
         const qint64 reset = 300 * Hour;
-        const auto steps = Calibration::steps({reading(200 * Hour, "weekly", 40, reset, "omarchy")}, 1.0);
+        const auto steps = Calibration::steps({reading(200 * Hour, "weekly", 40, reset, "omarchy")}, 1.0, Week);
         QCOMPARE(steps.size(), 1);
         QCOMPARE(steps[0].from, reset - (7LL * 24 * Hour));
         QCOMPARE(steps[0].delta, 40.0);
@@ -323,7 +339,7 @@ class AllotTests : public QObject {
         ReadingService(store).record(Readings::fromLimitMessage(
             "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
 
-        const Attribution attribution(store, OmarchyUsage(), ClaudeAccounts());
+        const Attribution attribution(Claude.primary(), store, OmarchyUsage(), ClaudeAccounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
         QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
@@ -333,7 +349,8 @@ class AllotTests : public QObject {
     }
 
     void uncalibratedFitUsesPriceRatios() {
-        const Fit fit = Calibration::fit("weekly", {}, {{0, "opus", 10}, {1, "haiku", 10}}, 0.5);
+        const Fit fit =
+            Calibration::fit(claudeWindow("weekly"), Claude.prices, {}, {{0, "opus", 10}, {1, "haiku", 10}}, 0.5);
         QVERIFY(!fit.calibrated);
         QCOMPARE(fit.perUnit.value("opus") / fit.perUnit.value("haiku"), 5.0);
     }
@@ -376,16 +393,16 @@ class AllotTests : public QObject {
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         Budgets budgets;
         budgets.set("/work/a", Budget::of({{"weekly", 20}}));
-        const Report r = ReportService(store, store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
-                                       FakeClock(now.toMSecsSinceEpoch()))
+        const Report r = ReportService(Claude, store, store, OmarchyUsage(), ClaudeAccounts(),
+                                       ProjectNames(GitWorkspace()), FakeClock(now.toMSecsSinceEpoch()))
                              .build(budgets);
-        QVERIFY(r.weekly.known);
-        QCOMPARE(r.weekly.current, 40.0);
+        QVERIFY(r.window("weekly")->known);
+        QCOMPARE(r.window("weekly")->current, 40.0);
         const ProjectUsage *a = r.find("/work/a/src");
         QVERIFY(a);
-        QVERIFY(a->weekly.percent > r.find("/work/b")->weekly.percent);
-        QVERIFY(qAbs(a->weekly.percent + r.find("/work/b")->weekly.percent - 40) < 1e-6);
-        QCOMPARE(a->weekly.state(), QString("over"));
+        QVERIFY(a->usage("weekly").percent > r.find("/work/b")->usage("weekly").percent);
+        QVERIFY(qAbs(a->usage("weekly").percent + r.find("/work/b")->usage("weekly").percent - 40) < 1e-6);
+        QCOMPARE(a->usage("weekly").state(), QString("over"));
         QVERIFY(!r.find("/elsewhere"));
     }
 
@@ -440,7 +457,7 @@ class AllotTests : public QObject {
             const ClaudeAccounts accounts;
             const GitWorkspace workspaces;
             const ProjectNames names(workspaces);
-            const ReportService reports(store, store, readings, accounts, names, clock);
+            const ReportService reports(Claude, store, store, readings, accounts, names, clock);
             NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
         };
         // Crossing the line, then many refreshes with more usage and readings
@@ -486,7 +503,7 @@ class AllotTests : public QObject {
             const ClaudeAccounts accounts;
             const GitWorkspace workspaces;
             const ProjectNames names(workspaces);
-            const ReportService reports(store, store, readings, accounts, names, clock);
+            const ReportService reports(Claude, store, store, readings, accounts, names, clock);
             FakeNotifier notifier;
             NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
             const QMutexLocker l(&lock);
@@ -503,7 +520,7 @@ class AllotTests : public QObject {
     // 0%), so it only shows with use in it; the weekly window always shows.
     void hidesTheFiveHourWindowWithoutUse() {
         WindowState session;
-        session.window = "session";
+        session.spec = claudeWindow("session");
         QVERIFY(!session.shown());
         session.known = true;
         session.current = 0;
@@ -511,7 +528,7 @@ class AllotTests : public QObject {
         session.current = 12;
         QVERIFY(session.shown());
         WindowState weekly;
-        weekly.window = "weekly";
+        weekly.spec = claudeWindow("weekly");
         weekly.known = true;
         weekly.current = 0;
         QVERIFY(weekly.shown());
@@ -583,7 +600,7 @@ class AllotTests : public QObject {
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
-        return ReportService(*store, *store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
+        return ReportService(Claude, *store, *store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
                              FakeClock(now.toMSecsSinceEpoch()))
             .build(budgets);
     }
@@ -605,10 +622,10 @@ class AllotTests : public QObject {
         const ProjectUsage *p = named.find("/work/api");
         QCOMPARE(p->name, QString("payments"));
         QVERIFY(p->renamed);
-        QCOMPARE(Report::projectJson(*p).value("name").toString(), QString("payments"));
+        QCOMPARE(named.projectJson(*p).value("name").toString(), QString("payments"));
         // The budget and history are untouched.
-        QCOMPARE(p->weekly.budget, 30.0);
-        QCOMPARE(p->weekly.percent, before.find("/work/api")->weekly.percent);
+        QCOMPARE(p->usage("weekly").budget, 30.0);
+        QCOMPARE(p->usage("weekly").percent, before.find("/work/api")->usage("weekly").percent);
         QCOMPARE(p->total.output, before.find("/work/api")->total.output);
 
         loaded.setName("/work/api", "");
@@ -620,8 +637,8 @@ class AllotTests : public QObject {
         QTemporaryDir dir;
         Budgets budgets;
         const Report split = projectsReport(dir, budgets);
-        const double old = split.find("/work/old-storefront")->weekly.percent;
-        const double current = split.find("/work/storefront")->weekly.percent;
+        const double old = split.find("/work/old-storefront")->usage("weekly").percent;
+        const double current = split.find("/work/storefront")->usage("weekly").percent;
         QVERIFY(old > 0 && current > 0);
 
         budgets.set("/work/old-storefront", Budget::of({{"weekly", 25}}));
@@ -630,17 +647,17 @@ class AllotTests : public QObject {
         const Report merged = projectsReport(dir, budgets);
         QCOMPARE(merged.projects.size(), 2);
         const ProjectUsage *s = merged.find("/work/storefront");
-        QVERIFY(qAbs(s->weekly.percent - (old + current)) < 1e-6);
+        QVERIFY(qAbs(s->usage("weekly").percent - (old + current)) < 1e-6);
         QCOMPARE(s->total.output,
                  split.find("/work/storefront")->total.output + split.find("/work/old-storefront")->total.output);
         QCOMPARE(s->merged, QStringList{"/work/old-storefront"});
         // The target had no budget, so the merged project's carries over.
-        QCOMPARE(s->weekly.budget, 25.0);
+        QCOMPARE(s->usage("weekly").budget, 25.0);
         // A merged path, and anything under it, is its target.
         QCOMPARE(merged.find("/work/old-storefront")->path, QString("/work/storefront"));
         QCOMPARE(merged.find("/work/old-storefront/src")->path, QString("/work/storefront"));
         // Other projects are unaffected.
-        QCOMPARE(merged.find("/work/api")->weekly.percent, split.find("/work/api")->weekly.percent);
+        QCOMPARE(merged.find("/work/api")->usage("weekly").percent, split.find("/work/api")->usage("weekly").percent);
     }
 
     void mergeTargetBudgetWins() {
@@ -652,8 +669,8 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.effective("/work/old-storefront").share("weekly"), 40.0);
         QCOMPARE(budgets.effective("/work/storefront").share("session"), -1.0);
         const Report r = projectsReport(dir, budgets);
-        QCOMPARE(r.find("/work/old-storefront")->weekly.budget, 40.0);
-        QCOMPARE(r.find("/work/old-storefront")->session.budget, -1.0);
+        QCOMPARE(r.find("/work/old-storefront")->usage("weekly").budget, 40.0);
+        QCOMPARE(r.find("/work/old-storefront")->usage("session").budget, -1.0);
         // The merged project's own budget is kept for an unmerge.
         QCOMPARE(budgets.get("/work/old-storefront").share("weekly"), 25.0);
     }
@@ -675,8 +692,8 @@ class AllotTests : public QObject {
         const Report after = projectsReport(dir, loaded);
         QCOMPARE(after.projects.size(), before.projects.size());
         for (const char *path : {"/work/storefront", "/work/old-storefront", "/work/api"}) {
-            QCOMPARE(after.find(path)->weekly.percent, before.find(path)->weekly.percent);
-            QCOMPARE(after.find(path)->weekly.budget, before.find(path)->weekly.budget);
+            QCOMPARE(after.find(path)->usage("weekly").percent, before.find(path)->usage("weekly").percent);
+            QCOMPARE(after.find(path)->usage("weekly").budget, before.find(path)->usage("weekly").budget);
             QCOMPARE(after.find(path)->name, before.find(path)->name);
         }
     }
@@ -694,9 +711,9 @@ class AllotTests : public QObject {
         QCOMPARE(r.projects.size(), 1);
         QCOMPARE(r.projects.first().name, QString("payments"));
         QCOMPARE(r.find("/work/old-storefront/x")->path, QString("/work/api"));
-        QCOMPARE(r.projects.first().weekly.budget, 10.0);
+        QCOMPARE(r.projects.first().usage("weekly").budget, 10.0);
         // Together they hold all of the plan's 60% the projects explain.
-        QVERIFY(qAbs(r.projects.first().weekly.percent - 60) < 1e-6);
+        QVERIFY(qAbs(r.projects.first().usage("weekly").percent - 60) < 1e-6);
     }
 
     // The budget that governs a target is the first merged one, not the
@@ -1037,7 +1054,7 @@ class AllotTests : public QObject {
         FakeBudgetStore budgetStore;
         const FakeClock clock(10'000);
         const ProjectNames names(workspaces);
-        const ReportService reports(store, cache, source, accounts, names, clock);
+        const ReportService reports(Claude, store, cache, source, accounts, names, clock);
         ReadingService readings(store);
         SyncService sync(scanner, readings, source, accounts);
         BudgetService budgets(budgetStore);
@@ -1077,7 +1094,7 @@ class AllotTests : public QObject {
         FakeNotifier notifier;
         const FakeClock clock(10'000);
         const ProjectNames names(workspaces);
-        const ReportService reports(store, cache, source, accounts, names, clock);
+        const ReportService reports(Claude, store, cache, source, accounts, names, clock);
         NotificationService service(reports, accounts, log, notifier);
         QCOMPARE(service.notifyBudgets(Budgets()), 0);
         QCOMPARE(service.notifyBudgets(Budgets()), 0);

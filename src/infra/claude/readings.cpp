@@ -1,6 +1,6 @@
 #include "infra/claude/readings.h"
 
-#include "domain/window.h"
+#include "infra/claude/provider.h"
 #include "infra/paths.h"
 #include "infra/time.h"
 
@@ -66,7 +66,9 @@ QVector<Reading> fromLimitMessage(const QString &text, qint64 ts, const QString 
     const qint64 reset = parseReset(m.captured(2), m.captured(3), ts);
     if (reset <= ts)
         return {};
-    return {{reset - Windows::length(window), window, 0, reset, "limit", session, {}},
-            {ts, window, 100, reset, "limit", session, {}}};
+    static const ProviderInfo claude = ClaudeProvider::info();
+    const WindowSpec *spec = claude.window(window);
+    return {{reset - (spec ? spec->length : 0), window, 0, reset, Sources::LimitHit, session, {}},
+            {ts, window, 100, reset, Sources::LimitHit, session, {}}};
 }
 }

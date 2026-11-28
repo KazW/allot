@@ -10,7 +10,7 @@ Rectangle {
 
     readonly property var keys: [
         ["↑ ↓  J K", qsTr("Select a project, or a segment of the pie")],
-        ["← →  H L", qsTr("Weekly, 5-hour, or Fable pie")],
+        ["← →  H L", qsTr("Pie of another window")],
         ["V", qsTr("Switch between the pie and the bars")],
         ["Space  Enter", qsTr("Set the selected project's budget")],
         ["Delete", qsTr("Remove its budget")],
@@ -19,9 +19,9 @@ Rectangle {
         ["U", qsTr("Split a merged project back out")],
         ["Ctrl+Z", qsTr("Undo a budget, name, or merge change")],
         ["Ctrl+Shift+Z", qsTr("Redo")],
-        ["Tab", qsTr("Next Claude account")],
+        ["Tab", qsTr("Next account")],
         ["R", qsTr("Refresh now")],
-        ["C", qsTr("Connect Claude Code (MCP server, hook, status line)")],
+        ["C", qsTr("Connect %1 (MCP server, hook, status line)").arg(backend.provider.name)],
         ["?", qsTr("Show or hide this help")],
         ["Q", qsTr("Quit")]
     ]

@@ -5,6 +5,7 @@
 #include "domain/account_source.h"
 #include "domain/budgets.h"
 #include "domain/clock.h"
+#include "domain/provider.h"
 #include "domain/fit_cache.h"
 #include "domain/reading_source.h"
 #include "domain/report.h"
@@ -28,10 +29,11 @@ struct CalibrationData {
 // Builds the reports: each project's share of the plan.
 class ReportService {
   public:
-    ReportService(const UsageReader &reader, FitCache &cache, const ReadingSource &readings,
-                  const AccountSource &accounts, const ProjectNames &names, const Clock &clock)
-        : m_reader(reader), m_cache(cache), m_readings(readings), m_accounts(accounts), m_names(names), m_clock(clock) {
-    }
+    ReportService(const ProviderInfo &provider, const UsageReader &reader, FitCache &cache,
+                  const ReadingSource &readings, const AccountSource &accounts, const ProjectNames &names,
+                  const Clock &clock)
+        : m_provider(provider), m_reader(reader), m_cache(cache), m_readings(readings), m_accounts(accounts),
+          m_names(names), m_clock(clock) {}
 
     // One account's report: only the responses its sessions made, against its
     // own plan's readings. The calibration is cached per account and refitted
@@ -39,9 +41,10 @@ class ReportService {
     [[nodiscard]] Report build(const Budgets &budgets, const ReportRequest &request = {}) const;
     // Steps of one window of one account, with the samples behind them; for
     // `allot calibration --check`.
-    [[nodiscard]] CalibrationData calibrationData(const QString &account, const QString &window) const;
+    [[nodiscard]] CalibrationData calibrationData(const QString &account, const WindowSpec &window) const;
 
   private:
+    const ProviderInfo &m_provider;
     const UsageReader &m_reader;
     FitCache &m_cache;
     const ReadingSource &m_readings;

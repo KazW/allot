@@ -68,6 +68,29 @@ QByteArray readStdin() {
     return in.readAll();
 }
 
+// "  weekly 25.0%  session –  fable –": a budget's share in each window.
+QString budgetText(const ProviderInfo &provider, const Budget &budget) {
+    QString text;
+    for (const WindowSpec &w : provider.windows)
+        text += "  " + w.id + " " + pct(budget.share(w.id));
+    return text;
+}
+
+QStringList windowIds(const ProviderInfo &provider) {
+    QStringList ids;
+    for (const WindowSpec &w : provider.windows)
+        ids << w.id;
+    return ids;
+}
+
+// "--weekly N, --session N, --fable N", as the provider declares them.
+QString windowFlags(const ProviderInfo &provider) {
+    QStringList flags;
+    for (const QString &id : windowIds(provider))
+        flags << "--" + id + " N";
+    return flags.join(", ");
+}
+
 // Opens the store and budgets and builds the report; nullopt-style via ok.
 struct Context {
     Runtime runtime;
@@ -110,40 +133,38 @@ void usage() {
           << Qt::flush;
 }
 
-void printProject(const ProjectUsage &p, bool session) {
+void printProject(const Report &r, const ProjectUsage &p) {
     out() << p.name << "  " << p.path << "\n";
-    for (const auto &[label, u] : {std::pair<const char *, const WindowUsage *>{"weekly ", &p.weekly},
-                                   {"session", &p.session},
-                                   {"fable  ", &p.fable}}) {
-        if (u == &p.fable && u->tokens.total() == 0 && u->budget < 0)
+    qsizetype labelWidth = 0;
+    for (const WindowState &w : r.windows)
+        labelWidth = std::max(labelWidth, w.spec.label.size());
+    for (const WindowState &w : r.windows) {
+        if (!p.lists(w))
             continue;
-        if (u == &p.session && !session && u->budget < 0)
-            continue;
-        out() << "  " << label << "  " << est(u->percent) << " of plan";
-        if (u->budget >= 0)
-            out() << " · budget " << pct(u->budget) << "  " << u->state();
+        const WindowUsage u = p.usage(w.spec.id);
+        out() << "  " << w.spec.label.leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
+        if (u.budget >= 0)
+            out() << " · budget " << pct(u.budget) << "  " << u.state();
         out() << "\n";
     }
-    const Tokens &t = p.weekly.tokens;
+    const Tokens &t = p.usage(r.primary().spec.id).tokens;
     out() << "  this week " << tokens(t.output) << " out · " << tokens(t.input) << " in · "
           << tokens(t.cacheWrite5m + t.cacheWrite1h) << " cache write · " << tokens(t.cacheRead) << " cache read\n";
 }
 
-void printPlan(const Report &r) {
+void printPlan(const Report &r, const ProviderInfo &provider) {
     out() << "Account   " << r.account.label << (r.account.plan.isEmpty() ? QString() : " (" + r.account.plan + ")")
           << "\n";
-    out() << "Plan      weekly " << pct(r.weekly.current) << " (resets " << when(r.weekly.resetsAt) << ")";
-    if (r.session.shown())
-        out() << "   session " << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")";
-    if (r.fable.known)
-        out() << "   fable " << pct(r.fable.current) << " (resets " << when(r.fable.resetsAt) << ")";
+    const QVector<const WindowState *> shown = r.shownWindows();
+    out() << "Plan     ";
+    for (const WindowState *w : shown)
+        out() << (w == shown.first() ? " " : "   ") << w->spec.label << " " << pct(w->current) << " (resets "
+              << when(w->resetsAt) << ")";
     out() << "\n";
-    for (const WindowState *w : r.windows()) {
-        if ((w == &r.fable && !w->known) || (w == &r.session && !w->shown()))
-            continue;
-        out() << "          " << w->window << ": ";
+    for (const WindowState *w : shown) {
+        out() << "          " << w->spec.id << ": ";
         if (!w->known)
-            out() << "no readings yet; run `allot claude setup` and use Claude Code\n";
+            out() << "no readings yet; run `allot " << provider.id << " setup` and use " << provider.name << "\n";
         else if (w->fit.calibrated)
             out() << "calibrated from " << w->fit.intervals << " steps, ±" << QString::number(w->fit.rmse, 'f', 1)
                   << " pts · elsewhere " << pct(w->elsewhere) << "\n";
@@ -175,32 +196,32 @@ int status(const QStringList &args) {
             printJson(r.toJson());
             return 0;
         }
-        printPlan(r);
+        printPlan(r, c.runtime.provider());
         for (const auto &p : r.projects) {
-            if (p.weekly.tokens.total() == 0 && p.weekly.budget < 0 && p.session.budget < 0 && p.fable.budget < 0)
+            if (!r.active(p))
                 continue;
             out() << "\n";
-            printProject(p, r.session.shown());
+            printProject(r, p);
         }
         out() << Qt::flush;
         return 0;
     }
     const ProjectUsage *p = r.find(QDir(directory).absolutePath());
     if (json) {
-        printJson({{"directory", QDir(directory).absolutePath()},
-                   {"account", r.account.toJson()},
-                   {"project", p ? Report::projectJson(*p) : QJsonValue()},
-                   {"weekly", Report::windowJson(r.weekly)},
-                   {"session", Report::windowJson(r.session)},
-                   {"fable", Report::windowJson(r.fable)}});
+        QJsonObject o = r.windowsJson();
+        o.insert("directory", QDir(directory).absolutePath());
+        o.insert("account", r.account.toJson());
+        o.insert("project", p ? r.projectJson(*p) : QJsonValue());
+        printJson(o);
         return 0;
     }
-    printPlan(r);
+    printPlan(r, c.runtime.provider());
     out() << "\n";
     if (p)
-        printProject(*p, r.session.shown());
+        printProject(r, *p);
     else
-        out() << "No Claude Code usage recorded under " << QDir(directory).absolutePath() << " yet.\n";
+        out() << "No " << c.runtime.provider().name << " usage recorded under " << QDir(directory).absolutePath()
+              << " yet.\n";
     out() << Qt::flush;
     return 0;
 }
@@ -221,8 +242,7 @@ int budget(const QStringList &args) {
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
-                out() << it.key() << "  weekly " << pct(it->share("weekly")) << "  session "
-                      << pct(it->share("session")) << "  fable " << pct(it->share("fable")) << "\n";
+                out() << it.key() << budgetText(runtime.provider(), *it) << "\n";
             out() << Qt::flush;
         }
         return 0;
@@ -237,21 +257,31 @@ int budget(const QStringList &args) {
         edit = runtime.budgets().clearBudget(project);
     } else if (action == "set") {
         Budget b = budgets.get(project);
-        bool any = false;
-        for (const auto &[flag, window] :
-             {std::pair<QString, QString>{"--weekly", "weekly"}, {"--session", "session"}, {"--fable", "fable"}}) {
-            const qsizetype at = args.indexOf(flag);
-            if (at < 0)
-                continue;
-            bool ok = false;
-            const double value = args.value(at + 1).toDouble(&ok);
-            if (!ok || !Budget::validShare(value))
-                return fail(flag + " takes a percentage of the plan, above 0 and at most 100", json);
-            b.setShare(window, value);
-            any = true;
+        // --ID N for each window the provider declares, and --window ID=N for any of them.
+        QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
+        for (const WindowSpec &w : runtime.provider().windows) {
+            const qsizetype at = args.indexOf("--" + w.id);
+            if (at >= 0)
+                wanted.append({w.id, args.value(at + 1)});
         }
-        if (!any)
-            return fail("Give --weekly N, --session N, --fable N, or a mix", json);
+        for (qsizetype at = args.indexOf("--window"); at >= 0 && at + 1 < args.size();
+             at = args.indexOf("--window", at + 1)) {
+            const QString given = args.value(at + 1);
+            const QString id = given.section('=', 0, 0);
+            if (!runtime.provider().window(id))
+                return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.provider()).join(", "),
+                            json);
+            wanted.append({id, given.section('=', 1)});
+        }
+        for (const auto &[window, text] : wanted) {
+            bool ok = false;
+            const double value = text.toDouble(&ok);
+            if (!ok || !Budget::validShare(value))
+                return fail("--" + window + " takes a percentage of the plan, above 0 and at most 100", json);
+            b.setShare(window, value);
+        }
+        if (wanted.isEmpty())
+            return fail("Give " + windowFlags(runtime.provider()) + ", or a mix", json);
         edit = runtime.budgets().setBudget(project, b);
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
@@ -263,17 +293,16 @@ int budget(const QStringList &args) {
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
         return fail("The budget was saved, but reading it back failed: " + readBack.error, json);
     const Budget b = saved.get(project);
-    if (json)
-        printJson({{"ok", true},
-                   {"project", project},
-                   {"weekly", b.share("weekly") < 0 ? QJsonValue() : QJsonValue(b.share("weekly"))},
-                   {"session", b.share("session") < 0 ? QJsonValue() : QJsonValue(b.share("session"))},
-                   {"fable", b.share("fable") < 0 ? QJsonValue() : QJsonValue(b.share("fable"))}});
-    else if (b.isSet())
-        out() << project << "  weekly " << pct(b.share("weekly")) << "  session " << pct(b.share("session"))
-              << "  fable " << pct(b.share("fable")) << Qt::endl;
-    else
+    if (json) {
+        QJsonObject o{{"ok", true}, {"project", project}};
+        for (const WindowSpec &w : runtime.provider().windows)
+            o.insert(w.id, b.share(w.id) < 0 ? QJsonValue() : QJsonValue(b.share(w.id)));
+        printJson(o);
+    } else if (b.isSet()) {
+        out() << project << budgetText(runtime.provider(), b) << Qt::endl;
+    } else {
         out() << project << "  no budget" << Qt::endl;
+    }
     return 0;
 }
 
@@ -409,14 +438,14 @@ int scan(const QStringList &args) {
 // Leave-one-out against every long rise of the official percentage: each
 // window from its start to a "you've hit your limit" message, and the
 // current window from its start to now.
-int calibrationCheck(const ReportService &reports, const QString &account, bool json) {
+int calibrationCheck(const ProviderInfo &provider, const ReportService &reports, const QString &account, bool json) {
     QJsonArray windows;
-    for (const QString window : {"weekly", "session", "fable"}) {
+    for (const WindowSpec &window : provider.windows) {
         const CalibrationData data = reports.calibrationData(account, window);
-        const auto checks = Calibration::crossValidate(data.readings, data.samples, 1.0, 1.0);
+        const auto checks = Calibration::crossValidate(window, provider.prices, data.readings, data.samples, 1.0, 1.0);
         QJsonArray rows;
         if (!json && !checks.isEmpty())
-            out() << window << "\n";
+            out() << window.id << "\n";
         for (const auto &c : checks) {
             const QString from = QDateTime::fromMSecsSinceEpoch(c.step.from).toString("MMM d HH:mm");
             const QString to = QDateTime::fromMSecsSinceEpoch(c.step.to).toString("MMM d HH:mm");
@@ -436,7 +465,7 @@ int calibrationCheck(const ReportService &reports, const QString &account, bool 
                           << " other steps\n";
             }
         }
-        windows.append(QJsonObject{{"window", window}, {"checks", rows}});
+        windows.append(QJsonObject{{"window", window.id}, {"checks", rows}});
     }
     if (json)
         printJson({{"account", account}, {"windows", windows}});
@@ -473,15 +502,18 @@ int calibration(const QStringList &args) {
     c.runtime.sync().importReadings();
     const QString account = accountArg(c.runtime.accounts(), args);
     if (args.contains("--check"))
-        return calibrationCheck(c.runtime.reports(), account, args.contains("--json"));
+        return calibrationCheck(c.runtime.provider(), c.runtime.reports(), account, args.contains("--json"));
     const Report r = c.runtime.reports().build(c.budgets, {account, true});
     if (args.contains("--json")) {
-        printJson(
-            {{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}, {"fable", r.fable.fit.toJson()}});
+        QJsonObject fits;
+        for (const WindowState &w : r.windows)
+            fits.insert(w.spec.id, w.fit.toJson());
+        printJson(fits);
         return 0;
     }
-    for (const WindowState *w : r.windows()) {
-        out() << w->window << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
+    for (const WindowState &window : r.windows) {
+        const WindowState *w = &window;
+        out() << w->spec.id << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
               << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2)
               << " pts\n";
         for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {
@@ -512,24 +544,25 @@ int statusLine() {
     QString line = dim + "allot" + reset + " ";
     if (p) {
         const QString color = p->state() == "over" ? "\033[31m" : p->state() == "near" ? "\033[33m" : "";
-        const auto part = [&](const WindowUsage &u, const char *label) {
+        const auto part = [&](const WindowUsage &u, const QString &label) {
             QString s = color + est(u.percent) + reset;
             if (u.budget >= 0)
                 s += dim + "/" + pct(u.budget) + reset;
             return s + dim + " " + label + reset;
         };
-        line += p->name + " " + part(p->weekly, "wk");
-        if (r.session.shown() || p->session.budget >= 0)
-            line += "  " + part(p->session, "5h");
-        // Fable's allowance only shows where it's budgeted; it would crowd
-        // every other project's line.
-        if (p->fable.budget >= 0)
-            line += "  " + part(p->fable, "fable");
+        line += p->name;
+        // A window that only counts some models shows only where it's
+        // budgeted; it would crowd every other project's line.
+        for (const WindowState &w : r.windows)
+            if (p->listsCompactly(w))
+                line += (w.spec.primary ? " " : "  ") + part(p->usage(w.spec.id), w.spec.shortLabel);
     }
-    if (r.weekly.current >= 0)
-        line += dim + "  · plan " + pct(r.weekly.current) + " wk"
-                + (r.session.shown() ? " " + pct(r.session.current) + " 5h" : QString())
-                + (r.fable.known ? " " + pct(r.fable.current) + " fable" : QString()) + reset;
+    if (r.primary().current >= 0) {
+        line += dim + "  · plan";
+        for (const WindowState *w : r.shownWindows())
+            line += " " + pct(w->current) + " " + w->spec.shortLabel;
+        line += reset;
+    }
     out() << line << Qt::endl;
     return 0;
 }
@@ -548,20 +581,19 @@ int hook() {
 
     QStringList over;
     QStringList near;
-    for (const auto &[u, label] : {std::pair<const WindowUsage *, QString>{&p->weekly, "weekly"},
-                                   {&p->session, "5-hour session"},
-                                   {&p->fable, "Fable weekly"}}) {
+    for (const WindowSpec &w : runtime.provider().windows) {
+        const WindowUsage u = p->usage(w.id);
         const QString line =
-            QStringLiteral("%1 of the plan's %2 limit used, budget %3").arg(est(u->percent), label, pct(u->budget));
-        if (u->state() == "over")
+            QStringLiteral("%1 of the plan's %2 limit used, budget %3").arg(est(u.percent), w.limitName, pct(u.budget));
+        if (u.state() == "over")
             over << line;
-        else if (u->state() == "near")
+        else if (u.state() == "near")
             near << line;
     }
     if (!over.isEmpty()) {
         const QString reason = QStringLiteral("allot: %1 is over its budget (%2). Raise it in the allot app or with "
-                                              "`allot budget set %3 --weekly N`.")
-                                   .arg(p->name, over.join("; "), p->path);
+                                              "`allot budget set %3 --%4 N`.")
+                                   .arg(p->name, over.join("; "), p->path, runtime.provider().primary().id);
         out() << QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", reason}}).toJson(QJsonDocument::Compact)
               << Qt::endl;
         return 0;

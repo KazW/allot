@@ -7,7 +7,7 @@ int ReadingService::record(const QVector<Reading> &readings) {
     for (const auto &r : readings) {
         // Polled sources repeat themselves; only a change (or five minutes)
         // is worth a row. A limit message is a fact, and always counts.
-        if (r.source != "limit") {
+        if (r.source != Sources::LimitHit) {
             if (const auto last = m_store.latestReading(r)) {
                 const bool same = qAbs(last->percent - r.percent) < 1e-9 && qAbs(last->resetsAt - r.resetsAt) < 120000;
                 if (r.ts <= last->ts || (same && r.ts - last->ts < 5LL * 60 * 1000))

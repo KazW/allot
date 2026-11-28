@@ -1,10 +1,6 @@
 #include "ui/backend.h"
 
 #include "app/reportservice.h"
-#include "infra/claude/accounts.h"
-#include "infra/claude/readings.h"
-#include "infra/claude/scanner.h"
-#include "infra/claude/setup.h"
 #include "infra/paths.h"
 #include "runtime.h"
 
@@ -30,7 +26,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
     m_account = m_runtime.accounts().accounts().active();
-    refreshClaude();
+    refreshIntegration();
     refresh();
 }
 
@@ -98,7 +94,7 @@ void Backend::refresh() {
             return {{"error", loaded.error}};
         return runtime.reports().build(budgets, {account}).toJson();
     }));
-    refreshClaude();
+    refreshIntegration();
 }
 
 void Backend::apply(const QJsonObject &report) {
@@ -112,17 +108,28 @@ void Backend::apply(const QJsonObject &report) {
     // list; they'd only push the active ones down.
     for (const auto &value : report.value("projects").toArray()) {
         const QJsonObject p = value.toObject();
-        const bool active = p.value("weekly").toObject().value("tokens").toObject().value("total").toDouble() > 0;
+        bool active = false;
         bool budgeted = false;
-        for (const char *window : {"weekly", "session", "fable"})
-            budgeted = budgeted || !p.value(QLatin1String(window)).toObject().value("budget").isNull();
+        for (const auto &declared : report.value("windows").toArray()) {
+            const QJsonObject usage = p.value(declared.toObject().value("id").toString()).toObject();
+            if (declared.toObject().value("primary").toBool())
+                active = usage.value("tokens").toObject().value("total").toDouble() > 0;
+            budgeted = budgeted || !usage.value("budget").isNull();
+        }
         if (active || budgeted)
             projects.append(p.toVariantMap());
     }
     m_projects = projects;
-    m_weekly = report.value("weekly").toObject().toVariantMap();
-    m_session = report.value("session").toObject().toVariantMap();
-    m_fable = report.value("fable").toObject().toVariantMap();
+    // Each window's own record, with what the provider says it is.
+    QVariantList windows;
+    for (const auto &value : report.value("windows").toArray()) {
+        const QJsonObject declared = value.toObject();
+        QJsonObject window = report.value(declared.value("id").toString()).toObject();
+        for (auto it = declared.begin(); it != declared.end(); ++it)
+            window.insert(it.key(), it.value());
+        windows.append(window.toVariantMap());
+    }
+    m_windows = windows;
     m_loaded = true;
     emit reportChanged();
 }
@@ -134,11 +141,16 @@ void Backend::setProblem(const QString &problem) {
     emit problemChanged();
 }
 
-void Backend::refreshClaude() {
-    const QVariantMap claude = m_runtime.agentSetup().status().toJson().toVariantMap();
-    if (claude != m_claude) {
-        m_claude = claude;
-        emit claudeChanged();
+QVariantMap Backend::provider() const {
+    const ProviderInfo &info = m_runtime.provider();
+    return {{"id", info.id}, {"name", info.name}, {"planName", info.planName}};
+}
+
+void Backend::refreshIntegration() {
+    const QVariantMap integration = m_runtime.agentSetup().status().toJson().toVariantMap();
+    if (integration != m_integration) {
+        m_integration = integration;
+        emit integrationChanged();
     }
 }
 
@@ -155,11 +167,12 @@ bool Backend::finish(const BudgetEdit &edit) {
     return true;
 }
 
-bool Backend::setBudget(const QString &project, double weekly, double session, double fable) {
+bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
     Budget budget;
-    budget.setShare("weekly", weekly > 0 ? weekly : -1);
-    budget.setShare("session", session > 0 ? session : -1);
-    budget.setShare("fable", fable > 0 ? fable : -1);
+    for (auto it = shares.begin(); it != shares.end(); ++it) {
+        const double share = it.value().toDouble();
+        budget.setShare(it.key(), share > 0 ? share : -1);
+    }
     return finish(m_runtime.budgets().setBudget(project, budget));
 }
 
@@ -200,13 +213,14 @@ void Backend::redo() {
     refresh();
 }
 
-void Backend::connectClaude() {
+void Backend::connectAgent() {
     const SetupResult result = m_runtime.agentSetup().connect({QCoreApplication::applicationFilePath(), false});
     if (!result.ok())
         setProblem(result.error);
     else
-        emit message(tr("Connected to Claude Code. New sessions get the budget hook, status line, and MCP server."));
-    refreshClaude();
+        emit message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
+                         .arg(m_runtime.provider().name));
+    refreshIntegration();
 }
 
 // The window formats with the language's separators; the CLI stays in the

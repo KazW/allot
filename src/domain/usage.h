@@ -13,9 +13,9 @@ struct Tokens {
 
     Tokens &operator+=(const Tokens &other);
     [[nodiscard]] qint64 total() const { return input + output + cacheWrite5m + cacheWrite1h + cacheRead; }
-    // Cost-weighted size in "input-token equivalents", using the ratios
-    // Anthropic's API prices share across models: output 5x, cache writes
-    // 1.25x (5 minute) and 2x (1 hour), cache reads 0.1x. Plan limits aren't
+    // Cost-weighted size in "input-token equivalents", using the ratios API
+    // prices commonly share across models: output 5x, cache writes 1.25x
+    // (5 minute) and 2x (1 hour), cache reads 0.1x. Plan limits aren't
     // published, so this is only the shape; the per-family scale comes from
     // the calibration.
     [[nodiscard]] double units() const;
@@ -31,10 +31,3 @@ struct Message {
     QString family;
     Tokens tokens;
 };
-
-// The model family a response is priced as: opus, sonnet, haiku, fable, or
-// other, with "-fast" appended for fast mode, which costs more per token.
-QString modelFamily(const QString &model, const QString &speed = {});
-// API price of a family relative to haiku, the calibration's starting point
-// before it has seen enough readings to fit its own.
-double priorPrice(const QString &family);

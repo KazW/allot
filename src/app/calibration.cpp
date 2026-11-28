@@ -1,7 +1,7 @@
 #include "app/calibration.h"
 
+#include "domain/provider.h"
 #include "domain/usage.h"
-#include "domain/window.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -42,7 +42,7 @@ QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y
     return x;
 }
 
-QVector<Step> steps(QVector<Reading> readings, double minStep) {
+QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLength) {
     std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
     QVector<Step> out;
     qint64 resetsAt = 0;
@@ -59,7 +59,7 @@ QVector<Step> steps(QVector<Reading> readings, double minStep) {
             // A window starts at 0% when it resets, so its first reading is
             // already a step from there.
             resetsAt = r.resetsAt;
-            const qint64 start = r.resetsAt - Windows::length(r.window);
+            const qint64 start = r.resetsAt - windowLength;
             anchor = level = 0;
             anchorAt = start;
             if (r.ts < start || r.resetsAt <= 0) {
@@ -86,8 +86,9 @@ struct Usage {
     QStringList families;
     QVector<qint64> times;
     QVector<QVector<double>> cumulative;
+    const Prices &m_prices;
 
-    explicit Usage(const QVector<Sample> &samples) {
+    Usage(const QVector<Sample> &samples, const Prices &prices) : m_prices(prices) {
         for (const auto &s : samples)
             if (!families.contains(s.family))
                 families.append(s.family);
@@ -115,7 +116,7 @@ struct Usage {
     [[nodiscard]] QVector<double> row(const Step &s) const {
         double weighted = 0;
         for (int f = 0; f < families.size(); ++f)
-            weighted += priorPrice(families[f]) * (at(s.to, f) - at(s.from, f));
+            weighted += m_prices.of(families[f]) * (at(s.to, f) - at(s.from, f));
         return {weighted / 1e6};
     }
 };
@@ -159,10 +160,10 @@ QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<do
 }
 }
 
-QVector<Check> crossValidate(const QVector<Reading> &readings, const QVector<Sample> &samples, double minStep,
-                             double minimum) {
-    const Usage usage(samples);
-    const QVector<Step> all = steps(readings, minStep);
+QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
+                             const QVector<Sample> &samples, double minStep, double minimum) {
+    const Usage usage(samples, prices);
+    const QVector<Step> all = steps(readings, minStep, window.length);
     QVector<Check> checks;
     for (int held = 0; held < all.size(); ++held) {
         if (all[held].delta < minimum)
@@ -198,17 +199,18 @@ QVector<Check> crossValidate(const QVector<Reading> &readings, const QVector<Sam
     return checks;
 }
 
-Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<Sample> &samples, double minStep) {
+Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
+        const QVector<Sample> &samples, double minStep) {
     Fit result;
-    result.window = window;
-    const Usage usage(samples);
+    result.window = window.id;
+    const Usage usage(samples, prices);
 
     // Only the latest window's steps: the allotment changes between weeks.
     QVector<Step> all;
     qint64 latestReset = 0;
-    for (const Step &step : steps(readings, minStep))
+    for (const Step &step : steps(readings, minStep, window.length))
         latestReset = std::max(latestReset, step.resetsAt);
-    for (const Step &step : steps(readings, minStep))
+    for (const Step &step : steps(readings, minStep, window.length))
         if (std::llabs(step.resetsAt - latestReset) <= 2LL * 3600 * 1000)
             all.append(step);
 
@@ -230,7 +232,7 @@ Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<S
     result.intervals = kept;
     const double scale = x.value(0) / 1e6;
     for (const auto &family : usage.families)
-        result.perUnit.insert(family, scale * priorPrice(family));
+        result.perUnit.insert(family, scale * prices.of(family));
     // One step already fixes the scale (the week so far: 0% at the reset to
     // the latest reading); "calibrated" means enough steps to also confirm
     // the rate held and to tell usage elsewhere apart.
@@ -240,7 +242,7 @@ Fit fit(const QString &window, const QVector<Reading> &readings, const QVector<S
         // fit takes over; the report scales them to the official percentage.
         result.perUnit.clear();
         for (const auto &family : usage.families)
-            result.perUnit.insert(family, priorPrice(family));
+            result.perUnit.insert(family, prices.of(family));
     }
     return result;
 }

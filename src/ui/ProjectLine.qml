@@ -7,11 +7,11 @@ Rectangle {
     id: line
     property var project
     property bool selected: false
-    property real weeklyScale: 100
-    property real sessionScale: 100
-    // Off for accounts without a 5-hour window.
-    property bool showSession: true
-    property real fableScale: 100
+    // The windows to show, as the report lists them, each one's bar scale by
+    // id, and the id of the primary window, whose tokens the row ends with.
+    property var windows: []
+    property var scales: ({})
+    property string primaryId: ""
     signal clicked()
     signal activated()
 
@@ -65,8 +65,7 @@ Rectangle {
         }
 
         Repeater {
-            model: line.showSession ? [["weekly", line.weeklyScale], ["session", line.sessionScale], ["fable", line.fableScale]]
-                                    : [["weekly", line.weeklyScale], ["fable", line.fableScale]]
+            model: line.windows.map(w => [w.id, line.scales[w.id] || 5])
             delegate: ColumnLayout {
                 required property var modelData
                 readonly property var usage: line.project[modelData[0]]
@@ -102,10 +101,10 @@ Rectangle {
         Text {
             Layout.preferredWidth: 150
             horizontalAlignment: Text.AlignRight
-            text: qsTr("%1 out").arg(backend.tokens(line.project.weekly.tokens.output))
-                  + "  " + qsTr("%1 in").arg(backend.tokens(line.project.weekly.tokens.input
-                                                             + line.project.weekly.tokens.cacheWrite5m
-                                                             + line.project.weekly.tokens.cacheWrite1h))
+            text: qsTr("%1 out").arg(backend.tokens(line.project[line.primaryId].tokens.output))
+                  + "  " + qsTr("%1 in").arg(backend.tokens(line.project[line.primaryId].tokens.input
+                                                             + line.project[line.primaryId].tokens.cacheWrite5m
+                                                             + line.project[line.primaryId].tokens.cacheWrite1h))
             color: theme.soft
             font.family: theme.fontFamily
             font.pixelSize: 11

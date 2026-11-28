@@ -2,6 +2,7 @@
 
 #include "domain/account.h"
 #include "domain/fit.h"
+#include "domain/provider.h"
 #include "domain/usage.h"
 
 #include <QHash>
@@ -14,7 +15,7 @@
 // One limit window right now: the plan's official percentage and how much of
 // it this machine's projects account for.
 struct WindowState {
-    QString window;
+    WindowSpec spec;
     bool known = false;   // a reading exists for the current window
     double current = -1;  // official percent now, extrapolated past the last reading
     double reading = -1;  // the last official reading
@@ -24,12 +25,13 @@ struct WindowState {
     double local = 0;      // percent the projects below account for
     double elsewhere = 0;  // percent no local transcript explains
     Fit fit;
-    // Fable's allowance counts only Fable responses.
-    [[nodiscard]] bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
-    // Whether to show the window at all. Anthropic dropped the 5-hour
-    // window for older accounts, whose usage endpoint reports none (or 0%),
-    // so it only shows when the account has 5-hour use to show.
-    [[nodiscard]] bool shown() const { return known && (window != "session" || current > 0); }
+    // Whether to show the window at all. Plans can drop a window (Anthropic
+    // dropped the 5-hour one for older accounts, whose usage endpoint reports
+    // none, or 0%), so a window may only show when there is use in it.
+    [[nodiscard]] bool shown() const {
+        using Show = WindowSpec::Show;
+        return spec.show == Show::Always ? known : known && (spec.show == Show::WhenRead || current > 0);
+    }
 };
 
 struct WindowUsage {
@@ -46,31 +48,52 @@ struct ProjectUsage {
     QStringList merged;    // projects whose usage counts here, nearest first
     qint64 lastActive = 0;
     Tokens total;
-    WindowUsage weekly, session, fable;
-    QMap<QString, Tokens> weeklyByModel;
-    [[nodiscard]] QString state() const;  // the worst of the windows
+    QMap<QString, WindowUsage> windows;    // by window id
+    QMap<QString, Tokens> primaryByModel;  // the primary window's tokens, by model
+    [[nodiscard]] QString state() const;   // the worst of the windows
     // How much of its tightest budget the project has left, in percent of
     // the plan; -1 when no window has both a budget and an estimate.
     [[nodiscard]] double remaining() const;
-    WindowUsage &usage(const QString &window);
-    [[nodiscard]] const WindowUsage &usage(const QString &window) const;
+    // The usage in a window; one the project has none in is empty.
+    [[nodiscard]] WindowUsage usage(const QString &window) const { return windows.value(window); }
+    // Whether the project's row lists the window: always for the primary one,
+    // and for the others when there's a budget in it, or use in it (or, for
+    // a window of every model, the window showing at all).
+    [[nodiscard]] bool lists(const WindowState &window) const;
+    // The same for a line with room for little (a status line): a window
+    // that only counts some models stays out unless it has a budget.
+    [[nodiscard]] bool listsCompactly(const WindowState &window) const;
 };
 
 struct Report {
     qint64 now = 0;
-    Account account;  // whose plan this is
-    WindowState weekly, session, fable;
+    Account account;               // whose plan this is
+    QVector<WindowState> windows;  // as the provider declares them
     QVector<ProjectUsage> projects;
     QHash<QString, QString> merges;  // merged project -> the project it ends up in
-    [[nodiscard]] QVector<const WindowState *> windows() const {
-        return {&weekly, &session, &fable};
-    }  // busiest this week first
+
+    [[nodiscard]] const WindowState *window(const QString &id) const;
+    [[nodiscard]] const WindowState &primary() const;
+    // The windows worth showing: the primary one, and the others once shown().
+    [[nodiscard]] QVector<const WindowState *> shownWindows() const;
+
+    // Whether a project is worth listing: it used the primary window, or has a
+    // budget in some window.
+    [[nodiscard]] bool active(const ProjectUsage &p) const;
 
     // The project a directory belongs to: the longest project path that is
     // the directory or one of its parents. A merged project's paths resolve
     // to the project it was merged into.
     [[nodiscard]] const ProjectUsage *find(const QString &directory) const;
+    // Each window's id is a key of its own (so are the ids in a project), and
+    // "windows" lists them in the provider's order, with what to call them.
     [[nodiscard]] QJsonObject toJson() const;
-    static QJsonObject projectJson(const ProjectUsage &p);
-    static QJsonObject windowJson(const WindowState &w);
+    // The windows' part of the JSON, for a command that prints more beside it:
+    // a key per window id, and "windows".
+    [[nodiscard]] QJsonObject windowsJson() const;
+    // "byModel" is the primary window's tokens by model; the same under the key
+    // "<primary id>ByModel" (weeklyByModel for a provider whose primary window
+    // is "weekly") for what read it before windows were declared.
+    [[nodiscard]] QJsonObject projectJson(const ProjectUsage &p) const;
+    [[nodiscard]] static QJsonObject windowJson(const WindowState &w);
 };

@@ -12,10 +12,12 @@ CONFIG += object_parallel_to_source
 HEADERS += \
     $$PWD/src/infra/paths.h \
     $$PWD/src/infra/claude/accounts.h \
+    $$PWD/src/infra/claude/models.h \
+    $$PWD/src/infra/claude/provider.h \
     $$PWD/src/infra/sqlite/store.h \
     $$PWD/src/domain/usage.h \
     $$PWD/src/domain/reading.h \
-    $$PWD/src/domain/window.h \
+    $$PWD/src/domain/provider.h \
     $$PWD/src/domain/account.h \
     $$PWD/src/domain/session.h \
     $$PWD/src/infra/claude/hookinput.h \
@@ -64,6 +66,8 @@ HEADERS += \
 SOURCES += \
     $$PWD/src/infra/paths.cpp \
     $$PWD/src/infra/claude/accounts.cpp \
+    $$PWD/src/infra/claude/models.cpp \
+    $$PWD/src/infra/claude/provider.cpp \
     $$PWD/src/infra/sqlite/store.cpp \
     $$PWD/src/domain/usage.cpp \
     $$PWD/src/domain/fit.cpp \

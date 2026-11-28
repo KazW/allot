@@ -7,6 +7,7 @@
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
+#include "infra/claude/provider.h"
 #include "infra/claude/scanner.h"
 #include "infra/claude/accounts.h"
 #include "infra/config/budgetfile.h"
@@ -40,6 +41,7 @@ class Runtime {
     ReadingService &readings() { return *m_readings; }
     SessionService &sessions() { return *m_sessions; }
     Clock &clock() { return m_clock; }
+    [[nodiscard]] const ProviderInfo &provider() const { return m_provider; }
     // The budgets file needs no database, so this works before open().
     NotificationService &alerts() { return *m_alerts; }
     [[nodiscard]] const AccountSource &accounts() const { return m_accounts; }
@@ -49,6 +51,7 @@ class Runtime {
     BudgetService &budgets() { return m_budgets; }
 
   private:
+    ProviderInfo m_provider = ClaudeProvider::info();
     SystemClock m_clock;
     OmarchyUsage m_readingSource;
     NotifySend m_notifier;

@@ -9,7 +9,8 @@ bool Runtime::open() {
         m_store.reset();
         return false;
     }
-    m_reports = std::make_unique<ReportService>(*m_store, *m_store, m_readingSource, m_accounts, m_names, m_clock);
+    m_reports =
+        std::make_unique<ReportService>(m_provider, *m_store, *m_store, m_readingSource, m_accounts, m_names, m_clock);
     m_scanner = std::make_unique<Scanner>(*m_store, Paths::claudeProjects());
     m_readings = std::make_unique<ReadingService>(*m_store);
     m_sync = std::make_unique<SyncService>(*m_scanner, *m_readings, m_readingSource, m_accounts);

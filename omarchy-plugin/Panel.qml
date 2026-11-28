@@ -21,11 +21,14 @@ Panel {
   property string problem: ""
   // "Pie" or "Bars", from the widget's settings; V switches while open.
   property string view: setting("view", "Pie") === "Bars" ? "Bars" : "Pie"
-  // The 5-hour window only for accounts that have one; older accounts
-  // report none, or 0%.
-  readonly property bool hasSession: !!(report && report.session && report.session.shown === true)
-  readonly property bool hasFable: !!(report && report.fable && report.fable.known === true)
-  readonly property var windowKeys: ["weekly"].concat(hasSession ? ["session"] : []).concat(hasFable ? ["fable"] : [])
+  // The windows the report lists: the provider's primary one, and the others
+  // once there is something to show (older accounts have no 5-hour window).
+  readonly property var windowList: report && Array.isArray(report.windows) ? report.windows : []
+  readonly property var windowKeys: windowList.length > 0 ? windowList.filter(function(w) { return w.listed }).map(function(w) { return w.id }) : ["weekly"]
+  readonly property string primaryKey: {
+    var primary = windowList.filter(function(w) { return w.primary })[0]
+    return primary ? primary.id : "weekly"
+  }
   property int windowIndex: 0
   readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)]
   readonly property var pie: Model.slices(report, windowKey)
@@ -47,7 +50,7 @@ Panel {
   readonly property var projects: {
     if (!report || !Array.isArray(report.projects)) return []
     var active = report.projects.filter(function(p) {
-      return p && p.weekly && p.weekly.tokens && p.weekly.tokens.total > 0
+      return p && p[primaryKey] && p[primaryKey].tokens && p[primaryKey].tokens.total > 0
     })
     return active.slice(0, 8)
   }
@@ -182,7 +185,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: ""
-    tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.pct(root.windowOf("weekly") ? root.windowOf("weekly").percent : null))
+    tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.pct(root.windowOf(root.primaryKey) ? root.windowOf(root.primaryKey).percent : null))
     opacity: root.problem !== "" ? 0.5 : 1
     onPressed: function(code) {
       if (code === Qt.RightButton) root.refresh()
@@ -404,7 +407,6 @@ Panel {
     // Not "data": that is every Item's list of children.
     property var info: null
     readonly property bool known: info !== null && info !== undefined && info.known === true
-    visible: key !== "fable" || known
     spacing: Style.space(4)
 
     RowLayout {
@@ -428,7 +430,7 @@ Panel {
   component ProjectRow: Column {
     id: projectRow
     property var project: null
-    readonly property var weekly: project ? project.weekly : null
+    readonly property var weekly: project ? project[root.primaryKey] : null
     readonly property bool hasBudget: weekly !== null && weekly.budget !== null && weekly.budget !== undefined
     spacing: Style.space(4)
 

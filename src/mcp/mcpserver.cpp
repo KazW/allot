@@ -98,17 +98,15 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);
         const ProjectUsage *p = report.find(directory);
-        QJsonObject out{{"directory", directory},
-                        {"plan", QJsonObject{{"weekly", Report::windowJson(report.weekly)},
-                                             {"session", Report::windowJson(report.session)},
-                                             {"fable", Report::windowJson(report.fable)}}}};
+        QJsonObject plan = report.windowsJson();
+        QJsonObject out{{"directory", directory}, {"plan", plan}};
         if (!p) {
             out.insert("project", QJsonValue());
             out.insert("state", "none");
             out.insert("note", "No Claude Code usage recorded for this directory yet, and no budget set.");
             return out;
         }
-        out.insert("project", Report::projectJson(*p));
+        out.insert("project", report.projectJson(*p));
         out.insert("state", p->state());
         const double remaining = p->remaining();
         out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
