@@ -1,15 +1,15 @@
 #include "cli/cli.h"
 
-#include "infra/claude/accounts.h"
-#include "domain/budgets.h"
-#include "infra/claude/setup.h"
+#include "app/reportservice.h"
 #include "cli/daemon.h"
-#include "mcp/mcpserver.h"
-#include "infra/paths.h"
+#include "domain/budgets.h"
+#include "infra/claude/accounts.h"
 #include "infra/claude/readings.h"
-#include "app/report.h"
 #include "infra/claude/scanner.h"
-#include "infra/sqlite/store.h"
+#include "infra/claude/setup.h"
+#include "infra/paths.h"
+#include "mcp/mcpserver.h"
+#include "runtime.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -19,7 +19,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
-#include <QSqlQuery>
 #include <QTextStream>
 #include <cmath>
 
@@ -69,10 +68,9 @@ QByteArray readStdin() {
 
 // Opens the store and budgets and builds the report; nullopt-style via ok.
 struct Context {
-    Store store;
+    Runtime runtime;
     Budgets budgets;
     QString error;
-    [[nodiscard]] bool ok() const { return store.ok() && error.isEmpty(); }
 };
 
 void usage() {
@@ -164,13 +162,13 @@ int status(const QStringList &args) {
             directory = args[i];
     }
     Context c;
-    if (!c.store.ok())
-        return fail(c.store.error(), json);
+    if (!c.runtime.open())
+        return fail(c.runtime.error(), json);
     if (!c.budgets.load(&c.error))
         return fail(c.error, json);
-    Scanner(c.store, Paths::claudeProjects()).scanAll();
-    Readings::importOmarchy(c.store, Accounts::load().primary());
-    const Report r = Reports::build(c.store, c.budgets, QDateTime::currentMSecsSinceEpoch(), accountArg(args));
+    Scanner(c.runtime.store(), Paths::claudeProjects()).scanAll();
+    c.runtime.readings().import(c.runtime.readingSource(), Accounts::load().primary());
+    const Report r = c.runtime.reports().build(c.budgets, {accountArg(args)});
     if (all) {
         if (json) {
             printJson(r.toJson());
@@ -327,7 +325,7 @@ int project(const QStringList &args) {
         budgets.setName(dir, name);
         if (!budgets.save(&error))
             return fail(error, json);
-        const QString shown = name.isEmpty() ? Reports::displayName(dir) : name;
+        const QString shown = name.isEmpty() ? ReportService::displayName(dir) : name;
         if (json)
             printJson({{"ok", true},
                        {"project", dir},
@@ -392,10 +390,10 @@ int project(const QStringList &args) {
 
 int scan(const QStringList &args) {
     const bool json = args.contains("--json");
-    Store store;
-    if (!store.ok())
-        return fail(store.error(), json);
-    const ScanResult r = Scanner(store, Paths::claudeProjects()).scanAll([&](qint64 done, qint64 total) {
+    Runtime runtime;
+    if (!runtime.open())
+        return fail(runtime.error(), json);
+    const ScanResult r = Scanner(runtime.store(), Paths::claudeProjects()).scanAll([&](qint64 done, qint64 total) {
         if (!json && total > 0)
             err() << "\rScanning transcripts "
                   << static_cast<int>(100.0 * static_cast<double>(done) / static_cast<double>(total)) << "%"
@@ -413,14 +411,11 @@ int scan(const QStringList &args) {
 // Leave-one-out against every long rise of the official percentage: each
 // window from its start to a "you've hit your limit" message, and the
 // current window from its start to now.
-int calibrationCheck(Store &store, const QString &account, bool json) {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+int calibrationCheck(const ReportService &reports, const QString &account, bool json) {
     QJsonArray windows;
     for (const QString window : {"weekly", "session", "fable"}) {
-        QVector<Reading> readings;
-        QVector<Sample> samples;
-        Reports::calibrationData(store, account, window, now, &readings, &samples);
-        const auto checks = Calibration::crossValidate(readings, samples, 1.0, 1.0);
+        const CalibrationData data = reports.calibrationData(account, window);
+        const auto checks = Calibration::crossValidate(data.readings, data.samples, 1.0, 1.0);
         QJsonArray rows;
         if (!json && !checks.isEmpty())
             out() << window << "\n";
@@ -473,14 +468,14 @@ int accounts(const QStringList &args) {
 
 int calibration(const QStringList &args) {
     Context c;
-    if (!c.store.ok())
-        return fail(c.store.error(), args.contains("--json"));
+    if (!c.runtime.open())
+        return fail(c.runtime.error(), args.contains("--json"));
     c.budgets.load();
-    Readings::importOmarchy(c.store, Accounts::load().primary());
+    c.runtime.readings().import(c.runtime.readingSource(), Accounts::load().primary());
     const QString account = accountArg(args);
     if (args.contains("--check"))
-        return calibrationCheck(c.store, account, args.contains("--json"));
-    const Report r = Reports::build(c.store, c.budgets, QDateTime::currentMSecsSinceEpoch(), account, true);
+        return calibrationCheck(c.runtime.reports(), account, args.contains("--json"));
+    const Report r = c.runtime.reports().build(c.budgets, {account, true});
     if (args.contains("--json")) {
         printJson(
             {{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}, {"fable", r.fable.fit.toJson()}});
@@ -515,13 +510,13 @@ const ProjectUsage *sessionProject(const Report &r, const QJsonObject &input) {
 
 int statusLine() {
     const QJsonObject input = QJsonDocument::fromJson(readStdin()).object();
-    Store store;
-    if (!store.ok()) {
-        out() << "allot: " << store.error() << Qt::endl;
+    Runtime runtime;
+    if (!runtime.open()) {
+        out() << "allot: " << runtime.error() << Qt::endl;
         return 0;
     }
     const QString transcript = input.value("transcript_path").toString();
-    Scanner scanner(store, Paths::claudeProjects());
+    Scanner scanner(runtime.store(), Paths::claudeProjects());
     if (!transcript.isEmpty())
         scanner.scanFile(transcript);
 
@@ -529,25 +524,20 @@ int statusLine() {
     // the account whose plan the numbers describe.
     const QString session = input.value("session_id").toString();
     const QString account = Accounts::load().current();
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    Reports::recordSession(store, session, account, now);
+    const qint64 now = runtime.clock().now();
+    runtime.sessions().recordSession({session, account, now});
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    qint64 spoke = 0;
-    QSqlQuery last(store.db());
-    last.prepare("SELECT MAX(ts) FROM messages WHERE session = ?");
-    last.addBindValue(session);
-    if (last.exec() && last.next())
-        spoke = last.value(0).toLongLong();
+    const qint64 spoke = runtime.store().lastMessageAt(session);
     QVector<Reading> readings = Readings::fromStatusLine(input, spoke > 0 ? std::min(spoke, now) : now);
     for (auto &reading : readings)
         reading.account = account;
-    Readings::record(store, readings);
+    runtime.readings().record(readings);
 
     Budgets budgets;
     budgets.load();
-    const Report r = Reports::build(store, budgets, now, account);
+    const Report r = runtime.reports().build(budgets, {account});
     const ProjectUsage *p = sessionProject(r, input);
 
     // ANSI: the dim parts recede, and the project's state colors its numbers.
@@ -582,19 +572,19 @@ int hook() {
     // Never stop someone's work because allot itself broke: any failure here
     // lets the prompt through.
     const QJsonObject input = QJsonDocument::fromJson(readStdin()).object();
-    Store store;
-    if (!store.ok())
+    Runtime runtime;
+    if (!runtime.open())
         return 0;
     const QString transcript = input.value("transcript_path").toString();
     if (!transcript.isEmpty())
-        Scanner(store, Paths::claudeProjects()).scanFile(transcript);
+        Scanner(runtime.store(), Paths::claudeProjects()).scanFile(transcript);
     Budgets budgets;
     if (!budgets.load())
         return 0;
     // Budgets are held against the plan of the account this session runs as.
     const QString account = Accounts::load().current();
-    Reports::recordSession(store, input.value("session_id").toString(), account, QDateTime::currentMSecsSinceEpoch());
-    const Report r = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), account);
+    runtime.sessions().recordSession({input.value("session_id").toString(), account, runtime.clock().now()});
+    const Report r = runtime.reports().build(budgets, {account});
     const ProjectUsage *p = sessionProject(r, input);
     if (!p)
         return 0;

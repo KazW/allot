@@ -1,12 +1,12 @@
 #include "ui/backend.h"
 
+#include "app/reportservice.h"
 #include "infra/claude/accounts.h"
+#include "infra/claude/readings.h"
+#include "infra/claude/scanner.h"
 #include "infra/claude/setup.h"
 #include "infra/paths.h"
-#include "infra/claude/readings.h"
-#include "app/report.h"
-#include "infra/claude/scanner.h"
-#include "infra/sqlite/store.h"
+#include "runtime.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -78,10 +78,10 @@ void Backend::refresh() {
     // it happens on a worker thread with its own database connection and
     // reports progress back.
     m_watcher.setFuture(QtConcurrent::run([self, account]() -> QJsonObject {
-        Store store;
-        if (!store.ok())
-            return {{"error", store.error()}};
-        Scanner(store, Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
+        Runtime runtime;
+        if (!runtime.open())
+            return {{"error", runtime.error()}};
+        Scanner(runtime.store(), Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
             QMetaObject::invokeMethod(
                 self.data(),
                 [self, done, total] {
@@ -93,12 +93,12 @@ void Backend::refresh() {
                 },
                 Qt::QueuedConnection);
         });
-        Readings::importOmarchy(store, Accounts::load().primary());
+        runtime.readings().import(runtime.readingSource(), Accounts::load().primary());
         Budgets budgets;
         QString error;
         if (!budgets.load(&error))
             return {{"error", error}};
-        return Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), account).toJson();
+        return runtime.reports().build(budgets, {account}).toJson();
     }));
     refreshClaude();
 }

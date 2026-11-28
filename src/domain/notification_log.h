@@ -1,0 +1,20 @@
+#pragma once
+
+#include <QString>
+#include <QtGlobal>
+
+// One budget alert: a project reached a level in a window's current run.
+struct Alert {
+    QString project;  // "<account>:<path>"
+    QString window;
+    qint64 resetsAt = 0;  // the window's reset, so the next run alerts again
+    int level = 0;        // 1 near, 2 over
+};
+
+// Remembers which alerts went out, so each is sent once per window.
+class NotificationLog {
+  public:
+    virtual ~NotificationLog() = default;
+    // Marks the alert as sent. True when it hadn't been before.
+    virtual bool firstTime(const Alert &alert) = 0;
+};

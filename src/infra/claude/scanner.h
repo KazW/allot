@@ -6,7 +6,7 @@
 #include <QString>
 #include <functional>
 
-class Store;
+class SqliteStore;
 
 struct ScanResult {
     int files = 0;     // transcripts that had something new
@@ -19,7 +19,7 @@ struct ScanResult {
 // stopped, so after the first run a scan only costs what was appended.
 class Scanner {
   public:
-    Scanner(Store &store, const QString &projectsDir);
+    Scanner(SqliteStore &store, const QString &projectsDir);
 
     using Progress = std::function<void(qint64 done, qint64 total)>;
     ScanResult scanAll(const Progress &progress = {});
@@ -40,7 +40,7 @@ class Scanner {
     [[nodiscard]] QString projectFor(const QString &folder) const;
     void rememberProject(const QString &folder, const QString &path);
 
-    Store &m_store;
+    SqliteStore &m_store;
     QString m_root;
     QHash<QString, QString> m_projects;
 };

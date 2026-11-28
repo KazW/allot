@@ -10,17 +10,21 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "infra/claude/accounts.h"
-#include "domain/budgets.h"
+#include "app/attribution.h"
 #include "app/calibration.h"
 #include "cli/daemon.h"
-#include "mcp/mcpserver.h"
+#include "app/readingservice.h"
+#include "app/reportservice.h"
+#include "domain/budgets.h"
+#include "fakes.h"
+#include "infra/claude/accounts.h"
 #include "infra/claude/readings.h"
-#include "app/report.h"
 #include "infra/claude/scanner.h"
-#include "infra/sqlite/store.h"
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
+#include "infra/omarchy/usage.h"
+#include "infra/sqlite/store.h"
+#include "mcp/mcpserver.h"
 
 namespace {
 const qint64 Hour = 3600LL * 1000;
@@ -129,7 +133,7 @@ class AllotTests : public QObject {
         write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
                         + assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
                         + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50));
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         QVERIFY(store.ok());
         Scanner scanner(store, projects);
         scanner.scanAll();
@@ -155,7 +159,7 @@ class AllotTests : public QObject {
         write(projects + "/-work-app/s1.jsonl", assistantLine("msg_main", "2026-11-27T10:00:00.000Z", 1));
         write(projects + "/-work-app/s1/subagents/agent-1.jsonl",
               assistantLine("msg_sub", "2026-11-27T10:00:00.000Z", 2));
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         Scanner(store, projects).scanAll();
         QSqlQuery q(store.db());
         q.exec("SELECT COUNT(DISTINCT project), COUNT(*) FROM messages");
@@ -304,12 +308,12 @@ class AllotTests : public QObject {
                                                                          {"percent", 1.0},
                                                                          {"resetsAt", "2026-12-02T04:00:00Z"}}}}}}}})
                   .toJson());
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         const qint64 hit = workReset - (3LL * 24 * Hour);
-        Readings::record(store, Readings::fromLimitMessage(
-                                    "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
+        ReadingService(store).record(Readings::fromLimitMessage(
+            "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
 
-        const Reports::Attribution attribution(store, Accounts::load());
+        const Attribution attribution(store, OmarchyUsage(), Accounts::load());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
         QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
@@ -334,7 +338,7 @@ class AllotTests : public QObject {
         QCOMPARE(readings[1].window, QString("weekly"));
 
         const QJsonObject record = QJsonDocument::fromJson(OmarchyFixture).object();
-        const auto omarchy = Readings::fromOmarchyRecord(record);
+        const auto omarchy = OmarchyUsage::fromRecord(record);
         QCOMPARE(omarchy.size(), 2);  // Top level: one account, two windows.
         QCOMPARE(omarchy[0].percent, 89.0);
         // Fable's own allowance is a window of its own.
@@ -344,10 +348,10 @@ class AllotTests : public QObject {
 
     void recordsOnlyChangedReadings() {
         const QTemporaryDir dir;
-        Store store(dir.filePath("allot.db"));
-        QCOMPARE(Readings::record(store, {reading(1000, "weekly", 10, 5000, "statusline")}), 1);
-        QCOMPARE(Readings::record(store, {reading(2000, "weekly", 10, 5000, "statusline")}), 0);
-        QCOMPARE(Readings::record(store, {reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
+        SqliteStore store(dir.filePath("allot.db"));
+        QCOMPARE(ReadingService(store).record({reading(1000, "weekly", 10, 5000, "statusline")}), 1);
+        QCOMPARE(ReadingService(store).record({reading(2000, "weekly", 10, 5000, "statusline")}), 0);
+        QCOMPARE(ReadingService(store).record({reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
     }
 
     void reportSplitsTheOfficialPercentage() {
@@ -356,13 +360,13 @@ class AllotTests : public QObject {
         const QDateTime now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate);
         write(projects + "/-work-a/s.jsonl", assistantLine("m1", "2026-11-27T11:00:00.000Z", 3000, "/work/a"));
         write(projects + "/-work-b/s.jsonl", assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/b"));
-        Store store(dir.filePath("allot.db"));
+        SqliteStore store(dir.filePath("allot.db"));
         Scanner(store, projects).scanAll();
-        Readings::record(store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40,
-                                         now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
+        ReadingService(store).record(
+            {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         Budgets budgets(dir.filePath("budgets.json"));
         budgets.set("/work/a", {20, -1});
-        const Report r = Reports::build(store, budgets, now.toMSecsSinceEpoch());
+        const Report r = ReportService(store, store, OmarchyUsage(), FakeClock(now.toMSecsSinceEpoch())).build(budgets);
         QVERIFY(r.weekly.known);
         QCOMPARE(r.weekly.current, 40.0);
         const ProjectUsage *a = r.find("/work/a/src");
@@ -414,8 +418,8 @@ class AllotTests : public QObject {
         // Each pass builds a new Daemon over the same database, as a restart does.
         const auto pass = [&](qint64 now, qint64 resetsAt, double level) {
             {
-                Store store;
-                Readings::record(store, {reading(now - 1000, window, level, resetsAt, "statusline")});
+                SqliteStore store;
+                ReadingService(store).record({reading(now - 1000, window, level, resetsAt, "statusline")});
             }
             write(transcript,
                   assistantLine(QString("m%1").arg(++n),
@@ -457,8 +461,8 @@ class AllotTests : public QObject {
         budgets.set("/work/a", {20, -1});
         QVERIFY(budgets.save());
         {
-            Store store;
-            Readings::record(store, {reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
+            SqliteStore store;
+            ReadingService(store).record({reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
         }
         QMutex lock;
         int sent = 0;
@@ -524,7 +528,7 @@ class AllotTests : public QObject {
 
     // Three projects with usage (storefront and its old folder, and api),
     // and a reading, for the rename and merge tests.
-    static Report projectsReport(QTemporaryDir &dir, const Budgets &budgets, Store **keep = nullptr) {
+    static Report projectsReport(QTemporaryDir &dir, const Budgets &budgets, SqliteStore **keep = nullptr) {
         const QString projects = dir.filePath("projects");
         const QDateTime now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate);
         write(projects + "/-work-storefront/s.jsonl",
@@ -532,15 +536,15 @@ class AllotTests : public QObject {
         write(projects + "/-work-old-storefront/s.jsonl",
               assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/old-storefront"));
         write(projects + "/-work-api/s.jsonl", assistantLine("m3", "2026-11-27T11:00:00.000Z", 2000, "/work/api"));
-        static Store *store = nullptr;
+        static SqliteStore *store = nullptr;
         delete store;
-        store = new Store(dir.filePath("allot.db"));
+        store = new SqliteStore(dir.filePath("allot.db"));
         Scanner(*store, projects).scanAll();
-        Readings::record(*store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60,
-                                          now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
+        ReadingService(*store).record(
+            {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
-        return Reports::build(*store, budgets, now.toMSecsSinceEpoch());
+        return ReportService(*store, *store, OmarchyUsage(), FakeClock(now.toMSecsSinceEpoch())).build(budgets);
     }
 
     void renamesAndClearsAName() {

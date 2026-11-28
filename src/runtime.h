@@ -1,0 +1,42 @@
+#pragma once
+
+#include "app/readingservice.h"
+#include "app/reportservice.h"
+#include "app/sessionservice.h"
+#include "infra/omarchy/usage.h"
+#include "infra/sqlite/store.h"
+#include "infra/system/clock.h"
+
+#include <QString>
+#include <memory>
+
+// The composition root: the one place that names both the services and the
+// adapters, and plugs the adapters into the ports the services need. Each
+// thread that works on allot's data makes its own Runtime, since the
+// database connection inside belongs to the thread that opened it.
+class Runtime {
+  public:
+    Runtime() = default;
+
+    // Opens allot's database, which the services need. False, with the reason
+    // in error(), when it can't be.
+    [[nodiscard]] bool open();
+    [[nodiscard]] QString error() const { return m_error; }
+
+    // Everything below needs open() to have succeeded.
+    SqliteStore &store() { return *m_store; }
+    ReportService &reports() { return *m_reports; }
+    ReadingService &readings() { return *m_readings; }
+    SessionService &sessions() { return *m_sessions; }
+    ReadingSource &readingSource() { return m_readingSource; }
+    Clock &clock() { return m_clock; }
+
+  private:
+    SystemClock m_clock;
+    OmarchyUsage m_readingSource;
+    QString m_error;
+    std::unique_ptr<SqliteStore> m_store;
+    std::unique_ptr<ReportService> m_reports;
+    std::unique_ptr<ReadingService> m_readings;
+    std::unique_ptr<SessionService> m_sessions;
+};

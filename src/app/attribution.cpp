@@ -1,0 +1,96 @@
+#include "app/attribution.h"
+
+#include <algorithm>
+
+Attribution::Attribution(const UsageReader &reader, const ReadingSource &source, const Accounts &accounts)
+    : m_primary(accounts.primary()), m_spans(accounts.sessionSpans()) {
+    for (const auto &account : accounts.all())
+        m_accounts.append(account.id);
+    for (const SessionAccount &s : reader.sessionAccounts())
+        m_spans[s.session].append({s.since, s.account});
+
+    // Each account's weekly limit resets on its own schedule (Omarchy reports
+    // it per account), so a "you've hit your weekly limit · resets <when>"
+    // message names its account by the reset alone. That pins the session to
+    // the account at that moment, and the account can't answer anyone until
+    // the reset.
+    ReadingQuery scheduled;
+    scheduled.window = "weekly";
+    scheduled.withAccount = true;
+    scheduled.withReset = true;
+    for (const Reading &r : reader.readings(scheduled))
+        m_phase.insert(r.account, r.resetsAt);
+    // The schedule stays right even when the source's numbers for an account
+    // are stale (a lapsed token), so it's read from its record directly.
+    const QHash<QString, qint64> resets = source.weeklyResets();
+    for (auto it = resets.begin(); it != resets.end(); ++it)
+        if (!m_phase.contains(it.key()))
+            m_phase.insert(it.key(), it.value());
+    // An account can't have answered before it existed.
+    for (const auto &list : std::as_const(m_spans))
+        for (const auto &span : list)
+            if (span.account != m_primary && (!m_born.contains(span.account) || span.since < m_born[span.account]))
+                m_born[span.account] = span.since;
+
+    ReadingQuery hits;
+    hits.window = "weekly";
+    hits.source = "limit";
+    hits.atLeast = 100;
+    for (const Reading &hit : reader.readings(hits)) {
+        const QString account = owner(hit.resetsAt);
+        if (account.isEmpty())
+            continue;
+        m_spans[hit.session].append({hit.ts, account});
+        m_exhausted[account].append({hit.ts, hit.resetsAt});
+    }
+    for (auto &list : m_spans)
+        std::sort(list.begin(), list.end(),
+                  [](const Accounts::Span &x, const Accounts::Span &y) { return x.since < y.since; });
+}
+
+QString Attribution::owner(qint64 resetsAt) const {
+    const qint64 week = 7LL * 24 * 3600 * 1000;
+    const qint64 slack = 2LL * 3600 * 1000;
+    for (auto it = m_phase.begin(); it != m_phase.end(); ++it) {
+        qint64 offset = (resetsAt - it.value()) % week;
+        if (offset < 0)
+            offset += week;
+        if (offset < slack || week - offset < slack)
+            return it.key();
+    }
+    return {};
+}
+
+bool Attribution::available(const QString &account, qint64 ts) const {
+    if (m_born.contains(account) && ts < m_born.value(account))
+        return false;
+    const auto exhausted = m_exhausted.value(account);
+    return std::none_of(exhausted.begin(), exhausted.end(),
+                        [ts](const QPair<qint64, qint64> &span) { return ts > span.first && ts < span.second; });
+}
+
+QString Attribution::account(const QString &session, qint64 ts) const {
+    const QVector<Accounts::Span> spans = m_spans.value(session);
+    // The latest account the session was seen running as, unless that
+    // account had already hit its weekly limit: then the response came from
+    // another one (the switcher moved the session, or it was resumed there).
+    QString best;
+    for (const auto &span : spans)
+        if (span.since <= ts && available(span.account, ts))
+            best = span.account;
+    if (!best.isEmpty())
+        return best;
+    if (!spans.isEmpty() && available(spans.first().account, ts))
+        return spans.first().account;
+    if (available(m_primary, ts))
+        return m_primary;
+    for (const auto &account : m_accounts)
+        if (available(account, ts))
+            return account;
+    // Every account was out (extra usage, or a hit message itself): the
+    // session's latest known account.
+    for (const auto &span : spans)
+        if (span.since <= ts)
+            best = span.account;
+    return !best.isEmpty() ? best : m_primary;
+}

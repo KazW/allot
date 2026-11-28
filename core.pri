@@ -22,7 +22,20 @@ HEADERS += \
     $$PWD/src/infra/claude/scanner.h \
     $$PWD/src/app/calibration.h \
     $$PWD/src/domain/budgets.h \
-    $$PWD/src/app/report.h \
+    $$PWD/src/app/reportservice.h \
+    $$PWD/src/app/attribution.h \
+    $$PWD/src/app/readingservice.h \
+    $$PWD/src/app/sessionservice.h \
+    $$PWD/src/domain/clock.h \
+    $$PWD/src/domain/reading_source.h \
+    $$PWD/src/domain/usage_store.h \
+    $$PWD/src/domain/fit_cache.h \
+    $$PWD/src/domain/notification_log.h \
+    $$PWD/src/domain/scan_ledger.h \
+    $$PWD/src/infra/time.h \
+    $$PWD/src/infra/system/clock.h \
+    $$PWD/src/infra/omarchy/usage.h \
+    $$PWD/src/runtime.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
     $$PWD/src/mcp/mcpserver.h \
@@ -40,7 +53,14 @@ SOURCES += \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \
     $$PWD/src/domain/budgets.cpp \
-    $$PWD/src/app/report.cpp \
+    $$PWD/src/app/reportservice.cpp \
+    $$PWD/src/app/attribution.cpp \
+    $$PWD/src/app/readingservice.cpp \
+    $$PWD/src/app/sessionservice.cpp \
+    $$PWD/src/infra/time.cpp \
+    $$PWD/src/infra/system/clock.cpp \
+    $$PWD/src/infra/omarchy/usage.cpp \
+    $$PWD/src/runtime.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \
     $$PWD/src/mcp/mcpserver.cpp \

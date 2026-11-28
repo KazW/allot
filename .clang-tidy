@@ -70,9 +70,14 @@ Checks: >
   -readability-avoid-nested-conditional-operator,
   -readability-function-cognitive-complexity
 WarningsAsErrors: '*'
-# Our headers, not Qt's and not the moc output.
-HeaderFilterRegex: '.*/(src|tests)/[^/]*\.h$'
+# Our headers, in every folder under src and tests, not Qt's and not the moc
+# output.
+HeaderFilterRegex: '.*/(src|tests)/.*\.h$'
 CheckOptions:
+  # A port is an abstract class whose only special member is the virtual
+  # destructor; the check's other demands (copy and move) are for classes that
+  # own something.
+  cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true
   # Plain data structs with a helper or two (Budget, Reading) are fine.
   misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   readability-implicit-bool-conversion.AllowPointerConditions: true

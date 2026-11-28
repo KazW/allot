@@ -1,0 +1,25 @@
+#include "app/readingservice.h"
+
+#include <QtGlobal>
+
+int ReadingService::record(const QVector<Reading> &readings) {
+    int written = 0;
+    for (const auto &r : readings) {
+        // Polled sources repeat themselves; only a change (or five minutes)
+        // is worth a row. A limit message is a fact, and always counts.
+        if (r.source != "limit") {
+            if (const auto last = m_store.latestReading(r)) {
+                const bool same = qAbs(last->percent - r.percent) < 1e-9 && qAbs(last->resetsAt - r.resetsAt) < 120000;
+                if (r.ts <= last->ts || (same && r.ts - last->ts < 5LL * 60 * 1000))
+                    continue;
+            }
+        }
+        if (m_store.insertReading(r))
+            ++written;
+    }
+    return written;
+}
+
+int ReadingService::import(const ReadingSource &source, const QString &primary) {
+    return record(source.readings(primary));
+}

@@ -1,12 +1,12 @@
 #include "mcp/mcpserver.h"
 
-#include "infra/claude/accounts.h"
+#include "app/reportservice.h"
 #include "domain/budgets.h"
-#include "infra/paths.h"
+#include "infra/claude/accounts.h"
 #include "infra/claude/readings.h"
-#include "app/report.h"
 #include "infra/claude/scanner.h"
-#include "infra/sqlite/store.h"
+#include "infra/paths.h"
+#include "runtime.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -81,13 +81,13 @@ QJsonObject text(const QJsonObject &payload, bool isError = false) {
 
 QJsonObject McpServer::callTool(const QString &name, const QJsonObject &arguments, bool *isError) {
     *isError = false;
-    Store store;
-    if (!store.ok()) {
+    Runtime runtime;
+    if (!runtime.open()) {
         *isError = true;
-        return {{"error", store.error()}};
+        return {{"error", runtime.error()}};
     }
-    Scanner(store, Paths::claudeProjects()).scanAll();
-    Readings::importOmarchy(store, Accounts::load().primary());
+    Scanner(runtime.store(), Paths::claudeProjects()).scanAll();
+    runtime.readings().import(runtime.readingSource(), Accounts::load().primary());
     Budgets budgets;
     QString problem;
     if (!budgets.load(&problem)) {
@@ -95,8 +95,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return {{"error", problem}};
     }
     // Claude Code starts the server with the session's CLAUDE_CONFIG_DIR.
-    const Report report =
-        Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), Accounts::load().current());
+    const Report report = runtime.reports().build(budgets, {Accounts::load().current()});
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);

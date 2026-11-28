@@ -13,7 +13,8 @@
 #include <QJsonObject>
 #include <QSqlQuery>
 
-Scanner::Scanner(Store &store, const QString &projectsDir) : m_store(store), m_root(QDir(projectsDir).absolutePath()) {
+Scanner::Scanner(SqliteStore &store, const QString &projectsDir)
+    : m_store(store), m_root(QDir(projectsDir).absolutePath()) {
     QSqlQuery q(m_store.db());
     q.exec("SELECT key, path FROM projects");
     while (q.next())
@@ -162,7 +163,8 @@ ScanResult Scanner::scanFile(const QString &path) {
                 o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
             const qint64 ts =
                 QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
-            Readings::record(m_store, Readings::fromLimitMessage(text, ts, o.value("sessionId").toString()));
+            for (const Reading &reading : Readings::fromLimitMessage(text, ts, o.value("sessionId").toString()))
+                m_store.insertReading(reading);
             continue;
         }
         Message m;

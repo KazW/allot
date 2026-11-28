@@ -5,11 +5,12 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSqlError>
+#include <QJsonDocument>
 #include <QSqlQuery>
 #include <QUuid>
 #include <array>
 
-Store::Store(const QString &path) : m_name("allot-" + QUuid::createUuid().toString(QUuid::WithoutBraces)) {
+SqliteStore::SqliteStore(const QString &path) : m_name("allot-" + QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     const QString file = path.isEmpty() ? Paths::database() : path;
     if (!QDir().mkpath(QFileInfo(file).absolutePath())) {
         m_error = QStringLiteral("Can't create %1").arg(QFileInfo(file).absolutePath());
@@ -25,14 +26,14 @@ Store::Store(const QString &path) : m_name("allot-" + QUuid::createUuid().toStri
     migrate();
 }
 
-Store::~Store() {
+SqliteStore::~SqliteStore() {
     m_db.close();
     m_db = QSqlDatabase();
     if (!m_name.isEmpty() && QSqlDatabase::contains(m_name))
         QSqlDatabase::removeDatabase(m_name);
 }
 
-bool Store::migrate() {
+bool SqliteStore::migrate() {
     QSqlQuery q(m_db);
     q.exec("PRAGMA journal_mode=WAL");
     q.exec("PRAGMA synchronous=NORMAL");
@@ -88,17 +89,265 @@ bool Store::migrate() {
     return true;
 }
 
-QString Store::meta(const QString &key) const {
+QString SqliteStore::meta(const QString &key) const {
     QSqlQuery q(m_db);
     q.prepare("SELECT value FROM meta WHERE key = ?");
     q.addBindValue(key);
     return q.exec() && q.next() ? q.value(0).toString() : QString();
 }
 
-void Store::setMeta(const QString &key, const QString &value) {
+void SqliteStore::setMeta(const QString &key, const QString &value) {
     QSqlQuery q(m_db);
     q.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
     q.addBindValue(key);
     q.addBindValue(value);
     q.exec();
+}
+
+QVector<Message> SqliteStore::messages(qint64 since) const {
+    QVector<Message> rows;
+    QSqlQuery q(m_db);
+    q.prepare(
+        "SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages WHERE ts >= ? ORDER BY ts");
+    q.addBindValue(since);
+    q.exec();
+    while (q.next()) {
+        Message m;
+        m.ts = q.value(0).toLongLong();
+        m.project = q.value(1).toString();
+        m.family = q.value(2).toString();
+        m.model = q.value(3).toString();
+        m.tokens = {q.value(4).toLongLong(), q.value(5).toLongLong(), q.value(6).toLongLong(), q.value(7).toLongLong(),
+                    q.value(8).toLongLong()};
+        m.session = q.value(9).toString();
+        rows.append(m);
+    }
+    return rows;
+}
+
+QVector<ProjectTotal> SqliteStore::projectTotals() const {
+    QVector<ProjectTotal> totals;
+    QSqlQuery q(m_db);
+    q.exec(
+        "SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages GROUP BY project");
+    while (q.next())
+        totals.append({q.value(0).toString(),
+                       {q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong(),
+                        q.value(4).toLongLong(), q.value(5).toLongLong()},
+                       q.value(6).toLongLong()});
+    return totals;
+}
+
+qint64 SqliteStore::lastMessageAt(const QString &session) const {
+    QSqlQuery q(m_db);
+    q.prepare("SELECT MAX(ts) FROM messages WHERE session = ?");
+    q.addBindValue(session);
+    return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
+}
+
+QVector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
+    QVector<Reading> readings;
+    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(session, ''), IFNULL(account, '') FROM readings"
+                  " WHERE window = ? AND ts >= ?";
+    if (!query.source.isEmpty())
+        sql += " AND source = ?";
+    if (query.withAccount)
+        sql += " AND account IS NOT NULL";
+    if (query.withReset)
+        sql += " AND resets_at > 0";
+    if (query.atLeast >= 0)
+        sql += " AND percent >= ?";
+    sql += " ORDER BY ts";
+    QSqlQuery q(m_db);
+    q.prepare(sql);
+    q.addBindValue(query.window);
+    q.addBindValue(query.since);
+    if (!query.source.isEmpty())
+        q.addBindValue(query.source);
+    if (query.atLeast >= 0)
+        q.addBindValue(query.atLeast);
+    if (!q.exec())
+        return readings;
+    while (q.next())
+        readings.append({q.value(0).toLongLong(), query.window, q.value(1).toDouble(), q.value(2).toLongLong(),
+                         q.value(3).toString(), q.value(4).toString(), q.value(5).toString()});
+    return readings;
+}
+
+std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
+    QSqlQuery q(m_db);
+    q.prepare("SELECT ts, percent, resets_at FROM readings WHERE window = ? AND source = ?"
+              " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
+    q.addBindValue(series.window);
+    q.addBindValue(series.source);
+    // An empty QString binds as NULL, which never equals ''.
+    q.addBindValue(series.account.isEmpty() ? QStringLiteral("") : series.account);
+    q.addBindValue(series.session.isEmpty() ? QStringLiteral("") : series.session);
+    if (!q.exec() || !q.next())
+        return std::nullopt;
+    Reading latest = series;
+    latest.ts = q.value(0).toLongLong();
+    latest.percent = q.value(1).toDouble();
+    latest.resetsAt = q.value(2).toLongLong();
+    return latest;
+}
+
+QVector<SessionAccount> SqliteStore::sessionAccounts() const {
+    QVector<SessionAccount> rows;
+    QSqlQuery q(m_db);
+    q.exec("SELECT session, account, since FROM session_accounts");
+    while (q.next())
+        rows.append({q.value(0).toString(), q.value(1).toString(), q.value(2).toLongLong()});
+    return rows;
+}
+
+bool SqliteStore::insertReading(const Reading &reading) {
+    QSqlQuery q(m_db);
+    q.prepare("INSERT OR IGNORE INTO readings(ts, source, window, percent, resets_at, session, account)"
+              " VALUES(?, ?, ?, ?, ?, ?, ?)");
+    q.addBindValue(reading.ts);
+    q.addBindValue(reading.source);
+    q.addBindValue(reading.window);
+    q.addBindValue(reading.percent);
+    q.addBindValue(reading.resetsAt);
+    q.addBindValue(reading.session.isEmpty() ? QVariant() : QVariant(reading.session));
+    q.addBindValue(reading.account.isEmpty() ? QVariant() : QVariant(reading.account));
+    return q.exec() && q.numRowsAffected() > 0;
+}
+
+void SqliteStore::recordSession(const SessionAccount &session) {
+    // A session's latest account wins from the moment it was first seen
+    // running as it; a resumed session that switched gets a new row.
+    QSqlQuery q(m_db);
+    q.prepare("INSERT OR IGNORE INTO session_accounts(session, account, since) VALUES(?, ?, ?)");
+    q.addBindValue(session.session);
+    q.addBindValue(session.account);
+    q.addBindValue(session.since);
+    q.exec();
+}
+
+CachedFit SqliteStore::load(const QString &account, const QString &window) const {
+    const QString key = "fit." + account + "." + window;
+    return {Fit::fromJson(QJsonDocument::fromJson(meta(key).toUtf8()).object()), meta(key + ".at").toLongLong()};
+}
+
+void SqliteStore::save(const QString &account, const QString &window, const CachedFit &cached) {
+    const QString key = "fit." + account + "." + window;
+    setMeta(key, QString::fromUtf8(QJsonDocument(cached.fit.toJson()).toJson(QJsonDocument::Compact)));
+    setMeta(key + ".at", QString::number(cached.at));
+}
+
+bool SqliteStore::firstTime(const Alert &alert) {
+    // A window's reset time is read from the plan, and successive readings
+    // (statusline, Omarchy, a limit message) disagree on it by seconds.
+    // Keying on the exact value made each drift look like a new window, so
+    // the alert repeated. Windows are at least 5 hours apart, so a reset
+    // within 2 hours of a recorded one (the tolerance the report uses too) is
+    // the same window.
+    // Two daemons can run at once (nothing locks `allot daemon` to one
+    // instance), so the lookup and the insert happen in one write
+    // transaction: BEGIN IMMEDIATE takes SQLite's write lock first, and the
+    // second process waits (the busy timeout) and then sees the first one's
+    // row. Only the process that inserted sends. If the database is
+    // unavailable, skip the alert: one missed alert beats a flood.
+    QSqlQuery tx(m_db);
+    if (!tx.exec("BEGIN IMMEDIATE"))
+        return false;
+    bool claimed = false;
+    QSqlQuery seen(m_db);
+    seen.prepare("SELECT 1 FROM notified WHERE project = ? AND window = ? AND level = ?"
+                 " AND ABS(resets_at - ?) <= ? LIMIT 1");
+    seen.addBindValue(alert.project);
+    seen.addBindValue(alert.window);
+    seen.addBindValue(alert.level);
+    seen.addBindValue(alert.resetsAt);
+    seen.addBindValue(2LL * 3600 * 1000);
+    if (seen.exec() && !seen.next()) {
+        seen.finish();
+        QSqlQuery q(m_db);
+        q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
+        q.addBindValue(alert.project);
+        q.addBindValue(alert.window);
+        q.addBindValue(alert.resetsAt);
+        q.addBindValue(alert.level);
+        claimed = q.exec() && q.numRowsAffected() > 0;
+    }
+    seen.finish();
+    if (!tx.exec(claimed ? "COMMIT" : "ROLLBACK")) {
+        tx.exec("ROLLBACK");
+        claimed = false;
+    }
+    return claimed;
+}
+
+qint64 SqliteStore::offset(const QString &path) const {
+    QSqlQuery q(m_db);
+    q.prepare("SELECT size, offset FROM files WHERE path = ?");
+    q.addBindValue(path);
+    return q.exec() && q.next() ? q.value(1).toLongLong() : 0;
+}
+
+QHash<QString, qint64> SqliteStore::offsets() const {
+    QHash<QString, qint64> offsets;
+    QSqlQuery q(m_db);
+    q.exec("SELECT path, offset FROM files");
+    while (q.next())
+        offsets.insert(q.value(0).toString(), q.value(1).toLongLong());
+    return offsets;
+}
+
+QHash<QString, QString> SqliteStore::projectFolders() const {
+    QHash<QString, QString> projects;
+    QSqlQuery q(m_db);
+    q.exec("SELECT key, path FROM projects");
+    while (q.next())
+        projects.insert(q.value(0).toString(), q.value(1).toString());
+    return projects;
+}
+
+int SqliteStore::commit(const ScanBatch &batch) {
+    m_db.transaction();
+    for (const ProjectLink &link : batch.projects) {
+        QSqlQuery q(m_db);
+        q.prepare("INSERT OR REPLACE INTO projects(key, path) VALUES(?, ?)");
+        q.addBindValue(link.folder);
+        q.addBindValue(link.path);
+        q.exec();
+        // Rows written before the folder's real path was known used the
+        // provisional name; move them over.
+        q.prepare("UPDATE messages SET project = ? WHERE project = ?");
+        q.addBindValue(link.path);
+        q.addBindValue(link.provisional);
+        q.exec();
+    }
+    int stored = 0;
+    QSqlQuery insert(m_db);
+    insert.prepare(
+        "INSERT OR REPLACE INTO messages(id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
+        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const Message &m : batch.messages) {
+        insert.addBindValue(m.id);
+        insert.addBindValue(m.ts);
+        insert.addBindValue(m.project);
+        insert.addBindValue(m.session);
+        insert.addBindValue(m.model);
+        insert.addBindValue(m.family);
+        insert.addBindValue(m.tokens.input);
+        insert.addBindValue(m.tokens.output);
+        insert.addBindValue(m.tokens.cacheWrite5m);
+        insert.addBindValue(m.tokens.cacheWrite1h);
+        insert.addBindValue(m.tokens.cacheRead);
+        if (insert.exec())
+            ++stored;
+    }
+    for (const Reading &reading : batch.readings)
+        insertReading(reading);
+    QSqlQuery done(m_db);
+    done.prepare("INSERT OR REPLACE INTO files(path, size, offset) VALUES(?, ?, ?)");
+    done.addBindValue(batch.path);
+    done.addBindValue(batch.size);
+    done.addBindValue(batch.offset);
+    done.exec();
+    m_db.commit();
+    return stored;
 }
