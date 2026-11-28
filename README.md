@@ -5,11 +5,12 @@ Code respects.
 
 ![allot](docs/screenshot.png)
 
-Claude's plan has two limits, a 5-hour session and a 7-day week, and
-Anthropic reports how much of each you've used, but not *which project* used
-it. allot works that out per project folder from Claude Code's transcripts,
-lets you give each project a budget (a share of either limit), and stops new
-prompts in a project once it's spent.
+Claude's plan has a weekly limit, a separate weekly allowance for Fable, and
+on some plans a 5-hour limit. Anthropic reports how much of each you've used,
+but not *which project* used it. allot works that out per project folder from
+Claude Code's transcripts, shows the plan as a pie with a segment per project,
+lets you give each project a budget (a share of any of those limits), and
+stops new prompts in a project once it's spent.
 
 ## How it measures
 
@@ -26,8 +27,9 @@ prompts in a project once it's spent.
   readings while no session is open, and every "you've hit your limit"
   message in a transcript is an exact 100%. Each time the official percentage steps up, allot sums the
   tokens each model family used in that interval and fits — non-negative
-  least squares over the last two weeks — how many points one cost unit of
-  each family is worth. Steps that rose far more than local usage explains
+  least squares over the current week's steps — how many points one cost
+  unit is worth. Each week is fitted on its own, because Anthropic's
+  allotment changes from week to week but holds within one. Steps that rose far more than local usage explains
   were claude.ai or another machine; they're dropped from the fit and shown
   as **elsewhere**.
 - Until there are six steps, the official percentage is split between
