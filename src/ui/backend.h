@@ -1,6 +1,6 @@
 #pragma once
 
-#include "app/budgetservice.h"
+#include "app/budgethistory.h"
 #include "runtime.h"
 
 #include <QFutureWatcher>
@@ -45,8 +45,8 @@ class Backend : public QObject {
     void setAccount(const QString &account);
     // Tab: the next account's report.
     Q_INVOKABLE void nextAccount();
-    bool canUndo() const { return !m_undo.isEmpty(); }
-    bool canRedo() const { return !m_redo.isEmpty(); }
+    bool canUndo() const { return !m_history.canUndo(); }
+    bool canRedo() const { return !m_history.canRedo(); }
 
     Q_INVOKABLE void refresh();
     // A negative value removes that window's budget.
@@ -83,9 +83,9 @@ class Backend : public QObject {
     bool m_loaded = false, m_busy = false, m_again = false;
     double m_progress = 0;
     QString m_problem;
-    QList<QJsonObject> m_undo, m_redo;
     QString m_account;
     Runtime m_runtime;  // for the budgets file; the report is built on a runtime of its own
+    BudgetHistory m_history{m_runtime.budgets()};
     QFutureWatcher<QJsonObject> m_watcher;
     QTimer m_timer;
 };

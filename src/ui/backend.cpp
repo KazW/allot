@@ -149,8 +149,7 @@ bool Backend::finish(const BudgetEdit &edit) {
     }
     if (!edit.changed)
         return true;
-    m_undo.append(edit.before);
-    m_redo.clear();
+    m_history.record(edit.before);
     emit historyChanged();
     refresh();
     return true;
@@ -179,10 +178,9 @@ bool Backend::merge(const QString &from, const QString &into) {
 bool Backend::unmerge(const QString &from) { return finish(m_runtime.budgets().unmerge(from)); }
 
 void Backend::undo() {
-    if (m_undo.isEmpty())
+    if (!m_history.canUndo())
         return;
-    const BudgetEdit edit = m_runtime.budgets().restore(m_undo.takeLast());
-    m_redo.append(edit.before);
+    const BudgetEdit edit = m_history.undo();
     if (!edit.ok())
         setProblem(edit.error);
     emit historyChanged();
@@ -190,10 +188,9 @@ void Backend::undo() {
 }
 
 void Backend::redo() {
-    if (m_redo.isEmpty())
+    if (!m_history.canRedo())
         return;
-    const BudgetEdit edit = m_runtime.budgets().restore(m_redo.takeLast());
-    m_undo.append(edit.before);
+    const BudgetEdit edit = m_history.redo();
     if (!edit.ok())
         setProblem(edit.error);
     emit historyChanged();

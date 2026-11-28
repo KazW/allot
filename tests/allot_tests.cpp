@@ -12,6 +12,7 @@
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
+#include "app/budgethistory.h"
 #include "app/calibration.h"
 #include "app/notificationservice.h"
 #include "app/projectnames.h"
@@ -1060,6 +1061,39 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(Budgets()), 0);
         QCOMPARE(service.notifyBudgets(Budgets()), 0);
         QVERIFY(notifier.sent.isEmpty());
+    }
+
+    void failedUndoAndRedoLeaveTheHistoryAlone() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        BudgetHistory history(service);
+        Budget budget;
+        budget.weekly = 25;
+        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        history.record(edit.before);
+        QVERIFY(history.canUndo());
+
+        store.failure = "unreadable";
+        QVERIFY(!history.undo().ok());
+        QVERIFY(history.canUndo());
+        QVERIFY(!history.canRedo());
+
+        store.failure.clear();
+        QVERIFY(history.undo().ok());
+        QVERIFY(!history.canUndo());
+        QVERIFY(history.canRedo());
+
+        store.failure = "unreadable";
+        QVERIFY(!history.redo().ok());
+        QVERIFY(history.canRedo());
+        QVERIFY(!history.canUndo());
+
+        // A later redo puts the budget back; it never applies an empty snapshot.
+        store.failure.clear();
+        QVERIFY(history.redo().ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QCOMPARE(loaded.get("/p/a").weekly, 25.0);
     }
 };
 }  // namespace
