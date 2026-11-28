@@ -8,10 +8,33 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
 
 ## Layout
 
-- `src/`: everything in the binary. `main.cpp` sends CLI commands to `cli.cpp`
-  and everything else to the QML window (`Main.qml`, `PieChart.qml`, ...).
-  The logic lives in `scanner`, `report`, `calibration`, `readings`,
-  `accounts`, `budgets`, and `store` (SQLite).
+- `src/`: everything in the binary, as a hexagon (ports and adapters). The
+  dependency rule points inward: `domain` imports nothing but Qt's value
+  types, `app` imports `domain`, and the adapters import both.
+  `mise run lint:layers` enforces it.
+  - `domain/`: value types (usage, readings, budgets, the report, the fit),
+    the pure rules on them, and the ports: abstract classes (`UsageReader`,
+    `UsageWriter`, `FitCache`, `NotificationLog`, `ScanLedger`, `BudgetStore`,
+    `Notifier`, `Clock`, `ReadingSource`, `UsageScanner`, `AccountSource`,
+    `ProjectResolver`, `WorkspaceProbe`, `AgentSetup`). Their names say
+    nothing about Claude.
+  - `app/`: the services that coordinate ports (`ReportService`,
+    `ReadingService`, `SyncService`, `SessionService`, `BudgetService`,
+    `NotificationService`, `ProjectNames`, `Attribution`, `Calibration`).
+    The logic that isn't a pure rule lives here.
+  - `infra/`: adapters: `sqlite/` (the store), `config/` (budgets.json),
+    `notify/` (notify-send), `system/` (the clock), `workspace/` (git
+    worktree layout), `omarchy/` (its usage poller, theme, language), and
+    `claude/` (transcripts, accounts, hook input, `claude` CLI setup).
+  - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
+    server, the QML window and its `Backend`). They parse and format; the
+    decisions are the services'.
+  - `runtime.h`: the composition root, one per thread, that builds the
+    adapters and services. `main.cpp` sends CLI commands to `cli/` and
+    everything else to the window.
+  - Includes are relative to `src/` (`#include "domain/usage.h"`).
+  - New behavior goes in a service against ports; give each new port a fake
+    in `tests/fakes.h` and test the service on it.
 - `omarchy-plugin/`: the bar widget (Omarchy shell plugin). `Model.js` is
   shared with the window: the pie's segments, colors, and painting.
 - `tests/`: Qt tests, CLI shell tests (`tests/cli/*.sh`), the bar model test.
@@ -27,9 +50,10 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
   `../feat-project-names`). Remove the worktree once its branch is merged.
 - Run `mise run ci` before calling anything done. It includes the linters
   (`mise run lint`: warnings as errors, clang-tidy, clang-format, qmllint,
-  actionlint); fix what they report instead of switching a check off.
-- Don't push, open pull requests, or start workflow runs unless the user asks
-  for that specifically. Merging to `master` cuts a public release.
+  actionlint, the layer check); fix what they report instead of switching a check off.
+- You may push branches other than `master`. Opening pull requests, merging,
+  and starting workflow runs need the user's specific ask; never push
+  `master`. Merging to `master` cuts a public release.
 - Commit with Conventional Commits: the type decides the next version (see
   CONTRIBUTING.md). Don't hand-edit version numbers; the version comes from
   the release tag.
