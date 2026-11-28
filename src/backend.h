@@ -10,7 +10,7 @@
 #include <QVariantMap>
 
 // The window's state: the same report `allot status --all --json` prints,
-// rebuilt off the UI thread every 20 seconds, plus budget editing with undo.
+// rebuilt off the UI thread every 20 seconds, plus budget, name and merge editing with undo.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList projects READ projects NOTIFY reportChanged)
@@ -51,6 +51,11 @@ public:
     // A negative value removes that window's budget.
     Q_INVOKABLE bool setBudget(const QString &project, double weekly, double session, double fable);
     Q_INVOKABLE bool clearBudget(const QString &project);
+    // An empty name goes back to the folder name.
+    Q_INVOKABLE bool rename(const QString &project, const QString &name);
+    // Count FROM under INTO from now on; unmerge splits it back out.
+    Q_INVOKABLE bool merge(const QString &from, const QString &into);
+    Q_INVOKABLE bool unmerge(const QString &from);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void connectClaude();
@@ -67,7 +72,8 @@ signals:
 
 private:
     void apply(const QJsonObject &report);
-    bool change(const std::function<void(Budgets &)> &edit);
+    // An edit returns false, with the reason in error, to refuse the change.
+    bool change(const std::function<bool(Budgets &, QString &)> &edit);
     void setProblem(const QString &problem);
     void refreshClaude();
 

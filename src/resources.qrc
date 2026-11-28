@@ -4,6 +4,8 @@
         <file alias="Meter.qml">Meter.qml</file>
         <file alias="ProjectLine.qml">ProjectLine.qml</file>
         <file alias="BudgetEditor.qml">BudgetEditor.qml</file>
+        <file alias="NameEditor.qml">NameEditor.qml</file>
+        <file alias="ProjectPicker.qml">ProjectPicker.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="PieChart.qml">PieChart.qml</file>
         <file alias="Model.js">../omarchy-plugin/Model.js</file>

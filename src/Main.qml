@@ -25,7 +25,8 @@ ApplicationWindow {
     property bool helpVisible: false
     property int selected: 0
     property string toast: ""
-    readonly property bool overlay: helpVisible || editor.visible
+    readonly property bool editing: editor.visible || nameEditor.visible || picker.visible
+    readonly property bool overlay: helpVisible || editing
     // "pie" or "bars"; V switches, and the choice is remembered.
     property string view: "pie"
     Settings {
@@ -103,6 +104,18 @@ ApplicationWindow {
         else if (backend.projects.length > 0)
             selected = Math.max(0, Math.min(backend.projects.length - 1, selected + step))
     }
+    // Every other project, for the merge picker.
+    function pickMergeTarget() {
+        picker.openMerge(current, backend.projects.filter(p => p.path !== current.path)
+                                                  .map(p => ({ path: p.path, name: p.name })))
+        if (!picker.visible)
+            flash(qsTr("There is no other project to merge into."))
+    }
+    function pickSplit() {
+        picker.openSplit(current, (current.merged || []).map(path => ({ path: path, name: path.split("/").pop() })))
+        if (!picker.visible)
+            flash(qsTr("Nothing is merged into this project."))
+    }
     function budgetText(v) { return v === null || v === undefined ? "–" : win.pct(v, v % 1 ? 1 : 0) }
     function flash(text) { toast = text; toastTimer.restart() }
 
@@ -113,14 +126,17 @@ ApplicationWindow {
     Timer { id: toastTimer; interval: 4000; onTriggered: win.toast = "" }
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
-    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: Qt.quit() }
+    Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: Qt.quit() }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
     Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: editor.open(win.current) }
+    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: nameEditor.open(win.current) }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickMergeTarget() }
+    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickSplit() }
     Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(-1) }
     Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(1) }
     Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
-    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !editor.visible; onActivated: backend.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
     Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "pie" ? "bars" : "pie" }
     Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
@@ -566,8 +582,14 @@ ApplicationWindow {
                 spacing: 28
                 ColumnLayout {
                     Layout.preferredWidth: 300
+                    Layout.maximumWidth: 300
+                    Layout.alignment: Qt.AlignTop
                     spacing: 4
+                    // Nothing below may be wider than the column: the model
+                    // table sits right of it.
                     Text {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                         text: win.current ? win.current.name : ""
                         color: theme.foreground
                         font.family: theme.fontFamily
@@ -585,12 +607,25 @@ ApplicationWindow {
                                        .arg(win.budgetText(win.current.weekly.budget))
                                        .arg(win.budgetText(win.current.fable.budget)))
                               : ""
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         color: theme.soft
                         font.family: theme.fontFamily
                         font.pixelSize: 12
                     }
                     Text {
-                        text: qsTr("space to edit · delete to remove")
+                        visible: win.current !== null && (win.current.merged || []).length > 0
+                        text: win.current ? qsTr("includes %1").arg((win.current.merged || []).map(p => p.split("/").pop()).join(", ")) : ""
+                        color: theme.soft
+                        font.family: theme.fontFamily
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        text: qsTr("space budget · n name · m merge · u split")
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 11
@@ -642,19 +677,24 @@ ApplicationWindow {
 
             // ── Footer ───────────────────────────────────────────────
             RowLayout {
+                id: footer
                 Layout.fillWidth: true
                 Text {
+                    id: hints
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
                         : win.view === "pie"
-                          ? qsTr("↑↓ segment   ←→ window   space budget   v bars   tab account   ? help   q quit")
-                          : qsTr("↑↓ select   space budget   v pie   tab account   r refresh   c connect   ? help   q quit")
+                          ? qsTr("↑↓ segment   ←→ window   space budget   n name   m merge   v bars   ? help   q quit")
+                          : qsTr("↑↓ select   space budget   n name   m merge   v pie   r refresh   ? help   q quit")
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11
                     elide: Text.ElideRight
                 }
                 Text {
+                    // The hints matter more: the note drops out when both
+                    // can't fit, rather than cutting a hint short.
+                    visible: hints.implicitWidth + implicitWidth + footer.spacing <= footer.width
                     text: qsTr("estimates: the plan's accounting isn't published")
                     color: theme.dim
                     font.family: theme.fontFamily
@@ -668,5 +708,7 @@ ApplicationWindow {
             onDismissed: win.helpVisible = false
         }
         BudgetEditor { id: editor }
+        NameEditor { id: nameEditor }
+        ProjectPicker { id: picker }
     }
 }

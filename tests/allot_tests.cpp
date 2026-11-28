@@ -353,6 +353,246 @@ private slots:
         QVERIFY(!loaded.get("/work/a").isSet());
     }
 
+    // Three projects with usage (storefront and its old folder, and api),
+    // and a reading, for the rename and merge tests.
+    static Report projectsReport(QTemporaryDir &dir, const Budgets &budgets, Store **keep = nullptr) {
+        const QString projects = dir.filePath("projects");
+        const QDateTime now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate);
+        write(projects + "/-work-storefront/s.jsonl", assistantLine("m1", "2026-11-27T11:00:00.000Z", 3000, "/work/storefront"));
+        write(projects + "/-work-old-storefront/s.jsonl", assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/old-storefront"));
+        write(projects + "/-work-api/s.jsonl", assistantLine("m3", "2026-11-27T11:00:00.000Z", 2000, "/work/api"));
+        static Store *store = nullptr;
+        delete store;
+        store = new Store(dir.filePath("allot.db"));
+        Scanner(*store, projects).scanAll();
+        Readings::record(*store, {{now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + 24 * Hour, "omarchy"}});
+        if (keep)
+            *keep = store;
+        return Reports::build(*store, budgets, now.toMSecsSinceEpoch());
+    }
+
+    void renamesAndClearsAName() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/api", {30, -1});
+        const Report before = projectsReport(dir, budgets);
+        QCOMPARE(before.find("/work/api")->name, QString("api"));
+        QVERIFY(!before.find("/work/api")->renamed);
+
+        budgets.setName("/work/api", "  payments ");
+        QVERIFY(budgets.save());
+        Budgets loaded(dir.filePath("budgets.json"));
+        QVERIFY(loaded.load());
+        QCOMPARE(loaded.name("/work/api"), QString("payments"));
+        const Report named = projectsReport(dir, loaded);
+        const ProjectUsage *p = named.find("/work/api");
+        QCOMPARE(p->name, QString("payments"));
+        QVERIFY(p->renamed);
+        QCOMPARE(Report::projectJson(*p).value("name").toString(), QString("payments"));
+        // The budget and history are untouched.
+        QCOMPARE(p->weekly.budget, 30.0);
+        QCOMPARE(p->weekly.percent, before.find("/work/api")->weekly.percent);
+        QCOMPARE(p->total.output, before.find("/work/api")->total.output);
+
+        loaded.setName("/work/api", "");
+        QCOMPARE(projectsReport(dir, loaded).find("/work/api")->name, QString("api"));
+        QVERIFY(!loaded.toJson().contains("names"));
+    }
+
+    void mergeFoldsUsageAndBudgets() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        const Report split = projectsReport(dir, budgets);
+        const double old = split.find("/work/old-storefront")->weekly.percent;
+        const double current = split.find("/work/storefront")->weekly.percent;
+        QVERIFY(old > 0 && current > 0);
+
+        budgets.set("/work/old-storefront", {25, -1});
+        QString error;
+        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront", &error));
+        const Report merged = projectsReport(dir, budgets);
+        QCOMPARE(merged.projects.size(), 2);
+        const ProjectUsage *s = merged.find("/work/storefront");
+        QVERIFY(qAbs(s->weekly.percent - (old + current)) < 1e-6);
+        QCOMPARE(s->total.output, split.find("/work/storefront")->total.output + split.find("/work/old-storefront")->total.output);
+        QCOMPARE(s->merged, QStringList{"/work/old-storefront"});
+        // The target had no budget, so the merged project's carries over.
+        QCOMPARE(s->weekly.budget, 25.0);
+        // A merged path, and anything under it, is its target.
+        QCOMPARE(merged.find("/work/old-storefront")->path, QString("/work/storefront"));
+        QCOMPARE(merged.find("/work/old-storefront/src")->path, QString("/work/storefront"));
+        // Other projects are unaffected.
+        QCOMPARE(merged.find("/work/api")->weekly.percent, split.find("/work/api")->weekly.percent);
+    }
+
+    void mergeTargetBudgetWins() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/old-storefront", {25, 5});
+        budgets.set("/work/storefront", {40, -1});
+        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
+        QCOMPARE(budgets.effective("/work/old-storefront").weekly, 40.0);
+        QCOMPARE(budgets.effective("/work/storefront").session, -1.0);
+        const Report r = projectsReport(dir, budgets);
+        QCOMPARE(r.find("/work/old-storefront")->weekly.budget, 40.0);
+        QCOMPARE(r.find("/work/old-storefront")->session.budget, -1.0);
+        // The merged project's own budget is kept for an unmerge.
+        QCOMPARE(budgets.get("/work/old-storefront").weekly, 25.0);
+    }
+
+    void unmergeRestoresTheSplit() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/old-storefront", {25, -1});
+        budgets.setName("/work/storefront", "shop");
+        const Report before = projectsReport(dir, budgets);
+        const QJsonObject snapshot = budgets.toJson();
+        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
+        QVERIFY(budgets.save());
+        Budgets loaded(dir.filePath("budgets.json"));
+        QVERIFY(loaded.load());
+        QCOMPARE(loaded.resolve("/work/old-storefront"), QString("/work/storefront"));
+        loaded.unmerge("/work/old-storefront");
+        QCOMPARE(loaded.toJson(), snapshot);
+        const Report after = projectsReport(dir, loaded);
+        QCOMPARE(after.projects.size(), before.projects.size());
+        for (const char *path : {"/work/storefront", "/work/old-storefront", "/work/api"}) {
+            QCOMPARE(after.find(path)->weekly.percent, before.find(path)->weekly.percent);
+            QCOMPARE(after.find(path)->weekly.budget, before.find(path)->weekly.budget);
+            QCOMPARE(after.find(path)->name, before.find(path)->name);
+        }
+    }
+
+    void mergesChainAndKeepTheTargetsName() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.setName("/work/api", "payments");
+        budgets.set("/work/old-storefront", {10, -1});
+        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
+        QVERIFY(budgets.merge("/work/storefront", "/work/api"));
+        QCOMPARE(budgets.resolve("/work/old-storefront"), QString("/work/api"));
+        QCOMPARE(budgets.mergedInto("/work/api"), (QStringList{"/work/old-storefront", "/work/storefront"}));
+        const Report r = projectsReport(dir, budgets);
+        QCOMPARE(r.projects.size(), 1);
+        QCOMPARE(r.projects.first().name, QString("payments"));
+        QCOMPARE(r.find("/work/old-storefront/x")->path, QString("/work/api"));
+        QCOMPARE(r.projects.first().weekly.budget, 10.0);
+        // Together they hold all of the plan's 60% the projects explain.
+        QVERIFY(qAbs(r.projects.first().weekly.percent - 60) < 1e-6);
+    }
+
+    // The budget that governs a target is the first merged one, not the
+    // alphabetically first: a later merge must not swap it.
+    void laterMergeDoesNotChangeTheGoverningBudget() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/z", {40, -1});
+        budgets.set("/work/a", {25, -1});
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        QVERIFY(budgets.merge("/work/a", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        QCOMPARE(budgets.governing("/work/target"), QString("/work/z"));
+        QCOMPARE(budgets.mergedInto("/work/target"), (QStringList{"/work/z", "/work/a"}));
+        QCOMPARE(budgets.effective("/work/a").weekly, 40.0);
+        // The order survives a save and load.
+        QVERIFY(budgets.save());
+        Budgets loaded(dir.filePath("budgets.json"));
+        QVERIFY(loaded.load());
+        QCOMPARE(loaded.effective("/work/target").weekly, 40.0);
+        // The target's own budget still beats both.
+        loaded.set("/work/target", {10, -1});
+        QCOMPARE(loaded.effective("/work/target").weekly, 10.0);
+
+        // The other order: a first, so a governs.
+        Budgets other;
+        other.set("/work/z", {40, -1});
+        other.set("/work/a", {25, -1});
+        QVERIFY(other.merge("/work/a", "/work/target"));
+        QVERIFY(other.merge("/work/z", "/work/target"));
+        QCOMPARE(other.effective("/work/target").weekly, 25.0);
+    }
+
+    void governingBudgetSurvivesChainsAndUnmerge() {
+        Budgets budgets;
+        budgets.set("/work/z", {40, -1});
+        budgets.set("/work/a", {25, -1});
+        budgets.set("/work/m", {5, -1});
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        // m (and a below it) joins the target later, as one chain.
+        QVERIFY(budgets.merge("/work/a", "/work/m"));
+        QVERIFY(budgets.merge("/work/m", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        const QJsonObject before = budgets.toJson();
+        const Budget aOwn = budgets.get("/work/a"), mOwn = budgets.get("/work/m");
+        // Splitting the first one out hands the governing budget to the next
+        // to have joined.
+        budgets.unmerge("/work/z");
+        QCOMPARE(budgets.effective("/work/target").weekly, 25.0);
+        QCOMPARE(budgets.get("/work/z").weekly, 40.0);
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 25.0);
+        budgets.unmerge("/work/z");
+        budgets.unmerge("/work/m");
+        budgets.unmerge("/work/a");
+        QVERIFY(budgets.merges().isEmpty());
+        QVERIFY(!budgets.toJson().contains("mergeOrder"));
+        QCOMPARE(budgets.get("/work/a").weekly, aOwn.weekly);
+        QCOMPARE(budgets.get("/work/m").weekly, mOwn.weekly);
+        QCOMPARE(budgets.get("/work/z").weekly, 40.0);
+        QCOMPARE(budgets.toJson().value("projects"), before.value("projects"));
+    }
+
+    // Undo restores a snapshot onto an object that already holds the later
+    // state (the window loads the file, then calls fromJson): nothing of the
+    // later merge order may survive.
+    void restoringASnapshotRestoresTheMergeOrder() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/z", {40, -1});
+        budgets.set("/work/a", {25, -1});
+        budgets.setName("/work/target", "shop");
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QVERIFY(budgets.merge("/work/a", "/work/target"));
+        const QJsonObject saved = budgets.toJson();
+        budgets.unmerge("/work/z");
+        QCOMPARE(budgets.effective("/work/target").weekly, 25.0);
+        budgets.setName("/work/other", "extra");
+        budgets.fromJson(saved);
+        QCOMPARE(budgets.mergedInto("/work/target"), (QStringList{"/work/z", "/work/a"}));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        QCOMPARE(budgets.toJson(), saved);
+
+        // The window's path: load the later file, then restore the snapshot.
+        QVERIFY(budgets.save());
+        Budgets later(dir.filePath("budgets.json"));
+        QVERIFY(later.load());
+        later.unmerge("/work/z");
+        later.merge("/work/z", "/work/target");  // z now joined last: order a, z
+        QCOMPARE(later.effective("/work/target").weekly, 25.0);
+        later.fromJson(saved);
+        QCOMPARE(later.effective("/work/target").weekly, 40.0);
+        QCOMPARE(later.toJson(), saved);
+    }
+
+    void refusesSelfMergesAndCycles() {
+        Budgets budgets;
+        QString error;
+        QVERIFY(!budgets.merge("/work/a", "/work/a", &error));
+        QVERIFY(error.contains("itself"));
+        QVERIFY(budgets.merge("/work/a", "/work/b"));
+        QVERIFY(budgets.merge("/work/b", "/work/c"));
+        error.clear();
+        QVERIFY(!budgets.merge("/work/c", "/work/a", &error));
+        QVERIFY(error.contains("loop"));
+        QVERIFY(!budgets.merge("/work/b", "/work/a", &error));
+        QCOMPARE(budgets.merges().size(), 2);
+        // A hand-edited loop is cut instead of hanging.
+        budgets.fromJson({{"merges", QJsonObject{{"/x", "/y"}, {"/y", "/x"}}}});
+        QCOMPARE(budgets.merges().size(), 1);
+        QVERIFY(!budgets.resolve("/x").isEmpty());
+    }
+
     void mcpServesToolsAndTheSkill() {
         McpServer server("/work/a");
         const QJsonObject init = server.handle({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},

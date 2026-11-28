@@ -97,6 +97,10 @@ allot status                     # this directory's project
 allot status --all --json        # every project
 allot budget set ~/Work/app --weekly 25 --session 40
 allot budget clear ~/Work/app
+allot project rename ~/Work/app storefront   # a display name; --clear brings back the folder's
+allot project merge ~/Work/old-app ~/Work/app  # count old-app's usage and budget under app
+allot project unmerge ~/Work/old-app
+allot project list               # every name and merge
 allot calibration [--check]      # the fitted rate; --check tests it against past limit hits
 allot accounts                   # the Claude accounts, * marks the one new sessions use
 allot claude setup | remove | status
@@ -110,6 +114,21 @@ name it, or select it with ↑/↓ to see its models and set its budget with
 Space. ←/→ switches between the weekly, 5-hour, and Fable pies, and V switches
 to per-project bars (all three windows side by side). allot remembers the
 view you left it on.
+
+## Renaming and merging projects
+
+A project is named after its folder. Press N on a project (or run
+`allot project rename`) to give it a name that shows everywhere instead: the
+window, the bar, `allot status`, the status line, and the MCP tools. An empty
+name brings the folder's back.
+
+Moving or renaming a folder makes Claude Code start a new transcript folder, so
+allot sees two projects. Press M to merge the old one into the new one (or run
+`allot project merge OLD NEW`): its usage, history and budget then count under
+the new one, and the hook and MCP tools treat both folders as one project. If
+both had budgets, the target's wins. A merge is only a mapping kept in
+`budgets.json`, so U (or `allot project unmerge`) and Ctrl+Z split them back
+exactly as they were.
 
 ## In the bar
 
@@ -144,7 +163,10 @@ it off.
 | ↑ ↓ / J K | Select a project |
 | Space / Enter | Set the selected project's budget |
 | Delete | Remove its budget |
-| Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget change |
+| N | Name the selected project (empty: the folder's name) |
+| M | Merge it into another project |
+| U | Split a merged project back out |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget, name, or merge change |
 | R | Refresh now |
 | C | Connect Claude Code |
 | ? | Show every shortcut |

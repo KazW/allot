@@ -41,10 +41,21 @@ const WindowUsage &ProjectUsage::usage(const QString &window) const {
 const ProjectUsage *Report::find(const QString &directory) const {
     const QString dir = QDir::cleanPath(directory);
     const ProjectUsage *best = nullptr;
-    for (const auto &p : projects) {
-        if ((dir == p.path || dir.startsWith(p.path + "/")) && (!best || p.path.size() > best->path.size()))
+    int bestLength = -1;
+    auto consider = [&](const QString &path, const ProjectUsage &p) {
+        if ((dir == path || dir.startsWith(path + "/")) && path.size() > bestLength) {
             best = &p;
-    }
+            bestLength = path.size();
+        }
+    };
+    for (const auto &p : projects)
+        consider(p.path, p);
+    // A merged path is no project of its own any more: the longest match
+    // among all paths wins, and a merged one answers with its target.
+    for (auto it = merges.begin(); it != merges.end(); ++it)
+        for (const auto &p : projects)
+            if (p.path == it.value())
+                consider(it.key(), p);
     return best;
 }
 
@@ -68,7 +79,7 @@ QJsonObject Report::projectJson(const ProjectUsage &p) {
     QJsonObject models;
     for (auto it = p.weeklyByModel.begin(); it != p.weeklyByModel.end(); ++it)
         models.insert(it.key(), tokensJson(it.value()));
-    return {{"path", p.path}, {"name", p.name}, {"state", p.state()}, {"lastActive", iso(p.lastActive)},
+    return {{"path", p.path}, {"name", p.name}, {"renamed", p.renamed}, {"merged", QJsonArray::fromStringList(p.merged)}, {"state", p.state()}, {"lastActive", iso(p.lastActive)},
             {"weekly", usageJson(p.weekly)}, {"session", usageJson(p.session)}, {"fable", usageJson(p.fable)},
             {"weeklyByModel", models},
             {"allTime", tokensJson(p.total)}};
@@ -222,7 +233,8 @@ struct Row {
     QString session;
 };
 
-QVector<Row> loadRows(Store &store, qint64 since, const QString &account, const Attribution &attribution) {
+QVector<Row> loadRows(Store &store, qint64 since, const QString &account, const Attribution &attribution,
+                      const Budgets *budgets = nullptr) {
     QVector<Row> rows;
     QSqlQuery q(store.db());
     q.prepare("SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages WHERE ts >= ? ORDER BY ts");
@@ -234,6 +246,8 @@ QVector<Row> loadRows(Store &store, qint64 since, const QString &account, const 
                q.value(8).toLongLong()}, 0, q.value(9).toString()};
         if (attribution.account(r.session, r.ts) != account)
             continue;
+        if (budgets)
+            r.project = budgets->resolve(r.project);
         r.units = r.tokens.units();
         rows.append(r);
     }
@@ -345,29 +359,41 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
-    const QVector<Row> rows = loadRows(store, now - 31LL * 24 * 3600 * 1000, account, attribution);
+    const QVector<Row> rows = loadRows(store, now - 31LL * 24 * 3600 * 1000, account, attribution, &budgets);
 
     QHash<QString, ProjectUsage> projects;
     QSqlQuery q(store.db());
     q.exec("SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages GROUP BY project");
     while (q.next()) {
-        ProjectUsage p;
-        p.path = q.value(0).toString();
-        p.name = displayName(p.path);
-        p.total = {q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong(),
-                   q.value(4).toLongLong(), q.value(5).toLongLong()};
-        p.lastActive = q.value(6).toLongLong();
-        projects.insert(p.path, p);
+        // A merged project's history counts under the project it was merged into.
+        const QString path = budgets.resolve(q.value(0).toString());
+        ProjectUsage &p = projects[path];
+        p.path = path;
+        p.total += Tokens{q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong(),
+                          q.value(4).toLongLong(), q.value(5).toLongLong()};
+        p.lastActive = std::max(p.lastActive, q.value(6).toLongLong());
     }
-    // A budget can name a project that hasn't run yet.
+    // A budget can name a project that hasn't run yet; so can a merge or a name.
+    QStringList known = budgets.merges().values();
+    known += budgets.names().keys();
     const auto all = budgets.all();
     for (auto it = all.begin(); it != all.end(); ++it)
-        if (!projects.contains(it.key())) {
-            ProjectUsage p;
-            p.path = it.key();
-            p.name = displayName(it.key());
-            projects.insert(it.key(), p);
-        }
+        known.append(it.key());
+    for (const QString &path : std::as_const(known)) {
+        const QString root = budgets.resolve(path);
+        if (!projects.contains(root))
+            projects[root].path = root;
+    }
+    for (auto it = projects.begin(); it != projects.end(); ++it) {
+        it->renamed = !budgets.name(it.key()).isEmpty();
+        it->name = it->renamed ? budgets.name(it.key()) : displayName(it.key());
+        it->merged = budgets.mergedInto(it.key());
+    }
+    // Each merged path points straight at the project it ends up in, so a
+    // chain resolves in one step.
+    const auto links = budgets.merges();
+    for (auto it = links.begin(); it != links.end(); ++it)
+        report.merges.insert(it.key(), budgets.resolve(it.key()));
 
     for (WindowState *w : {&report.weekly, &report.session, &report.fable}) {
         const QVector<Reading> readings = loadReadings(store, w->window, now - 30LL * 24 * 3600 * 1000, account,
@@ -415,7 +441,7 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
         for (auto it = projects.begin(); it != projects.end(); ++it) {
             WindowUsage &u = it->usage(w->window);
             u.percent = scale < 0 ? -1 : estimate.value(it.key()) * scale;
-            const Budget b = budgets.get(it.key());
+            const Budget b = budgets.effective(it.key());
             u.budget = w->window == "weekly" ? b.weekly : w->window == "session" ? b.session : b.fable;
         }
     }
