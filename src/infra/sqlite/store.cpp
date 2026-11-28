@@ -276,8 +276,8 @@ bool SqliteStore::insertReading(const Reading &reading) { return writeReading(re
 // (a duplicate is not a failure).
 bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
     QSqlQuery q(m_db);
-    q.prepare("INSERT OR IGNORE INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
-              " VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
+    q.prepare("INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
+              " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING");
     q.addBindValue(reading.provider);
     q.addBindValue(reading.ts);
     q.addBindValue(reading.source);
@@ -296,7 +296,8 @@ void SqliteStore::recordSession(const SessionAccount &session) {
     // A session's latest account wins from the moment it was first seen
     // running as it; a resumed session that switched gets a new row.
     QSqlQuery q(m_db);
-    q.prepare("INSERT OR IGNORE INTO session_accounts(provider, session, account, since) VALUES(?, ?, ?, ?)");
+    q.prepare("INSERT INTO session_accounts(provider, session, account, since) VALUES(?, ?, ?, ?)"
+              " ON CONFLICT(provider, session, account) DO NOTHING");
     q.addBindValue(session.provider);
     q.addBindValue(session.session);
     q.addBindValue(session.account);
@@ -345,7 +346,8 @@ bool SqliteStore::firstTime(const Alert &alert) {
     if (seen.exec() && !seen.next()) {
         seen.finish();
         QSqlQuery q(m_db);
-        q.prepare("INSERT OR IGNORE INTO notified(provider, project, window, resets_at, level) VALUES(?, ?, ?, ?, ?)");
+        q.prepare("INSERT INTO notified(provider, project, window, resets_at, level) VALUES(?, ?, ?, ?, ?)"
+                  " ON CONFLICT(provider, project, window, resets_at, level) DO NOTHING");
         q.addBindValue(alert.provider);
         q.addBindValue(alert.project);
         q.addBindValue(alert.window);
