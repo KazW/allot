@@ -12,6 +12,8 @@
 jq = "1.8.1"
 # `mise run lint` checks every task and shell test script.
 shellcheck = "0.11.0"
+# `mise run lint` checks the workflows in .github/workflows/.
+"aqua:rhysd/actionlint" = "1.7.12"
 
 # Tasks are shellscripts in .mise/tasks/. Run `mise tasks` to list,
 # `mise run <name>` to execute.
