@@ -37,7 +37,9 @@ check src/app "$qt" 'infra/|cli/|mcp/|ui/|runtime\.h' \
 # A provider's adapter is private to it: only the composition root (runtime.*)
 # builds it, and nothing else includes from it, so a second provider is an
 # adapter and a line in the root, not a change anywhere else.
-hits=$(grep -rnE --include='*.h' --include='*.cpp' '#include "infra/claude/' src \
+# Quoted or angle-bracket, with whatever whitespace the language allows
+# around the directive (#  include <infra/claude/x.h>).
+hits=$(grep -rnE --include='*.h' --include='*.cpp' '^[[:space:]]*#[[:space:]]*include[[:space:]]*["<][[:space:]]*infra/claude/' src \
   | grep -vE '^src/(infra/claude/|runtime\.)' || true)
 if [[ -n $hits ]]; then
   echo "Only src/infra/claude and the composition root (src/runtime.*) may include src/infra/claude:" >&2
