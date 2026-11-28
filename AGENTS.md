@@ -8,11 +8,15 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
 
 ## Agents run only mise tasks
 
-Run `mise run build`, `test`, `lint`, `ci`, `sandbox`, or `sandbox:window`,
-and nothing else: never the allot binary, qmake/make, clang-tidy, or other
-tools directly. To try something by hand, use `mise run sandbox -- <allot
-args>` (`--name N` keeps the data between runs, `--seed DIR` copies fixtures
-in, `--bin PATH` runs another build, e.g. a baseline, in the same sandbox);
+Anything that builds, tests, lints, or runs allot or its tools (compilers,
+qmake/make, clang-*, qmllint, the allot binary, before/after comparisons) goes
+through a mise task: `build`, `test`, `lint`, `ci`, `sandbox`,
+`sandbox:window`. Git for the branch workflow, `gh` for reading issues and
+PRs, and read-only inspection (reading and searching files) are fine.
+
+To try something by hand, use `mise run sandbox -- <allot args>` (`--name N`
+keeps the data between runs, `--seed DIR` copies fixtures in, `--bin PATH`
+runs another build, e.g. a baseline, in the same sandbox);
 `mise run sandbox:window -- --shot FILE` shows the window. They run inside
 `tests/sandbox.bash`, which refuses to start if anything points at your real
 data. Never run `mise run run`: it opens the window on the user's real data.
