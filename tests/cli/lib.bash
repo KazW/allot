@@ -1,5 +1,5 @@
-# Shared by tests/cli/*.sh: a throwaway HOME with its own Claude Code and
-# allot directories, so the real binary never touches the user's data.
+# Shared by tests/cli/*.sh: a throwaway sandbox (tests/sandbox.bash), so the
+# real binary never touches the user's data.
 # shellcheck shell=bash
 
 set -euo pipefail
@@ -9,14 +9,9 @@ set -euo pipefail
 sandbox="$(mktemp -d)"
 trap 'rm -rf "$sandbox"' EXIT
 
-export HOME="$sandbox/home"
-export XDG_STATE_HOME="$HOME/.local/state" XDG_CONFIG_HOME="$HOME/.config"
-export ALLOT_CLAUDE_DIR="$HOME/.claude"
-export ALLOT_STATE_DIR="$XDG_STATE_HOME/allot"
-export ALLOT_CONFIG_DIR="$XDG_CONFIG_HOME/allot"
-export ALLOT_OMARCHY_USAGE="$sandbox/omarchy-claude.json"
-export ALLOT_CLAUDE_BIN="$sandbox/no-claude"
-mkdir -p "$ALLOT_CLAUDE_DIR/projects" "$sandbox/work"
+# shellcheck source=tests/sandbox.bash
+source "$(dirname "${BASH_SOURCE[0]}")/../sandbox.bash"
+sandbox_setup "$sandbox"
 
 allot() { "$ALLOT_BIN" "$@"; }
 
