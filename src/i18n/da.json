@@ -82,5 +82,7 @@
   "Pie of another window": "Cirkel for et andet vindue",
   "each project's share of your %1": "hvert projekts andel af din %1",
   "%1: other apps, other machines, anything allot has no record of here": "%1: andre apps, andre maskiner, alt allot ikke har noget spor af her",
-  "budget  %1": "budget  %1"
+  "budget  %1": "budget  %1",
+  "%1% · follows %2": "%1% · følger %2",
+  "follows %1": "følger %1"
 }

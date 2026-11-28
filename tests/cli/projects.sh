@@ -24,7 +24,7 @@ expect "status shows the name" "$(jq -r --arg p "$api" '.projects[] | select(.pa
 (cd "$api" && allot status) | grep -q "^payments " || fail "status text doesn't show the name"
 allot budget set "$api" --weekly 50 >/dev/null
 expect "budget untouched by rename" "$(allot budget list --json | jq -r --arg p "$api" '.projects[$p].weekly')" 50
-expect "budget list stays budgets only" "$(allot budget list --json | jq -c 'keys')" '["projects"]'
+expect "budget list holds the stored shares and what applies" "$(allot budget list --json | jq -c 'keys')" '["projects","shares"]'
 
 line="$(jq -nc --arg p "$api" '{cwd:$p, workspace:{current_dir:$p}}' | allot statusline)"
 [[ $line == *payments* ]] || fail "status line doesn't show the name: $line"

@@ -28,6 +28,12 @@ struct WindowState {
     // Whether to show the window at all. Plans can drop a window (Anthropic
     // dropped the 5-hour one for older accounts, whose usage endpoint reports
     // none, or 0%), so a window may only show when there is use in it.
+    qint64 lastSeenAt = 0;        // when the window's latest reading was taken, even if that window has ended
+    bool inferredActive = false;  // an on-use window with no reading, running now as its responses show
+    // Whether the account has the window right now: it shows from a reading,
+    // or it runs on an account that read it recently. A share that only
+    // follows another window's applies only where this holds.
+    [[nodiscard]] bool available() const { return shown() || inferredActive; }
     [[nodiscard]] bool shown() const {
         using Show = WindowSpec::Show;
         return spec.show == Show::Always ? known : known && (spec.show == Show::WhenRead || current > 0);
@@ -35,8 +41,9 @@ struct WindowState {
 };
 
 struct WindowUsage {
-    double percent = -1;  // estimated percent of the plan's window; -1 unknown
-    double budget = -1;   // the project's budget; -1 none
+    double percent = -1;    // estimated percent of the plan's window; -1 unknown
+    double budget = -1;     // the project's budget in this window, set or followed; -1 none
+    QString budgetFollows;  // the window whose share this budget is, when none was set here; else empty
     Tokens tokens;
     [[nodiscard]] QString state() const;  // "none", "ok", "near" (80% of budget), "over"
 };

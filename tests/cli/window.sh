@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The window opens offscreen on a sandbox with a report to show, and neither
 # crashes nor warns. A budget makes the window apply a report with a project
-# and a window of each kind the provider declares.
+# and a window of each kind the provider declares; the weekly-only budget
+# leaves the others following it, which the window shows as such.
 # shellcheck source=tests/cli/lib.bash
 source "$(dirname "$0")/lib.bash"
 

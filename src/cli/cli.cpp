@@ -64,12 +64,34 @@ QByteArray readStdin() {
     return in.readAll();
 }
 
-// "  weekly 25.0%  session –": a budget's share in each window.
+// "  weekly 25.0%  session 25.0% (follows weekly)": a budget's share in each
+// window, and which of them follow the primary window's.
 QString budgetText(const ProviderInfo &provider, const Budget &budget) {
+    const QString primary = provider.primary().id;
     QString text;
-    for (const WindowSpec &w : provider.windows)
-        text += "  " + w.label + " " + pct(budget.share(w.id));
+    for (const WindowSpec &w : provider.windows) {
+        text += "  " + w.label + " " + pct(budget.effective(w.id, primary));
+        if (budget.follows(w.id, primary))
+            text += " (follows " + provider.primary().label + ")";
+    }
     return text;
+}
+
+// The budget's shares as {id: {"percent", "source": "explicit"|"follows"|null, "follows": id}}:
+// the share that applies in each window and where it comes from.
+QJsonObject sharesJson(const ProviderInfo &provider, const Budget &budget) {
+    const QString primary = provider.primary().id;
+    QJsonObject o;
+    for (const WindowSpec &w : provider.windows) {
+        const double percent = budget.effective(w.id, primary);
+        QJsonObject share{{"percent", percent < 0 ? QJsonValue() : QJsonValue(percent)}};
+        const bool follows = budget.follows(w.id, primary);
+        share.insert("source", percent < 0 ? QJsonValue() : QJsonValue(follows ? "follows" : "explicit"));
+        if (follows)
+            share.insert("follows", primary);
+        o.insert(w.id, share);
+    }
+    return o;
 }
 
 QStringList windowIds(const ProviderInfo &provider) {
@@ -116,7 +138,8 @@ void usage() {
         + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
         + "Usage and budget for a project (default: here)\n" + line("accounts [--json]", "The accounts and their plans")
         + line("budget set DIR" + flags + " [--window ID=N]") + pad
-        + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n"
+        + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n" + pad + "A window left unset follows the "
+        + info.primary().label + " share; `--ID clear` goes back to that\n"
         + line("budget clear DIR", "Remove a project's budget") + line("budget list [--json]", "Every budget")
         + line("project rename DIR NAME", "Show NAME for a project instead of its folder name")
         + line("project rename DIR --clear", "Go back to the folder name")
@@ -148,8 +171,12 @@ void printProject(const Report &r, const ProjectUsage &p) {
             continue;
         const WindowUsage u = p.usage(w.spec.id);
         out() << "  " << w.spec.label.leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
-        if (u.budget >= 0)
-            out() << " · budget " << pct(u.budget) << "  " << u.state();
+        if (u.budget >= 0) {
+            out() << " · budget " << pct(u.budget);
+            if (const WindowState *followed = u.budgetFollows.isEmpty() ? nullptr : r.window(u.budgetFollows))
+                out() << " (follows " << followed->spec.label << ")";
+            out() << "  " << u.state();
+        }
         out() << "\n";
     }
     const Tokens &t = p.usage(r.primary().spec.id).tokens;
@@ -241,7 +268,13 @@ int budget(const QStringList &args) {
 
     if (action == "list") {
         if (json) {
-            printJson({{"projects", budgets.toJson().value("projects").toObject()}});
+            // "projects" is what the file stores (explicit shares only); "shares"
+            // is what applies in each window, and where each share comes from.
+            QJsonObject shares;
+            const auto all = budgets.all();
+            for (auto it = all.begin(); it != all.end(); ++it)
+                shares.insert(it.key(), sharesJson(runtime.info(), *it));
+            printJson({{"projects", budgets.toJson().value("projects").toObject()}, {"shares", shares}});
         } else {
             const auto all = budgets.all();
             if (all.isEmpty())
@@ -261,7 +294,6 @@ int budget(const QStringList &args) {
     if (action == "clear") {
         edit = runtime.budgets().clearBudget(project);
     } else if (action == "set") {
-        Budget b = budgets.get(project);
         // --ID N for each window the provider declares, and --window ID=N for any of them.
         QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
         for (const WindowSpec &w : runtime.info().windows) {
@@ -278,16 +310,24 @@ int budget(const QStringList &args) {
                 return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.info()).join(", "), json);
             wanted.append({id, given.section('=', 1)});
         }
+        // Changes go through the budget service, which starts from the budget
+        // that governs the project (a merge target's own, else the first merged
+        // project's), so a share cleared there is cleared in what applies.
+        QMap<QString, double> changes;
         for (const auto &[window, text] : wanted) {
+            if (text == "clear") {  // back to following the primary window's share
+                changes.insert(window, -1);
+                continue;
+            }
             bool ok = false;
             const double value = text.toDouble(&ok);
             if (!ok || !Budget::validShare(value))
-                return fail("--" + window + " takes a percentage of the plan, above 0 and at most 100", json);
-            b.setShare(window, value);
+                return fail("--" + window + " takes a percentage of the plan, above 0 and at most 100, or clear", json);
+            changes.insert(window, value);
         }
         if (wanted.isEmpty())
             return fail("Give " + windowFlags(runtime.info()) + ", or a mix", json);
-        edit = runtime.budgets().setBudget(project, b);
+        edit = runtime.budgets().changeShares(project, changes);
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
     }
@@ -300,8 +340,13 @@ int budget(const QStringList &args) {
     const Budget b = saved.get(project);
     if (json) {
         QJsonObject o{{"ok", true}, {"project", project}};
-        for (const WindowSpec &w : runtime.info().windows)
-            o.insert(w.id, b.share(w.id) < 0 ? QJsonValue() : QJsonValue(b.share(w.id)));
+        // Each window's key holds the share that applies there, set or followed.
+        const QString primary = runtime.info().primary().id;
+        for (const WindowSpec &w : runtime.info().windows) {
+            const double share = b.effective(w.id, primary);
+            o.insert(w.id, share < 0 ? QJsonValue() : QJsonValue(share));
+        }
+        o.insert("shares", sharesJson(runtime.info(), b));
         printJson(o);
     } else if (b.isSet()) {
         out() << project << budgetText(runtime.info(), b) << Qt::endl;

@@ -435,16 +435,20 @@ class AllotTests : public QObject {
         QTest::addColumn<QString>("window");
         QTest::addColumn<qint64>("length");
         QTest::addColumn<double>("budget");
-        QTest::newRow("weekly over") << "weekly" << 7LL * 24 * Hour << 20.0;
-        QTest::newRow("weekly near") << "weekly" << 7LL * 24 * Hour << 24.0;
-        QTest::newRow("session over") << "session" << 5 * Hour << 20.0;
-        QTest::newRow("session near") << "session" << 5 * Hour << 24.0;
+        QTest::addColumn<bool>("weeklyOnly");  // the budget is the weekly one and the window follows it
+        QTest::newRow("weekly over") << "weekly" << 7LL * 24 * Hour << 20.0 << false;
+        QTest::newRow("weekly near") << "weekly" << 7LL * 24 * Hour << 24.0 << false;
+        QTest::newRow("session over") << "session" << 5 * Hour << 20.0 << false;
+        QTest::newRow("session near") << "session" << 5 * Hour << 24.0 << false;
+        QTest::newRow("session follows weekly, over") << "session" << 5 * Hour << 20.0 << true;
+        QTest::newRow("session follows weekly, near") << "session" << 5 * Hour << 24.0 << true;
     }
 
     void notifiesOncePerWindow() {
         QFETCH(QString, window);
-        QFETCH(qint64, length);  // NOLINT(misc-const-correctness): QFETCH declares it
-        QFETCH(double, budget);  // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(qint64, length);    // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(double, budget);    // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(bool, weeklyOnly);  // NOLINT(misc-const-correctness): QFETCH declares it
         const QTemporaryDir dir;
         qputenv("ALLOT_CLAUDE_DIR", dir.filePath("claude").toUtf8());
         qputenv("ALLOT_STATE_DIR", dir.filePath("state").toUtf8());
@@ -455,7 +459,7 @@ class AllotTests : public QObject {
         write(transcript, assistantLine("m0", "2026-11-27T11:00:00.000Z", 3000, "/work/a"));
         Budgets budgets;
         Budget b;
-        b.setShare(window, budget);
+        b.setShare(weeklyOnly ? "weekly" : window, budget);
         budgets.set("/work/a", b);
 
         FakeNotifier notifier;
@@ -692,6 +696,8 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.effective("/work/storefront").share("session"), -1.0);
         const Report r = projectsReport(dir, budgets);
         QCOMPARE(r.find("/work/old-storefront")->usage("weekly").budget, 40.0);
+        // The merged project's session share (5) doesn't leak in; the window
+        // would follow the target's weekly one, but this account has no reading of it.
         QCOMPARE(r.find("/work/old-storefront")->usage("session").budget, -1.0);
         // The merged project's own budget is kept for an unmerge.
         QCOMPARE(budgets.get("/work/old-storefront").share("weekly"), 25.0);
@@ -1258,6 +1264,325 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(budgets), 0);
     }
 
+    // A window with no share of its own follows the primary window's.
+    void aWindowWithoutAShareFollowsThePrimaryOne() {
+        const Budget weeklyOnly = Budget::of({{"weekly", 15}});
+        QCOMPARE(weeklyOnly.effective("weekly", "weekly"), 15.0);
+        QCOMPARE(weeklyOnly.effective("session", "weekly"), 15.0);
+        QCOMPARE(weeklyOnly.effective("fable", "weekly"), 15.0);
+        QVERIFY(!weeklyOnly.follows("weekly", "weekly"));
+        QVERIFY(weeklyOnly.follows("session", "weekly"));
+        // The explicit shares are all that is stored: following is never written.
+        QCOMPARE(weeklyOnly.shares.size(), 1);
+
+        // An explicit share wins, whether it is lower, higher, or equal.
+        const Budget own = Budget::of({{"weekly", 15}, {"session", 40}, {"fable", 15}});
+        QCOMPARE(own.effective("session", "weekly"), 40.0);
+        QCOMPARE(own.effective("fable", "weekly"), 15.0);
+        QVERIFY(!own.follows("session", "weekly"));
+        QVERIFY(!own.follows("fable", "weekly"));  // equal to the weekly one, and still its own
+
+        // Clearing an explicit share goes back to following.
+        Budget cleared = own;
+        cleared.setShare("session", -1);
+        QCOMPARE(cleared.effective("session", "weekly"), 15.0);
+        QVERIFY(cleared.follows("session", "weekly"));
+
+        // Nothing to follow without a primary share, and a share in another
+        // window doesn't make one.
+        const Budget sessionOnly = Budget::of({{"session", 40}});
+        QCOMPARE(sessionOnly.effective("weekly", "weekly"), -1.0);
+        QCOMPARE(sessionOnly.effective("fable", "weekly"), -1.0);
+        QVERIFY(!sessionOnly.follows("fable", "weekly"));
+        QCOMPARE(Budget{}.effective("session", "weekly"), -1.0);
+
+        // budgets.json holds the explicit shares and nothing else.
+        Budgets budgets;
+        budgets.set("/work/a", weeklyOnly);
+        QCOMPARE(budgets.toJson().value("projects").toObject().value("/work/a").toObject(),
+                 (QJsonObject{{"weekly", 15}}));
+    }
+
+    // Which budget governs a merged project is decided on the explicit shares,
+    // and following the primary window's share applies to the result.
+    void mergedProjectsFollowTheGoverningBudgetsPrimaryShare() {
+        Budgets budgets;
+        budgets.set("/work/old", Budget::of({{"weekly", 40}, {"session", 10}}));
+        budgets.set("/work/older", Budget::of({{"weekly", 25}}));
+        QVERIFY(budgets.merge("/work/old", "/work/target"));
+        QVERIFY(budgets.merge("/work/older", "/work/target"));
+
+        // The target has no budget: the first merged project's governs, its
+        // explicit session share wins and its fable share follows its weekly.
+        Budget governing = budgets.effective("/work/target");
+        QCOMPARE(governing.effective("weekly", "weekly"), 40.0);
+        QCOMPARE(governing.effective("session", "weekly"), 10.0);
+        QCOMPARE(governing.effective("fable", "weekly"), 40.0);
+        QVERIFY(governing.follows("fable", "weekly"));
+        QVERIFY(!governing.follows("session", "weekly"));
+
+        // The target's own budget wins over all of them as a whole: the merged
+        // project's session share doesn't leak in, and the window follows the
+        // target's weekly one.
+        budgets.set("/work/target", Budget::of({{"weekly", 30}}));
+        governing = budgets.effective("/work/target");
+        QCOMPARE(governing.effective("session", "weekly"), 30.0);
+        QVERIFY(governing.follows("session", "weekly"));
+        QCOMPARE(budgets.effective("/work/old").effective("session", "weekly"), 30.0);
+
+        // Splitting restores the merged project's own explicit shares.
+        budgets.unmerge("/work/old");
+        QCOMPARE(budgets.effective("/work/old").effective("session", "weekly"), 10.0);
+        QCOMPARE(budgets.effective("/work/old").effective("fable", "weekly"), 40.0);
+    }
+
+    // A provider whose primary window isn't Claude's: its other windows follow that one.
+    void aProvidersOtherWindowsFollowItsPrimaryWindow() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = 30;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        week.provider = "fake";
+        Reading day = week;
+        day.window = "fake.day";
+        day.percent = 50;
+        day.resetsAt = now + (2 * Hour);
+        store.stored = {week, day};
+        const ReportService reports(provider, store, cache, names, clock);
+
+        // Only the primary window has a share: the day window follows it and is over.
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}}));
+        Report r = reports.build(budgets);
+        const ProjectUsage *a = r.find("/p/a");
+        QVERIFY(a);
+        QCOMPARE(a->usage("fake.week").budget, 40.0);
+        QVERIFY(a->usage("fake.week").budgetFollows.isEmpty());
+        QCOMPARE(a->usage("fake.day").budget, 40.0);
+        QCOMPARE(a->usage("fake.day").budgetFollows, QString("fake.week"));
+        QCOMPARE(a->usage("fake.day").state(), QString("over"));
+        QCOMPARE(a->usage("fake.week").state(), QString("ok"));
+        const QJsonObject project = r.toJson().value("projects").toArray().first().toObject();
+        QCOMPARE(project.value("fake.day").toObject().value("budget").toDouble(), 40.0);
+        QCOMPARE(project.value("fake.day").toObject().value("budgetSource").toString(), QString("follows"));
+        QCOMPARE(project.value("fake.day").toObject().value("budgetFollows").toString(), QString("fake.week"));
+        QCOMPARE(project.value("fake.week").toObject().value("budgetSource").toString(), QString("explicit"));
+
+        // The alert names the day window, which only follows.
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        NotificationService service(provider, reports, log, notifier);
+        QCOMPARE(service.notifyBudgets(budgets), 1);
+        QVERIFY(notifier.sent.first().title.contains("day"));
+
+        // An explicit share wins over the followed one, even when it is the same number.
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 90}}));
+        r = reports.build(budgets);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").budget, 90.0);
+        QVERIFY(r.find("/p/a")->usage("fake.day").budgetFollows.isEmpty());
+        QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 40}}));
+        QVERIFY(reports.build(budgets).find("/p/a")->usage("fake.day").budgetFollows.isEmpty());
+
+        // A budget with no primary share leaves the other windows without one.
+        budgets.set("/p/a", Budget::of({{"fake.day", 90}}));
+        QCOMPARE(reports.build(budgets).find("/p/a")->usage("fake.week").budget, -1.0);
+
+        // A window that has no reading isn't listed for a budget it only follows.
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}}));
+        store.stored = {week};
+        r = reports.build(budgets);
+        QVERIFY(!r.window("fake.day")->known);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("none"));
+        QVERIFY(!r.find("/p/a")->lists(*r.window("fake.day")));
+        QVERIFY(!r.find("/p/a")->listsCompactly(*r.window("fake.day")));
+    }
+
+    // The inherited share holds for the window running now, not an ended one:
+    // heavy use before the 5-hour-style window's reset is no reason to block.
+    void aFollowedBudgetIgnoresUsageFromAnEndedOnUseWindow() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Fit fit;
+        fit.window = "fake.day";
+        fit.perUnit = {{"any", 0.01}};
+        fit.calibrated = true;
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        Reading day;
+        day.ts = now - (3 * Hour);
+        day.window = "fake.day";
+        day.percent = 90;
+        day.resetsAt = now - Hour;
+        day.source = "poll";
+        day.provider = "fake";
+        store.stored = {day};
+        Message heavy;
+        heavy.ts = now - (2 * Hour);
+        heavy.project = "/p/a";
+        heavy.session = "s1";
+        heavy.family = "any";
+        heavy.tokens.output = 1000;  // 50 points, over the weekly share it follows
+        Message fresh = heavy;
+        fresh.ts = now - (30LL * 60 * 1000);
+        fresh.tokens.output = 100;  // 5 points: the window running now
+        store.responses = {heavy, fresh};
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}}));
+        const ReportService reports(provider, store, cache, names, clock);
+        const Report r = reports.build(budgets);
+        const WindowUsage u = r.find("/p/a")->usage("fake.day");
+        QCOMPARE(u.budget, 40.0);
+        QCOMPARE(u.budgetFollows, QString("fake.week"));
+        QVERIFY(qAbs(u.percent - 5) < 1e-6);
+        QCOMPARE(u.state(), QString("ok"));
+        QCOMPARE(r.find("/p/a")->state(), QString("ok"));
+    }
+
+    // A followed share holds on a window the account has: one that runs on an
+    // account that read it lately is listed and enforced, one the account no
+    // longer has (only old readings) is neither, whatever the usage.
+    void aFollowedBudgetAppliesOnlyWhereTheAccountHasTheWindow() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Fit fit;
+        fit.window = "fake.day";
+        fit.perUnit = {{"any", 0.01}};
+        fit.calibrated = true;
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        Reading day;
+        day.window = "fake.day";
+        day.percent = 90;
+        day.source = "poll";
+        day.provider = "fake";
+        Message heavy;
+        heavy.ts = now - (30LL * 60 * 1000);
+        heavy.project = "/p/a";
+        heavy.session = "s1";
+        heavy.family = "any";
+        heavy.tokens.output = 1000;  // 50 points, over the 40 it follows
+        store.responses = {heavy};
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}}));
+        const ReportService reports(provider, store, cache, names, clock);
+
+        // Read lately, ended, and running again on the response since: available.
+        day.ts = now - (3 * Hour);
+        day.resetsAt = now - Hour;
+        store.stored = {day};
+        Report r = reports.build(budgets);
+        const ProjectUsage *a = r.find("/p/a");
+        QVERIFY(!r.window("fake.day")->known);
+        QVERIFY(r.window("fake.day")->available());
+        QCOMPARE(a->usage("fake.day").budget, 40.0);
+        QCOMPARE(a->usage("fake.day").state(), QString("over"));
+        QVERIFY(a->lists(*r.window("fake.day")));
+        QVERIFY(a->listsCompactly(*r.window("fake.day")));
+
+        // Only readings from days ago: the account dropped the window.
+        day.ts = now - (72 * Hour);
+        day.resetsAt = now - (71 * Hour);
+        store.stored = {day};
+        r = reports.build(budgets);
+        a = r.find("/p/a");
+        QVERIFY(!r.window("fake.day")->available());
+        QCOMPARE(a->usage("fake.day").budget, -1.0);
+        QCOMPARE(a->usage("fake.day").state(), QString("none"));
+        QCOMPARE(a->state(), QString("none"));
+        QCOMPARE(a->remaining(), -1.0);
+        QVERIFY(!a->lists(*r.window("fake.day")));
+        QVERIFY(!a->listsCompactly(*r.window("fake.day")));
+        // An explicit share there is still held.
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 40}}));
+        QCOMPARE(reports.build(budgets).find("/p/a")->usage("fake.day").budget, 40.0);
+
+        // The newest reading counts as lately read, not the highest one: with a
+        // 5-hour window, readings at h89 (90%) and h93 (80%) that both reset at
+        // h94 and a response at h99, at h100, the window runs.
+        provider.declared.windows[1].length = 5 * Hour;
+        const qint64 h0 = now - (100 * Hour);
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        Reading high = day;
+        high.ts = h0 + (89 * Hour);
+        high.percent = 90;
+        high.resetsAt = h0 + (94 * Hour);
+        Reading newest = high;
+        newest.ts = h0 + (93 * Hour);
+        newest.percent = 80;
+        store.stored = {high, newest};
+        heavy.ts = h0 + (99 * Hour);
+        store.responses = {heavy};
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}}));
+        r = reports.build(budgets);
+        QVERIFY(r.window("fake.day")->available());
+        QCOMPARE(r.find("/p/a")->usage("fake.day").budget, 40.0);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").budgetFollows, QString("fake.week"));
+    }
+
+    // A window that reads 0% on a plan that dropped it isn't listed for a share it only follows.
+    void aFollowedBudgetDoesNotListAWindowThePlanHides() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = 10;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        week.provider = "fake";
+        Reading day = week;
+        day.window = "fake.day";
+        day.percent = 0;
+        day.resetsAt = now + (2 * Hour);
+        store.stored = {week, day};
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}}));
+        const ReportService reports(provider, store, cache, names, clock);
+        Report r = reports.build(budgets);
+        QVERIFY(r.window("fake.day")->known);
+        QVERIFY(!r.window("fake.day")->shown());
+        QVERIFY(!r.find("/p/a")->lists(*r.window("fake.day")));
+        QVERIFY(!r.find("/p/a")->listsCompactly(*r.window("fake.day")));
+        // An explicit share on it is listed all the same.
+        budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 40}}));
+        r = reports.build(budgets);
+        QVERIFY(r.find("/p/a")->lists(*r.window("fake.day")));
+    }
+
     // Alerts name a window by what the provider calls it in a sentence, never by its id.
     void alertsNameTheWindowByItsDeclaredTitle() {
         FakeUsageStore store;
@@ -1322,6 +1647,137 @@ class AllotTests : public QObject {
         const Report scheduled = ReportService(provider, store, cache, names, clock).build(Budgets());
         QVERIFY(scheduled.window("fake.day")->known);
         QCOMPARE(scheduled.window("fake.day")->reading, 0.0);
+    }
+
+    // A window that starts with the next response, and ended: what was sent
+    // before its reset doesn't count towards the one running now, whatever the
+    // fit says it cost, so a budget on it can't hold up work for old usage.
+    void anEndedOnUseWindowDoesNotCountUsageFromBeforeItsReset() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        // A calibrated fit: 0.01 points per unit, 5 units per output token.
+        Fit fit;
+        fit.window = "fake.day";
+        fit.perUnit = {{"any", 0.01}};
+        fit.calibrated = true;
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        Reading day;
+        day.ts = now - (3 * Hour);
+        day.window = "fake.day";
+        day.percent = 90;
+        day.resetsAt = now - Hour;
+        day.source = "poll";
+        day.provider = "fake";
+        store.stored = {day};
+        Message heavy;
+        heavy.ts = now - (2 * Hour);
+        heavy.project = "/p/a";
+        heavy.session = "s1";
+        heavy.family = "any";
+        heavy.tokens.output = 1000;  // 50 points
+        store.responses = {heavy};
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.day", 40}}));
+        const ReportService reports(provider, store, cache, names, clock);
+
+        Report r = reports.build(budgets);
+        QVERIFY(!r.window("fake.day")->known);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").percent, 0.0);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(0));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
+
+        // The first response after the reset starts the next window, and only it counts.
+        Message fresh = heavy;
+        fresh.ts = now - (30LL * 60 * 1000);
+        fresh.tokens.output = 100;  // 5 points
+        store.responses = {heavy, fresh};
+        r = reports.build(budgets);
+        QVERIFY(qAbs(r.find("/p/a")->usage("fake.day").percent - 5) < 1e-6);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(100));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
+
+        // A window that began after the reset and has run out too is over: nothing counts.
+        fresh.ts = now - (25 * Hour);  // the window is a day long
+        day.resetsAt = now - (26 * Hour);
+        store.stored = {day};
+        heavy.ts = now - (27 * Hour);
+        store.responses = {heavy, fresh};
+        r = reports.build(budgets);
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(0));
+    }
+
+    // An alert is told apart by the window's reset time, so a window worked out
+    // from its first response (no reading of it) has to have its own.
+    void eachInferredOnUseWindowHasItsOwnResetTime() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        Fit fit;
+        fit.window = "fake.day";
+        fit.perUnit = {{"any", 0.01}};
+        fit.calibrated = true;
+        Reading day;
+        day.ts = now - (3 * Hour);
+        day.window = "fake.day";
+        day.percent = 90;
+        day.resetsAt = now - Hour;
+        day.source = "poll";
+        day.provider = "fake";
+        store.stored = {day};
+        Message first;
+        first.ts = now - (30LL * 60 * 1000);
+        first.project = "/p/a";
+        first.session = "s1";
+        first.family = "any";
+        first.tokens.output = 1000;
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.day", 40}}));
+        FakeNotificationLog log;
+        const auto alertFor = [&](const Report &r) {
+            const WindowState *w = r.window("fake.day");
+            return log.firstTime({"main:/p/a", "fake.day", w->resetsAt, 2, "fake"});
+        };
+
+        cache.fits.insert("fake.main.fake.day", {fit, now});
+        store.responses = {first};
+        const Report one = ReportService(provider, store, cache, names, FakeClock(now)).build(budgets);
+        QVERIFY(!one.window("fake.day")->known);
+        QCOMPARE(one.find("/p/a")->usage("fake.day").state(), QString("over"));
+        QCOMPARE(one.window("fake.day")->resetsAt, first.ts + (24 * Hour));
+        QVERIFY(alertFor(one));
+        // Refreshed: the same window, the same alert.
+        const Report again = ReportService(provider, store, cache, names, FakeClock(now + Hour)).build(budgets);
+        QCOMPARE(again.window("fake.day")->resetsAt, one.window("fake.day")->resetsAt);
+        QVERIFY(!alertFor(again));
+
+        // With no reading of the window at all nothing is inferred, so no reset time is made up.
+        store.stored = {};
+        const Report none = ReportService(provider, store, cache, names, FakeClock(now)).build(budgets);
+        QCOMPARE(none.window("fake.day")->resetsAt, qint64(0));
+        store.stored = {day};
+
+        // A day later the first window is over; the next response starts another.
+        Message second = first;
+        second.ts = now + (24 * Hour) + Hour;
+        store.responses = {first, second};
+        const qint64 later = second.ts + (10LL * 60 * 1000);
+        cache.fits.insert("fake.main.fake.day", {fit, later});
+        const Report next = ReportService(provider, store, cache, names, FakeClock(later)).build(budgets);
+        QCOMPARE(next.find("/p/a")->usage("fake.day").state(), QString("over"));
+        QCOMPARE(next.window("fake.day")->resetsAt, second.ts + (24 * Hour));
+        QVERIFY(alertFor(next));
     }
 
     void aModelFilterCountsOnlyTheModelsItNames() {
