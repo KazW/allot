@@ -6,5 +6,5 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 mkdir -p "$root/build/tests"
 cd "$root/build/tests"
 qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/tests/allot_tests.pro" >/dev/null
-make -j"$(nproc)" --no-print-directory >/dev/null
+make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
 QT_QPA_PLATFORM=offscreen ./allot_tests

@@ -17,7 +17,7 @@ for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
   (
     cd "$dir"
     qmake6 ALLOT_WERROR=1 "$root/${target#*:}" >/dev/null
-    make -j"$(nproc)" --no-print-directory >/dev/null
+    make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
   )
 done
 echo "lint:cpp: no compiler warnings"

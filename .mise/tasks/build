@@ -22,5 +22,5 @@ if [[ ! -f version.h || $(<version.h) != "$header" ]]; then
 fi
 # -Werror only where ALLOT_WERROR=1 (CI and lint); a package build never sets it.
 qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/allot.pro" >/dev/null
-make -j"$(nproc)" --no-print-directory >/dev/null
+make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
 echo "Built $root/build/allot"

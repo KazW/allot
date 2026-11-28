@@ -19,3 +19,8 @@ shellcheck = "0.11.0"
 
 # Tasks are shellscripts in .mise/tasks/. Run `mise tasks` to list,
 # `mise run <name>` to execute.
+
+[settings]
+# At most two tasks at once; each build or clang-tidy run uses ALLOT_JOBS (4)
+# processes, about half a gigabyte apiece, so a laptop stays responsive.
+jobs = 2
