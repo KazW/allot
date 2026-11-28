@@ -18,7 +18,7 @@
 
 Daemon::Daemon(QObject *parent) : QObject(parent) {
     m_timer.setInterval(30000);
-    connect(&m_timer, &QTimer::timeout, this, &Daemon::tick);
+    connect(&m_timer, &QTimer::timeout, this, [this] { tick(); });
 }
 
 void Daemon::start() {
@@ -29,13 +29,17 @@ void Daemon::start() {
 namespace {
 QString percent(double value) { return QString::number(value, 'f', 1) + "%"; }
 
-void notify(const QString &title, const QString &body, bool critical) {
+void sendNotification(const QString &title, const QString &body, bool critical) {
     QProcess::startDetached("notify-send", {"-a", "allot", "-i", "allot", "-u", critical ? "critical" : "normal",
                                             title, body});
 }
 }
 
-void Daemon::tick() {
+void Daemon::setNotifier(Notifier notifier) { m_notifier = std::move(notifier); }
+
+void Daemon::tick(qint64 now) {
+    if (now <= 0)
+        now = QDateTime::currentMSecsSinceEpoch();
     Store store;
     if (!store.ok()) {
         QTextStream(stderr) << "allot daemon: " << store.error() << Qt::endl;
@@ -57,7 +61,7 @@ void Daemon::tick() {
     }
     // Every account: the switcher can be running sessions on more than one.
     for (const Account &account : Accounts::load().all()) {
-    const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), account.id, true);
+    const Report report = Reports::build(store, budgets, now, account.id, true);
     for (const auto &p : report.projects) {
         const QPair<const WindowUsage *, const WindowState *> windows[] = {
             {&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}};
@@ -66,9 +70,26 @@ void Daemon::tick() {
             if (state != "near" && state != "over")
                 continue;
             const int level = state == "over" ? 2 : 1;
+            const QString key = account.id + ":" + p.path;
+            // A window's reset time is read from the plan, and successive
+            // readings (statusline, Omarchy, a limit message) disagree on it
+            // by seconds. Keying on the exact value made each drift look like
+            // a new window, so the alert repeated. Windows are at least 5
+            // hours apart, so a reset within 2 hours of a recorded one (the
+            // tolerance the report uses too) is the same window.
+            QSqlQuery seen(store.db());
+            seen.prepare("SELECT 1 FROM notified WHERE project = ? AND window = ? AND level = ?"
+                         " AND ABS(resets_at - ?) <= ? LIMIT 1");
+            seen.addBindValue(key);
+            seen.addBindValue(window->window);
+            seen.addBindValue(level);
+            seen.addBindValue(window->resetsAt);
+            seen.addBindValue(2LL * 3600 * 1000);
+            if (!seen.exec() || seen.next())
+                continue;
             QSqlQuery q(store.db());
             q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
-            q.addBindValue(account.id + ":" + p.path);
+            q.addBindValue(key);
             q.addBindValue(window->window);
             q.addBindValue(window->resetsAt);
             q.addBindValue(level);
@@ -82,7 +103,10 @@ void Daemon::tick() {
                 : QCoreApplication::translate("Daemon", "%1 is near its %2 budget").arg(p.name, which);
             const QString body = QCoreApplication::translate("Daemon", "~%1 of the plan used, budget %2")
                                      .arg(percent(usage->percent), percent(usage->budget));
-            notify(title, body, level == 2);
+            if (m_notifier)
+                m_notifier(title, body, level == 2);
+            else
+                sendNotification(title, body, level == 2);
         }
     }
     }
