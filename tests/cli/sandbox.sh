@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# The sandbox guard: a missing or real-home path refuses to run, and the
-# sandbox task runs the binary.
+# The sandbox guard: a missing or real-home path refuses to run, symlinks
+# can't lead out of it, and the sandbox task runs the binary.
 # shellcheck source=tests/cli/lib.bash
 source "$(dirname "$0")/lib.bash"
 root=$(cd "$(dirname "$0")/../.." && pwd)
 real="$(sandbox_real_home)"
+task="$root/.mise/tasks/sandbox/_default"
+reused="$root/build/sandbox/guard-$$"
+trap 'rm -rf "$sandbox" "$reused" "$reused-seed"' EXIT
 
 (sandbox_verify) || fail "a correct sandbox was refused"
 
@@ -23,6 +26,56 @@ if (PATH="${PATH#"$SANDBOX_ROOT/stubs:"}"; sandbox_verify) 2>/dev/null; then fai
 
 # The task runs the binary inside a sandbox of its own (the script, since mise
 # itself can't run with this test's HOME).
-out=$(env -u ALLOT_STATE_DIR bash "$root/.mise/tasks/sandbox/_default" --version 2>"$sandbox/err") || fail "sandbox --version failed: $(cat "$sandbox/err")"
+out=$(bash "$task" --version 2>"$sandbox/err") || fail "sandbox --version failed: $(cat "$sandbox/err")"
 [[ -n $out ]] || fail "sandbox --version printed nothing"
 grep -q '^sandbox: ' "$sandbox/err" || fail "sandbox didn't say where it lives"
+
+# Qt problems are found by message type, whatever the wording.
+problems=$(sandbox_qt_problems <<'LINES'
+sandbox: /tmp/x
+QTMSG[debug] qml: hello warning
+QTMSG[info] started
+QTMSG[warning] file:///Main.qml:3:5: Invalid property assignment: double expected
+QTMSG[critical] something broke
+QTMSG[fatal] gone
+Gtk-WARNING **: cannot open display
+LINES
+)
+expect "classified lines" "$(wc -l <<<"$problems")" 4
+grep -q 'double expected' <<<"$problems" || fail "a typed warning without keywords was missed"
+[[ -z $(sandbox_qt_problems <<<$'QTMSG[debug] fine\nQTMSG[info] fine') ]] || fail "debug and info flagged"
+
+# A symlink already in a reused sandbox must not be followed out of it.
+name="guard-$$"
+bash "$task" --name "$name" --version >/dev/null 2>&1 || fail "named sandbox didn't start"
+mkdir "$sandbox/outside"
+mv "$reused/home/.config" "$sandbox/moved-config"
+ln -s "$sandbox/outside" "$reused/home/.config"
+if bash "$task" --name "$name" --version >/dev/null 2>"$sandbox/err"; then fail "a symlinked XDG_CONFIG_HOME was followed"; fi
+grep -q 'outside the sandbox' "$sandbox/err" || fail "no reason for the symlink: $(cat "$sandbox/err")"
+[[ -z $(ls -A "$sandbox/outside") ]] || fail "something was written through the symlink"
+
+# Seeds: regular fixtures copy in; symlinks that lead out are refused.
+seed="$sandbox/seed"
+mkdir -p "$seed/projects/p"
+echo '{}' >"$seed/projects/p/a.jsonl"
+echo '{"projects":{}}' >"$seed/budgets.json"
+name="guard-$$-seed"
+reused="$root/build/sandbox/$name"
+trap 'rm -rf "$sandbox" "$root/build/sandbox/guard-$$" "$reused"' EXIT
+bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>&1 || fail "a plain seed was refused"
+[[ -f $reused/home/.claude/projects/p/a.jsonl && -f $reused/home/.config/allot/budgets.json ]] || fail "seed wasn't copied"
+echo secret >"$sandbox/outside/real"
+ln -s "$sandbox/outside/real" "$seed/projects/p/leak.jsonl"
+if bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>"$sandbox/err"; then fail "a seed symlink out was accepted"; fi
+grep -q 'seed symlink' "$sandbox/err" || fail "no reason for the seed symlink: $(cat "$sandbox/err")"
+mv "$seed/projects/p/leak.jsonl" "$sandbox/moved-leak"
+ln -s "$sandbox/outside" "$reused/home/.claude/projects/escape"
+if bash "$task" --name "$name" --seed "$seed" --version >/dev/null 2>"$sandbox/err"; then fail "a destination symlink out was accepted"; fi
+grep -q 'outside the sandbox' "$sandbox/err" || fail "no reason for the destination symlink: $(cat "$sandbox/err")"
+
+# A binary that never takes the screenshot is cut off, not waited for.
+printf '#!/bin/sh\nsleep 30\n' >"$sandbox/hang"
+chmod +x "$sandbox/hang"
+if ALLOT_WINDOW_TIMEOUT=2 bash "$root/.mise/tasks/sandbox/window" --bin "$sandbox/hang" 2>"$sandbox/err"; then fail "a hanging binary passed"; fi
+grep -q "didn't finish the capture" "$sandbox/err" || fail "no timeout reason: $(cat "$sandbox/err")"
