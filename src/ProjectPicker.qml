@@ -31,12 +31,20 @@ Rectangle {
         choices = list
         index = 0
         project = list.length > 0 ? p : null
-        if (list.length > 0)
+        if (list.length > 0) {
+            focus = true
             forceActiveFocus()
+        }
         else
             done()
     }
-    function close() { project = null; done() }
+    function close() {
+        focus = false
+        if (Window.window)
+            Window.window.contentItem.forceActiveFocus()
+        project = null
+        done()
+    }
     function pick() {
         const choice = choices[index]
         if (mode === "merge")
@@ -46,19 +54,20 @@ Rectangle {
         close()
     }
 
-    focus: visible
     Keys.onEscapePressed: close()
     Keys.onReturnPressed: pick()
     Keys.onEnterPressed: pick()
     Keys.onUpPressed: index = Math.max(0, index - 1)
     Keys.onDownPressed: index = Math.min(choices.length - 1, index + 1)
+    onIndexChanged: list.positionViewAtIndex(index, ListView.Contain)
 
     MouseArea { anchors.fill: parent; onClicked: picker.close() }
 
     Rectangle {
         anchors.centerIn: parent
         width: 460
-        height: column.implicitHeight + 40
+        // Taller lists scroll inside the panel instead of running off the window.
+        height: Math.min(column.implicitHeight + 40, picker.height - 80)
         color: theme.surface
         border.color: theme.muted
         radius: theme.radius
@@ -91,13 +100,21 @@ Rectangle {
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }
-            Repeater {
+            ListView {
+                id: list
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                Layout.preferredHeight: contentHeight
+                clip: true
                 model: picker.choices
+                currentIndex: picker.index
+                boundsBehavior: Flickable.StopAtBounds
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
-                    Layout.fillWidth: true
-                    implicitHeight: 34
+                    width: list.width
+                    height: 34
                     radius: 4
                     color: index === picker.index ? theme.selection : "transparent"
                     RowLayout {
