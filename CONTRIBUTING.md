@@ -50,15 +50,31 @@ changelog: short, imperative, and about what changes for someone using allot.
 
 Tools are pinned with [mise](https://mise.jdx.dev/) (`mise.toml`); Qt 6 and a
 C++ compiler come from the system (`base-devel qt6-base qt6-declarative
-qt6-wayland`). Tasks are scripts in `.mise/tasks/`:
+qt6-wayland`), and so do clang-tidy and clang-format (`clang`), which `mise run
+lint` needs. Tasks are scripts in `.mise/tasks/`:
 
 ```bash
 mise run build     # build/allot
 mise run test      # Qt unit tests and the CLI tests
-mise run lint      # shellcheck and packaging checks
+mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
 mise run install   # build the Arch package and install it with pacman
 ```
+
+`mise run lint` is strict, and CI runs it:
+
+| Task | Checks |
+| --- | --- |
+| `lint:cpp` | builds the app and tests with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion ...` and `-Werror` (`ALLOT_WERROR=1`; package builds never use it) |
+| `lint:tidy` | clang-tidy, per `.clang-tidy`, every finding an error |
+| `lint:format` | clang-format, per `.clang-format` (`clang-format -i src/*.cpp src/*.h tests/*.cpp` fixes it) |
+| `lint:qml` | qmllint over `src/*.qml` and `omarchy-plugin/*.qml` |
+| `lint:actions` | actionlint over `.github/workflows/` |
+| `lint:shell`, `lint:packaging` | shellcheck, and the two packages agreeing |
+
+A check that misfires on a Qt idiom gets a `NOLINT(check): reason` on that
+line. Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
+and needs a reason written next to it.
 
 Every change comes with tests: Qt Test cases in `tests/allot_tests.cpp` for the
 logic, shell tests in `tests/cli/` for the commands, and

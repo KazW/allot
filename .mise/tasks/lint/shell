@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="shellcheck every task and shell test"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+find .mise/tasks -type f -print0 | xargs -0 shellcheck -x
+shellcheck -x tests/cli/*.sh tests/cli/lib.bash

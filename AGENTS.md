@@ -25,7 +25,9 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
 - Work in a git worktree on a branch, never in `master`: the repo is a bare
   clone at `../.repo` with worktrees beside it (`../master`,
   `../feat-project-names`). Remove the worktree once its branch is merged.
-- Run `mise run ci` before calling anything done.
+- Run `mise run ci` before calling anything done. It includes the linters
+  (`mise run lint`: warnings as errors, clang-tidy, clang-format, qmllint,
+  actionlint); fix what they report instead of switching a check off.
 - Don't push, open pull requests, or start workflow runs unless the user asks
   for that specifically. Merging to `master` cuts a public release.
 - Commit with Conventional Commits: the type decides the next version (see

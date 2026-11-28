@@ -11,7 +11,7 @@ struct Budget {
     double weekly = -1;
     double session = -1;
     double fable = -1;  // share of Fable's own weekly allowance
-    bool isSet() const { return weekly >= 0 || session >= 0 || fable >= 0; }
+    [[nodiscard]] bool isSet() const { return weekly >= 0 || session >= 0 || fable >= 0; }
     bool operator==(const Budget &o) const { return weekly == o.weekly && session == o.session && fable == o.fable; }
 };
 
@@ -25,7 +25,7 @@ struct Budget {
 // snapshots toJson) covers all three. A merge is only a mapping: nothing is
 // removed from "projects", so unmerging restores the earlier split exactly.
 class Budgets {
-public:
+  public:
     explicit Budgets(const QString &path = {});
 
     bool load(QString *error = nullptr);
@@ -33,8 +33,8 @@ public:
     // half a file.
     bool save(QString *error = nullptr) const;
 
-    QHash<QString, Budget> all() const { return m_budgets; }
-    Budget get(const QString &project) const { return m_budgets.value(project); }
+    [[nodiscard]] QHash<QString, Budget> all() const { return m_budgets; }
+    [[nodiscard]] Budget get(const QString &project) const { return m_budgets.value(project); }
     void set(const QString &project, const Budget &budget);
     void clear(const QString &project);
 
@@ -42,22 +42,22 @@ public:
     // of the project that joined it first and has one (see mergedInto), so a
     // later merge never changes which budget governs. A merged project's own
     // entry is kept but ignored while the merge lasts.
-    Budget effective(const QString &project) const;
+    [[nodiscard]] Budget effective(const QString &project) const;
     // The project whose budget entry effective() uses; empty when none has one.
-    QString governing(const QString &project) const;
+    [[nodiscard]] QString governing(const QString &project) const;
 
     // The display name set for a project, or empty for its folder name.
-    QString name(const QString &project) const { return m_names.value(project); }
+    [[nodiscard]] QString name(const QString &project) const { return m_names.value(project); }
     void setName(const QString &project, const QString &name);
-    QHash<QString, QString> names() const { return m_names; }
+    [[nodiscard]] QHash<QString, QString> names() const { return m_names; }
 
     // Merges: FROM's usage, history and budget count under INTO.
-    QHash<QString, QString> merges() const { return m_merges; }
+    [[nodiscard]] QHash<QString, QString> merges() const { return m_merges; }
     // The project a path ends up in after following every merge.
-    QString resolve(const QString &project) const;
+    [[nodiscard]] QString resolve(const QString &project) const;
     // Every project merged into target, directly or through a chain, in the
     // order they joined it (a chain joins when its last link was made).
-    QStringList mergedInto(const QString &target) const;
+    [[nodiscard]] QStringList mergedInto(const QString &target) const;
     // Refuses merging a project into itself and merges that would loop. An
     // error leaves everything unchanged.
     bool merge(const QString &from, const QString &into, QString *error = nullptr);
@@ -66,10 +66,10 @@ public:
         m_order.removeAll(from);
     }
 
-    QJsonObject toJson() const;
+    [[nodiscard]] QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 
-private:
+  private:
     QString m_path;
     QHash<QString, Budget> m_budgets;
     QHash<QString, QString> m_names, m_merges;

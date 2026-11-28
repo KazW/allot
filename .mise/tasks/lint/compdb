@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#MISE description="Write build/compdb/compile_commands.json for clang-tidy, from the commands qmake's Makefiles would run"
+set -euo pipefail
+
+# qmake doesn't write a compilation database and bear isn't a dependency, so
+# this asks each Makefile what it would run (make --dry-run --always-make) and
+# keeps the compiler lines for allot's own sources. moc_*.cpp and qrc_*.cpp
+# are generated Qt output, not ours to lint, so they stay out. GCC-only flags
+# are dropped because clang-tidy reads these commands with clang.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+out="$root/build/compdb"
+mkdir -p "$out/app" "$out/tests"
+[[ -f $out/app/version.h ]] || echo '#define ALLOT_VERSION "lint"' >"$out/app/version.h"
+
+entries=()
+for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
+  dir="$out/${target%%:*}"
+  # allot_tests.cpp includes the moc output of its own test class, so that has
+  # to exist for clang to parse it (nothing in it gets linted).
+  (cd "$dir" && qmake6 "$root/${target#*:}" >/dev/null &&
+    if [[ $target == tests:* ]]; then make --no-print-directory allot_tests.moc >/dev/null; fi)
+  while IFS= read -r line; do
+    file="${line##* }"
+    entries+=("$(jq -n --arg d "$dir" --arg c "$line" --arg f "$file" '{directory: $d, command: $c, file: $f}')")
+  done < <(
+    cd "$dir" && make --dry-run --always-make --no-print-directory |
+      grep -E '^g\+\+ -c ' |
+      grep -Ev ' (moc|qrc)_[^ /]*\.cpp$' |
+      sed -E 's/ -mno-direct-extern-access//'
+  )
+done
+printf '%s\n' "${entries[@]}" | jq -s . >"$out/compile_commands.json"
+echo "compdb: ${#entries[@]} translation units in $out/compile_commands.json"

@@ -181,7 +181,7 @@ system Qt); mise pins the tools the tasks use.
 mise run doctor     # check the system build dependencies
 mise run build      # build/allot
 mise run test       # Qt Test unit suite, then the shell suite in tests/cli
-mise run lint       # shellcheck
+mise run lint       # compiler warnings, clang-tidy, clang-format, qmllint, actionlint, shellcheck
 mise run install    # makepkg -fsi: the binary, launcher entry, icon, and user service
 systemctl --user enable --now allot
 allot claude setup

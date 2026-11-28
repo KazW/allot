@@ -27,7 +27,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
-public:
+  public:
     explicit Backend(QObject *parent = nullptr);
 
     QVariantList projects() const { return m_projects; }
@@ -61,7 +61,7 @@ public:
     Q_INVOKABLE void connectClaude();
     Q_INVOKABLE QString tokens(double count) const;
 
-signals:
+  signals:
     void reportChanged();
     void busyChanged();
     void problemChanged();
@@ -70,7 +70,7 @@ signals:
     void accountChanged();
     void message(const QString &text);
 
-private:
+  private:
     void apply(const QJsonObject &report);
     // An edit returns false, with the reason in error, to refuse the change.
     bool change(const std::function<bool(Budgets &, QString &)> &edit);

@@ -11,7 +11,7 @@
 // or reaches its budget, once per window.
 class Daemon : public QObject {
     Q_OBJECT
-public:
+  public:
     explicit Daemon(QObject *parent = nullptr);
     void start();
     // One pass; public so the tests can run it without the timer.
@@ -21,7 +21,7 @@ public:
     using Notifier = std::function<void(const QString &title, const QString &body, bool critical)>;
     void setNotifier(Notifier notifier);
 
-private:
+  private:
     QTimer m_timer;
     qint64 m_omarchyModified = 0;
     Notifier m_notifier;

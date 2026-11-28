@@ -41,8 +41,8 @@ const WindowUsage &ProjectUsage::usage(const QString &window) const {
 const ProjectUsage *Report::find(const QString &directory) const {
     const QString dir = QDir::cleanPath(directory);
     const ProjectUsage *best = nullptr;
-    int bestLength = -1;
-    auto consider = [&](const QString &path, const ProjectUsage &p) {
+    qsizetype bestLength = -1;
+    const auto consider = [&](const QString &path, const ProjectUsage &p) {
         if ((dir == path || dir.startsWith(path + "/")) && path.size() > bestLength) {
             best = &p;
             bestLength = path.size();
@@ -61,14 +61,20 @@ const ProjectUsage *Report::find(const QString &directory) const {
 
 namespace {
 QJsonObject tokensJson(const Tokens &t) {
-    return {{"input", t.input}, {"output", t.output}, {"cacheWrite5m", t.cacheWrite5m},
-            {"cacheWrite1h", t.cacheWrite1h}, {"cacheRead", t.cacheRead}, {"total", t.total()}};
+    return {{"input", t.input},
+            {"output", t.output},
+            {"cacheWrite5m", t.cacheWrite5m},
+            {"cacheWrite1h", t.cacheWrite1h},
+            {"cacheRead", t.cacheRead},
+            {"total", t.total()}};
 }
 
 QJsonValue maybe(double value) { return value < 0 ? QJsonValue() : QJsonValue(std::round(value * 100) / 100); }
 
 QJsonObject usageJson(const WindowUsage &u) {
-    return {{"percent", maybe(u.percent)}, {"budget", maybe(u.budget)}, {"state", u.state()},
+    return {{"percent", maybe(u.percent)},
+            {"budget", maybe(u.budget)},
+            {"state", u.state()},
             {"tokens", tokensJson(u.tokens)}};
 }
 
@@ -79,17 +85,31 @@ QJsonObject Report::projectJson(const ProjectUsage &p) {
     QJsonObject models;
     for (auto it = p.weeklyByModel.begin(); it != p.weeklyByModel.end(); ++it)
         models.insert(it.key(), tokensJson(it.value()));
-    return {{"path", p.path}, {"name", p.name}, {"renamed", p.renamed}, {"merged", QJsonArray::fromStringList(p.merged)}, {"state", p.state()}, {"lastActive", iso(p.lastActive)},
-            {"weekly", usageJson(p.weekly)}, {"session", usageJson(p.session)}, {"fable", usageJson(p.fable)},
+    return {{"path", p.path},
+            {"name", p.name},
+            {"renamed", p.renamed},
+            {"merged", QJsonArray::fromStringList(p.merged)},
+            {"state", p.state()},
+            {"lastActive", iso(p.lastActive)},
+            {"weekly", usageJson(p.weekly)},
+            {"session", usageJson(p.session)},
+            {"fable", usageJson(p.fable)},
             {"weeklyByModel", models},
             {"allTime", tokensJson(p.total)}};
 }
 
 QJsonObject Report::windowJson(const WindowState &w) {
-    return {{"known", w.known}, {"shown", w.shown()}, {"percent", maybe(w.current)}, {"lastReading", maybe(w.reading)},
-            {"lastReadingAt", iso(w.readingAt)}, {"start", iso(w.start)}, {"resetsAt", iso(w.resetsAt)},
-            {"local", maybe(w.local)}, {"elsewhere", maybe(w.elsewhere)},
-            {"calibration", QJsonObject{{"calibrated", w.fit.calibrated}, {"steps", w.fit.intervals},
+    return {{"known", w.known},
+            {"shown", w.shown()},
+            {"percent", maybe(w.current)},
+            {"lastReading", maybe(w.reading)},
+            {"lastReadingAt", iso(w.readingAt)},
+            {"start", iso(w.start)},
+            {"resetsAt", iso(w.resetsAt)},
+            {"local", maybe(w.local)},
+            {"elsewhere", maybe(w.elsewhere)},
+            {"calibration", QJsonObject{{"calibrated", w.fit.calibrated},
+                                        {"steps", w.fit.intervals},
                                         {"stepsFromElsewhere", w.fit.outliers},
                                         {"error", std::round(w.fit.rmse * 100) / 100}}}};
 }
@@ -98,8 +118,8 @@ QJsonObject Report::toJson() const {
     QJsonArray list;
     for (const auto &p : projects)
         list.append(projectJson(p));
-    return {{"generatedAt", iso(now)}, {"account", account.toJson()}, {"weekly", windowJson(weekly)}, {"session", windowJson(session)},
-            {"fable", windowJson(fable)}, {"projects", list}};
+    return {{"generatedAt", iso(now)},        {"account", account.toJson()}, {"weekly", windowJson(weekly)},
+            {"session", windowJson(session)}, {"fable", windowJson(fable)},  {"projects", list}};
 }
 
 namespace Reports {
@@ -152,7 +172,8 @@ Attribution::Attribution(Store &store, const Accounts &accounts)
             if (span.account != m_primary && (!m_born.contains(span.account) || span.since < m_born[span.account]))
                 m_born[span.account] = span.since;
 
-    q.exec("SELECT ts, session, resets_at FROM readings WHERE source = 'limit' AND window = 'weekly' AND percent >= 100");
+    q.exec(
+        "SELECT ts, session, resets_at FROM readings WHERE source = 'limit' AND window = 'weekly' AND percent >= 100");
     while (q.next()) {
         const QString account = owner(q.value(2).toLongLong());
         if (account.isEmpty())
@@ -161,11 +182,13 @@ Attribution::Attribution(Store &store, const Accounts &accounts)
         m_exhausted[account].append({q.value(0).toLongLong(), q.value(2).toLongLong()});
     }
     for (auto &list : m_spans)
-        std::sort(list.begin(), list.end(), [](const Accounts::Span &x, const Accounts::Span &y) { return x.since < y.since; });
+        std::sort(list.begin(), list.end(),
+                  [](const Accounts::Span &x, const Accounts::Span &y) { return x.since < y.since; });
 }
 
 QString Attribution::owner(qint64 resetsAt) const {
-    const qint64 week = 7LL * 24 * 3600 * 1000, slack = 2LL * 3600 * 1000;
+    const qint64 week = 7LL * 24 * 3600 * 1000;
+    const qint64 slack = 2LL * 3600 * 1000;
     for (auto it = m_phase.begin(); it != m_phase.end(); ++it) {
         qint64 offset = (resetsAt - it.value()) % week;
         if (offset < 0)
@@ -179,10 +202,9 @@ QString Attribution::owner(qint64 resetsAt) const {
 bool Attribution::available(const QString &account, qint64 ts) const {
     if (m_born.contains(account) && ts < m_born.value(account))
         return false;
-    for (const auto &[from, to] : m_exhausted.value(account))
-        if (ts > from && ts < to)
-            return false;
-    return true;
+    const auto exhausted = m_exhausted.value(account);
+    return std::none_of(exhausted.begin(), exhausted.end(),
+                        [ts](const QPair<qint64, qint64> &span) { return ts > span.first && ts < span.second; });
 }
 
 QString Attribution::account(const QString &session, qint64 ts) const {
@@ -237,13 +259,19 @@ QVector<Row> loadRows(Store &store, qint64 since, const QString &account, const 
                       const Budgets *budgets = nullptr) {
     QVector<Row> rows;
     QSqlQuery q(store.db());
-    q.prepare("SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages WHERE ts >= ? ORDER BY ts");
+    q.prepare(
+        "SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages WHERE ts >= ? ORDER BY ts");
     q.addBindValue(since);
     q.exec();
     while (q.next()) {
-        Row r{q.value(0).toLongLong(), q.value(1).toString(), q.value(2).toString(), q.value(3).toString(),
+        Row r{q.value(0).toLongLong(),
+              q.value(1).toString(),
+              q.value(2).toString(),
+              q.value(3).toString(),
               {q.value(4).toLongLong(), q.value(5).toLongLong(), q.value(6).toLongLong(), q.value(7).toLongLong(),
-               q.value(8).toLongLong()}, 0, q.value(9).toString()};
+               q.value(8).toLongLong()},
+              0,
+              q.value(9).toString()};
         if (attribution.account(r.session, r.ts) != account)
             continue;
         if (budgets)
@@ -275,7 +303,7 @@ Fit cachedFit(Store &store, const QString &account, const QString &window, const
               const QVector<Row> &rows, qint64 now, bool refit) {
     const QString key = "fit." + account + "." + window;
     const qint64 at = store.meta(key + ".at").toLongLong();
-    if (!refit && now - at < 5 * 60 * 1000 && now >= at) {
+    if (!refit && now - at < 5LL * 60 * 1000 && now >= at) {
         const Fit cached = Fit::fromJson(QJsonDocument::fromJson(store.meta(key).toUtf8()).object());
         if (!cached.window.isEmpty())
             return cached;
@@ -337,9 +365,9 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
 void calibrationData(Store &store, const QString &account, const QString &window, qint64 now,
                      QVector<Reading> *readings, QVector<Sample> *samples) {
     const Attribution attribution(store, Accounts::load());
-    const qint64 since = now - 30LL * 24 * 3600 * 1000;
+    const qint64 since = now - (30LL * 24 * 3600 * 1000);
     *readings = loadReadings(store, window, since, account, attribution);
-    for (const Row &r : loadRows(store, since - 8LL * 24 * 3600 * 1000, account, attribution))
+    for (const Row &r : loadRows(store, since - (8LL * 24 * 3600 * 1000), account, attribution))
         if (window != "fable" || r.family.startsWith("fable"))
             samples->append({r.ts, r.family, r.units});
 }
@@ -359,11 +387,12 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
-    const QVector<Row> rows = loadRows(store, now - 31LL * 24 * 3600 * 1000, account, attribution, &budgets);
+    const QVector<Row> rows = loadRows(store, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
 
     QHash<QString, ProjectUsage> projects;
     QSqlQuery q(store.db());
-    q.exec("SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages GROUP BY project");
+    q.exec(
+        "SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages GROUP BY project");
     while (q.next()) {
         // A merged project's history counts under the project it was merged into.
         const QString path = budgets.resolve(q.value(0).toString());
@@ -396,15 +425,16 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
         report.merges.insert(it.key(), budgets.resolve(it.key()));
 
     for (WindowState *w : {&report.weekly, &report.session, &report.fable}) {
-        const QVector<Reading> readings = loadReadings(store, w->window, now - 30LL * 24 * 3600 * 1000, account,
-                                                       attribution);
+        const QVector<Reading> readings =
+            loadReadings(store, w->window, now - (30LL * 24 * 3600 * 1000), account, attribution);
         w->fit = cachedFit(store, account, w->window, readings, rows, now, refit);
         fillWindow(*w, readings, now);
 
         // Each project's cost in this window, in the fit's percentage points
         // (or prior price units until it's calibrated).
         QHash<QString, double> estimate;
-        double local = 0, sinceReading = 0;
+        double local = 0;
+        double sinceReading = 0;
         for (const auto &r : rows) {
             if (r.ts < w->start || r.ts > now || !w->counts(r.family))
                 continue;

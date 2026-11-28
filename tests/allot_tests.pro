@@ -12,3 +12,4 @@ SOURCES += allot_tests.cpp ../src/paths.cpp ../src/accounts.cpp ../src/store.cpp
     ../src/calibration.cpp ../src/budgets.cpp ../src/report.cpp ../src/readings.cpp \
     ../src/claudesetup.cpp ../src/mcpserver.cpp ../src/theme.cpp ../src/translator.cpp ../src/daemon.cpp
 RESOURCES += ../src/resources.qrc
+include(../warnings.pri)

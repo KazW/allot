@@ -72,7 +72,7 @@ void Backend::refresh() {
     m_busy = true;
     m_progress = 0;
     emit busyChanged();
-    QPointer<Backend> self(this);
+    const QPointer<Backend> self(this);
     const QString account = m_account;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
@@ -82,12 +82,16 @@ void Backend::refresh() {
         if (!store.ok())
             return {{"error", store.error()}};
         Scanner(store, Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
-            QMetaObject::invokeMethod(self.data(), [self, done, total] {
-                if (self && total > 0) {
-                    self->m_progress = double(done) / double(total);
-                    emit self->busyChanged();
-                }
-            }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, done, total] {
+                    Backend *backend = self.data();
+                    if (backend && total > 0) {
+                        backend->m_progress = static_cast<double>(done) / static_cast<double>(total);
+                        emit backend->busyChanged();
+                    }
+                },
+                Qt::QueuedConnection);
         });
         Readings::importOmarchy(store, Accounts::load().primary());
         Budgets budgets;
@@ -193,7 +197,8 @@ bool Backend::merge(const QString &from, const QString &into) {
         return b.merge(from, into, &error);
     });
     if (ok && both)
-        emit message(tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
+        emit message(
+            tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
     return ok;
 }
 
@@ -249,5 +254,5 @@ QString Backend::tokens(double count) const {
     for (const auto &[size, suffix] : {std::pair<double, const char *>{1e9, "B"}, {1e6, "M"}, {1e3, "K"}})
         if (count >= size)
             return locale.toString(count / size, 'f', size == 1e3 ? 0 : 1) + QLatin1String(suffix);
-    return locale.toString(qint64(count));
+    return locale.toString(static_cast<qint64>(count));
 }

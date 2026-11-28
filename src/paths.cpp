@@ -32,7 +32,8 @@ QString claudeState() {
 }
 
 QString stateDir() {
-    return env("ALLOT_STATE_DIR").isEmpty() ? xdg("XDG_STATE_HOME", "/.local/state") + "/allot" : env("ALLOT_STATE_DIR");
+    return env("ALLOT_STATE_DIR").isEmpty() ? xdg("XDG_STATE_HOME", "/.local/state") + "/allot"
+                                            : env("ALLOT_STATE_DIR");
 }
 
 QString database() { return stateDir() + "/allot.db"; }

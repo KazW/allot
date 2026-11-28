@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-#MISE description="shellcheck every task and shell test"
+#MISE description="Check that the local and AUR packages agree"
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")/../.." && pwd)"
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-shellcheck -x "$root"/.mise/tasks/* "$root"/tests/cli/*.sh "$root"/tests/cli/lib.bash
 
 # The AUR package and the local one ship the same install script.
 cmp -s pkgbuild/allot.install aur/allot.install || {

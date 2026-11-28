@@ -15,44 +15,47 @@
 
 // The release tag, without its "v"; the build writes it into version.h.
 #include "version.h"
-static const char *Version = ALLOT_VERSION;
+namespace {
+constexpr const char *Version = ALLOT_VERSION;
+}
 
 int main(int argc, char *argv[]) {
     QStringList args;
     for (int i = 1; i < argc; ++i)
-        args << QString::fromLocal8Bit(argv[i]);
+        args << QString::fromLocal8Bit(
+            argv[i]);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv is a C array.
 
     // The hook, status line, MCP server, and daemon run on every prompt or
     // in the background: no display, no GUI start-up cost.
     if (Cli::handles(args)) {
-        QCoreApplication app(argc, argv);
-        app.setApplicationName("allot");
-        app.setApplicationVersion(Version);
+        const QCoreApplication app(argc, argv);
+        QCoreApplication::setApplicationName("allot");
+        QCoreApplication::setApplicationVersion(Version);
         Translator translator;
-        app.installTranslator(&translator);
+        QCoreApplication::installTranslator(&translator);
         return Cli::run(args);
     }
     if (!args.isEmpty() && args.first() != "open") {
-        QCoreApplication app(argc, argv);
-        app.setApplicationVersion(Version);
+        const QCoreApplication app(argc, argv);
+        QCoreApplication::setApplicationVersion(Version);
         return Cli::run(args);  // Unknown command: prints usage, exits 1.
     }
 
-    QGuiApplication app(argc, argv);
-    app.setApplicationName("allot");
-    app.setApplicationVersion(Version);
+    const QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName("allot");
+    QGuiApplication::setApplicationVersion(Version);
 
     // Matches the window to allot.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.
-    app.setDesktopFileName("allot");
-    app.setWindowIcon(QIcon::fromTheme("allot"));
+    QGuiApplication::setDesktopFileName("allot");
+    QGuiApplication::setWindowIcon(QIcon::fromTheme("allot"));
 
     QQuickStyle::setStyle("Material");
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
     Translator translator;
-    app.installTranslator(&translator);
+    QGuiApplication::installTranslator(&translator);
 
     Theme theme;
     Backend backend;
@@ -66,5 +69,5 @@ int main(int argc, char *argv[]) {
     if (engine.rootObjects().isEmpty())
         return 1;
 
-    return app.exec();
+    return QGuiApplication::exec();
 }

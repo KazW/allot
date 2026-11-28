@@ -12,13 +12,13 @@ struct Tokens {
     qint64 cacheRead = 0;
 
     Tokens &operator+=(const Tokens &other);
-    qint64 total() const { return input + output + cacheWrite5m + cacheWrite1h + cacheRead; }
+    [[nodiscard]] qint64 total() const { return input + output + cacheWrite5m + cacheWrite1h + cacheRead; }
     // Cost-weighted size in "input-token equivalents", using the ratios
     // Anthropic's API prices share across models: output 5x, cache writes
     // 1.25x (5 minute) and 2x (1 hour), cache reads 0.1x. Plan limits aren't
     // published, so this is only the shape; the per-family scale comes from
     // the calibration.
-    double units() const;
+    [[nodiscard]] double units() const;
 };
 
 // One API response as recorded in a transcript.

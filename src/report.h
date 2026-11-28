@@ -18,42 +18,42 @@ class Store;
 // it this machine's projects account for.
 struct WindowState {
     QString window;
-    bool known = false;       // a reading exists for the current window
-    double current = -1;      // official percent now, extrapolated past the last reading
-    double reading = -1;      // the last official reading
+    bool known = false;   // a reading exists for the current window
+    double current = -1;  // official percent now, extrapolated past the last reading
+    double reading = -1;  // the last official reading
     qint64 readingAt = 0;
     qint64 start = 0;
     qint64 resetsAt = 0;
-    double local = 0;         // percent the projects below account for
-    double elsewhere = 0;     // percent no local transcript explains
+    double local = 0;      // percent the projects below account for
+    double elsewhere = 0;  // percent no local transcript explains
     Fit fit;
     // Fable's allowance counts only Fable responses.
-    bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
+    [[nodiscard]] bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
     // Whether to show the window at all. Anthropic dropped the 5-hour
     // window for older accounts, whose usage endpoint reports none (or 0%),
     // so it only shows when the account has 5-hour use to show.
-    bool shown() const { return known && (window != "session" || current > 0); }
+    [[nodiscard]] bool shown() const { return known && (window != "session" || current > 0); }
 };
 
 struct WindowUsage {
     double percent = -1;  // estimated percent of the plan's window; -1 unknown
     double budget = -1;   // the project's budget; -1 none
     Tokens tokens;
-    QString state() const;  // "none", "ok", "near" (80% of budget), "over"
+    [[nodiscard]] QString state() const;  // "none", "ok", "near" (80% of budget), "over"
 };
 
 struct ProjectUsage {
     QString path;
-    QString name;           // the display name: set by the user, else the folder's
-    bool renamed = false;   // name was set with `allot project rename`
-    QStringList merged;     // projects whose usage counts here, nearest first
+    QString name;          // the display name: set by the user, else the folder's
+    bool renamed = false;  // name was set with `allot project rename`
+    QStringList merged;    // projects whose usage counts here, nearest first
     qint64 lastActive = 0;
     Tokens total;
     WindowUsage weekly, session, fable;
     QMap<QString, Tokens> weeklyByModel;
-    QString state() const;  // the worst of the windows
+    [[nodiscard]] QString state() const;  // the worst of the windows
     WindowUsage &usage(const QString &window);
-    const WindowUsage &usage(const QString &window) const;
+    [[nodiscard]] const WindowUsage &usage(const QString &window) const;
 };
 
 struct Report {
@@ -62,13 +62,15 @@ struct Report {
     WindowState weekly, session, fable;
     QVector<ProjectUsage> projects;
     QHash<QString, QString> merges;  // merged project -> the project it ends up in
-    QVector<const WindowState *> windows() const { return {&weekly, &session, &fable}; }  // busiest this week first
+    [[nodiscard]] QVector<const WindowState *> windows() const {
+        return {&weekly, &session, &fable};
+    }  // busiest this week first
 
     // The project a directory belongs to: the longest project path that is
     // the directory or one of its parents. A merged project's paths resolve
     // to the project it was merged into.
-    const ProjectUsage *find(const QString &directory) const;
-    QJsonObject toJson() const;
+    [[nodiscard]] const ProjectUsage *find(const QString &directory) const;
+    [[nodiscard]] QJsonObject toJson() const;
     static QJsonObject projectJson(const ProjectUsage &p);
     static QJsonObject windowJson(const WindowState &w);
 };
@@ -86,16 +88,16 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 // weekly limit" messages, whose reset time names the account and after
 // which that account can't answer until it resets.
 class Attribution {
-public:
+  public:
     Attribution(Store &store, const Accounts &accounts);
-    QString account(const QString &session, qint64 ts) const;
+    [[nodiscard]] QString account(const QString &session, qint64 ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
     // hit its weekly limit.
-    bool available(const QString &account, qint64 ts) const;
+    [[nodiscard]] bool available(const QString &account, qint64 ts) const;
     // The account whose weekly schedule a reset time matches.
-    QString owner(qint64 resetsAt) const;
+    [[nodiscard]] QString owner(qint64 resetsAt) const;
 
-private:
+  private:
     QString m_primary;
     QHash<QString, qint64> m_phase, m_born;
     QStringList m_accounts;

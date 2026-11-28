@@ -83,7 +83,7 @@ ApplicationWindow {
         return v === null || v === undefined ? "–" : Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 1 : digits) + "%"
     }
     function when(iso) {
-        translator.language  // Re-render on a language switch.
+        void translator.language  // Re-render on a language switch.
         if (!iso)
             return "–"
         return new Date(iso).toLocaleString(Qt.locale(), "ddd HH:mm")
@@ -150,7 +150,10 @@ ApplicationWindow {
     // application's layout direction.
     Item {
         anchors.fill: parent
+        // qmllint disable missing-property
+        // QtQuick adds layoutDirection to Qt.application; qmllint only knows the QtQml type.
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        // qmllint enable missing-property
         LayoutMirroring.childrenInherit: true
 
         ColumnLayout {
@@ -311,7 +314,7 @@ ApplicationWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: theme.muted }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
             // ── Pie ──────────────────────────────────────────────────
             RowLayout {
@@ -430,8 +433,8 @@ ApplicationWindow {
                             anchors.rightMargin: 12
                             spacing: 12
                             Rectangle {
-                                width: 12
-                                height: 12
+                                Layout.preferredWidth: 12
+                                Layout.preferredHeight: 12
                                 radius: Math.min(2, theme.radius)
                                 color: win.sliceColor(index)
                                 border.width: modelData.kind === "left" ? 1 : 0
@@ -573,7 +576,7 @@ ApplicationWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: theme.muted }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
             // ── Selected project ─────────────────────────────────────
             RowLayout {

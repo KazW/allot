@@ -12,8 +12,8 @@ struct Status {
     bool hook = false;
     bool statusLine = false;
     QString otherStatusLine;  // a status line that isn't allot's
-    bool connected() const { return mcp && hook && statusLine; }
-    QJsonObject toJson() const;
+    [[nodiscard]] bool connected() const { return mcp && hook && statusLine; }
+    [[nodiscard]] QJsonObject toJson() const;
 };
 
 Status status();

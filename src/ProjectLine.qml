@@ -94,7 +94,7 @@ Rectangle {
                     Layout.fillWidth: true
                     value: line.num(usage.percent)
                     budget: line.num(usage.budget)
-                    scale: modelData[1]
+                    span: modelData[1]
                 }
             }
         }

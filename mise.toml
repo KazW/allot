@@ -5,13 +5,22 @@
 # are deliberately NOT pinned here: allot ships as an Arch package that links
 # against the system Qt at runtime, so it must be built against that same Qt.
 # pkgbuild/PKGBUILD names them as depends/makedepends, and `mise run doctor`
-# checks they are present before a build.
+# checks they are present before a build. The same goes for the linters that
+# have to match the system LLVM and Qt: clang-tidy and clang-format (the
+# `clang` package) and qmllint (qt6-declarative); `mise run lint` needs them.
 
 [tools]
 # The shell test suite (tests/cli/*.sh) asserts on the CLI's --json output.
 jq = "1.8.1"
 # `mise run lint` checks every task and shell test script.
 shellcheck = "0.11.0"
+# `mise run lint` checks the workflows in .github/workflows/.
+"aqua:rhysd/actionlint" = "1.7.12"
 
 # Tasks are shellscripts in .mise/tasks/. Run `mise tasks` to list,
 # `mise run <name>` to execute.
+
+[settings]
+# At most two tasks at once; each build or clang-tidy run uses ALLOT_JOBS (4)
+# processes, about half a gigabyte apiece, so a laptop stays responsive.
+jobs = 2

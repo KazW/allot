@@ -8,8 +8,8 @@
 // extension), so registering the server once at user scope gives every
 // Claude Code session both, with nothing installed per project.
 class McpServer {
-public:
-    explicit McpServer(const QString &directory);
+  public:
+    explicit McpServer(QString directory);
 
     int run();  // until stdin closes
     // One request (or notification) in, one response out; an empty object
@@ -18,12 +18,12 @@ public:
 
     static QJsonObject capabilities();
 
-private:
+  private:
     QJsonObject dispatch(const QJsonObject &request);
-    QJsonObject result(const QJsonValue &id, const QJsonObject &result) const;
-    QJsonObject error(const QJsonValue &id, int code, const QString &message) const;
+    [[nodiscard]] QJsonObject result(const QJsonValue &id, const QJsonObject &result) const;
+    [[nodiscard]] QJsonObject error(const QJsonValue &id, int code, const QString &message) const;
     QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
-    QJsonObject skillEntry() const;
+    [[nodiscard]] QJsonObject skillEntry() const;
 
     QString m_directory;
     QByteArray m_skill;

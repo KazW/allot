@@ -18,7 +18,7 @@ struct ScanResult {
 // incrementally into the store: each file is read from where the last scan
 // stopped, so after the first run a scan only costs what was appended.
 class Scanner {
-public:
+  public:
     Scanner(Store &store, const QString &projectsDir);
 
     using Progress = std::function<void(qint64 done, qint64 total)>;
@@ -35,9 +35,9 @@ public:
     // name is the path with '/' turned into '-', which is lossy.
     static QString decodeFolder(const QString &folder);
 
-private:
-    QString folderOf(const QString &path) const;
-    QString projectFor(const QString &folder) const;
+  private:
+    [[nodiscard]] QString folderOf(const QString &path) const;
+    [[nodiscard]] QString projectFor(const QString &folder) const;
     void rememberProject(const QString &folder, const QString &path);
 
     Store &m_store;

@@ -62,7 +62,8 @@ void Budgets::fromJson(const QJsonObject &o) {
     const QJsonObject projects = o.value("projects").toObject();
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         const QJsonObject b = it.value().toObject();
-        Budget budget{b.value("weekly").toDouble(-1), b.value("session").toDouble(-1), b.value("fable").toDouble(-1)};
+        const Budget budget{b.value("weekly").toDouble(-1), b.value("session").toDouble(-1),
+                            b.value("fable").toDouble(-1)};
         if (budget.isSet())
             m_budgets.insert(it.key(), budget);
     }
@@ -80,7 +81,8 @@ QJsonObject Budgets::toJson() const {
             b.insert("fable", it->fable);
         projects.insert(it.key(), b);
     }
-    QJsonObject names, merges;
+    QJsonObject names;
+    QJsonObject merges;
     for (auto it = m_names.begin(); it != m_names.end(); ++it)
         names.insert(it.key(), it.value());
     for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
@@ -98,8 +100,8 @@ QJsonObject Budgets::toJson() const {
 bool Budgets::save(QString *error) const {
     QDir().mkpath(QFileInfo(m_path).absolutePath());
     QSaveFile file(m_path);
-    if (!file.open(QIODevice::WriteOnly)
-        || file.write(QJsonDocument(toJson()).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(toJson()).toJson(QJsonDocument::Indented)) < 0
+        || !file.commit()) {
         if (error)
             *error = QStringLiteral("Can't write %1").arg(m_path);
         return false;
@@ -132,7 +134,8 @@ QString Budgets::resolve(const QString &project) const {
 }
 
 QStringList Budgets::mergedInto(const QString &target) const {
-    QStringList found, level{target};
+    QStringList found;
+    QStringList level{target};
     while (!level.isEmpty()) {
         QStringList next;
         for (const QString &parent : level)
@@ -147,15 +150,16 @@ QStringList Budgets::mergedInto(const QString &target) const {
     for (const QString &member : std::as_const(found)) {
         int joined = -1;
         for (QString at = member; at != target; at = m_merges.value(at))
-            joined = std::max(joined, int(m_order.indexOf(at)));
-        rank.insert(member, {joined, int(m_order.indexOf(member))});
+            joined = std::max(joined, static_cast<int>(m_order.indexOf(at)));
+        rank.insert(member, {joined, static_cast<int>(m_order.indexOf(member))});
     }
-    std::sort(found.begin(), found.end(), [&](const QString &x, const QString &y) { return rank.value(x) < rank.value(y); });
+    std::sort(found.begin(), found.end(),
+              [&](const QString &x, const QString &y) { return rank.value(x) < rank.value(y); });
     return found;
 }
 
 QString Budgets::governing(const QString &project) const {
-    const QString root = resolve(project);
+    QString root = resolve(project);
     if (m_budgets.value(root).isSet())
         return root;
     for (const QString &member : mergedInto(root))
@@ -170,7 +174,7 @@ Budget Budgets::effective(const QString &project) const {
 }
 
 bool Budgets::merge(const QString &from, const QString &into, QString *error) {
-    auto refuse = [&](const QString &why) {
+    const auto refuse = [&](const QString &why) {
         if (error)
             *error = why;
         return false;

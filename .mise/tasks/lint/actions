@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="actionlint the GitHub workflows"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+actionlint
