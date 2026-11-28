@@ -6,6 +6,21 @@ apps are (qmake6 + make, one binary), plus a CLI, an MCP server, a Claude Code
 hook and status line, a daemon, and an Omarchy bar widget. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) first: its rules apply to agents too.
 
+## Agents run only mise tasks
+
+Anything that builds, tests, lints, or runs allot or its tools (compilers,
+qmake/make, clang-*, qmllint, the allot binary, before/after comparisons) goes
+through a mise task: `build`, `test`, `lint`, `ci`, `sandbox`,
+`sandbox:window`. Git for the branch workflow, `gh` for reading issues and
+PRs, and read-only inspection (reading and searching files) are fine.
+
+To try something by hand, use `mise run sandbox -- <allot args>` (`--name N`
+keeps the data between runs, `--seed DIR` copies fixtures in, `--bin PATH`
+runs another build, e.g. a baseline, in the same sandbox);
+`mise run sandbox:window -- --shot FILE` shows the window. They run inside
+`tests/sandbox.bash`, which refuses to start if anything points at your real
+data. Never run `mise run run`: it opens the window on the user's real data.
+
 ## Layout
 
 - `src/`: everything in the binary, as a hexagon (ports and adapters). The
@@ -64,9 +79,8 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
 - Keep the user's data private: no real project names, paths, emails, or
   account details in issues, commits, screenshots, or test fixtures.
 
-## Testing against real data
+## Testing without real data
 
-The CLI reads the user's real data by default. To test without touching it,
-point allot elsewhere: `ALLOT_CLAUDE_DIR`, `ALLOT_STATE_DIR`,
-`ALLOT_CONFIG_DIR`, `ALLOT_OMARCHY_USAGE`, `ALLOT_ACCOUNTS` (the CLI tests'
-`tests/cli/lib.bash` sets them all to a sandbox).
+`tests/sandbox.bash` is the one sandbox definition (HOME, the XDG directories,
+the `ALLOT_*` paths, stubbed `notify-send`/`hyprctl`/Omarchy commands); the
+CLI tests (`tests/cli/lib.bash`) and the sandbox tasks both use it.

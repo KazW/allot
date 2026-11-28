@@ -58,6 +58,7 @@ mise run build     # build/allot
 mise run test      # Qt unit tests and the CLI tests
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
+mise run sandbox -- status   # run build/allot on throwaway data (see AGENTS.md)
 mise run install   # build the Arch package and install it with pacman
 ```
 

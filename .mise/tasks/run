@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build and open the allot window from the build tree"
+#MISE description="Open the window on YOUR REAL data (for the user, not agents; agents use mise run sandbox)"
 #MISE depends=["build"]
 set -euo pipefail
 
