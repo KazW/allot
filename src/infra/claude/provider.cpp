@@ -59,6 +59,7 @@ ProviderInfo ClaudeProvider::describe() {
     fable.id = "fable";
     fable.label = "fable";
     fable.shortLabel = "fable";
+    fable.title = "Fable";
     fable.limitName = "Fable weekly";
     fable.budgetName = "Fable weekly allowance";
     fable.hint = "Fable's own 7-day allowance, which only Fable responses use and which drains fast; when it is near, "

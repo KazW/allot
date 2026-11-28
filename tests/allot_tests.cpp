@@ -1258,6 +1258,42 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(budgets), 0);
     }
 
+    // Alerts name a window by what the provider calls it in a sentence, never by its id.
+    void alertsNameTheWindowByItsDeclaredTitle() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared = ClaudeProvider::describe();
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.family = "fable";
+        m.model = "fable";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        Reading reading;
+        reading.provider = "claude";
+        reading.ts = now - Hour;
+        reading.window = "fable";
+        reading.percent = 50;
+        reading.resetsAt = now + (24 * Hour);
+        reading.source = "poll";
+        store.stored = {reading};
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fable", 5}}));
+        const ReportService reports(provider, store, cache, names, clock);
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        NotificationService service(provider, reports, log, notifier);
+        QCOMPARE(service.notifyBudgets(budgets), 1);
+        QCOMPARE(notifier.sent.first().title, QString("a is over its Fable budget"));
+    }
+
     // A window that only starts with the next response has no successor when it ends.
     void aWindowThatStartsOnUseHasNoNextOneWhenItEnds() {
         FakeUsageStore store;

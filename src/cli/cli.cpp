@@ -68,7 +68,7 @@ QByteArray readStdin() {
 QString budgetText(const ProviderInfo &provider, const Budget &budget) {
     QString text;
     for (const WindowSpec &w : provider.windows)
-        text += "  " + w.id + " " + pct(budget.share(w.id));
+        text += "  " + w.label + " " + pct(budget.share(w.id));
     return text;
 }
 
@@ -167,7 +167,7 @@ void printPlan(const Report &r, const ProviderInfo &provider) {
               << when(w->resetsAt) << ")";
     out() << "\n";
     for (const WindowState *w : shown) {
-        out() << "          " << w->spec.id << ": ";
+        out() << "          " << w->spec.label << ": ";
         if (!w->known)
             out() << "no readings yet; run `allot " << provider.id << " setup` and use " << provider.name << "\n";
         else if (w->fit.calibrated)
@@ -449,7 +449,7 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
         const auto checks = Calibration::crossValidate(window, provider.prices, data.readings, data.samples, 1.0, 1.0);
         QJsonArray rows;
         if (!json && !checks.isEmpty())
-            out() << window.id << "\n";
+            out() << window.label << "\n";
         for (const auto &c : checks) {
             const QString from = QDateTime::fromMSecsSinceEpoch(c.step.from).toString("MMM d HH:mm");
             const QString to = QDateTime::fromMSecsSinceEpoch(c.step.to).toString("MMM d HH:mm");
@@ -517,7 +517,7 @@ int calibration(const QStringList &args) {
     }
     for (const WindowState &window : r.windows) {
         const WindowState *w = &window;
-        out() << w->spec.id << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
+        out() << w->spec.label << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
               << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2)
               << " pts\n";
         for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {

@@ -30,6 +30,7 @@ struct WindowSpec {
     QString id;          // "weekly"
     QString label;       // how lists and sentences name it: "weekly"
     QString shortLabel;  // for narrow places, such as a status line: "wk"
+    QString title;       // how a sentence names it when the label would read wrong ("Codex"); empty: the label
     QString limitName;   // "weekly" in "40% of the plan's weekly limit used"
     QString budgetName;  // what a budget field is for: "Weekly limit"
     QString hint;        // one sentence of guidance for an agent reading the status
@@ -43,6 +44,7 @@ struct WindowSpec {
     // orders the projects, and is the one the by-model breakdown is of.
     bool primary = false;
 
+    [[nodiscard]] QString name() const { return title.isEmpty() ? label : title; }
     [[nodiscard]] bool counts(const QString &family) const {
         return modelFilter.isEmpty() || family.startsWith(modelFilter);
     }

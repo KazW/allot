@@ -20,7 +20,7 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                 if (!m_log.firstTime(
                         {account.id + ":" + p.path, window.spec.id, window.resetsAt, level, m_provider.info().id}))
                     continue;
-                const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.label));
+                const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));
                 const QString title =
                     level == 2 ? QCoreApplication::translate("Daemon", "%1 is over its %2 budget").arg(p.name, which)
                                : QCoreApplication::translate("Daemon", "%1 is near its %2 budget").arg(p.name, which);
