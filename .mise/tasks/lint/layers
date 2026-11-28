@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check the layers: src/domain includes no infrastructure, and src/app includes nothing from src/infra"
+#MISE description="Check the layers: domain and app include no infrastructure, and only the composition root knows the Claude adapter"
 set -euo pipefail
 
 # The dependency rule (see AGENTS.md): domain imports nothing but Qt's value
@@ -34,5 +34,30 @@ check src/domain "$qt" 'infra/|app/|cli/|mcp/|ui/|runtime\.h' \
   "src/domain must not include infrastructure (files, processes, SQL, network, QML, the GUI), the services, or the adapters:"
 check src/app "$qt" 'infra/|cli/|mcp/|ui/|runtime\.h' \
   "src/app must not include src/infra, the driving adapters, or Qt's file, process, SQL, network and QML headers:"
-(( status == 0 )) && echo "lint:layers: domain and app include no infrastructure"
+# A provider's adapter is private to it: only the composition root (runtime.*)
+# builds it, and nothing else includes from it, so a second provider is an
+# adapter and a line in the root, not a change anywhere else.
+hits=$(grep -rnE --include='*.h' --include='*.cpp' '#include "infra/claude/' src \
+  | grep -vE '^src/(infra/claude/|runtime\.)' || true)
+if [[ -n $hits ]]; then
+  echo "Only src/infra/claude and the composition root (src/runtime.*) may include src/infra/claude:" >&2
+  echo "$hits" >&2
+  status=1
+fi
+
+# The same rule for vocabulary: the names of the one real provider and its
+# models appear in its adapter, the root, the translations and the SQLite
+# migration (which has to name the provider that wrote old rows), nowhere else.
+# Case-insensitive, so comments and strings count too. This is deliberately
+# crude: a false positive means a Claude-specific word leaked out of the
+# adapter, and the fix is to ask the provider's declaration for it instead.
+hits=$(grep -rniE --include='*.h' --include='*.cpp' --include='*.qml' --include='*.js' --include='*.md' \
+  'claude|fable' src \
+  | grep -vE '^src/(infra/claude/|runtime\.|i18n/|infra/sqlite/store\.cpp)' || true)
+if [[ -n $hits ]]; then
+  echo "Claude and Fable are named only in src/infra/claude, src/runtime.*, src/i18n and the SQLite migration:" >&2
+  echo "$hits" >&2
+  status=1
+fi
+(( status == 0 )) && echo "lint:layers: domain and app include no infrastructure; the Claude adapter stays in src/infra/claude"
 exit "$status"
