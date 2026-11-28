@@ -106,6 +106,21 @@ class AllotTests : public QObject {
         QCOMPARE(Scanner::canonicalProject("/home/me/app/"), QString("/home/me/app"));
     }
 
+    // Report::find cleans paths without QDir, which the domain doesn't use.
+    void findsProjectsLikeQDirCleansPaths() {
+        ProjectUsage app;
+        app.path = "/work/app";
+        Report report;
+        report.projects = {app};
+        const QStringList directories{"/work/app",          "/work/app/src", "/work//app/./src/..", "/work/app/",
+                                      "/work/other/../app", "/work/app/..",  "/work/apple",         "/../work/app"};
+        for (const QString &directory : directories) {
+            const QString clean = QDir::cleanPath(directory);
+            const bool inside = clean == "/work/app" || clean.startsWith("/work/app/");
+            QVERIFY2((report.find(directory) != nullptr) == inside, qPrintable(directory));
+        }
+    }
+
     void scansIncrementallyAndDeduplicates() {
         const QTemporaryDir dir;
         const QString projects = dir.filePath("projects");

@@ -1,0 +1,138 @@
+#include "domain/report.h"
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <cmath>
+
+QString WindowUsage::state() const {
+    if (budget < 0 || percent < 0)
+        return "none";
+    if (percent >= budget)
+        return "over";
+    return percent >= 0.8 * budget ? "near" : "ok";
+}
+
+QString ProjectUsage::state() const {
+    const QStringList order{"none", "ok", "near", "over"};
+    QString worst = "none";
+    for (const WindowUsage *u : {&weekly, &session, &fable})
+        if (order.indexOf(u->state()) > order.indexOf(worst))
+            worst = u->state();
+    return worst;
+}
+
+WindowUsage &ProjectUsage::usage(const QString &window) {
+    return window == "session" ? session : window == "fable" ? fable : weekly;
+}
+
+const WindowUsage &ProjectUsage::usage(const QString &window) const {
+    return window == "session" ? session : window == "fable" ? fable : weekly;
+}
+
+namespace {
+// What QDir::cleanPath does, without the file-system header: separators
+// collapsed, "." dropped, ".." resolved where there is a folder to leave (a
+// leading one stays, as in Qt), no trailing slash.
+QString cleanPath(const QString &path) {
+    if (path.isEmpty())
+        return path;
+    const bool absolute = path.startsWith('/');
+    QStringList parts;
+    for (const QString &part : path.split('/', Qt::SkipEmptyParts)) {
+        if (part == ".")
+            continue;
+        if (part == ".." && !parts.isEmpty() && parts.last() != "..")
+            parts.removeLast();
+        else
+            parts.append(part);
+    }
+    const QString joined = parts.join('/');
+    if (absolute)
+        return "/" + joined;
+    return joined.isEmpty() ? QStringLiteral(".") : joined;
+}
+}
+
+const ProjectUsage *Report::find(const QString &directory) const {
+    const QString dir = cleanPath(directory);
+    const ProjectUsage *best = nullptr;
+    qsizetype bestLength = -1;
+    const auto consider = [&](const QString &path, const ProjectUsage &p) {
+        if ((dir == path || dir.startsWith(path + "/")) && path.size() > bestLength) {
+            best = &p;
+            bestLength = path.size();
+        }
+    };
+    for (const auto &p : projects)
+        consider(p.path, p);
+    // A merged path is no project of its own any more: the longest match
+    // among all paths wins, and a merged one answers with its target.
+    for (auto it = merges.begin(); it != merges.end(); ++it)
+        for (const auto &p : projects)
+            if (p.path == it.value())
+                consider(it.key(), p);
+    return best;
+}
+
+namespace {
+QJsonObject tokensJson(const Tokens &t) {
+    return {{"input", t.input},
+            {"output", t.output},
+            {"cacheWrite5m", t.cacheWrite5m},
+            {"cacheWrite1h", t.cacheWrite1h},
+            {"cacheRead", t.cacheRead},
+            {"total", t.total()}};
+}
+
+QJsonValue maybe(double value) { return value < 0 ? QJsonValue() : QJsonValue(std::round(value * 100) / 100); }
+
+QJsonObject usageJson(const WindowUsage &u) {
+    return {{"percent", maybe(u.percent)},
+            {"budget", maybe(u.budget)},
+            {"state", u.state()},
+            {"tokens", tokensJson(u.tokens)}};
+}
+
+QString iso(qint64 ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate) : QString(); }
+}
+
+QJsonObject Report::projectJson(const ProjectUsage &p) {
+    QJsonObject models;
+    for (auto it = p.weeklyByModel.begin(); it != p.weeklyByModel.end(); ++it)
+        models.insert(it.key(), tokensJson(it.value()));
+    return {{"path", p.path},
+            {"name", p.name},
+            {"renamed", p.renamed},
+            {"merged", QJsonArray::fromStringList(p.merged)},
+            {"state", p.state()},
+            {"lastActive", iso(p.lastActive)},
+            {"weekly", usageJson(p.weekly)},
+            {"session", usageJson(p.session)},
+            {"fable", usageJson(p.fable)},
+            {"weeklyByModel", models},
+            {"allTime", tokensJson(p.total)}};
+}
+
+QJsonObject Report::windowJson(const WindowState &w) {
+    return {{"known", w.known},
+            {"shown", w.shown()},
+            {"percent", maybe(w.current)},
+            {"lastReading", maybe(w.reading)},
+            {"lastReadingAt", iso(w.readingAt)},
+            {"start", iso(w.start)},
+            {"resetsAt", iso(w.resetsAt)},
+            {"local", maybe(w.local)},
+            {"elsewhere", maybe(w.elsewhere)},
+            {"calibration", QJsonObject{{"calibrated", w.fit.calibrated},
+                                        {"steps", w.fit.intervals},
+                                        {"stepsFromElsewhere", w.fit.outliers},
+                                        {"error", std::round(w.fit.rmse * 100) / 100}}}};
+}
+
+QJsonObject Report::toJson() const {
+    QJsonArray list;
+    for (const auto &p : projects)
+        list.append(projectJson(p));
+    return {{"generatedAt", iso(now)},        {"account", account.toJson()}, {"weekly", windowJson(weekly)},
+            {"session", windowJson(session)}, {"fable", windowJson(fable)},  {"projects", list}};
+}

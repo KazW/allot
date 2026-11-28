@@ -1,5 +1,6 @@
 #include "infra/claude/readings.h"
 
+#include "domain/window.h"
 #include "infra/paths.h"
 #include "infra/sqlite/store.h"
 
@@ -13,8 +14,6 @@
 #include <array>
 
 namespace Readings {
-qint64 windowLength(const QString &window) { return window == "session" ? 5LL * 3600 * 1000 : 7LL * 24 * 3600 * 1000; }
-
 qint64 parseTime(const QJsonValue &value) {
     if (value.isDouble()) {
         const double v = value.toDouble();
@@ -135,7 +134,7 @@ QVector<Reading> fromLimitMessage(const QString &text, qint64 ts, const QString 
     const qint64 reset = parseReset(m.captured(2), m.captured(3), ts);
     if (reset <= ts)
         return {};
-    return {{reset - windowLength(window), window, 0, reset, "limit", session, {}},
+    return {{reset - Windows::length(window), window, 0, reset, "limit", session, {}},
             {ts, window, 100, reset, "limit", session, {}}};
 }
 

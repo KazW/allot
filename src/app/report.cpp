@@ -1,5 +1,6 @@
 #include "app/report.h"
 
+#include "domain/window.h"
 #include "infra/paths.h"
 #include "infra/claude/readings.h"
 #include "infra/sqlite/store.h"
@@ -12,115 +13,6 @@
 #include <QJsonDocument>
 #include <QSqlQuery>
 #include <algorithm>
-
-QString WindowUsage::state() const {
-    if (budget < 0 || percent < 0)
-        return "none";
-    if (percent >= budget)
-        return "over";
-    return percent >= 0.8 * budget ? "near" : "ok";
-}
-
-QString ProjectUsage::state() const {
-    const QStringList order{"none", "ok", "near", "over"};
-    QString worst = "none";
-    for (const WindowUsage *u : {&weekly, &session, &fable})
-        if (order.indexOf(u->state()) > order.indexOf(worst))
-            worst = u->state();
-    return worst;
-}
-
-WindowUsage &ProjectUsage::usage(const QString &window) {
-    return window == "session" ? session : window == "fable" ? fable : weekly;
-}
-
-const WindowUsage &ProjectUsage::usage(const QString &window) const {
-    return window == "session" ? session : window == "fable" ? fable : weekly;
-}
-
-const ProjectUsage *Report::find(const QString &directory) const {
-    const QString dir = QDir::cleanPath(directory);
-    const ProjectUsage *best = nullptr;
-    qsizetype bestLength = -1;
-    const auto consider = [&](const QString &path, const ProjectUsage &p) {
-        if ((dir == path || dir.startsWith(path + "/")) && path.size() > bestLength) {
-            best = &p;
-            bestLength = path.size();
-        }
-    };
-    for (const auto &p : projects)
-        consider(p.path, p);
-    // A merged path is no project of its own any more: the longest match
-    // among all paths wins, and a merged one answers with its target.
-    for (auto it = merges.begin(); it != merges.end(); ++it)
-        for (const auto &p : projects)
-            if (p.path == it.value())
-                consider(it.key(), p);
-    return best;
-}
-
-namespace {
-QJsonObject tokensJson(const Tokens &t) {
-    return {{"input", t.input},
-            {"output", t.output},
-            {"cacheWrite5m", t.cacheWrite5m},
-            {"cacheWrite1h", t.cacheWrite1h},
-            {"cacheRead", t.cacheRead},
-            {"total", t.total()}};
-}
-
-QJsonValue maybe(double value) { return value < 0 ? QJsonValue() : QJsonValue(std::round(value * 100) / 100); }
-
-QJsonObject usageJson(const WindowUsage &u) {
-    return {{"percent", maybe(u.percent)},
-            {"budget", maybe(u.budget)},
-            {"state", u.state()},
-            {"tokens", tokensJson(u.tokens)}};
-}
-
-QString iso(qint64 ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate) : QString(); }
-}
-
-QJsonObject Report::projectJson(const ProjectUsage &p) {
-    QJsonObject models;
-    for (auto it = p.weeklyByModel.begin(); it != p.weeklyByModel.end(); ++it)
-        models.insert(it.key(), tokensJson(it.value()));
-    return {{"path", p.path},
-            {"name", p.name},
-            {"renamed", p.renamed},
-            {"merged", QJsonArray::fromStringList(p.merged)},
-            {"state", p.state()},
-            {"lastActive", iso(p.lastActive)},
-            {"weekly", usageJson(p.weekly)},
-            {"session", usageJson(p.session)},
-            {"fable", usageJson(p.fable)},
-            {"weeklyByModel", models},
-            {"allTime", tokensJson(p.total)}};
-}
-
-QJsonObject Report::windowJson(const WindowState &w) {
-    return {{"known", w.known},
-            {"shown", w.shown()},
-            {"percent", maybe(w.current)},
-            {"lastReading", maybe(w.reading)},
-            {"lastReadingAt", iso(w.readingAt)},
-            {"start", iso(w.start)},
-            {"resetsAt", iso(w.resetsAt)},
-            {"local", maybe(w.local)},
-            {"elsewhere", maybe(w.elsewhere)},
-            {"calibration", QJsonObject{{"calibrated", w.fit.calibrated},
-                                        {"steps", w.fit.intervals},
-                                        {"stepsFromElsewhere", w.fit.outliers},
-                                        {"error", std::round(w.fit.rmse * 100) / 100}}}};
-}
-
-QJsonObject Report::toJson() const {
-    QJsonArray list;
-    for (const auto &p : projects)
-        list.append(projectJson(p));
-    return {{"generatedAt", iso(now)},        {"account", account.toJson()}, {"weekly", windowJson(weekly)},
-            {"session", windowJson(session)}, {"fable", windowJson(fable)},  {"projects", list}};
-}
 
 namespace Reports {
 // A worktree workspace (a bare repo in <name>/.repo, as mkws makes, or
@@ -320,7 +212,7 @@ Fit cachedFit(Store &store, const QString &account, const QString &window, const
 }
 
 void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
-    const qint64 length = Readings::windowLength(w.window);
+    const qint64 length = Windows::length(w.window);
     w.start = now - length;
     if (readings.isEmpty())
         return;
@@ -341,7 +233,7 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
     w.readingAt = last.ts;
     w.resetsAt = last.resetsAt;
     if (last.resetsAt > 0 && now >= last.resetsAt
-        && (w.window == "session" || now >= last.resetsAt + Readings::windowLength(w.window))) {
+        && (w.window == "session" || now >= last.resetsAt + Windows::length(w.window))) {
         // The window is over and nothing has read the next one. A 5-hour
         // window only starts with the next message, so it can't be inferred.
         w.reading = -1;

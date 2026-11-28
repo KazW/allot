@@ -5,11 +5,20 @@
 
 INCLUDEPATH += $$PWD/src
 
+# Objects go in folders that mirror the sources: domain/report.cpp and
+# app/report.cpp would otherwise both build to report.o.
+CONFIG += object_parallel_to_source
+
 HEADERS += \
     $$PWD/src/infra/paths.h \
     $$PWD/src/infra/claude/accounts.h \
     $$PWD/src/infra/sqlite/store.h \
     $$PWD/src/domain/usage.h \
+    $$PWD/src/domain/reading.h \
+    $$PWD/src/domain/window.h \
+    $$PWD/src/domain/account.h \
+    $$PWD/src/domain/fit.h \
+    $$PWD/src/domain/report.h \
     $$PWD/src/infra/claude/scanner.h \
     $$PWD/src/app/calibration.h \
     $$PWD/src/domain/budgets.h \
@@ -26,6 +35,8 @@ SOURCES += \
     $$PWD/src/infra/claude/accounts.cpp \
     $$PWD/src/infra/sqlite/store.cpp \
     $$PWD/src/domain/usage.cpp \
+    $$PWD/src/domain/fit.cpp \
+    $$PWD/src/domain/report.cpp \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \
     $$PWD/src/domain/budgets.cpp \

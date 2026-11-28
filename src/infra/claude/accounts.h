@@ -1,27 +1,16 @@
 #pragma once
 
+#include "domain/account.h"
+
 #include <QHash>
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
 
 // Claude accounts, as Omarchy's account switcher keeps them
-// (~/.local/state/omarchy/agents/accounts/claude.json). Each account is a
-// CLAUDE_CONFIG_DIR; transcripts are shared between them, so a response
-// belongs to whichever account its session was running as at the time. The
-// switcher moves new sessions over, and a resumed session can change account
-// part way through.
-struct Account {
-    QString id;     // "main", "work"
-    QString label;  // "Main", "Work"
-    QString home;   // its CLAUDE_CONFIG_DIR
-    QString plan;   // "Max 20x"
-    bool primary = false;
-    [[nodiscard]] QJsonObject toJson() const {
-        return {{"id", id}, {"label", label}, {"plan", plan}, {"primary", primary}};
-    }
-};
-
+// (~/.local/state/omarchy/agents/accounts/claude.json). The switcher moves
+// new sessions over, and a resumed session can change account part way
+// through.
 class Accounts {
   public:
     // Reads the registry; without Omarchy's switcher there is one account,

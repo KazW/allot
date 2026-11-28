@@ -1,21 +1,12 @@
 #pragma once
 
+#include "domain/reading.h"
+
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
 
 class Store;
-
-// The plan's official utilization of one limit window at one moment.
-struct Reading {
-    qint64 ts = 0;        // ms since epoch
-    QString window;       // "session" (5 hours), "weekly" (7 days), or "fable" (Fable's own 7-day allowance)
-    double percent = 0;   // 0-100
-    qint64 resetsAt = 0;  // ms since epoch
-    QString source;       // "statusline", "omarchy", or "limit" (a "you've hit your limit" message)
-    QString session;      // the Claude Code session it came from, when known
-    QString account;      // the account it describes; empty: the session's account at ts
-};
 
 namespace Readings {
 // Claude Code hands its status line the plan's utilization from the
@@ -42,8 +33,6 @@ qint64 parseReset(const QString &when, const QString &zone, qint64 ts);
 // Every reading of a window since a time; account is resolved per reading
 // by the caller (Reports), so all accounts come back.
 QVector<Reading> load(Store &store, const QString &window, qint64 since);
-// The window's length in ms.
-qint64 windowLength(const QString &window);
 // Seconds, milliseconds, or an ISO 8601 string, as ms since epoch.
 qint64 parseTime(const QJsonValue &value);
 }
