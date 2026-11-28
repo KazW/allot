@@ -5,3 +5,9 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 shellcheck -x "$root"/.mise/tasks/* "$root"/tests/cli/*.sh "$root"/tests/cli/lib.bash
+
+# The AUR package and the local one ship the same install script.
+cmp -s pkgbuild/allot.install aur/allot.install || {
+  echo "aur/allot.install differs from pkgbuild/allot.install" >&2
+  exit 1
+}

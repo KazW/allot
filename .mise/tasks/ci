@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run all CI checks"
+#MISE depends=["lint", "test"]
+set -euo pipefail
