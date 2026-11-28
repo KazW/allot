@@ -41,6 +41,23 @@ sandbox_die() {
   exit 1
 }
 
+# Die unless <path>, with every symlink resolved, lies inside the sandbox.
+sandbox_inside() {
+  local resolved
+  resolved="$(realpath -m "$1")"
+  [[ $resolved/ == "${SANDBOX_ROOT:?}"/* ]] || sandbox_die "$1 resolves to $resolved, outside the sandbox $SANDBOX_ROOT"
+}
+
+# Reads Qt's output (QT_MESSAGE_PATTERN="QTMSG[%{type}] %{message}") on stdin
+# and prints the lines that are problems: typed warning/critical/fatal
+# messages whatever their wording, and untyped output (a GTK or loader
+# message) that says warning or error.
+sandbox_qt_problems() {
+  awk '/^sandbox: / || /^QTMSG\[(debug|info)\]/ { next }
+       /^QTMSG\[/ { print; next }
+       tolower($0) ~ /warning|error|binding loop/ { print }'
+}
+
 sandbox_setup() {
   local root real stub
   root="$(realpath -m "${1:?sandbox_setup needs a directory}")"
@@ -64,9 +81,16 @@ sandbox_setup() {
   export ALLOT_MCP_LOG="$root/mcp.log"
   unset "${SANDBOX_UNSET_VARS[@]}"
 
+  # A reused sandbox may hold symlinks: resolve every destination and refuse
+  # anything outside the root before the first write.
+  local dir
+  for dir in "$ALLOT_CLAUDE_DIR/projects" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" \
+    "$XDG_CACHE_HOME" "$root/work" "$root/stubs" "$XDG_RUNTIME_DIR"; do
+    sandbox_inside "$dir"
+  done
+  for stub in "${SANDBOX_STUBS[@]}"; do sandbox_inside "$root/stubs/$stub"; done
   mkdir -p "$ALLOT_CLAUDE_DIR/projects" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" \
-    "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$root/work" "$root/stubs"
-  mkdir -p "$XDG_RUNTIME_DIR"
+    "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$root/work" "$root/stubs" "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
 
   for stub in "${SANDBOX_STUBS[@]}"; do

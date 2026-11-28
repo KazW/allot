@@ -6,6 +6,7 @@ set -euo pipefail
 # Same sandbox as `mise run sandbox`. The window runs offscreen for a few
 # seconds (the ALLOT_SCREENSHOT hook in main.cpp grabs it and quits), and any
 # Qt warning or error on stderr fails the task.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
 shot="" pass=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,13 +22,23 @@ done
 # screenshot lands in the sandbox, then moves to --shot.
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+# Typed messages, so a warning is caught whatever its wording.
 export QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 ALLOT_SCREENSHOT="$scratch/shot.png"
+export QT_MESSAGE_PATTERN='QTMSG[%{type}] %{message}'
+limit="${ALLOT_WINDOW_TIMEOUT:-20}"
 status=0
-mise run sandbox -- "${pass[@]}" open 2>"$scratch/stderr" || status=$?
+# A binary without the screenshot hook never quits: bound the run. (The
+# sandbox script directly, not mise: the build is this task's dependency.)
+timeout -k 2 "$limit" bash "$root/.mise/tasks/sandbox/_default" "${pass[@]}" open 2>"$scratch/stderr" || status=$?
 cat "$scratch/stderr" >&2
+if ((status == 124)); then echo "sandbox:window: the binary didn't finish the capture in ${limit}s (no screenshot hook?)" >&2; exit 1; fi
 if ((status != 0)); then echo "sandbox:window: the window exited $status" >&2; exit 1; fi
-if grep -Ev '^sandbox: |^\[sandbox' "$scratch/stderr" | grep -Eiq 'warning|error|binding loop'; then
-  echo "sandbox:window: warnings or errors in stderr" >&2
+# shellcheck source=tests/sandbox.bash
+source "$root/tests/sandbox.bash"
+problems="$(sandbox_qt_problems <"$scratch/stderr")"
+if [[ -n $problems ]]; then
+  echo "sandbox:window: warnings or errors in stderr:" >&2
+  echo "$problems" >&2
   exit 1
 fi
 [[ -s $scratch/shot.png ]] || { echo "sandbox:window: no screenshot was taken" >&2; exit 1; }

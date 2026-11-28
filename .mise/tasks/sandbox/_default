@@ -40,11 +40,23 @@ fi
 sandbox_setup "$dir"
 
 if [[ -n $seed ]]; then
-  [[ ! -d $seed/projects ]] || cp -r "$seed/projects/." "$ALLOT_CLAUDE_DIR/projects/"
+  seed="$(realpath "$seed")"
+  # Nothing may lead out of the seed or the sandbox: a symlink in the seed
+  # that resolves elsewhere, or one already sitting in the destination, would
+  # copy or write through to real files.
+  while IFS= read -r -d '' link; do
+    target="$(realpath -m "$link")"
+    [[ $target/ == "$seed"/* ]] || sandbox_die "seed symlink $link resolves outside the seed ($target)"
+  done < <(find "$seed" -type l -print0)
+  while IFS= read -r -d '' link; do
+    sandbox_inside "$link"
+  done < <(find "$ALLOT_CLAUDE_DIR/projects" -type l -print0)
   mkdir -p "$ALLOT_CONFIG_DIR"
-  [[ ! -f $seed/budgets.json ]] || cp "$seed/budgets.json" "$ALLOT_CONFIG_DIR/budgets.json"
-  [[ ! -f $seed/omarchy-claude.json ]] || cp "$seed/omarchy-claude.json" "$ALLOT_OMARCHY_USAGE"
-  [[ ! -f $seed/accounts.json ]] || cp "$seed/accounts.json" "$ALLOT_ACCOUNTS"
+  for dest in "$ALLOT_CONFIG_DIR/budgets.json" "$ALLOT_OMARCHY_USAGE" "$ALLOT_ACCOUNTS"; do sandbox_inside "$dest"; done
+  [[ ! -d $seed/projects ]] || cp -rL "$seed/projects/." "$ALLOT_CLAUDE_DIR/projects/"
+  [[ ! -f $seed/budgets.json ]] || cp -L "$seed/budgets.json" "$ALLOT_CONFIG_DIR/budgets.json"
+  [[ ! -f $seed/omarchy-claude.json ]] || cp -L "$seed/omarchy-claude.json" "$ALLOT_OMARCHY_USAGE"
+  [[ ! -f $seed/accounts.json ]] || cp -L "$seed/accounts.json" "$ALLOT_ACCOUNTS"
 fi
 
 echo "sandbox: $dir" >&2
