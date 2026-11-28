@@ -44,7 +44,7 @@ fi
 [[ -s $scratch/shot.png ]] || { echo "sandbox:window: no screenshot was taken" >&2; exit 1; }
 if [[ -n $shot ]]; then
   mkdir -p "$(dirname "$shot")"
-  cp "$scratch/shot.png" "$shot"
+  sandbox_install "$scratch/shot.png" "$shot" anywhere
   echo "sandbox:window: screenshot saved to $shot"
 fi
 echo "sandbox:window: ok"

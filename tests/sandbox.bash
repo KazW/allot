@@ -58,6 +58,46 @@ sandbox_qt_problems() {
        tolower($0) ~ /warning|error|binding loop/ { print }'
 }
 
+# Every write the sandbox scripts make goes through these helpers, so nothing
+# is created, copied, appended or chmodded through a symlink or into a
+# directory by mistake.
+
+# Die unless <path> is a place a regular file can be written: not a symlink,
+# not a directory, and (unless "anywhere") inside the sandbox.
+sandbox_dest() {
+  [[ ! -L $1 ]] || sandbox_die "$1 is a symlink"
+  [[ ! -d $1 ]] || sandbox_die "$1 is a directory"
+  [[ ${2:-} == anywhere ]] || sandbox_inside "$1"
+}
+
+# sandbox_mkdir <dir>...: mkdir -p, after each resolves inside the sandbox.
+sandbox_mkdir() {
+  local dir
+  for dir in "$@"; do sandbox_inside "$dir"; done
+  mkdir -p "$@"
+}
+
+# sandbox_install <source> <dest> [anywhere]: copy one file, never into a
+# directory and never through a symlink at the destination.
+sandbox_install() {
+  sandbox_dest "$2" "${3:-}"
+  cp -LT "$1" "$2"
+}
+
+# sandbox_emit <dest> <mode>: write stdin to <dest> with <mode>.
+sandbox_emit() {
+  sandbox_dest "$1"
+  cat >"$1"
+  chmod "$2" "$1"
+}
+
+# Die if any symlink already in the sandbox leads out of it (a reused one).
+sandbox_check_links() {
+  local link
+  [[ -d $SANDBOX_ROOT ]] || return 0
+  while IFS= read -r -d '' link; do sandbox_inside "$link"; done < <(find "$SANDBOX_ROOT" -type l -print0)
+}
+
 sandbox_setup() {
   local root real stub
   root="$(realpath -m "${1:?sandbox_setup needs a directory}")"
@@ -81,21 +121,18 @@ sandbox_setup() {
   export ALLOT_MCP_LOG="$root/mcp.log"
   unset "${SANDBOX_UNSET_VARS[@]}"
 
-  # A reused sandbox may hold symlinks: resolve every destination and refuse
-  # anything outside the root before the first write.
-  local dir
-  for dir in "$ALLOT_CLAUDE_DIR/projects" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" \
-    "$XDG_CACHE_HOME" "$root/work" "$root/stubs" "$XDG_RUNTIME_DIR"; do
-    sandbox_inside "$dir"
-  done
-  for stub in "${SANDBOX_STUBS[@]}"; do sandbox_inside "$root/stubs/$stub"; done
-  mkdir -p "$ALLOT_CLAUDE_DIR/projects" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" \
-    "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$root/work" "$root/stubs" "$XDG_RUNTIME_DIR"
+  # A reused sandbox may hold symlinks: check them all, then write only
+  # through the helpers.
+  sandbox_check_links
+  sandbox_mkdir "$ALLOT_CLAUDE_DIR/projects" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_DATA_HOME" \
+    "$XDG_CACHE_HOME" "$root/work" "$root/stubs" "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
 
+  # The files the stubs and allot append to, which must not be links.
+  sandbox_dest "$root/stub.log"
+  sandbox_dest "$ALLOT_MCP_LOG"
   for stub in "${SANDBOX_STUBS[@]}"; do
-    printf '#!/bin/sh\necho "%s $*" >>"%s/stub.log"\nexit 1\n' "$stub" "$root" >"$root/stubs/$stub"
-    chmod +x "$root/stubs/$stub"
+    printf '#!/bin/sh\necho "%s $*" >>"%s/stub.log"\nexit 1\n' "$stub" "$root" | sandbox_emit "$root/stubs/$stub" +x
   done
   case ":$PATH:" in *":$root/stubs:"*) ;; *) export PATH="$root/stubs:$PATH" ;; esac
 
