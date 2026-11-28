@@ -37,6 +37,7 @@ void Budgets::fromJson(const QJsonObject &o) {
     m_budgets.clear();
     m_names.clear();
     m_merges.clear();
+    m_order.clear();
     const QJsonObject names = o.value("names").toObject();
     for (auto it = names.begin(); it != names.end(); ++it)
         if (!it.value().toString().trimmed().isEmpty())

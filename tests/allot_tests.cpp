@@ -543,6 +543,38 @@ private slots:
         QCOMPARE(budgets.toJson().value("projects"), before.value("projects"));
     }
 
+    // Undo restores a snapshot onto an object that already holds the later
+    // state (the window loads the file, then calls fromJson): nothing of the
+    // later merge order may survive.
+    void restoringASnapshotRestoresTheMergeOrder() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/z", {40, -1});
+        budgets.set("/work/a", {25, -1});
+        budgets.setName("/work/target", "shop");
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QVERIFY(budgets.merge("/work/a", "/work/target"));
+        const QJsonObject saved = budgets.toJson();
+        budgets.unmerge("/work/z");
+        QCOMPARE(budgets.effective("/work/target").weekly, 25.0);
+        budgets.setName("/work/other", "extra");
+        budgets.fromJson(saved);
+        QCOMPARE(budgets.mergedInto("/work/target"), (QStringList{"/work/z", "/work/a"}));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        QCOMPARE(budgets.toJson(), saved);
+
+        // The window's path: load the later file, then restore the snapshot.
+        QVERIFY(budgets.save());
+        Budgets later(dir.filePath("budgets.json"));
+        QVERIFY(later.load());
+        later.unmerge("/work/z");
+        later.merge("/work/z", "/work/target");  // z now joined last: order a, z
+        QCOMPARE(later.effective("/work/target").weekly, 25.0);
+        later.fromJson(saved);
+        QCOMPARE(later.effective("/work/target").weekly, 40.0);
+        QCOMPARE(later.toJson(), saved);
+    }
+
     void refusesSelfMergesAndCycles() {
         Budgets budgets;
         QString error;
