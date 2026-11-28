@@ -25,6 +25,17 @@
 namespace {
 const qint64 Hour = 3600 * 1000;
 
+// A reading without a session or account, so each test names only what it checks.
+Reading reading(qint64 ts, const QString &window, double percent, qint64 resetsAt, const QString &source) {
+    Reading r;
+    r.ts = ts;
+    r.window = window;
+    r.percent = percent;
+    r.resetsAt = resetsAt;
+    r.source = source;
+    return r;
+}
+
 QByteArray assistantLine(const QString &id, const QString &ts, qint64 out, const QString &cwd = "/work/app",
                          const QString &model = "claude-opus-5-5", bool iterations = false) {
     QJsonObject usage{{"input_tokens", iterations ? 0 : 10}, {"output_tokens", iterations ? 0 : out},
@@ -151,7 +162,7 @@ private slots:
             samples.append({t + Hour / 2, "sonnet", sonnet});
             percent += 2e-6 * opus + 1.2e-6 * sonnet + (step == 7 ? 5.0 : 0.0);
             t += Hour;
-            readings.append({t, "weekly", percent, reset, "statusline"});
+            readings.append(reading(t, "weekly", percent, reset, "statusline"));
         }
         const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
         QVERIFY(fit.calibrated);
@@ -174,7 +185,7 @@ private slots:
             for (int i = 0; i < 8; ++i) {
                 samples.append({base + i * Hour + Hour / 2, "opus", 500000});
                 percent += rate * 500000;
-                readings.append({base + (i + 1) * Hour, "weekly", percent, reset - (1 - w) * week, "statusline"});
+                readings.append(reading(base + (i + 1) * Hour, "weekly", percent, reset - (1 - w) * week, "statusline"));
             }
         }
         const Fit fit = Calibration::fit("weekly", readings, samples, 0.5);
@@ -186,11 +197,11 @@ private slots:
     // older and lower than another session's: only new highs make steps.
     void stepsIgnoreStaleReadings() {
         const qint64 reset = 1000 * Hour;
-        const QVector<Reading> readings{{10 * Hour, "session", 10, reset, "statusline"},
-                                        {11 * Hour, "session", 9, reset, "statusline"},
-                                        {12 * Hour, "session", 11, reset, "statusline"},
-                                        {13 * Hour, "session", 10, reset, "statusline"},
-                                        {14 * Hour, "session", 12, reset, "statusline"}};
+        const QVector<Reading> readings{reading(10 * Hour, "session", 10, reset, "statusline"),
+                                        reading(11 * Hour, "session", 9, reset, "statusline"),
+                                        reading(12 * Hour, "session", 11, reset, "statusline"),
+                                        reading(13 * Hour, "session", 10, reset, "statusline"),
+                                        reading(14 * Hour, "session", 12, reset, "statusline")};
         const auto steps = Calibration::steps(readings, 1.0);
         QCOMPARE(steps.size(), 2);
         QCOMPARE(steps[0].from, 10 * Hour);
@@ -201,7 +212,7 @@ private slots:
     // A window's first reading is a step from 0% at its reset.
     void stepsStartAtTheReset() {
         const qint64 reset = 300 * Hour;
-        const auto steps = Calibration::steps({{200 * Hour, "weekly", 40, reset, "omarchy"}}, 1.0);
+        const auto steps = Calibration::steps({reading(200 * Hour, "weekly", 40, reset, "omarchy")}, 1.0);
         QCOMPARE(steps.size(), 1);
         QCOMPARE(steps[0].from, reset - 7 * 24 * Hour);
         QCOMPARE(steps[0].delta, 40.0);
@@ -285,9 +296,9 @@ private slots:
     void recordsOnlyChangedReadings() {
         QTemporaryDir dir;
         Store store(dir.filePath("allot.db"));
-        QCOMPARE(Readings::record(store, {{1000, "weekly", 10, 5000, "statusline"}}), 1);
-        QCOMPARE(Readings::record(store, {{2000, "weekly", 10, 5000, "statusline"}}), 0);
-        QCOMPARE(Readings::record(store, {{3000, "weekly", 10.1, 5000, "statusline"}}), 1);
+        QCOMPARE(Readings::record(store, {reading(1000, "weekly", 10, 5000, "statusline")}), 1);
+        QCOMPARE(Readings::record(store, {reading(2000, "weekly", 10, 5000, "statusline")}), 0);
+        QCOMPARE(Readings::record(store, {reading(3000, "weekly", 10.1, 5000, "statusline")}), 1);
     }
 
     void reportSplitsTheOfficialPercentage() {
@@ -298,7 +309,7 @@ private slots:
         write(projects + "/-work-b/s.jsonl", assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/b"));
         Store store(dir.filePath("allot.db"));
         Scanner(store, projects).scanAll();
-        Readings::record(store, {{now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + 24 * Hour, "omarchy"}});
+        Readings::record(store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + 24 * Hour, "omarchy")});
         Budgets budgets(dir.filePath("budgets.json"));
         budgets.set("/work/a", {20, -1});
         const Report r = Reports::build(store, budgets, now.toMSecsSinceEpoch());
@@ -464,7 +475,7 @@ private slots:
         delete store;
         store = new Store(dir.filePath("allot.db"));
         Scanner(*store, projects).scanAll();
-        Readings::record(*store, {{now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + 24 * Hour, "omarchy"}});
+        Readings::record(*store, {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + 24 * Hour, "omarchy")});
         if (keep)
             *keep = store;
         return Reports::build(*store, budgets, now.toMSecsSinceEpoch());
