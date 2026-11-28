@@ -837,7 +837,8 @@ class AllotTests : public QObject {
         for (const auto &f : {command, font})
             QVERIFY(QFile::setPermissions(f, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         write(response, "{\"int\":0}");
-        const Theme theme(dir.path(), nullptr, command, font);
+        // Not const: the hyprctl and font processes finish later and set its radius and font.
+        Theme theme(dir.path(), nullptr, command, font);  // NOLINT(misc-const-correctness)
         QCOMPARE(theme.radius(), 0);
         write(response, "{\"int\":6}");
         QTRY_COMPARE(theme.radius(), 6);
