@@ -1,7 +1,58 @@
 #include "app/sessionservice.h"
 
-void SessionService::recordSession(const SessionAccount &session) {
-    if (session.session.isEmpty() || session.account.isEmpty())
+#include <algorithm>
+
+void SessionService::recordSession(const SessionEvent &event, const QString &account) {
+    if (event.session.isEmpty() || account.isEmpty())
         return;
-    m_store.recordSession(session);
+    m_store.recordSession({event.session, account, m_clock.now()});
+}
+
+SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
+    SessionView result;
+    result.report = m_reports.build(budgets, {account});
+    // The transcript's folder names the project exactly; the working
+    // directories are the fallback.
+    for (const QString &directory : event.directories)
+        if (!result.project)
+            if (const ProjectUsage *p = result.report.find(m_projects.canonical(directory)))
+                result.project = *p;
+    return result;
+}
+
+SessionView SessionService::statusLine(const SessionEvent &event) {
+    if (!event.transcript.isEmpty())
+        m_sync.scanTranscript(event.transcript);
+
+    // The status line runs with the session's CLAUDE_CONFIG_DIR, so this is
+    // the account whose plan the numbers describe.
+    const QString account = m_accounts.currentAccount();
+    const qint64 now = m_clock.now();
+    recordSession(event, account);
+    // The numbers are the headers of this session's last response, so they
+    // are dated by that response, not by now: an idle session keeps showing
+    // what was true when it last spoke.
+    const qint64 spoke = m_store.lastMessageAt(event.session);
+    QVector<Reading> readings = event.readings;
+    for (auto &reading : readings) {
+        reading.ts = spoke > 0 ? std::min(spoke, now) : now;
+        reading.account = account;
+    }
+    m_readings.record(readings);
+
+    Budgets budgets;
+    m_budgets.load(budgets);
+    return view(event, budgets, account);
+}
+
+std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &event) {
+    if (!event.transcript.isEmpty())
+        m_sync.scanTranscript(event.transcript);
+    Budgets budgets;
+    if (!m_budgets.load(budgets).ok())
+        return std::nullopt;
+    // Budgets are held against the plan of the account this session runs as.
+    const QString account = m_accounts.currentAccount();
+    recordSession(event, account);
+    return view(event, budgets, account);
 }

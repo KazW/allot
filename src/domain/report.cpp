@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QJsonArray>
+#include <algorithm>
 #include <cmath>
 
 QString WindowUsage::state() const {
@@ -19,6 +20,16 @@ QString ProjectUsage::state() const {
         if (order.indexOf(u->state()) > order.indexOf(worst))
             worst = u->state();
     return worst;
+}
+
+double ProjectUsage::remaining() const {
+    double remaining = -1;
+    for (const WindowUsage *u : {&weekly, &session, &fable})
+        if (u->budget >= 0 && u->percent >= 0) {
+            const double left = std::max(0.0, u->budget - u->percent);
+            remaining = remaining < 0 ? left : std::min(remaining, left);
+        }
+    return remaining;
 }
 
 WindowUsage &ProjectUsage::usage(const QString &window) {

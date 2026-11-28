@@ -12,7 +12,6 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
-namespace ClaudeSetup {
 namespace {
 QJsonObject readJson(const QString &path, bool *ok = nullptr, QString *error = nullptr) {
     QFile file(path);
@@ -62,7 +61,7 @@ QStringList accountsWithoutMcp() {
 }
 
 bool runClaude(const QStringList &args, QString *error, const QString &configDir = {}) {
-    const QString claude = claudeBinary();
+    const QString claude = ClaudeSetup::claudeBinary();
     if (claude.isEmpty()) {
         *error = "The claude command isn't on PATH, so the MCP server couldn't be registered";
         return false;
@@ -100,12 +99,12 @@ bool writeSettings(const QJsonObject &settings, QString *error) {
 }
 }
 
-QString claudeBinary() {
+QString ClaudeSetup::claudeBinary() {
     const QString overridden = qEnvironmentVariable("ALLOT_CLAUDE_BIN");
     return overridden.isEmpty() ? QStandardPaths::findExecutable("claude") : overridden;
 }
 
-QJsonObject Status::toJson() const {
+QJsonObject SetupStatus::toJson() const {
     return {{"connected", connected()},
             {"mcp", mcp},
             {"hook", hook},
@@ -113,8 +112,8 @@ QJsonObject Status::toJson() const {
             {"otherStatusLine", otherStatusLine.isEmpty() ? QJsonValue() : QJsonValue(otherStatusLine)}};
 }
 
-Status status() {
-    Status s;
+SetupStatus ClaudeSetup::status() const {
+    SetupStatus s;
     const QJsonObject settings = readJson(Paths::claudeSettings());
     s.hook = hasHook(settings);
     const QString statusLine = settings.value("statusLine").toObject().value("command").toString();
@@ -125,8 +124,10 @@ Status status() {
     return s;
 }
 
-bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStringList *done) {
-    const Status before = status();
+namespace {
+bool setUp(const ClaudeSetup &claude, const QString &binary, bool replaceStatusLine, QString *error,
+           QStringList *done) {
+    const SetupStatus before = claude.status();
     if (!before.otherStatusLine.isEmpty() && !replaceStatusLine) {
         *error = QStringLiteral("Claude Code already has a status line (%1). allot reads the plan's usage through "
                                 "its own, so run `allot claude setup --replace-statusline` to swap it")
@@ -170,8 +171,8 @@ bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStrin
     return !changed || writeSettings(settings, error);
 }
 
-bool remove(QString *error, QStringList *done) {
-    const Status before = status();
+bool takeDown(const ClaudeSetup &claude, QString *error, QStringList *done) {
+    const SetupStatus before = claude.status();
     const Accounts accounts = ClaudeAccounts().accounts();
     const QStringList missing = accountsWithoutMcp();
     for (const auto &account : accounts.all()) {
@@ -219,4 +220,20 @@ bool remove(QString *error, QStringList *done) {
     }
     return !changed || writeSettings(settings, error);
 }
+}
+
+SetupResult ClaudeSetup::connect(const SetupRequest &request) {
+    SetupResult result;
+    if (!setUp(*this, request.binary, request.replaceStatusLine, &result.error, &result.done))
+        return result;
+    result.error.clear();
+    return result;
+}
+
+SetupResult ClaudeSetup::disconnect() {
+    SetupResult result;
+    if (!takeDown(*this, &result.error, &result.done))
+        return result;
+    result.error.clear();
+    return result;
 }

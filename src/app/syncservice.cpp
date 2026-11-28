@@ -2,6 +2,12 @@
 
 ScanResult SyncService::scan(const ScanProgress &progress) { return m_scanner.scanAll(progress); }
 
+ScanResult SyncService::refresh(const ScanProgress &progress) {
+    const ScanResult result = scan(progress);
+    importReadings();
+    return result;
+}
+
 void SyncService::scanTranscript(const QString &path) { m_scanner.scanFile(path); }
 
 int SyncService::importReadings() { return m_readings.import(m_source, m_accounts.accounts().primary()); }

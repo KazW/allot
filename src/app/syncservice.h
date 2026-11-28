@@ -17,6 +17,9 @@ class SyncService {
 
     // Reads the new usage, with progress for a first run that reads gigabytes.
     ScanResult scan(const ScanProgress &progress = {});
+    // Reads the new usage and takes in the polled readings: everything a
+    // report needs to be current.
+    ScanResult refresh(const ScanProgress &progress = {});
     // Reads one transcript, when its path is already known.
     void scanTranscript(const QString &path);
     // Takes in the plan's readings from the polling source.

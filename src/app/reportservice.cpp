@@ -3,20 +3,8 @@
 #include "app/attribution.h"
 #include "domain/window.h"
 
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <algorithm>
-
-// A worktree workspace (a bare repo in <name>/.repo, as mkws makes, or
-// <name>/.bare) puts every checkout in a folder named after its branch, so
-// "master" alone says nothing: name it "<name>/master".
-QString ReportService::displayName(const QString &path) {
-    const QFileInfo info(path);
-    const QString parent = info.absolutePath();
-    if (QFileInfo::exists(parent + "/.repo") || QFileInfo::exists(parent + "/.bare"))
-        return QFileInfo(parent).fileName() + "/" + info.fileName();
-    return info.fileName();
-}
 
 namespace {
 struct Row {
@@ -172,7 +160,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     }
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         it->renamed = !budgets.name(it.key()).isEmpty();
-        it->name = it->renamed ? budgets.name(it.key()) : displayName(it.key());
+        it->name = it->renamed ? budgets.name(it.key()) : m_names.displayName(it.key());
         it->merged = budgets.mergedInto(it.key());
     }
     // Each merged path points straight at the project it ends up in, so a

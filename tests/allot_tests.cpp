@@ -25,6 +25,7 @@
 #include "infra/omarchy/translator.h"
 #include "infra/omarchy/usage.h"
 #include "infra/sqlite/store.h"
+#include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
 
 namespace {
@@ -370,9 +371,9 @@ class AllotTests : public QObject {
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         Budgets budgets;
         budgets.set("/work/a", {20, -1});
-        const Report r =
-            ReportService(store, store, OmarchyUsage(), ClaudeAccounts(), FakeClock(now.toMSecsSinceEpoch()))
-                .build(budgets);
+        const Report r = ReportService(store, store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
+                                       FakeClock(now.toMSecsSinceEpoch()))
+                             .build(budgets);
         QVERIFY(r.weekly.known);
         QCOMPARE(r.weekly.current, 40.0);
         const ProjectUsage *a = r.find("/work/a/src");
@@ -432,7 +433,9 @@ class AllotTests : public QObject {
             const FakeClock clock(now);
             const OmarchyUsage readings;
             const ClaudeAccounts accounts;
-            const ReportService reports(store, store, readings, accounts, clock);
+            const GitWorkspace workspaces;
+            const ProjectNames names(workspaces);
+            const ReportService reports(store, store, readings, accounts, names, clock);
             NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
         };
         // Crossing the line, then many refreshes with more usage and readings
@@ -476,7 +479,9 @@ class AllotTests : public QObject {
             const FakeClock clock(now);
             const OmarchyUsage readings;
             const ClaudeAccounts accounts;
-            const ReportService reports(store, store, readings, accounts, clock);
+            const GitWorkspace workspaces;
+            const ProjectNames names(workspaces);
+            const ReportService reports(store, store, readings, accounts, names, clock);
             FakeNotifier notifier;
             NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
             const QMutexLocker l(&lock);
@@ -552,7 +557,8 @@ class AllotTests : public QObject {
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
-        return ReportService(*store, *store, OmarchyUsage(), ClaudeAccounts(), FakeClock(now.toMSecsSinceEpoch()))
+        return ReportService(*store, *store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
+                             FakeClock(now.toMSecsSinceEpoch()))
             .build(budgets);
     }
 

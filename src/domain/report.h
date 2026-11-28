@@ -49,6 +49,9 @@ struct ProjectUsage {
     WindowUsage weekly, session, fable;
     QMap<QString, Tokens> weeklyByModel;
     [[nodiscard]] QString state() const;  // the worst of the windows
+    // How much of its tightest budget the project has left, in percent of
+    // the plan; -1 when no window has both a budget and an estimate.
+    [[nodiscard]] double remaining() const;
     WindowUsage &usage(const QString &window);
     [[nodiscard]] const WindowUsage &usage(const QString &window) const;
 };

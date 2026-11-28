@@ -2,6 +2,7 @@
 
 #include "app/budgetservice.h"
 #include "app/notificationservice.h"
+#include "app/projectnames.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
@@ -13,6 +14,9 @@
 #include "infra/omarchy/usage.h"
 #include "infra/sqlite/store.h"
 #include "infra/system/clock.h"
+#include "infra/workspace/gitworkspace.h"
+#include "infra/claude/projects.h"
+#include "infra/claude/setup.h"
 
 #include <QString>
 #include <memory>
@@ -31,7 +35,6 @@ class Runtime {
     [[nodiscard]] QString error() const { return m_error; }
 
     // Everything below needs open() to have succeeded.
-    SqliteStore &store() { return *m_store; }
     SyncService &sync() { return *m_sync; }
     ReportService &reports() { return *m_reports; }
     ReadingService &readings() { return *m_readings; }
@@ -40,6 +43,9 @@ class Runtime {
     // The budgets file needs no database, so this works before open().
     NotificationService &alerts() { return *m_alerts; }
     [[nodiscard]] const AccountSource &accounts() const { return m_accounts; }
+    [[nodiscard]] const ProjectNames &names() const { return m_names; }
+    ProjectResolver &projects() { return m_projects; }
+    AgentSetup &agentSetup() { return m_setup; }
     BudgetService &budgets() { return m_budgets; }
 
   private:
@@ -47,6 +53,10 @@ class Runtime {
     OmarchyUsage m_readingSource;
     NotifySend m_notifier;
     ClaudeAccounts m_accounts;
+    ClaudeProjects m_projects;
+    ClaudeSetup m_setup;
+    GitWorkspace m_workspaces;
+    ProjectNames m_names{m_workspaces};
     BudgetFile m_budgetFile;
     BudgetService m_budgets{m_budgetFile};
     QString m_error;

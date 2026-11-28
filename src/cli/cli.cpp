@@ -4,7 +4,7 @@
 #include "cli/daemon.h"
 #include "domain/budgets.h"
 #include "infra/claude/accounts.h"
-#include "infra/claude/readings.h"
+#include "infra/claude/hookinput.h"
 #include "infra/claude/scanner.h"
 #include "infra/claude/setup.h"
 #include "infra/paths.h"
@@ -57,7 +57,9 @@ QString accountArg(const AccountSource &accounts, const QStringList &args) {
     return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : accounts.commandLineAccount();
 }
 
-QString projectPath(const QString &directory) { return Scanner::canonicalProject(QDir(directory).absolutePath()); }
+QString projectPath(const ProjectResolver &projects, const QString &directory) {
+    return projects.canonical(QDir(directory).absolutePath());
+}
 
 QByteArray readStdin() {
     QFile in;
@@ -166,8 +168,7 @@ int status(const QStringList &args) {
         return fail(c.runtime.error(), json);
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
         return fail(loaded.error, json);
-    c.runtime.sync().scan();
-    c.runtime.sync().importReadings();
+    c.runtime.sync().refresh();
     const Report r = c.runtime.reports().build(c.budgets, {accountArg(c.runtime.accounts(), args)});
     if (all) {
         if (json) {
@@ -229,7 +230,7 @@ int budget(const QStringList &args) {
 
     if (args.size() < 2 || args.value(1).startsWith("--"))
         return fail("Name the project directory: allot budget " + action + " DIR", json);
-    const QString project = projectPath(args.value(1));
+    const QString project = projectPath(runtime.projects(), args.value(1));
 
     BudgetEdit edit;
     if (action == "clear") {
@@ -313,7 +314,7 @@ int project(const QStringList &args) {
     if (action == "rename") {
         if (operands.isEmpty())
             return fail("Name the project directory: allot project rename DIR NAME", json);
-        const QString dir = projectPath(operands.value(0));
+        const QString dir = projectPath(runtime.projects(), operands.value(0));
         if (clear == (operands.size() > 1) || operands.size() > 2)
             return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
                               : "Give the new name: allot project rename DIR NAME (or --clear)",
@@ -323,7 +324,7 @@ int project(const QStringList &args) {
             return fail("The name can't be empty; use --clear to go back to the folder name", json);
         if (const BudgetEdit edit = runtime.budgets().rename(dir, name); !edit.ok())
             return fail(edit.error, json);
-        const QString shown = name.isEmpty() ? ReportService::displayName(dir) : name;
+        const QString shown = name.isEmpty() ? runtime.names().displayName(dir) : name;
         if (json)
             printJson({{"ok", true},
                        {"project", dir},
@@ -337,8 +338,8 @@ int project(const QStringList &args) {
     if (action == "merge") {
         if (operands.size() != 2)
             return fail("Name both projects: allot project merge FROM INTO", json);
-        const QString from = projectPath(operands.value(0));
-        const QString into = projectPath(operands.value(1));
+        const QString from = projectPath(runtime.projects(), operands.value(0));
+        const QString into = projectPath(runtime.projects(), operands.value(1));
         const MergeEdit merged = runtime.budgets().merge(from, into);
         if (!merged.edit.ok())
             return fail(merged.edit.error, json);
@@ -368,7 +369,7 @@ int project(const QStringList &args) {
     if (action == "unmerge") {
         if (operands.size() != 1)
             return fail("Name the merged project: allot project unmerge FROM", json);
-        const QString from = projectPath(operands.value(0));
+        const QString from = projectPath(runtime.projects(), operands.value(0));
         if (!budgets.merges().contains(from))
             return fail(from + " isn't merged into another project", json);
         const QString into = budgets.merges().value(from);
@@ -492,48 +493,16 @@ int calibration(const QStringList &args) {
     return 0;
 }
 
-// The project of a Claude Code session: its transcript's folder names it
-// exactly; the working directory is the fallback.
-const ProjectUsage *sessionProject(const Report &r, const QJsonObject &input) {
-    const ProjectUsage *p = nullptr;
-    const QString projectDir = input.value("workspace").toObject().value("project_dir").toString();
-    for (const QString &dir : {projectDir, input.value("cwd").toString(),
-                               input.value("workspace").toObject().value("current_dir").toString()})
-        if (!p && !dir.isEmpty())
-            p = r.find(Scanner::canonicalProject(dir));
-    return p;
-}
-
 int statusLine() {
-    const QJsonObject input = QJsonDocument::fromJson(readStdin()).object();
+    const SessionEvent event = ClaudeHook::parse(QJsonDocument::fromJson(readStdin()).object());
     Runtime runtime;
     if (!runtime.open()) {
         out() << "allot: " << runtime.error() << Qt::endl;
         return 0;
     }
-    const QString transcript = input.value("transcript_path").toString();
-    if (!transcript.isEmpty())
-        runtime.sync().scanTranscript(transcript);
-
-    // The status line runs with the session's CLAUDE_CONFIG_DIR, so this is
-    // the account whose plan the numbers describe.
-    const QString session = input.value("session_id").toString();
-    const QString account = runtime.accounts().currentAccount();
-    const qint64 now = runtime.clock().now();
-    runtime.sessions().recordSession({session, account, now});
-    // The numbers are the headers of this session's last response, so they
-    // are dated by that response, not by now: an idle session keeps showing
-    // what was true when it last spoke.
-    const qint64 spoke = runtime.store().lastMessageAt(session);
-    QVector<Reading> readings = Readings::fromStatusLine(input, spoke > 0 ? std::min(spoke, now) : now);
-    for (auto &reading : readings)
-        reading.account = account;
-    runtime.readings().record(readings);
-
-    Budgets budgets;
-    runtime.budgets().load(budgets);
-    const Report r = runtime.reports().build(budgets, {account});
-    const ProjectUsage *p = sessionProject(r, input);
+    const SessionView session = runtime.sessions().statusLine(event);
+    const Report &r = session.report;
+    const ProjectUsage *p = session.project ? &*session.project : nullptr;
 
     // ANSI: the dim parts recede, and the project's state colors its numbers.
     const QString dim = "\033[2m";
@@ -566,23 +535,14 @@ int statusLine() {
 int hook() {
     // Never stop someone's work because allot itself broke: any failure here
     // lets the prompt through.
-    const QJsonObject input = QJsonDocument::fromJson(readStdin()).object();
+    const SessionEvent event = ClaudeHook::parse(QJsonDocument::fromJson(readStdin()).object());
     Runtime runtime;
     if (!runtime.open())
         return 0;
-    const QString transcript = input.value("transcript_path").toString();
-    if (!transcript.isEmpty())
-        runtime.sync().scanTranscript(transcript);
-    Budgets budgets;
-    if (!runtime.budgets().load(budgets).ok())
+    const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
+    if (!session || !session->project)
         return 0;
-    // Budgets are held against the plan of the account this session runs as.
-    const QString account = runtime.accounts().currentAccount();
-    runtime.sessions().recordSession({input.value("session_id").toString(), account, runtime.clock().now()});
-    const Report r = runtime.reports().build(budgets, {account});
-    const ProjectUsage *p = sessionProject(r, input);
-    if (!p)
-        return 0;
+    const ProjectUsage *p = &*session->project;
 
     QStringList over;
     QStringList near;
@@ -682,8 +642,9 @@ int barCommand(const QStringList &args) {
 int claude(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0, "status");
+    Runtime runtime;
     if (action == "status") {
-        const ClaudeSetup::Status s = ClaudeSetup::status();
+        const SetupStatus s = runtime.agentSetup().status();
         if (json) {
             printJson(s.toJson());
         } else {
@@ -698,22 +659,20 @@ int claude(const QStringList &args) {
         }
         return s.connected() ? 0 : 1;
     }
-    QString error;
-    QStringList done;
-    bool ok = false;
+    SetupResult result;
     if (action == "setup")
-        ok = ClaudeSetup::setup(QCoreApplication::applicationFilePath(), args.contains("--replace-statusline"), &error,
-                                &done);
+        result = runtime.agentSetup().connect(
+            {QCoreApplication::applicationFilePath(), args.contains("--replace-statusline")});
     else if (action == "remove")
-        ok = ClaudeSetup::remove(&error, &done);
+        result = runtime.agentSetup().disconnect();
     else
         return fail("Unknown claude action " + action + "; use setup, remove, or status", json);
-    if (!ok)
-        return fail(error, json);
+    if (!result.ok())
+        return fail(result.error, json);
     if (json)
-        printJson({{"ok", true}, {"done", QJsonArray::fromStringList(done)}});
+        printJson({{"ok", true}, {"done", QJsonArray::fromStringList(result.done)}});
     else
-        out() << (done.isEmpty() ? QStringLiteral("Already done.") : done.join("\n")) << Qt::endl;
+        out() << (result.done.isEmpty() ? QStringLiteral("Already done.") : result.done.join("\n")) << Qt::endl;
     return 0;
 }
 }

@@ -81,7 +81,7 @@ void Backend::refresh() {
         Runtime runtime;
         if (!runtime.open())
             return {{"error", runtime.error()}};
-        runtime.sync().scan([self](qint64 done, qint64 total) {
+        runtime.sync().refresh([self](qint64 done, qint64 total) {
             QMetaObject::invokeMethod(
                 self.data(),
                 [self, done, total] {
@@ -93,7 +93,6 @@ void Backend::refresh() {
                 },
                 Qt::QueuedConnection);
         });
-        runtime.sync().importReadings();
         Budgets budgets;
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
             return {{"error", loaded.error}};
@@ -136,7 +135,7 @@ void Backend::setProblem(const QString &problem) {
 }
 
 void Backend::refreshClaude() {
-    const QVariantMap claude = ClaudeSetup::status().toJson().toVariantMap();
+    const QVariantMap claude = m_runtime.agentSetup().status().toJson().toVariantMap();
     if (claude != m_claude) {
         m_claude = claude;
         emit claudeChanged();
@@ -202,10 +201,9 @@ void Backend::redo() {
 }
 
 void Backend::connectClaude() {
-    QString error;
-    QStringList done;
-    if (!ClaudeSetup::setup(QCoreApplication::applicationFilePath(), false, &error, &done))
-        setProblem(error);
+    const SetupResult result = m_runtime.agentSetup().connect({QCoreApplication::applicationFilePath(), false});
+    if (!result.ok())
+        setProblem(result.error);
     else
         emit message(tr("Connected to Claude Code. New sessions get the budget hook, status line, and MCP server."));
     refreshClaude();

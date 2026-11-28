@@ -86,8 +86,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         *isError = true;
         return {{"error", runtime.error()}};
     }
-    runtime.sync().scan();
-    runtime.sync().importReadings();
+    runtime.sync().refresh();
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {
         *isError = true;
@@ -111,12 +110,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         }
         out.insert("project", Report::projectJson(*p));
         out.insert("state", p->state());
-        double remaining = -1;
-        for (const WindowUsage *u : {&p->weekly, &p->session, &p->fable})
-            if (u->budget >= 0 && u->percent >= 0) {
-                const double left = std::max(0.0, u->budget - u->percent);
-                remaining = remaining < 0 ? left : std::min(remaining, left);
-            }
+        const double remaining = p->remaining();
         out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
         return out;
     }
