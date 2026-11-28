@@ -67,6 +67,9 @@ sandbox_qt_problems() {
 sandbox_dest() {
   [[ ! -L $1 ]] || sandbox_die "$1 is a symlink"
   [[ ! -d $1 ]] || sandbox_die "$1 is a directory"
+  # A second hard link could be a real file's inode: writing or chmodding
+  # here would change it too.
+  [[ ! -e $1 || $(stat -c %h "$1") -le 1 ]] || sandbox_die "$1 has more than one hard link"
   [[ ${2:-} == anywhere ]] || sandbox_inside "$1"
 }
 
