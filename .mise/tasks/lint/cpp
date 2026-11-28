@@ -10,6 +10,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 # incremental. Directories for older flags are removed.
 key=$(cat "$root/warnings.pri" "$root/allot.pro" "$root/tests/allot_tests.pro" | sha256sum | cut -c1-12)
 out="$root/build/werror-$key"
+mkdir -p "$root/build"
 find "$root/build" -maxdepth 1 -name 'werror*' ! -name "werror-$key" -exec find {} -delete \;
 mkdir -p "$out/app" "$out/tests"
 
