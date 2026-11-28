@@ -30,3 +30,11 @@ expect "old file format" "$(jq -c --arg p "$project" '.projects[$p]' "$ALLOT_CON
 if allot budget set "$project" --window nonsense=5 2>/dev/null; then fail "accepted an unknown window"; fi
 if allot budget set "$project" --window weekly 2>/dev/null; then fail "accepted a window without a share"; fi
 allot budget clear "$project" >/dev/null
+
+# An option without its value is refused before anything is saved.
+allot budget set "$project" --weekly 20 >/dev/null
+if allot budget set "$project" --session 5 --window 2>/dev/null; then fail "accepted a trailing --window"; fi
+expect "nothing saved by the refused edit" "$(allot budget list --json | jq -r --arg p "$project" '.projects[$p].session')" null
+if allot budget set "$project" --weekly 25 --window fable 2>/dev/null; then fail "accepted --window without ="; fi
+expect "weekly unchanged" "$(allot budget list --json | jq -r --arg p "$project" '.projects[$p].weekly')" 20
+allot budget clear "$project" >/dev/null

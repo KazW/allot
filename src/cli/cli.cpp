@@ -269,8 +269,9 @@ int budget(const QStringList &args) {
             if (at >= 0)
                 wanted.append({w.id, args.value(at + 1)});
         }
-        for (qsizetype at = args.indexOf("--window"); at >= 0 && at + 1 < args.size();
-             at = args.indexOf("--window", at + 1)) {
+        for (qsizetype at = args.indexOf("--window"); at >= 0; at = args.indexOf("--window", at + 1)) {
+            if (at + 1 >= args.size())
+                return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.info()).join(", "), json);
             const QString given = args.value(at + 1);
             const QString id = given.section('=', 0, 0);
             if (!runtime.info().window(id))
