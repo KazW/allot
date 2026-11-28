@@ -19,3 +19,14 @@ if allot budget set "$project" 2>/dev/null; then fail "accepted no window"; fi
 
 allot budget clear "$project" >/dev/null
 expect "cleared" "$(allot budget list --json | jq -c .projects)" "{}"
+
+# The generic form names the window id, the same as the per-window flag does.
+allot budget set "$project" --window weekly=15 --window fable=5 --json >"$sandbox/out"
+expect "window weekly" "$(jq -r .weekly "$sandbox/out")" 15
+expect "window fable" "$(jq -r .fable "$sandbox/out")" 5
+allot budget set "$project" --fable 7 --json >"$sandbox/out"
+expect "fable flag" "$(jq -r .fable "$sandbox/out")" 7
+expect "old file format" "$(jq -c --arg p "$project" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"fable":7,"weekly":15}'
+if allot budget set "$project" --window nonsense=5 2>/dev/null; then fail "accepted an unknown window"; fi
+if allot budget set "$project" --window weekly 2>/dev/null; then fail "accepted a window without a share"; fi
+allot budget clear "$project" >/dev/null
