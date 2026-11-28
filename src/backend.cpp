@@ -187,7 +187,14 @@ bool Backend::rename(const QString &project, const QString &name) {
 }
 
 bool Backend::merge(const QString &from, const QString &into) {
-    return change([&](Budgets &b, QString &error) { return b.merge(from, into, &error); });
+    bool both = false;
+    const bool ok = change([&](Budgets &b, QString &error) {
+        both = b.get(from).isSet() && b.effective(into).isSet();
+        return b.merge(from, into, &error);
+    });
+    if (ok && both)
+        emit message(tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
+    return ok;
 }
 
 bool Backend::unmerge(const QString &from) {
