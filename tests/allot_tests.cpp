@@ -1559,6 +1559,20 @@ class AllotTests : public QObject {
         batch.messages = {good};
         QCOMPARE(store.commit(batch), 1);
         QCOMPARE(store.offset("/t/a"), qint64(100));
+
+        // A reading that can't be written undoes the batch as well (the table
+        // is gone, so the insert itself fails).
+        Reading reading;
+        reading.provider = "claude";
+        reading.ts = 1;
+        reading.window = "weekly";
+        reading.source = "limit";
+        batch.readings = {reading};
+        batch.path = "/t/b";
+        batch.offset = 7;
+        QVERIFY(QSqlQuery(store.db()).exec("DROP TABLE readings"));
+        QVERIFY(store.commit(batch) < 0);
+        QCOMPARE(store.offset("/t/b"), qint64(0));
     }
 
     // The scanner doesn't move its cursor past a batch the sink couldn't store.
@@ -1573,9 +1587,14 @@ class AllotTests : public QObject {
         const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
         QVERIFY(refused.failed);
         QVERIFY(cursor.positions.isEmpty());
-        const ScanResult taken =
-            scanner.scanAll(cursor, [](const ScanBatch &batch) { return static_cast<int>(batch.messages.size()); });
+        QVERIFY(cursor.projects.isEmpty());  // what the refused batch learned is forgotten with it
+        int linked = 0;
+        const ScanResult taken = scanner.scanAll(cursor, [&linked](const ScanBatch &batch) {
+            linked += static_cast<int>(batch.projects.size());
+            return static_cast<int>(batch.messages.size());
+        });
         QVERIFY(!taken.failed);
+        QCOMPARE(linked, 1);  // the retry hands over the folder's project again
         QCOMPARE(taken.messages, 1);
     }
 
@@ -1627,6 +1646,19 @@ class AllotTests : public QObject {
         QVERIFY(r.find("/p/a")->lists(*r.window("fake.week")));
         const QJsonArray listed = r.toJson().value("windows").toArray();
         QVERIFY(listed.first().toObject().value("primary").toBool());
+    }
+
+    // A budget set on an unbudgeted merge target is made from what governs it.
+    void changingSharesStartsFromTheGoverningBudget() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.setBudget("/p/donor", Budget::of({{"weekly", 25}, {"codex.weekly", 40}})).ok());
+        QVERIFY(service.merge("/p/donor", "/p/target").edit.ok());
+        QVERIFY(service.changeShares("/p/target", {{"weekly", 30}}).ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QCOMPARE(loaded.effective("/p/target").share("weekly"), 30.0);
+        QCOMPARE(loaded.effective("/p/target").share("codex.weekly"), 40.0);
     }
 
     void aSetupStatusSpeaksInParts() {
