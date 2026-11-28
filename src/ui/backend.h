@@ -1,6 +1,6 @@
 #pragma once
 
-#include "budgets.h"
+#include "domain/budgets.h"
 
 #include <QFutureWatcher>
 #include <QJsonObject>

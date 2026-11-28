@@ -1,7 +1,7 @@
-#include "calibration.h"
+#include "app/calibration.h"
 
-#include "readings.h"
-#include "usage.h"
+#include "infra/claude/readings.h"
+#include "domain/usage.h"
 
 #include <QJsonArray>
 #include <QSet>

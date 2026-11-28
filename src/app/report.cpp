@@ -1,8 +1,8 @@
-#include "report.h"
+#include "app/report.h"
 
-#include "paths.h"
-#include "readings.h"
-#include "store.h"
+#include "infra/paths.h"
+#include "infra/claude/readings.h"
+#include "infra/sqlite/store.h"
 
 #include <QDateTime>
 #include <QDir>

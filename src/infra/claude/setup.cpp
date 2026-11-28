@@ -1,7 +1,7 @@
-#include "claudesetup.h"
+#include "infra/claude/setup.h"
 
-#include "accounts.h"
-#include "paths.h"
+#include "infra/claude/accounts.h"
+#include "infra/paths.h"
 
 #include <QDir>
 #include <QFile>

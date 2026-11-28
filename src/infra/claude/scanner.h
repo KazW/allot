@@ -1,6 +1,6 @@
 #pragma once
 
-#include "usage.h"
+#include "domain/usage.h"
 
 #include <QHash>
 #include <QString>

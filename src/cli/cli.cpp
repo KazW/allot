@@ -1,15 +1,15 @@
-#include "cli.h"
+#include "cli/cli.h"
 
-#include "accounts.h"
-#include "budgets.h"
-#include "claudesetup.h"
-#include "daemon.h"
-#include "mcpserver.h"
-#include "paths.h"
-#include "readings.h"
-#include "report.h"
-#include "scanner.h"
-#include "store.h"
+#include "infra/claude/accounts.h"
+#include "domain/budgets.h"
+#include "infra/claude/setup.h"
+#include "cli/daemon.h"
+#include "mcp/mcpserver.h"
+#include "infra/paths.h"
+#include "infra/claude/readings.h"
+#include "app/report.h"
+#include "infra/claude/scanner.h"
+#include "infra/sqlite/store.h"
 
 #include <QCoreApplication>
 #include <QDateTime>

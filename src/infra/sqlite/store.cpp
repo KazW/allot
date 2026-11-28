@@ -1,6 +1,6 @@
-#include "store.h"
+#include "infra/sqlite/store.h"
 
-#include "paths.h"
+#include "infra/paths.h"
 
 #include <QDir>
 #include <QFileInfo>

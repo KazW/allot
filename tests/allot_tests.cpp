@@ -10,17 +10,17 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-#include "accounts.h"
-#include "budgets.h"
-#include "calibration.h"
-#include "daemon.h"
-#include "mcpserver.h"
-#include "readings.h"
-#include "report.h"
-#include "scanner.h"
-#include "store.h"
-#include "theme.h"
-#include "translator.h"
+#include "infra/claude/accounts.h"
+#include "domain/budgets.h"
+#include "app/calibration.h"
+#include "cli/daemon.h"
+#include "mcp/mcpserver.h"
+#include "infra/claude/readings.h"
+#include "app/report.h"
+#include "infra/claude/scanner.h"
+#include "infra/sqlite/store.h"
+#include "infra/omarchy/theme.h"
+#include "infra/omarchy/translator.h"
 
 namespace {
 const qint64 Hour = 3600LL * 1000;

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "accounts.h"
-#include "budgets.h"
-#include "calibration.h"
-#include "usage.h"
+#include "infra/claude/accounts.h"
+#include "domain/budgets.h"
+#include "app/calibration.h"
+#include "domain/usage.h"
 
 #include <QJsonObject>
 #include <QHash>

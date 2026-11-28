@@ -1,6 +1,6 @@
 #pragma once
 
-#include "readings.h"
+#include "infra/claude/readings.h"
 
 #include <QHash>
 #include <QJsonObject>

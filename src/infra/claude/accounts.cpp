@@ -1,6 +1,6 @@
-#include "accounts.h"
+#include "infra/claude/accounts.h"
 
-#include "paths.h"
+#include "infra/paths.h"
 
 #include <QDir>
 #include <QFile>

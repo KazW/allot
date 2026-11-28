@@ -1,5 +1,5 @@
 // Theme watching follows Omacut (MIT, David Heinemeier Hansson).
-#include "theme.h"
+#include "infra/omarchy/theme.h"
 
 #include <QColor>
 #include <QDir>

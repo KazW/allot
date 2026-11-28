@@ -1,7 +1,7 @@
-#include "scanner.h"
+#include "infra/claude/scanner.h"
 
-#include "readings.h"
-#include "store.h"
+#include "infra/claude/readings.h"
+#include "infra/sqlite/store.h"
 
 #include <QDateTime>
 #include <QDir>

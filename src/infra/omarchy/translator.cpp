@@ -1,4 +1,4 @@
-#include "translator.h"
+#include "infra/omarchy/translator.h"
 
 #include <algorithm>
 

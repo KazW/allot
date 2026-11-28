@@ -29,6 +29,6 @@ check() {
 
 # --resource lets the window's `import "Model.js"` resolve through the
 # resource file, where Model.js is the bar widget's own file.
-check --resource src/resources.qrc src/*.qml
+check --resource src/resources.qrc src/ui/*.qml
 check omarchy-plugin/*.qml
 exit "$status"

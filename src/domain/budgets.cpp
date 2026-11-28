@@ -1,6 +1,6 @@
-#include "budgets.h"
+#include "domain/budgets.h"
 
-#include "paths.h"
+#include "infra/paths.h"
 
 #include <QDir>
 #include <QFile>

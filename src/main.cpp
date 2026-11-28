@@ -8,10 +8,10 @@
 #include <QQuickStyle>
 #include <QUrl>
 
-#include "backend.h"
-#include "cli.h"
-#include "theme.h"
-#include "translator.h"
+#include "ui/backend.h"
+#include "cli/cli.h"
+#include "infra/omarchy/theme.h"
+#include "infra/omarchy/translator.h"
 
 // The release tag, without its "v"; the build writes it into version.h.
 #include "version.h"

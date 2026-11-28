@@ -1,4 +1,4 @@
-#include "usage.h"
+#include "domain/usage.h"
 
 Tokens &Tokens::operator+=(const Tokens &other) {
     input += other.input;

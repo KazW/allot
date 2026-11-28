@@ -1,12 +1,12 @@
-#include "mcpserver.h"
+#include "mcp/mcpserver.h"
 
-#include "accounts.h"
-#include "budgets.h"
-#include "paths.h"
-#include "readings.h"
-#include "report.h"
-#include "scanner.h"
-#include "store.h"
+#include "infra/claude/accounts.h"
+#include "domain/budgets.h"
+#include "infra/paths.h"
+#include "infra/claude/readings.h"
+#include "app/report.h"
+#include "infra/claude/scanner.h"
+#include "infra/sqlite/store.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
