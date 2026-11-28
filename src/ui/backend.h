@@ -45,8 +45,8 @@ class Backend : public QObject {
     void setAccount(const QString &account);
     // Tab: the next account's report.
     Q_INVOKABLE void nextAccount();
-    bool canUndo() const { return !m_history.canUndo(); }
-    bool canRedo() const { return !m_history.canRedo(); }
+    bool canUndo() const { return m_history.canUndo(); }
+    bool canRedo() const { return m_history.canRedo(); }
 
     Q_INVOKABLE void refresh();
     // A negative value removes that window's budget.

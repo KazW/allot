@@ -1095,6 +1095,25 @@ class AllotTests : public QObject {
         QVERIFY(service.load(loaded).ok());
         QCOMPARE(loaded.get("/p/a").weekly, 25.0);
     }
+
+    void historyFlagsFollowEditsUndoAndRedo() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        BudgetHistory history(service);
+        QVERIFY(!history.canUndo());
+        QVERIFY(!history.canRedo());
+        Budget budget;
+        budget.weekly = 10;
+        history.record(service.setBudget("/p/a", budget).before);
+        QVERIFY(history.canUndo());
+        QVERIFY(!history.canRedo());
+        QVERIFY(history.undo().ok());
+        QVERIFY(!history.canUndo());
+        QVERIFY(history.canRedo());
+        QVERIFY(history.redo().ok());
+        QVERIFY(history.canUndo());
+        QVERIFY(!history.canRedo());
+    }
 };
 }  // namespace
 
