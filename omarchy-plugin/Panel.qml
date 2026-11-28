@@ -160,8 +160,8 @@ Panel {
         var raw = String(text || "")
         if (raw.length === 0 || raw.length > 256 * 1024) return
         try {
-          var parsed = JSON.parse(raw)
-          var list = Array.isArray(parsed.accounts) ? parsed.accounts : []
+          const parsed = JSON.parse(raw)
+          const list = Array.isArray(parsed.accounts) ? parsed.accounts : []
           root.accounts = list.filter(function(a) { return a && typeof a.id === "string" }).slice(0, 8)
             .map(function(a) { return { id: a.id, label: String(a.label || a.id).slice(0, 40), plan: String(a.plan || "").slice(0, 40), active: a.active === true } })
         } catch (e) {}
@@ -508,7 +508,7 @@ Panel {
             // Angle clockwise from twelve o'clock, as a percentage of the turn.
             var turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
             var start = 0
-            for (var i = 0; i < root.pie.slices.length; i++) {
+            for (let i = 0; i < root.pie.slices.length; i++) {
               start += root.pie.slices[i].share
               if (turn < start) { root.focusSlice = i; return }
             }
@@ -542,10 +542,10 @@ Panel {
           var slice = parent.slice
           if (!root.pie.known) return ""
           if (!slice) {
-            var w = root.windowOf(root.windowKey)
-            var left = strings.t("remaining").arg(root.pct(100 - root.pie.used))
+            const w = root.windowOf(root.windowKey)
+            const left = strings.t("remaining").arg(root.pct(100 - root.pie.used))
             if (!w || !w.resetsAt) return left
-            var when = new Date(w.resetsAt)
+            const when = new Date(w.resetsAt)
             return left + " · " + strings.t("resetsAt").arg(when.toLocaleString(Qt.locale(Commons.I18n.formatLocale), "ddd HH:mm"))
           }
           var text = (slice.kind === "left" ? "" : "~") + root.pct(slice.percent)

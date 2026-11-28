@@ -6,7 +6,7 @@ Item {
     id: meter
     property real value: -1
     property real budget: -1
-    property real scale: 100
+    property real span: 100
     property color fill: theme.accent
     implicitHeight: 6
 
@@ -20,13 +20,13 @@ Item {
     }
     Rectangle {
         height: parent.height
-        width: meter.value <= 0 ? 0 : Math.max(2, Math.min(1, meter.value / meter.scale) * parent.width)
+        width: meter.value <= 0 ? 0 : Math.max(2, Math.min(1, meter.value / meter.span) * parent.width)
         color: meter.over ? theme.danger : meter.near ? theme.warning : meter.fill
         radius: Math.min(2, theme.radius)
     }
     Rectangle {
         visible: meter.budget >= 0
-        x: Math.min(1, meter.budget / meter.scale) * (parent.width - width)
+        x: Math.min(1, meter.budget / meter.span) * (parent.width - width)
         y: -3
         width: 2
         height: parent.height + 6
