@@ -21,7 +21,7 @@ jobs:
       ALLOT_WERROR: 1
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git qt6-base qt6-declarative qt6-wayland libnotify
+        run: pacman -Syu --noconfirm --needed base-devel clang git qt6-base qt6-declarative qt6-wayland libnotify
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0

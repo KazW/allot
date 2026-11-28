@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Check the C++ against .clang-format (fix with: clang-format -i src/*.cpp src/*.h tests/*.cpp)"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+clang-format --dry-run --Werror src/*.cpp src/*.h tests/*.cpp
