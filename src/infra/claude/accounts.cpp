@@ -1,6 +1,6 @@
 #include "infra/claude/accounts.h"
 
-#include "infra/paths.h"
+#include "infra/claude/paths.h"
 
 #include <QDir>
 #include <QFile>
@@ -21,7 +21,7 @@ QString canonical(const QString &path) {
 QJsonObject profile(const QString &home, bool defaultHome) {
     QString path = home + "/.config.json";
     if (!QFileInfo::exists(path))
-        path = defaultHome ? Paths::claudeState() : home + "/.claude.json";
+        path = defaultHome ? ClaudePaths::state() : home + "/.claude.json";
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
@@ -62,7 +62,7 @@ QString ClaudeAccounts::planName(const QJsonObject &account, const QString &fall
 Accounts ClaudeAccounts::accounts() const {
     QVector<Account> list;
     QString active;
-    QFile file(Paths::omarchyAccounts());
+    QFile file(ClaudePaths::omarchyAccounts());
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject registry = QJsonDocument::fromJson(file.readAll()).object();
         active = registry.value("active").toString();
@@ -83,7 +83,7 @@ Accounts ClaudeAccounts::accounts() const {
         }
     }
     if (list.isEmpty())
-        list.append({"main", "Main", Paths::claudeDir(), planName(profile(Paths::claudeDir(), true)), true});
+        list.append({"main", "Main", ClaudePaths::dir(), planName(profile(ClaudePaths::dir(), true)), true});
     return {list, active};
 }
 

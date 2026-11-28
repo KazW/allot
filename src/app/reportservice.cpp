@@ -1,7 +1,7 @@
 #include "app/reportservice.h"
 
 #include "app/attribution.h"
-#include "domain/provider.h"
+#include "domain/window.h"
 
 #include <QJsonDocument>
 #include <algorithm>
@@ -110,7 +110,7 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
 
 CalibrationData ReportService::calibrationData(const QString &account, const WindowSpec &window) const {
     const qint64 now = m_clock.now();
-    const Attribution attribution(m_provider.primary(), m_reader, m_readings, m_accounts);
+    const Attribution attribution(m_provider.info().primary(), m_reader, m_provider.plan(), m_provider.accounts());
     const qint64 since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
     data.readings = loadReadings(m_reader, window.id, since, account, attribution);
@@ -122,15 +122,15 @@ CalibrationData ReportService::calibrationData(const QString &account, const Win
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
     const qint64 now = m_clock.now();
-    const Accounts accounts = m_accounts.accounts();
-    const QString account = request.account.isEmpty() ? m_accounts.currentAccount() : request.account;
-    const Attribution attribution(m_provider.primary(), m_reader, m_readings, m_accounts);
+    const Accounts accounts = m_provider.accounts().accounts();
+    const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
+    const Attribution attribution(m_provider.info().primary(), m_reader, m_provider.plan(), m_provider.accounts());
     Report report;
     report.now = now;
     report.account = accounts.get(account);
     if (report.account.id.isEmpty())
         report.account = {account, account, {}, {}, false};
-    for (const WindowSpec &spec : m_provider.windows) {
+    for (const WindowSpec &spec : m_provider.info().windows) {
         WindowState state;
         state.spec = spec;
         report.windows.append(state);
@@ -175,7 +175,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         WindowState *w = &window;
         const QVector<Reading> readings =
             loadReadings(m_reader, w->spec.id, now - (30LL * 24 * 3600 * 1000), account, attribution);
-        w->fit = cachedFit(m_cache, account, w->spec, m_provider.prices, readings, rows, now, request.refit);
+        w->fit = cachedFit(m_cache, account, w->spec, m_provider.info().prices, readings, rows, now, request.refit);
         fillWindow(*w, readings, now);
 
         // Each project's cost in this window, in the fit's percentage points
@@ -186,7 +186,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         for (const auto &r : rows) {
             if (r.ts < w->start || r.ts > now || !w->spec.counts(r.family))
                 continue;
-            const double pct = w->fit.percentFor(r.family, r.units, m_provider.prices);
+            const double pct = w->fit.percentFor(r.family, r.units, m_provider.info().prices);
             estimate[r.project] += pct;
             local += pct;
             if (r.ts > w->readingAt)
@@ -225,7 +225,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     }
 
     report.projects = projects.values().toVector();
-    const QString primary = m_provider.primary().id;
+    const QString primary = m_provider.info().primary().id;
     std::sort(report.projects.begin(), report.projects.end(), [&](const ProjectUsage &a, const ProjectUsage &b) {
         // Share of the plan first (it weighs models by price); raw cost when
         // there is no reading to share out yet.

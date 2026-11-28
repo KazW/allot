@@ -1,7 +1,7 @@
 #pragma once
 
 #include "domain/reading.h"
-#include "domain/reading_source.h"
+#include "domain/plan_source.h"
 #include "domain/usage_store.h"
 
 #include <QVector>
@@ -16,7 +16,7 @@ class ReadingService {
     // store. Returns how many were stored.
     int record(const QVector<Reading> &readings);
     // Records whatever a source holds now.
-    int import(const ReadingSource &source, const QString &primary);
+    int import(const PlanSource &source, const QString &primary);
 
   private:
     UsageStore &m_store;

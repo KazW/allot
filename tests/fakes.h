@@ -6,16 +6,17 @@
 // budgets file), the adapter's own tests hold it to the same behavior.
 
 #include "domain/account_source.h"
-#include "domain/agent_setup.h"
+#include "domain/integration.h"
+#include "domain/plan_source.h"
+#include "domain/provider.h"
 #include "domain/budget_store.h"
 #include "domain/clock.h"
 #include "domain/fit_cache.h"
 #include "domain/notification_log.h"
 #include "domain/notifier.h"
 #include "domain/project_resolver.h"
-#include "domain/reading_source.h"
 #include "domain/scan_ledger.h"
-#include "domain/usage_scanner.h"
+#include "domain/usage_source.h"
 #include "domain/usage_store.h"
 #include "domain/workspace_probe.h"
 
@@ -204,7 +205,7 @@ class FakeAccounts : public AccountSource {
 };
 
 // A polled source with the readings, change time and schedule the test gives it.
-class FakeReadingSource : public ReadingSource {
+class FakePlanSource : public PlanSource {
   public:
     QVector<Reading> held;
     qint64 changed = 0;
@@ -216,23 +217,34 @@ class FakeReadingSource : public ReadingSource {
         return held;
     }
     [[nodiscard]] qint64 changedAt() const override { return changed; }
-    [[nodiscard]] QHash<QString, qint64> weeklyResets() const override { return resets; }
+    [[nodiscard]] QHash<QString, qint64> scheduleResets() const override { return resets; }
 };
 
-// A scanner that only counts the calls it gets.
-class FakeScanner : public UsageScanner {
+// A usage source that counts the calls it gets and hands over the batches the
+// test gave it (each once, as a real source hands over what is new).
+class FakeUsageSource : public UsageSource {
   public:
     int scans = 0;
-    QStringList files;
+    QStringList units;
+    QVector<ScanBatch> pending;
+    UsageCursor seen;  // the cursor the last call was given
 
-    ScanResult scanAll(const ScanProgress &progress = {}) override {
+    ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) override {
         ++scans;
+        seen = cursor;
         if (progress)
             progress(1, 2);
-        return {1, 10, 2};
+        ScanResult result{1, 10, 0};
+        for (const ScanBatch &batch : std::as_const(pending)) {
+            result.messages += sink(batch);
+            cursor.positions.insert(batch.path, batch.offset);
+        }
+        pending.clear();
+        return result;
     }
-    ScanResult scanFile(const QString &path) override {
-        files.append(path);
+    ScanResult scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink & /*sink*/) override {
+        units.append(unit);
+        seen = cursor;
         return {};
     }
 };
@@ -256,18 +268,19 @@ class FakeWorkspaces : public WorkspaceProbe {
 };
 
 // An agent that is connected or not, as the test says; calls records them.
-class FakeAgentSetup : public AgentSetup {
+class FakeIntegration : public Integration {
   public:
     SetupStatus current;
     QString failure;
     QStringList calls;
+    SessionEvent event;  // what every payload parses to
 
     [[nodiscard]] SetupStatus status() const override { return current; }
     SetupResult connect(const SetupRequest &request) override {
-        calls << "connect " + request.binary + (request.replaceStatusLine ? " replace" : "");
+        calls << "connect " + request.binary + (request.replaceExisting ? " replace" : "");
         if (!failure.isEmpty())
             return {failure, {}};
-        current = {true, true, true, {}};
+        current = connected();
         return {{}, {"connected"}};
     }
     SetupResult disconnect() override {
@@ -275,4 +288,51 @@ class FakeAgentSetup : public AgentSetup {
         current = {};
         return {{}, {"disconnected"}};
     }
+    [[nodiscard]] SessionEvent sessionEvent(const QJsonObject & /*payload*/) const override { return event; }
+
+    static SetupStatus connected() { return {{{"tools", "Tools", "on", true, false, {}}}}; }
+};
+
+// A provider with windows of its own that no real one has: a weekly one and
+// a daily one, under ids that are not Claude's. Everything a service needs
+// of a provider comes from here, so a test of a service says nothing of any
+// real agent.
+class FakeProvider : public Provider {
+  public:
+    ProviderInfo declared;
+    FakeAccounts account;
+    FakePlanSource planSource;
+    FakeUsageSource source;
+    FakeIntegration setup;
+    FakeProjects resolver;
+
+    FakeProvider() {
+        declared.id = "fake";
+        declared.name = "Fake Agent";
+        declared.planName = "Fake plan";
+        declared.prices.fallback = 1;
+        WindowSpec week;
+        week.id = "fake.week";
+        week.label = "week";
+        week.shortLabel = "wk";
+        week.limitName = "weekly";
+        week.budgetName = "Weekly limit";
+        week.length = 7LL * 24 * 3600 * 1000;
+        week.primary = true;
+        WindowSpec day;
+        day.id = "fake.day";
+        day.label = "day";
+        day.shortLabel = "d";
+        day.limitName = "daily";
+        day.budgetName = "Daily limit";
+        day.length = 24LL * 3600 * 1000;
+        declared.windows = {week, day};
+    }
+
+    [[nodiscard]] const ProviderInfo &info() const override { return declared; }
+    [[nodiscard]] const AccountSource &accounts() const override { return account; }
+    [[nodiscard]] const PlanSource &plan() const override { return planSource; }
+    UsageSource &usage() override { return source; }
+    Integration &integration() override { return setup; }
+    [[nodiscard]] const ProjectResolver &projects() const override { return resolver; }
 };

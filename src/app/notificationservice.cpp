@@ -8,7 +8,7 @@ QString percent(double value) { return QString::number(value, 'f', 1) + "%"; }
 
 int NotificationService::notifyBudgets(const Budgets &budgets) {
     int sent = 0;
-    for (const Account &account : m_accounts.accounts().all()) {
+    for (const Account &account : m_provider.accounts().accounts().all()) {
         const Report report = m_reports.build(budgets, {account.id, true});
         for (const auto &p : report.projects) {
             for (const WindowState &window : report.windows) {

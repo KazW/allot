@@ -1,6 +1,7 @@
 #include "infra/claude/provider.h"
 
-namespace ClaudeProvider {
+#include "infra/claude/paths.h"
+
 namespace {
 constexpr qint64 Hour = 3600LL * 1000;
 
@@ -20,7 +21,9 @@ Prices prices() {
 }
 }
 
-ProviderInfo info() {
+ClaudeProvider::ClaudeProvider() : m_info(describe()), m_scanner(ClaudePaths::projects()) {}
+
+ProviderInfo ClaudeProvider::describe() {
     ProviderInfo claude;
     claude.id = "claude";
     claude.name = "Claude Code";
@@ -66,5 +69,4 @@ ProviderInfo info() {
 
     claude.windows = {weekly, session, fable};
     return claude;
-}
 }

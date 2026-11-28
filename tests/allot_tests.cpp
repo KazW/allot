@@ -29,7 +29,7 @@
 #include "infra/config/budgetfile.h"
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
-#include "infra/omarchy/usage.h"
+#include "infra/claude/plan.h"
 #include "infra/sqlite/store.h"
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
@@ -37,8 +37,23 @@
 namespace {
 const qint64 Hour = 3600LL * 1000;
 const qint64 Week = 7LL * 24 * Hour;
+// Reads transcripts into a store the way SyncService does: a cursor from the
+// ledger, and every batch committed back to it.
+class Scan {
+  public:
+    Scan(ScanLedger &ledger, const QString &projects) : m_ledger(ledger), m_scanner(projects) {}
+    ScanResult scanAll() {
+        UsageCursor cursor{m_ledger.offsets(), m_ledger.projectFolders()};
+        return m_scanner.scanAll(cursor, [this](const ScanBatch &batch) { return m_ledger.commit(batch); });
+    }
+
+  private:
+    ScanLedger &m_ledger;
+    Scanner m_scanner;
+};
+
 const ProviderInfo &claudeInfo() {
-    static const ProviderInfo info = ClaudeProvider::info();
+    static const ProviderInfo info = ClaudeProvider::describe();
     return info;
 }
 const ProviderInfo
@@ -161,7 +176,7 @@ class AllotTests : public QObject {
                         + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50));
         SqliteStore store(dir.filePath("allot.db"));
         QVERIFY(store.ok());
-        Scanner scanner(store, projects);
+        Scan scanner(store, projects);
         scanner.scanAll();
         QSqlQuery q(store.db());
         q.exec("SELECT COUNT(*), SUM(output), MIN(project) FROM messages");
@@ -186,7 +201,7 @@ class AllotTests : public QObject {
         write(projects + "/-work-app/s1/subagents/agent-1.jsonl",
               assistantLine("msg_sub", "2026-11-27T10:00:00.000Z", 2));
         SqliteStore store(dir.filePath("allot.db"));
-        Scanner(store, projects).scanAll();
+        Scan(store, projects).scanAll();
         QSqlQuery q(store.db());
         q.exec("SELECT COUNT(DISTINCT project), COUNT(*) FROM messages");
         QVERIFY(q.next());
@@ -339,7 +354,8 @@ class AllotTests : public QObject {
         ReadingService(store).record(Readings::fromLimitMessage(
             "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", hit, "s1"));
 
-        const Attribution attribution(Claude.primary(), store, OmarchyUsage(), ClaudeAccounts());
+        const ClaudeProvider claude;
+        const Attribution attribution(claude.info().primary(), store, claude.plan(), claude.accounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
         QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
@@ -365,7 +381,7 @@ class AllotTests : public QObject {
         QCOMPARE(readings[1].window, QString("weekly"));
 
         const QJsonObject record = QJsonDocument::fromJson(OmarchyFixture).object();
-        const auto omarchy = OmarchyUsage::fromRecord(record);
+        const auto omarchy = ClaudePlan::fromRecord(record);
         QCOMPARE(omarchy.size(), 2);  // Top level: one account, two windows.
         QCOMPARE(omarchy[0].percent, 89.0);
         // Fable's own allowance is a window of its own.
@@ -388,13 +404,13 @@ class AllotTests : public QObject {
         write(projects + "/-work-a/s.jsonl", assistantLine("m1", "2026-11-27T11:00:00.000Z", 3000, "/work/a"));
         write(projects + "/-work-b/s.jsonl", assistantLine("m2", "2026-11-27T11:00:00.000Z", 1000, "/work/b"));
         SqliteStore store(dir.filePath("allot.db"));
-        Scanner(store, projects).scanAll();
+        Scan(store, projects).scanAll();
         ReadingService(store).record(
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 40, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         Budgets budgets;
         budgets.set("/work/a", Budget::of({{"weekly", 20}}));
-        const Report r = ReportService(Claude, store, store, OmarchyUsage(), ClaudeAccounts(),
-                                       ProjectNames(GitWorkspace()), FakeClock(now.toMSecsSinceEpoch()))
+        const Report r = ReportService(ClaudeProvider(), store, store, ProjectNames(GitWorkspace()),
+                                       FakeClock(now.toMSecsSinceEpoch()))
                              .build(budgets);
         QVERIFY(r.window("weekly")->known);
         QCOMPARE(r.window("weekly")->current, 40.0);
@@ -451,14 +467,13 @@ class AllotTests : public QObject {
                                 QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"),
                                 100, "/work/a"),
                   true);
-            Scanner(store, dir.filePath("claude/projects")).scanAll();
+            Scan(store, dir.filePath("claude/projects")).scanAll();
             const FakeClock clock(now);
-            const OmarchyUsage readings;
-            const ClaudeAccounts accounts;
+            const ClaudeProvider claude;
             const GitWorkspace workspaces;
             const ProjectNames names(workspaces);
-            const ReportService reports(Claude, store, store, readings, accounts, names, clock);
-            NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
+            const ReportService reports(claude, store, store, names, clock);
+            NotificationService(claude, reports, store, notifier).notifyBudgets(budgets);
         };
         // Crossing the line, then many refreshes with more usage and readings
         // whose reset time drifts by seconds: one alert.
@@ -497,15 +512,14 @@ class AllotTests : public QObject {
         int sent = 0;
         const auto run = [&] {
             SqliteStore store;
-            Scanner(store, dir.filePath("claude/projects")).scanAll();
+            Scan(store, dir.filePath("claude/projects")).scanAll();
             const FakeClock clock(now);
-            const OmarchyUsage readings;
-            const ClaudeAccounts accounts;
+            const ClaudeProvider claude;
             const GitWorkspace workspaces;
             const ProjectNames names(workspaces);
-            const ReportService reports(Claude, store, store, readings, accounts, names, clock);
+            const ReportService reports(claude, store, store, names, clock);
             FakeNotifier notifier;
-            NotificationService(reports, accounts, store, notifier).notifyBudgets(budgets);
+            NotificationService(claude, reports, store, notifier).notifyBudgets(budgets);
             const QMutexLocker l(&lock);
             sent += static_cast<int>(notifier.sent.size());
         };
@@ -595,12 +609,12 @@ class AllotTests : public QObject {
         static SqliteStore *store = nullptr;
         delete store;
         store = new SqliteStore(dir.filePath("allot.db"));
-        Scanner(*store, projects).scanAll();
+        Scan(*store, projects).scanAll();
         ReadingService(*store).record(
             {reading(now.toMSecsSinceEpoch() - Hour, "weekly", 60, now.toMSecsSinceEpoch() + (24 * Hour), "omarchy")});
         if (keep)
             *keep = store;
-        return ReportService(Claude, *store, *store, OmarchyUsage(), ClaudeAccounts(), ProjectNames(GitWorkspace()),
+        return ReportService(ClaudeProvider(), *store, *store, ProjectNames(GitWorkspace()),
                              FakeClock(now.toMSecsSinceEpoch()))
             .build(budgets);
     }
@@ -1019,46 +1033,65 @@ class AllotTests : public QObject {
 
     void syncServiceImportsOnlyWhenTheSourceChanged() {
         FakeUsageStore store;
+        FakeScanLedger ledger;
         ReadingService readings(store);
-        FakeScanner scanner;
-        FakeReadingSource source;
-        const FakeAccounts accounts;
+        FakeProvider provider;
         Reading r;
         r.ts = 5000;
-        r.window = "weekly";
+        r.window = "fake.week";
         r.percent = 40;
-        r.source = "omarchy";
+        r.source = "poll";
         r.account = "main";
-        source.held = {r};
-        source.changed = 100;
-        SyncService sync(scanner, readings, source, accounts);
+        provider.planSource.held = {r};
+        provider.planSource.changed = 100;
+        SyncService sync(provider, ledger, readings);
         qint64 seen = 0;
         QCOMPARE(sync.importReadingsChangedSince(seen), 1);
         QCOMPARE(seen, qint64(100));
         QCOMPARE(sync.importReadingsChangedSince(seen), 0);
-        QVERIFY(!source.askedFor.isEmpty());
+        QVERIFY(!provider.planSource.askedFor.isEmpty());
         sync.refresh();
-        QCOMPARE(scanner.scans, 1);
-        sync.scanTranscript("/t/x.jsonl");
-        QCOMPARE(scanner.files, QStringList{"/t/x.jsonl"});
+        QCOMPARE(provider.source.scans, 1);
+        sync.scanUnit("/t/x.jsonl");
+        QCOMPARE(provider.source.units, QStringList{"/t/x.jsonl"});
+    }
+
+    // The source is handed the ledger's cursor, and what it finds goes back to the ledger.
+    void syncServiceKeepsTheLedgerAsTheCursor() {
+        FakeUsageStore store;
+        FakeScanLedger ledger;
+        ledger.read.insert("/t/a", 30);
+        ledger.folders.insert("-a", "/p/a");
+        ReadingService readings(store);
+        FakeProvider provider;
+        ScanBatch batch;
+        batch.path = "/t/a";
+        batch.offset = 80;
+        batch.messages.append(Message{});
+        provider.source.pending = {batch};
+        SyncService sync(provider, ledger, readings);
+        QCOMPARE(sync.scan().messages, 1);
+        QCOMPARE(provider.source.seen.positions.value("/t/a"), qint64(30));
+        QCOMPARE(provider.source.seen.projects.value("-a"), QString("/p/a"));
+        QCOMPARE(ledger.read.value("/t/a"), qint64(80));
+        QCOMPARE(sync.scan().messages, 0);
+        QCOMPARE(provider.source.seen.positions.value("/t/a"), qint64(80));
     }
 
     void sessionServiceLetsPromptsThroughWhenBudgetsCannotBeRead() {
         FakeUsageStore store;
+        FakeScanLedger ledger;
         FakeFitCache cache;
-        const FakeReadingSource source;
-        const FakeAccounts accounts;
+        FakeProvider provider;
         const FakeWorkspaces workspaces;
-        const FakeProjects projects;
-        FakeScanner scanner;
         FakeBudgetStore budgetStore;
         const FakeClock clock(10'000);
         const ProjectNames names(workspaces);
-        const ReportService reports(Claude, store, cache, source, accounts, names, clock);
+        const ReportService reports(provider, store, cache, names, clock);
         ReadingService readings(store);
-        SyncService sync(scanner, readings, source, accounts);
+        SyncService sync(provider, ledger, readings);
         BudgetService budgets(budgetStore);
-        SessionService sessions(sync, readings, store, reports, budgets, accounts, projects, clock);
+        SessionService sessions(provider, sync, readings, store, reports, budgets, clock);
         SessionEvent event;
         event.session = "s1";
         event.transcript = "/t/s1.jsonl";
@@ -1071,7 +1104,7 @@ class AllotTests : public QObject {
         const std::optional<SessionView> view = sessions.promptSubmitted(event);
         QVERIFY(view.has_value());
         QVERIFY(view && !view->project.has_value());
-        QCOMPARE(scanner.files, QStringList({"/t/s1.jsonl", "/t/s1.jsonl"}));
+        QCOMPARE(provider.source.units, QStringList({"/t/s1.jsonl", "/t/s1.jsonl"}));
         QCOMPARE(store.sessions.size(), 1);
         QCOMPARE(store.sessions.first().account, QString("main"));
     }
@@ -1087,15 +1120,14 @@ class AllotTests : public QObject {
     void notificationServiceStaysQuietWithNothingBudgeted() {
         const FakeUsageStore store;
         FakeFitCache cache;
-        const FakeReadingSource source;
-        const FakeAccounts accounts;
+        const FakeProvider provider;
         const FakeWorkspaces workspaces;
         FakeNotificationLog log;
         FakeNotifier notifier;
         const FakeClock clock(10'000);
         const ProjectNames names(workspaces);
-        const ReportService reports(Claude, store, cache, source, accounts, names, clock);
-        NotificationService service(reports, accounts, log, notifier);
+        const ReportService reports(provider, store, cache, names, clock);
+        NotificationService service(provider, reports, log, notifier);
         QCOMPARE(service.notifyBudgets(Budgets()), 0);
         QCOMPARE(service.notifyBudgets(Budgets()), 0);
         QVERIFY(notifier.sent.isEmpty());
@@ -1105,9 +1137,7 @@ class AllotTests : public QObject {
         FakeBudgetStore store;
         BudgetService service(store);
         BudgetHistory history(service);
-        Budget budget;
-        budget.weekly = 25;
-        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        const BudgetEdit edit = service.setBudget("/p/a", Budget::of({{"weekly", 25}}));
         history.record(edit.before);
         QVERIFY(history.canUndo());
 
@@ -1131,7 +1161,7 @@ class AllotTests : public QObject {
         QVERIFY(history.redo().ok());
         Budgets loaded;
         QVERIFY(service.load(loaded).ok());
-        QCOMPARE(loaded.get("/p/a").weekly, 25.0);
+        QCOMPARE(loaded.get("/p/a").share("weekly"), 25.0);
     }
 
     void historyFlagsFollowEditsUndoAndRedo() {
@@ -1140,9 +1170,7 @@ class AllotTests : public QObject {
         BudgetHistory history(service);
         QVERIFY(!history.canUndo());
         QVERIFY(!history.canRedo());
-        Budget budget;
-        budget.weekly = 10;
-        history.record(service.setBudget("/p/a", budget).before);
+        history.record(service.setBudget("/p/a", Budget::of({{"weekly", 10}})).before);
         QVERIFY(history.canUndo());
         QVERIFY(!history.canRedo());
         QVERIFY(history.undo().ok());
@@ -1151,6 +1179,149 @@ class AllotTests : public QObject {
         QVERIFY(history.redo().ok());
         QVERIFY(history.canUndo());
         QVERIFY(!history.canRedo());
+    }
+
+    // A provider whose windows are not Claude's: the report, the budgets and the
+    // alerts follow what it declares, and know no id of any real provider.
+    void reportsTheWindowsAProviderDeclares() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = 30;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        Reading day = week;
+        day.window = "fake.day";
+        day.percent = 50;
+        day.resetsAt = now + (2 * Hour);
+        store.stored = {week, day};
+
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.day", 40}}));
+        const ReportService reports(provider, store, cache, names, clock);
+        const Report r = reports.build(budgets);
+
+        QCOMPARE(r.windows.size(), 2);
+        QCOMPARE(r.primary().spec.id, QString("fake.week"));
+        QCOMPARE(r.window("fake.week")->current, 30.0);
+        QCOMPARE(r.window("fake.day")->current, 50.0);
+        // The window starts a length before it resets, whatever its length is.
+        QCOMPARE(r.window("fake.day")->start, now + (2 * Hour) - (24 * Hour));
+        const ProjectUsage *a = r.find("/p/a");
+        QVERIFY(a);
+        QCOMPARE(a->usage("fake.day").budget, 40.0);
+        QCOMPARE(a->usage("fake.day").state(), QString("over"));
+        QCOMPARE(a->usage("fake.week").state(), QString("none"));
+        QCOMPARE(a->state(), QString("over"));
+        QVERIFY(qAbs(a->remaining()) < 1e-9);
+        QCOMPARE(a->primaryByModel.size(), 1);
+
+        // The JSON has a key per declared window, none for any other.
+        const QJsonObject json = r.toJson();
+        QVERIFY(json.contains("fake.week") && json.contains("fake.day"));
+        QVERIFY(!json.contains("weekly") && !json.contains("fable"));
+        QCOMPARE(json.value("windows").toArray().size(), 2);
+        const QJsonObject project = json.value("projects").toArray().first().toObject();
+        QCOMPARE(project.value("fake.day").toObject().value("state").toString(), QString("over"));
+        QVERIFY(project.contains("fake.weekByModel"));
+        QVERIFY(project.contains("byModel"));
+
+        // Alerts name the provider's label, once per window.
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        NotificationService service(provider, reports, log, notifier);
+        QCOMPARE(service.notifyBudgets(budgets), 1);
+        QVERIFY(notifier.sent.first().title.contains("day"));
+        QCOMPARE(service.notifyBudgets(budgets), 0);
+    }
+
+    // A window that only starts with the next response has no successor when it ends.
+    void aWindowThatStartsOnUseHasNoNextOneWhenItEnds() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
+        provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Reading day;
+        day.ts = now - (3 * Hour);
+        day.window = "fake.day";
+        day.percent = 50;
+        day.resetsAt = now - Hour;
+        day.source = "poll";
+        store.stored = {day};
+        const Report r = ReportService(provider, store, cache, names, clock).build(Budgets());
+        QVERIFY(!r.window("fake.day")->known);
+        QVERIFY(!r.window("fake.day")->shown());
+        QCOMPARE(r.shownWindows().size(), 1);
+        // The same window on a schedule starts over at its reset.
+        provider.declared.windows[1].reset = WindowSpec::Reset::Scheduled;
+        const Report scheduled = ReportService(provider, store, cache, names, clock).build(Budgets());
+        QVERIFY(scheduled.window("fake.day")->known);
+        QCOMPARE(scheduled.window("fake.day")->reading, 0.0);
+    }
+
+    void aModelFilterCountsOnlyTheModelsItNames() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        provider.declared.windows[1].modelFilter = "big";
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        for (const char *family : {"big", "small"}) {
+            Message m;
+            m.ts = now - Hour;
+            m.project = "/p/a";
+            m.session = QString("s-") + family;
+            m.family = family;
+            m.model = family;
+            m.tokens.output = 1000;
+            store.responses.append(m);
+        }
+        Reading day;
+        day.ts = now - Hour;
+        day.window = "fake.day";
+        day.percent = 10;
+        day.resetsAt = now + Hour;
+        day.source = "poll";
+        store.stored = {day};
+        const Report r = ReportService(provider, store, cache, names, clock).build(Budgets());
+        const ProjectUsage *a = r.find("/p/a");
+        QVERIFY(a);
+        QCOMPARE(a->usage("fake.day").tokens.output, qint64(1000));
+        QCOMPARE(a->usage("fake.week").tokens.output, qint64(2000));
+    }
+
+    void aSetupStatusSpeaksInParts() {
+        SetupStatus status;
+        status.parts.append({"tools", "Tools", "on", true, false, {}});
+        status.parts.append({"bar", "Bar", "another: x", false, true, "x"});
+        QVERIFY(!status.connected());
+        const QJsonObject json = status.toJson();
+        QCOMPARE(json.value("tools").toBool(), true);
+        QCOMPARE(json.value("otherBar").toString(), QString("x"));
+        QVERIFY(!json.contains("otherTools"));
+        status.parts[1].done = true;
+        QVERIFY(status.connected());
     }
 };
 }  // namespace

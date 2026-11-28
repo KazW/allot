@@ -1,6 +1,6 @@
 #include "app/calibration.h"
 
-#include "domain/provider.h"
+#include "domain/window.h"
 #include "domain/usage.h"
 
 #include <QJsonArray>

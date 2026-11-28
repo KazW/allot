@@ -1,0 +1,37 @@
+#pragma once
+
+#include "domain/scan_ledger.h"
+
+#include <QHash>
+#include <QString>
+#include <QtGlobal>
+#include <functional>
+
+struct ScanResult {
+    int files = 0;     // units that had something new
+    qint64 bytes = 0;  // bytes read
+    int messages = 0;  // responses written (new or updated)
+};
+
+using ScanProgress = std::function<void(qint64 done, qint64 total)>;
+
+// Where a source has got to, as the ledger last stored it. The source treats
+// it as its own bookkeeping: it reads the positions to know what is new, and
+// writes them as it goes, so a batch it hands over is never read again.
+struct UsageCursor {
+    QHash<QString, qint64> positions;  // how far each unit of record (a file) has been read
+    QHash<QString, QString> projects;  // which project each of the source's folders is
+};
+
+// Takes one batch to store; returns how many responses it stored.
+using BatchSink = std::function<int(const ScanBatch &)>;
+
+// Finds the usage a coding agent has recorded since a cursor, as batches.
+// Reading is incremental: after the first run it only costs what was appended.
+class UsageSource {
+  public:
+    virtual ~UsageSource() = default;
+    virtual ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) = 0;
+    // One unit of record, when something else already knows which changed.
+    virtual ScanResult scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink &sink) = 0;
+};

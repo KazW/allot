@@ -1,7 +1,7 @@
 #pragma once
 
-#include "domain/provider.h"
-#include "domain/reading_source.h"
+#include "domain/window.h"
+#include "domain/plan_source.h"
 #include "domain/usage_store.h"
 #include "domain/account_source.h"
 
@@ -19,7 +19,7 @@
 class Attribution {
   public:
     // The primary window's schedule names the account a reset belongs to.
-    Attribution(const WindowSpec &primary, const UsageReader &reader, const ReadingSource &source,
+    Attribution(const WindowSpec &primary, const UsageReader &reader, const PlanSource &source,
                 const AccountSource &accounts);
     [[nodiscard]] QString account(const QString &session, qint64 ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't

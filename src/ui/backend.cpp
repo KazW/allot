@@ -25,13 +25,13 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_timer.setInterval(20000);
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
-    m_account = m_runtime.accounts().accounts().active();
+    m_account = m_runtime.provider().accounts().accounts().active();
     refreshIntegration();
     refresh();
 }
 
 QVariantList Backend::accounts() const {
-    const Accounts a = m_runtime.accounts().accounts();
+    const Accounts a = m_runtime.provider().accounts().accounts();
     QVariantList list;
     for (const auto &account : a.all()) {
         QVariantMap o = account.toJson().toVariantMap();
@@ -50,7 +50,7 @@ void Backend::setAccount(const QString &account) {
 }
 
 void Backend::nextAccount() {
-    const auto all = m_runtime.accounts().accounts().all();
+    const auto all = m_runtime.provider().accounts().accounts().all();
     for (int i = 0; i < all.size(); ++i)
         if (all[i].id == m_account) {
             setAccount(all[(i + 1) % all.size()].id);
@@ -142,12 +142,12 @@ void Backend::setProblem(const QString &problem) {
 }
 
 QVariantMap Backend::provider() const {
-    const ProviderInfo &info = m_runtime.provider();
+    const ProviderInfo &info = m_runtime.info();
     return {{"id", info.id}, {"name", info.name}, {"planName", info.planName}};
 }
 
 void Backend::refreshIntegration() {
-    const QVariantMap integration = m_runtime.agentSetup().status().toJson().toVariantMap();
+    const QVariantMap integration = m_runtime.provider().integration().status().toJson().toVariantMap();
     if (integration != m_integration) {
         m_integration = integration;
         emit integrationChanged();
@@ -214,12 +214,13 @@ void Backend::redo() {
 }
 
 void Backend::connectAgent() {
-    const SetupResult result = m_runtime.agentSetup().connect({QCoreApplication::applicationFilePath(), false});
+    const SetupResult result =
+        m_runtime.provider().integration().connect({QCoreApplication::applicationFilePath(), false});
     if (!result.ok())
         setProblem(result.error);
     else
         emit message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
-                         .arg(m_runtime.provider().name));
+                         .arg(m_runtime.info().name));
     refreshIntegration();
 }
 

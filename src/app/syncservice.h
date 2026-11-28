@@ -1,27 +1,26 @@
 #pragma once
 
 #include "app/readingservice.h"
-#include "domain/account_source.h"
-#include "domain/reading_source.h"
-#include "domain/usage_scanner.h"
+#include "domain/provider.h"
+#include "domain/scan_ledger.h"
 
 #include <QString>
 
-// Brings allot's record up to date with what the agents and the plan's own
-// polling have written since it last looked.
+// Brings allot's record up to date with what a provider's agent and the
+// plan's own polling have written since it last looked.
 class SyncService {
   public:
-    SyncService(UsageScanner &scanner, ReadingService &readings, const ReadingSource &source,
-                const AccountSource &accounts)
-        : m_scanner(scanner), m_readings(readings), m_source(source), m_accounts(accounts) {}
+    SyncService(Provider &provider, ScanLedger &ledger, ReadingService &readings)
+        : m_provider(provider), m_ledger(ledger), m_readings(readings) {}
 
     // Reads the new usage, with progress for a first run that reads gigabytes.
     ScanResult scan(const ScanProgress &progress = {});
     // Reads the new usage and takes in the polled readings: everything a
     // report needs to be current.
     ScanResult refresh(const ScanProgress &progress = {});
-    // Reads one transcript, when its path is already known.
-    void scanTranscript(const QString &path);
+    // Reads one unit of the agent's record (a transcript), when its path is
+    // already known.
+    void scanUnit(const QString &unit);
     // Takes in the plan's readings from the polling source.
     int importReadings();
     // The same, but only when the source's record changed since the time in
@@ -29,8 +28,10 @@ class SyncService {
     int importReadingsChangedSince(qint64 &seen);
 
   private:
-    UsageScanner &m_scanner;
+    [[nodiscard]] UsageCursor cursor() const;
+    [[nodiscard]] BatchSink sink();
+
+    Provider &m_provider;
+    ScanLedger &m_ledger;
     ReadingService &m_readings;
-    const ReadingSource &m_source;
-    const AccountSource &m_accounts;
 };

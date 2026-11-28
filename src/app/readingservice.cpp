@@ -20,6 +20,6 @@ int ReadingService::record(const QVector<Reading> &readings) {
     return written;
 }
 
-int ReadingService::import(const ReadingSource &source, const QString &primary) {
+int ReadingService::import(const PlanSource &source, const QString &primary) {
     return record(source.readings(primary));
 }

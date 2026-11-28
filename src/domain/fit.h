@@ -3,7 +3,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QString>
-#include "domain/provider.h"
+#include "domain/window.h"
 
 // A response reduced to what the calibration needs.
 struct Sample {

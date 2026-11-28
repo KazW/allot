@@ -2,7 +2,7 @@
 
 #include "domain/account.h"
 #include "domain/fit.h"
-#include "domain/provider.h"
+#include "domain/window.h"
 #include "domain/usage.h"
 
 #include <QHash>

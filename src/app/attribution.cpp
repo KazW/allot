@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-Attribution::Attribution(const WindowSpec &primary, const UsageReader &reader, const ReadingSource &source,
+Attribution::Attribution(const WindowSpec &primary, const UsageReader &reader, const PlanSource &source,
                          const AccountSource &accounts)
     : m_primary(accounts.accounts().primary()), m_window(primary.id), m_length(primary.length),
       m_spans(accounts.sessionSpans()) {
@@ -24,7 +24,7 @@ Attribution::Attribution(const WindowSpec &primary, const UsageReader &reader, c
         m_phase.insert(r.account, r.resetsAt);
     // The schedule stays right even when the source's numbers for an account
     // are stale (a lapsed token), so it's read from its record directly.
-    const QHash<QString, qint64> resets = source.weeklyResets();
+    const QHash<QString, qint64> resets = source.scheduleResets();
     for (auto it = resets.begin(); it != resets.end(); ++it)
         if (!m_phase.contains(it.key()))
             m_phase.insert(it.key(), it.value());

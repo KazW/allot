@@ -11,6 +11,8 @@ CONFIG += object_parallel_to_source
 
 HEADERS += \
     $$PWD/src/infra/paths.h \
+    $$PWD/src/infra/claude/paths.h \
+    $$PWD/src/infra/claude/plan.h \
     $$PWD/src/infra/claude/accounts.h \
     $$PWD/src/infra/claude/models.h \
     $$PWD/src/infra/claude/provider.h \
@@ -18,6 +20,7 @@ HEADERS += \
     $$PWD/src/domain/usage.h \
     $$PWD/src/domain/reading.h \
     $$PWD/src/domain/provider.h \
+    $$PWD/src/domain/window.h \
     $$PWD/src/domain/account.h \
     $$PWD/src/domain/session.h \
     $$PWD/src/infra/claude/hookinput.h \
@@ -41,21 +44,21 @@ HEADERS += \
     $$PWD/src/app/notificationservice.h \
     $$PWD/src/domain/notifier.h \
     $$PWD/src/infra/notify/notifysend.h \
-    $$PWD/src/domain/usage_scanner.h \
+    $$PWD/src/domain/usage_source.h \
     $$PWD/src/domain/clock.h \
-    $$PWD/src/domain/reading_source.h \
+    $$PWD/src/domain/plan_source.h \
     $$PWD/src/domain/usage_store.h \
     $$PWD/src/domain/fit_cache.h \
     $$PWD/src/domain/notification_log.h \
     $$PWD/src/domain/scan_ledger.h \
     $$PWD/src/infra/time.h \
     $$PWD/src/infra/system/clock.h \
-    $$PWD/src/domain/agent_setup.h \
+    $$PWD/src/domain/integration.h \
     $$PWD/src/domain/project_resolver.h \
     $$PWD/src/domain/workspace_probe.h \
     $$PWD/src/infra/workspace/gitworkspace.h \
     $$PWD/src/infra/claude/projects.h \
-    $$PWD/src/infra/omarchy/usage.h \
+     \
     $$PWD/src/runtime.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
@@ -92,7 +95,9 @@ SOURCES += \
     $$PWD/src/infra/system/clock.cpp \
     $$PWD/src/infra/workspace/gitworkspace.cpp \
     $$PWD/src/infra/claude/projects.cpp \
-    $$PWD/src/infra/omarchy/usage.cpp \
+    $$PWD/src/infra/claude/plan.cpp \
+    $$PWD/src/infra/claude/paths.cpp \
+    $$PWD/src/domain/integration.cpp \
     $$PWD/src/runtime.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \

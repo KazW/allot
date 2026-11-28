@@ -1,7 +1,7 @@
 #pragma once
 
 #include "domain/fit.h"
-#include "domain/provider.h"
+#include "domain/window.h"
 #include "domain/reading.h"
 
 #include <QHash>
