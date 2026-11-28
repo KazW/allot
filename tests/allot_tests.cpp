@@ -1579,6 +1579,56 @@ class AllotTests : public QObject {
         QCOMPARE(taken.messages, 1);
     }
 
+    // Saving the windows an editor shows keeps the shares it doesn't show.
+    void changingSharesKeepsTheOtherWindowsShares() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.setBudget("/p/a", Budget::of({{"weekly", 25}, {"codex.weekly", 40}})).ok());
+        const BudgetEdit edit = service.changeShares("/p/a", {{"weekly", 30}, {"session", 10}});
+        QVERIFY(edit.ok());
+        QVERIFY(edit.changed);
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QCOMPARE(loaded.get("/p/a").share("weekly"), 30.0);
+        QCOMPARE(loaded.get("/p/a").share("session"), 10.0);
+        QCOMPARE(loaded.get("/p/a").share("codex.weekly"), 40.0);
+        QVERIFY(service.changeShares("/p/a", {{"weekly", -1}}).ok());
+        QVERIFY(service.load(loaded).ok());
+        QCOMPARE(loaded.get("/p/a").share("weekly"), -1.0);
+        QCOMPARE(loaded.get("/p/a").share("codex.weekly"), 40.0);
+    }
+
+    // A provider that flags no window as primary gets its first one, everywhere.
+    void theFirstWindowIsPrimaryWhenNoneIsFlagged() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        for (WindowSpec &w : provider.declared.windows)
+            w.primary = false;
+        provider.declared.windows[0].show = WindowSpec::Show::WhenUsed;  // not shown, unless it is the primary
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.family = "any";
+        m.model = "opus";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        const Report r = ReportService(provider, store, cache, names, clock).build(Budgets());
+        QCOMPARE(r.primary().spec.id, QString("fake.week"));
+        QVERIFY(r.window("fake.week")->spec.primary);
+        QVERIFY(!r.window("fake.day")->spec.primary);
+        QCOMPARE(r.shownWindows().first()->spec.id, QString("fake.week"));
+        QVERIFY(r.find("/p/a")->primaryByModel.contains("opus"));
+        QVERIFY(r.find("/p/a")->lists(*r.window("fake.week")));
+        const QJsonArray listed = r.toJson().value("windows").toArray();
+        QVERIFY(listed.first().toObject().value("primary").toBool());
+    }
+
     void aSetupStatusSpeaksInParts() {
         SetupStatus status;
         status.parts.append({"tools", "Tools", "on", true, false, {}});
