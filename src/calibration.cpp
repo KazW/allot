@@ -24,8 +24,8 @@ QJsonObject Fit::toJson() const {
     QJsonObject per;
     for (auto it = perUnit.begin(); it != perUnit.end(); ++it)
         per.insert(it.key(), it.value());
-    return {{"window", window}, {"perUnit", per}, {"intervals", intervals}, {"outliers", outliers},
-            {"rmse", rmse}, {"calibrated", calibrated}};
+    return {{"window", window},     {"perUnit", per}, {"intervals", intervals},
+            {"outliers", outliers}, {"rmse", rmse},   {"calibrated", calibrated}};
 }
 
 Fit Fit::fromJson(const QJsonObject &o) {
@@ -160,8 +160,8 @@ double dot(const QVector<double> &a, const QVector<double> &b) {
 // Fits rows to deltas with one pass of outlier removal: a step that rose far
 // more than local usage explains was mostly someone else (claude.ai, another
 // machine), so it's dropped and the fit runs again.
-QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<double> &deltas, int *kept,
-                          int *outliers, double *rmse) {
+QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<double> &deltas, int *kept, int *outliers,
+                          double *rmse) {
     auto solve = [](const QVector<QVector<double>> &a, const QVector<double> &y, double *error) {
         const QVector<double> x = nnls(a, y);
         double sum = 0;

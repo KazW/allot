@@ -98,8 +98,8 @@ QJsonObject Budgets::toJson() const {
 bool Budgets::save(QString *error) const {
     QDir().mkpath(QFileInfo(m_path).absolutePath());
     QSaveFile file(m_path);
-    if (!file.open(QIODevice::WriteOnly)
-        || file.write(QJsonDocument(toJson()).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(toJson()).toJson(QJsonDocument::Indented)) < 0
+        || !file.commit()) {
         if (error)
             *error = QStringLiteral("Can't write %1").arg(m_path);
         return false;
@@ -150,7 +150,8 @@ QStringList Budgets::mergedInto(const QString &target) const {
             joined = std::max(joined, int(m_order.indexOf(at)));
         rank.insert(member, {joined, int(m_order.indexOf(member))});
     }
-    std::sort(found.begin(), found.end(), [&](const QString &x, const QString &y) { return rank.value(x) < rank.value(y); });
+    std::sort(found.begin(), found.end(),
+              [&](const QString &x, const QString &y) { return rank.value(x) < rank.value(y); });
     return found;
 }
 

@@ -8,8 +8,7 @@
 #include <QSqlQuery>
 #include <QUuid>
 
-Store::Store(const QString &path)
-    : m_name("allot-" + QUuid::createUuid().toString(QUuid::WithoutBraces)) {
+Store::Store(const QString &path) : m_name("allot-" + QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     const QString file = path.isEmpty() ? Paths::database() : path;
     if (!QDir().mkpath(QFileInfo(file).absolutePath())) {
         m_error = QStringLiteral("Can't create %1").arg(QFileInfo(file).absolutePath());

@@ -18,14 +18,14 @@ class Store;
 // it this machine's projects account for.
 struct WindowState {
     QString window;
-    bool known = false;       // a reading exists for the current window
-    double current = -1;      // official percent now, extrapolated past the last reading
-    double reading = -1;      // the last official reading
+    bool known = false;   // a reading exists for the current window
+    double current = -1;  // official percent now, extrapolated past the last reading
+    double reading = -1;  // the last official reading
     qint64 readingAt = 0;
     qint64 start = 0;
     qint64 resetsAt = 0;
-    double local = 0;         // percent the projects below account for
-    double elsewhere = 0;     // percent no local transcript explains
+    double local = 0;      // percent the projects below account for
+    double elsewhere = 0;  // percent no local transcript explains
     Fit fit;
     // Fable's allowance counts only Fable responses.
     bool counts(const QString &family) const { return window != "fable" || family.startsWith("fable"); }
@@ -44,9 +44,9 @@ struct WindowUsage {
 
 struct ProjectUsage {
     QString path;
-    QString name;           // the display name: set by the user, else the folder's
-    bool renamed = false;   // name was set with `allot project rename`
-    QStringList merged;     // projects whose usage counts here, nearest first
+    QString name;          // the display name: set by the user, else the folder's
+    bool renamed = false;  // name was set with `allot project rename`
+    QStringList merged;    // projects whose usage counts here, nearest first
     qint64 lastActive = 0;
     Tokens total;
     WindowUsage weekly, session, fable;
@@ -86,7 +86,7 @@ Report build(Store &store, const Budgets &budgets, qint64 now, const QString &ac
 // weekly limit" messages, whose reset time names the account and after
 // which that account can't answer until it resets.
 class Attribution {
-public:
+  public:
     Attribution(Store &store, const Accounts &accounts);
     QString account(const QString &session, qint64 ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
@@ -95,7 +95,7 @@ public:
     // The account whose weekly schedule a reset time matches.
     QString owner(qint64 resetsAt) const;
 
-private:
+  private:
     QString m_primary;
     QHash<QString, qint64> m_phase, m_born;
     QStringList m_accounts;

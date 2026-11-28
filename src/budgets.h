@@ -25,7 +25,7 @@ struct Budget {
 // snapshots toJson) covers all three. A merge is only a mapping: nothing is
 // removed from "projects", so unmerging restores the earlier split exactly.
 class Budgets {
-public:
+  public:
     explicit Budgets(const QString &path = {});
 
     bool load(QString *error = nullptr);
@@ -69,7 +69,7 @@ public:
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &o);
 
-private:
+  private:
     QString m_path;
     QHash<QString, Budget> m_budgets;
     QHash<QString, QString> m_names, m_merges;

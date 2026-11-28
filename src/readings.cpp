@@ -12,9 +12,7 @@
 #include <QTimeZone>
 
 namespace Readings {
-qint64 windowLength(const QString &window) {
-    return window == "session" ? 5LL * 3600 * 1000 : 7LL * 24 * 3600 * 1000;
-}
+qint64 windowLength(const QString &window) { return window == "session" ? 5LL * 3600 * 1000 : 7LL * 24 * 3600 * 1000; }
 
 qint64 parseTime(const QJsonValue &value) {
     if (value.isDouble()) {
@@ -38,8 +36,13 @@ QVector<Reading> fromStatusLine(const QJsonObject &input, qint64 now) {
         const QJsonObject w = limits.value(QLatin1String(key)).toObject();
         if (!w.value("used_percentage").isDouble())
             continue;
-        readings.append({now, QLatin1String(window), w.value("used_percentage").toDouble(),
-                         parseTime(w.value("resets_at")), "statusline", input.value("session_id").toString(), {}});
+        readings.append({now,
+                         QLatin1String(window),
+                         w.value("used_percentage").toDouble(),
+                         parseTime(w.value("resets_at")),
+                         "statusline",
+                         input.value("session_id").toString(),
+                         {}});
     }
     return readings;
 }
@@ -97,8 +100,7 @@ QVector<Reading> fromOmarchyRecord(const QJsonObject &record, const QString &pri
 
 qint64 parseReset(const QString &when, const QString &zone, qint64 ts) {
     // "Nov 26, 7am", "Dec 1, 10pm", "6:50pm", "7am".
-    static const QRegularExpression pattern(
-        R"(^(?:([A-Z][a-z]{2}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?(am|pm)$)");
+    static const QRegularExpression pattern(R"(^(?:([A-Z][a-z]{2}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?(am|pm)$)");
     const auto m = pattern.match(when.trimmed());
     if (!m.hasMatch())
         return 0;
@@ -152,7 +154,7 @@ int record(Store &store, const QVector<Reading> &readings) {
             last.addBindValue(r.session.isEmpty() ? QStringLiteral("") : r.session);
             if (last.exec() && last.next()) {
                 const bool same = qAbs(last.value(1).toDouble() - r.percent) < 1e-9
-                               && qAbs(last.value(2).toLongLong() - r.resetsAt) < 120000;
+                                  && qAbs(last.value(2).toLongLong() - r.resetsAt) < 120000;
                 if (r.ts <= last.value(0).toLongLong() || (same && r.ts - last.value(0).toLongLong() < 5 * 60 * 1000))
                     continue;
             }

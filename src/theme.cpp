@@ -24,8 +24,9 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     // overrides can both set, so ask hyprctl rather than reading its config.
     // Without Hyprland the corners stay sharp, like Omarchy's default.
     m_hyprctl = !hyprctl.isEmpty() ? hyprctl
-              : directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
-                  ? QStandardPaths::findExecutable("hyprctl") : QString();
+                : directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
+                    ? QStandardPaths::findExecutable("hyprctl")
+                    : QString();
     m_roundingTimeout.setSingleShot(true);
     m_roundingTimeout.setInterval(500);
     connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
@@ -48,7 +49,8 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     // The Omarchy font (Setup > Font) is what the bar and terminals use;
     // omarchy-font-current names it. Asked again on every theme change.
     m_fontCommand = !fontCommand.isEmpty() ? fontCommand
-                  : directory.isEmpty() ? QStandardPaths::findExecutable("omarchy-font-current") : QString();
+                    : directory.isEmpty()  ? QStandardPaths::findExecutable("omarchy-font-current")
+                                           : QString();
     connect(&m_fontProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         const QString font = QString::fromUtf8(m_fontProcess.readAllStandardOutput()).trimmed();
         if (code == 0 && status == QProcess::NormalExit && !font.isEmpty() && font != m_font) {
@@ -92,7 +94,8 @@ QHash<QString, QString> Theme::readColors(const QString &path, bool *dark) {
         const auto m = it.next();
         colors.insert(m.captured(1), m.captured(2));
     }
-    static const QRegularExpression mode(R"re(^\s*mode\s*=\s*["'](light|dark)["'])re", QRegularExpression::MultilineOption);
+    static const QRegularExpression mode(R"re(^\s*mode\s*=\s*["'](light|dark)["'])re",
+                                         QRegularExpression::MultilineOption);
     if (dark) {
         const auto m = mode.match(text);
         *dark = !m.hasMatch() || m.captured(1) == "dark";
@@ -132,8 +135,8 @@ void Theme::reload() {
     QString ancestor = m_directory;
     while (!QFileInfo::exists(ancestor) && ancestor != "/")
         ancestor = QFileInfo(ancestor).absolutePath();
-    QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory,
-                           m_directory + "/theme", m_directory + "/theme/colors.toml"};
+    QStringList candidates{ancestor, QFileInfo(ancestor).absolutePath(), m_directory, m_directory + "/theme",
+                           m_directory + "/theme/colors.toml"};
     candidates.removeDuplicates();
     for (const auto &path : candidates)
         if (QFileInfo::exists(path))

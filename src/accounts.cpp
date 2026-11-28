@@ -51,8 +51,8 @@ QString Accounts::planName(const QJsonObject &account, const QString &fallback) 
         return "Ultra";
     if (tier.contains("max_5x"))
         return "Max";
-    static const QHash<QString, QString> types{{"claude_pro", "Pro"},   {"claude_max", "Max"},
-                                               {"claude_team", "Team"}, {"claude_enterprise", "Enterprise"}};
+    static const QHash<QString, QString> types{
+        {"claude_pro", "Pro"}, {"claude_max", "Max"}, {"claude_team", "Team"}, {"claude_enterprise", "Enterprise"}};
     const QString type = account.value("organizationType").toString();
     if (types.contains(type))
         return types.value(type);

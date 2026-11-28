@@ -13,8 +13,7 @@
 #include <QJsonObject>
 #include <QSqlQuery>
 
-Scanner::Scanner(Store &store, const QString &projectsDir)
-    : m_store(store), m_root(QDir(projectsDir).absolutePath()) {
+Scanner::Scanner(Store &store, const QString &projectsDir) : m_store(store), m_root(QDir(projectsDir).absolutePath()) {
     QSqlQuery q(m_store.db());
     q.exec("SELECT key, path FROM projects");
     while (q.next())
@@ -35,13 +34,9 @@ QString Scanner::decodeFolder(const QString &folder) {
     return path.startsWith('/') ? path : "/" + path;
 }
 
-QString Scanner::folderOf(const QString &path) const {
-    return QDir(m_root).relativeFilePath(path).section('/', 0, 0);
-}
+QString Scanner::folderOf(const QString &path) const { return QDir(m_root).relativeFilePath(path).section('/', 0, 0); }
 
-QString Scanner::projectFor(const QString &folder) const {
-    return m_projects.value(folder, decodeFolder(folder));
-}
+QString Scanner::projectFor(const QString &folder) const { return m_projects.value(folder, decodeFolder(folder)); }
 
 void Scanner::rememberProject(const QString &folder, const QString &path) {
     if (m_projects.value(folder) == path)
@@ -146,8 +141,9 @@ ScanResult Scanner::scanFile(const QString &path) {
 
     m_store.db().transaction();
     QSqlQuery insert(m_store.db());
-    insert.prepare("INSERT OR REPLACE INTO messages(id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
-                   " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    insert.prepare(
+        "INSERT OR REPLACE INTO messages(id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
+        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     qint64 position = offset;
     while (!file.atEnd()) {
         const QByteArray line = file.readLine();
@@ -160,9 +156,10 @@ ScanResult Scanner::scanFile(const QString &path) {
         // a limit stops a session: an exact 100% reading of that window.
         if (line.contains("hit your") && line.contains("<synthetic>")) {
             const QJsonObject o = QJsonDocument::fromJson(line).object();
-            const QString text = o.value("message").toObject().value("content").toArray().first()
-                                     .toObject().value("text").toString();
-            const qint64 ts = QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
+            const QString text =
+                o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
+            const qint64 ts =
+                QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
             Readings::record(m_store, Readings::fromLimitMessage(text, ts, o.value("sessionId").toString()));
             continue;
         }
@@ -202,7 +199,10 @@ ScanResult Scanner::scanFile(const QString &path) {
 }
 
 ScanResult Scanner::scanAll(const Progress &progress) {
-    struct Pending { QString path; qint64 size; };
+    struct Pending {
+        QString path;
+        qint64 size;
+    };
     QHash<QString, qint64> offsets;
     QSqlQuery q(m_store.db());
     q.exec("SELECT path, offset FROM files");

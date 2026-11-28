@@ -82,13 +82,16 @@ void Backend::refresh() {
         if (!store.ok())
             return {{"error", store.error()}};
         Scanner(store, Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
-            QMetaObject::invokeMethod(self.data(), [self, done, total] {
-                Backend *backend = self.data();
-                if (backend && total > 0) {
-                    backend->m_progress = double(done) / double(total);
-                    emit backend->busyChanged();
-                }
-            }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, done, total] {
+                    Backend *backend = self.data();
+                    if (backend && total > 0) {
+                        backend->m_progress = double(done) / double(total);
+                        emit backend->busyChanged();
+                    }
+                },
+                Qt::QueuedConnection);
         });
         Readings::importOmarchy(store, Accounts::load().primary());
         Budgets budgets;
@@ -194,7 +197,8 @@ bool Backend::merge(const QString &from, const QString &into) {
         return b.merge(from, into, &error);
     });
     if (ok && both)
-        emit message(tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
+        emit message(
+            tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
     return ok;
 }
 

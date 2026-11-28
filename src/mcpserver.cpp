@@ -35,7 +35,8 @@ McpServer::McpServer(const QString &directory) : m_directory(directory) {
 }
 
 QJsonObject McpServer::capabilities() {
-    return {{"tools", QJsonObject{}}, {"resources", QJsonObject{}},
+    return {{"tools", QJsonObject{}},
+            {"resources", QJsonObject{}},
             {"extensions", QJsonObject{{"io.modelcontextprotocol/skills", QJsonObject{}}}}};
 }
 
@@ -66,8 +67,10 @@ QJsonObject toolSchema(const QJsonObject &properties) {
 
 QJsonObject text(const QJsonObject &payload, bool isError = false) {
     return {{"content", QJsonArray{QJsonObject{
-                {"type", "text"}, {"text", QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented))}}}},
-            {"structuredContent", payload}, {"isError", isError}};
+                            {"type", "text"},
+                            {"text", QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented))}}}},
+            {"structuredContent", payload},
+            {"isError", isError}};
 }
 }
 
@@ -87,14 +90,16 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return {{"error", problem}};
     }
     // Claude Code starts the server with the session's CLAUDE_CONFIG_DIR.
-    const Report report = Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), Accounts::load().current());
+    const Report report =
+        Reports::build(store, budgets, QDateTime::currentMSecsSinceEpoch(), Accounts::load().current());
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);
         const ProjectUsage *p = report.find(directory);
-        QJsonObject out{{"directory", directory}, {"plan", QJsonObject{{"weekly", Report::windowJson(report.weekly)},
-                                                                       {"session", Report::windowJson(report.session)},
-                                                                       {"fable", Report::windowJson(report.fable)}}}};
+        QJsonObject out{{"directory", directory},
+                        {"plan", QJsonObject{{"weekly", Report::windowJson(report.weekly)},
+                                             {"session", Report::windowJson(report.session)},
+                                             {"fable", Report::windowJson(report.fable)}}}};
         if (!p) {
             out.insert("project", QJsonValue());
             out.insert("state", "none");
@@ -124,14 +129,18 @@ QJsonObject McpServer::handle(const QJsonObject &request) {
     // _meta, and every result carries the server's identity and how long it
     // may be cached. Claude Code only asks a server for skills once it has
     // seen results in this shape.
-    const QString version = request.value("params").toObject().value("_meta").toObject()
-                                .value("io.modelcontextprotocol/protocolVersion").toString();
+    const QString version = request.value("params")
+                                .toObject()
+                                .value("_meta")
+                                .toObject()
+                                .value("io.modelcontextprotocol/protocolVersion")
+                                .toString();
     const bool stateless = request.value("method").toString() == "server/discover" || version >= Versions.first();
     if (stateless && response.contains("result")) {
         QJsonObject result = response.value("result").toObject();
         QJsonObject meta = result.value("_meta").toObject();
-        meta.insert("io.modelcontextprotocol/serverInfo", QJsonObject{
-            {"name", "allot"}, {"version", QCoreApplication::applicationVersion()}});
+        meta.insert("io.modelcontextprotocol/serverInfo",
+                    QJsonObject{{"name", "allot"}, {"version", QCoreApplication::applicationVersion()}});
         result.insert("_meta", meta);
         result.remove("serverInfo");
         if (!result.contains("resultType"))
@@ -156,37 +165,52 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
     if (method == "initialize") {
         const QString wanted = params.value("protocolVersion").toString();
         return result(id, {{"protocolVersion", Versions.contains(wanted) ? wanted : Versions.first()},
-                           {"capabilities", capabilities()}, {"serverInfo", info}, {"instructions", Instructions}});
+                           {"capabilities", capabilities()},
+                           {"serverInfo", info},
+                           {"instructions", Instructions}});
     }
     if (method == "server/discover")
         return result(id, {{"supportedVersions", QJsonArray::fromStringList(Versions)},
-                           {"capabilities", capabilities()}, {"serverInfo", info}, {"instructions", Instructions}});
+                           {"capabilities", capabilities()},
+                           {"serverInfo", info},
+                           {"instructions", Instructions}});
     if (method == "ping")
         return result(id, {});
 
     if (method == "tools/list") {
         const QJsonObject directory{{"type", "string"},
                                     {"description", "A project directory; defaults to the session's project"}};
-        return result(id, {{"tools", QJsonArray{
-            QJsonObject{{"name", "budget_status"}, {"title", "Project budget status"},
-                        {"description", "How much of the Claude plan this project has used this week and this "
-                                        "5-hour session (and of Fable's own weekly allowance), its budgets, and whether it is ok, near, or over."},
-                        {"inputSchema", toolSchema({{"directory", directory}})},
-                        {"annotations", QJsonObject{{"readOnlyHint", true}}}},
-            QJsonObject{{"name", "usage_report"}, {"title", "Usage by project"},
-                        {"description", "Every project's estimated share of the plan's weekly and session limits, "
-                                        "with token counts by kind and model."},
-                        {"inputSchema", toolSchema({})},
-                        {"annotations", QJsonObject{{"readOnlyHint", true}}}}}}});
+        return result(
+            id,
+            {{"tools",
+              QJsonArray{
+                  QJsonObject{
+                      {"name", "budget_status"},
+                      {"title", "Project budget status"},
+                      {"description",
+                       "How much of the Claude plan this project has used this week and this "
+                       "5-hour session (and of Fable's own weekly allowance), its budgets, and whether it is ok, near, or over."},
+                      {"inputSchema", toolSchema({{"directory", directory}})},
+                      {"annotations", QJsonObject{{"readOnlyHint", true}}}},
+                  QJsonObject{{"name", "usage_report"},
+                              {"title", "Usage by project"},
+                              {"description",
+                               "Every project's estimated share of the plan's weekly and session limits, "
+                               "with token counts by kind and model."},
+                              {"inputSchema", toolSchema({})},
+                              {"annotations", QJsonObject{{"readOnlyHint", true}}}}}}});
     }
     if (method == "tools/call") {
         bool isError = false;
-        const QJsonObject payload = callTool(params.value("name").toString(), params.value("arguments").toObject(), &isError);
+        const QJsonObject payload =
+            callTool(params.value("name").toString(), params.value("arguments").toObject(), &isError);
         return result(id, text(payload, isError));
     }
 
     if (method == "skills/list")
-        return result(id, {{"resultType", "complete"}, {"skills", QJsonArray{skillEntry()}}, {"ttlMs", 60000},
+        return result(id, {{"resultType", "complete"},
+                           {"skills", QJsonArray{skillEntry()}},
+                           {"ttlMs", 60000},
                            {"cacheScope", "public"}});
     if (method == "skills/get") {
         if (params.value("uri").toString() != SkillUri)
@@ -194,16 +218,19 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
         return result(id, {{"resultType", "complete"}, {"skill", skillEntry()}});
     }
     if (method == "resources/list")
-        return result(id, {{"resources", QJsonArray{QJsonObject{
-            {"uri", SkillUri}, {"name", "budget"}, {"title", "allot budget skill"}, {"mimeType", "text/markdown"},
-            {"size", m_skill.size()}}}}});
+        return result(id, {{"resources", QJsonArray{QJsonObject{{"uri", SkillUri},
+                                                                {"name", "budget"},
+                                                                {"title", "allot budget skill"},
+                                                                {"mimeType", "text/markdown"},
+                                                                {"size", m_skill.size()}}}}});
     if (method == "resources/templates/list")
         return result(id, {{"resourceTemplates", QJsonArray{}}});
     if (method == "resources/read") {
         if (params.value("uri").toString() != SkillUri)
             return error(id, -32002, "Resource not found: " + params.value("uri").toString());
-        return result(id, {{"contents", QJsonArray{QJsonObject{
-            {"uri", SkillUri}, {"mimeType", "text/markdown"}, {"text", QString::fromUtf8(m_skill)}}}}});
+        return result(id, {{"contents", QJsonArray{QJsonObject{{"uri", SkillUri},
+                                                               {"mimeType", "text/markdown"},
+                                                               {"text", QString::fromUtf8(m_skill)}}}}});
     }
     return error(id, -32601, "Method not found: " + method);
 }

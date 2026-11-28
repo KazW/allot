@@ -11,7 +11,7 @@ Tokens &Tokens::operator+=(const Tokens &other) {
 
 double Tokens::units() const {
     return double(input) + 5.0 * double(output) + 1.25 * double(cacheWrite5m) + 2.0 * double(cacheWrite1h)
-         + 0.1 * double(cacheRead);
+           + 0.1 * double(cacheRead);
 }
 
 QString modelFamily(const QString &model, const QString &speed) {

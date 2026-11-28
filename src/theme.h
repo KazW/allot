@@ -30,7 +30,7 @@ class Theme : public QObject {
     // Every named color in the theme (blue, magenta, ...), for charts.
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
 
-public:
+  public:
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {},
                    const QString &fontCommand = {});
     ~Theme() override;
@@ -55,10 +55,10 @@ public:
     // Every "#rrggbb" key in a colors.toml, and its mode = "light"/"dark".
     static QHash<QString, QString> readColors(const QString &path, bool *dark = nullptr);
 
-signals:
+  signals:
     void changed();
 
-private:
+  private:
     QString color(const char *key, const char *fallback) const;
     void reload();
     void refreshRounding();

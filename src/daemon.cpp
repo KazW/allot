@@ -30,8 +30,8 @@ namespace {
 QString percent(double value) { return QString::number(value, 'f', 1) + "%"; }
 
 void sendNotification(const QString &title, const QString &body, bool critical) {
-    QProcess::startDetached("notify-send", {"-a", "allot", "-i", "allot", "-u", critical ? "critical" : "normal",
-                                            title, body});
+    QProcess::startDetached("notify-send",
+                            {"-a", "allot", "-i", "allot", "-u", critical ? "critical" : "normal", title, body});
 }
 }
 
@@ -61,71 +61,71 @@ void Daemon::tick(qint64 now) {
     }
     // Every account: the switcher can be running sessions on more than one.
     for (const Account &account : Accounts::load().all()) {
-    const Report report = Reports::build(store, budgets, now, account.id, true);
-    for (const auto &p : report.projects) {
-        const QPair<const WindowUsage *, const WindowState *> windows[] = {
-            {&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}};
-        for (const auto &[usage, window] : windows) {
-            const QString state = usage->state();
-            if (state != "near" && state != "over")
-                continue;
-            const int level = state == "over" ? 2 : 1;
-            const QString key = account.id + ":" + p.path;
-            // A window's reset time is read from the plan, and successive
-            // readings (statusline, Omarchy, a limit message) disagree on it
-            // by seconds. Keying on the exact value made each drift look like
-            // a new window, so the alert repeated. Windows are at least 5
-            // hours apart, so a reset within 2 hours of a recorded one (the
-            // tolerance the report uses too) is the same window.
-            // Two daemons can run at once (nothing locks `allot daemon` to one
-            // instance), so the lookup and the insert happen in one write
-            // transaction: BEGIN IMMEDIATE takes SQLite's write lock first, and
-            // the second process waits (the store's busy timeout) and then sees
-            // the first one's row. Only the process that inserted sends. If the
-            // database is unavailable, skip the alert: one missed alert beats
-            // a flood.
-            QSqlQuery tx(store.db());
-            if (!tx.exec("BEGIN IMMEDIATE"))
-                continue;
-            bool claimed = false;
-            QSqlQuery seen(store.db());
-            seen.prepare("SELECT 1 FROM notified WHERE project = ? AND window = ? AND level = ?"
-                         " AND ABS(resets_at - ?) <= ? LIMIT 1");
-            seen.addBindValue(key);
-            seen.addBindValue(window->window);
-            seen.addBindValue(level);
-            seen.addBindValue(window->resetsAt);
-            seen.addBindValue(2LL * 3600 * 1000);
-            if (seen.exec() && !seen.next()) {
+        const Report report = Reports::build(store, budgets, now, account.id, true);
+        for (const auto &p : report.projects) {
+            const QPair<const WindowUsage *, const WindowState *> windows[] = {
+                {&p.weekly, &report.weekly}, {&p.session, &report.session}, {&p.fable, &report.fable}};
+            for (const auto &[usage, window] : windows) {
+                const QString state = usage->state();
+                if (state != "near" && state != "over")
+                    continue;
+                const int level = state == "over" ? 2 : 1;
+                const QString key = account.id + ":" + p.path;
+                // A window's reset time is read from the plan, and successive
+                // readings (statusline, Omarchy, a limit message) disagree on it
+                // by seconds. Keying on the exact value made each drift look like
+                // a new window, so the alert repeated. Windows are at least 5
+                // hours apart, so a reset within 2 hours of a recorded one (the
+                // tolerance the report uses too) is the same window.
+                // Two daemons can run at once (nothing locks `allot daemon` to one
+                // instance), so the lookup and the insert happen in one write
+                // transaction: BEGIN IMMEDIATE takes SQLite's write lock first, and
+                // the second process waits (the store's busy timeout) and then sees
+                // the first one's row. Only the process that inserted sends. If the
+                // database is unavailable, skip the alert: one missed alert beats
+                // a flood.
+                QSqlQuery tx(store.db());
+                if (!tx.exec("BEGIN IMMEDIATE"))
+                    continue;
+                bool claimed = false;
+                QSqlQuery seen(store.db());
+                seen.prepare("SELECT 1 FROM notified WHERE project = ? AND window = ? AND level = ?"
+                             " AND ABS(resets_at - ?) <= ? LIMIT 1");
+                seen.addBindValue(key);
+                seen.addBindValue(window->window);
+                seen.addBindValue(level);
+                seen.addBindValue(window->resetsAt);
+                seen.addBindValue(2LL * 3600 * 1000);
+                if (seen.exec() && !seen.next()) {
+                    seen.finish();
+                    QSqlQuery q(store.db());
+                    q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
+                    q.addBindValue(key);
+                    q.addBindValue(window->window);
+                    q.addBindValue(window->resetsAt);
+                    q.addBindValue(level);
+                    claimed = q.exec() && q.numRowsAffected() > 0;
+                }
                 seen.finish();
-                QSqlQuery q(store.db());
-                q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
-                q.addBindValue(key);
-                q.addBindValue(window->window);
-                q.addBindValue(window->resetsAt);
-                q.addBindValue(level);
-                claimed = q.exec() && q.numRowsAffected() > 0;
+                if (!tx.exec(claimed ? "COMMIT" : "ROLLBACK")) {
+                    tx.exec("ROLLBACK");
+                    claimed = false;
+                }
+                if (!claimed)
+                    continue;
+                const QString which = window->window == "weekly"    ? QCoreApplication::translate("Daemon", "weekly")
+                                      : window->window == "session" ? QCoreApplication::translate("Daemon", "session")
+                                                                    : QCoreApplication::translate("Daemon", "Fable");
+                const QString title =
+                    level == 2 ? QCoreApplication::translate("Daemon", "%1 is over its %2 budget").arg(p.name, which)
+                               : QCoreApplication::translate("Daemon", "%1 is near its %2 budget").arg(p.name, which);
+                const QString body = QCoreApplication::translate("Daemon", "~%1 of the plan used, budget %2")
+                                         .arg(percent(usage->percent), percent(usage->budget));
+                if (m_notifier)
+                    m_notifier(title, body, level == 2);
+                else
+                    sendNotification(title, body, level == 2);
             }
-            seen.finish();
-            if (!tx.exec(claimed ? "COMMIT" : "ROLLBACK")) {
-                tx.exec("ROLLBACK");
-                claimed = false;
-            }
-            if (!claimed)
-                continue;
-            const QString which = window->window == "weekly"  ? QCoreApplication::translate("Daemon", "weekly")
-                                : window->window == "session" ? QCoreApplication::translate("Daemon", "session")
-                                                              : QCoreApplication::translate("Daemon", "Fable");
-            const QString title = level == 2
-                ? QCoreApplication::translate("Daemon", "%1 is over its %2 budget").arg(p.name, which)
-                : QCoreApplication::translate("Daemon", "%1 is near its %2 budget").arg(p.name, which);
-            const QString body = QCoreApplication::translate("Daemon", "~%1 of the plan used, budget %2")
-                                     .arg(percent(usage->percent), percent(usage->budget));
-            if (m_notifier)
-                m_notifier(title, body, level == 2);
-            else
-                sendNotification(title, body, level == 2);
         }
-    }
     }
 }

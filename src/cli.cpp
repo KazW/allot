@@ -25,12 +25,19 @@
 
 namespace Cli {
 namespace {
-QTextStream &out() { static QTextStream s(stdout); return s; }
-QTextStream &err() { static QTextStream s(stderr); return s; }
+QTextStream &out() {
+    static QTextStream s(stdout);
+    return s;
+}
+QTextStream &err() {
+    static QTextStream s(stderr);
+    return s;
+}
 
 int fail(const QString &message, bool json = false) {
     if (json)
-        out() << QJsonDocument(QJsonObject{{"ok", false}, {"error", message}}).toJson(QJsonDocument::Compact) << Qt::endl;
+        out() << QJsonDocument(QJsonObject{{"ok", false}, {"error", message}}).toJson(QJsonDocument::Compact)
+              << Qt::endl;
     err() << "allot: " << message << Qt::endl;
     return 1;
 }
@@ -51,9 +58,7 @@ QString accountArg(const QStringList &args) {
     return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : Accounts::load().forCommandLine();
 }
 
-QString projectPath(const QString &directory) {
-    return Scanner::canonicalProject(QDir(directory).absolutePath());
-}
+QString projectPath(const QString &directory) { return Scanner::canonicalProject(QDir(directory).absolutePath()); }
 
 QByteArray readStdin() {
     QFile in;
@@ -108,7 +113,8 @@ void usage() {
 void printProject(const ProjectUsage &p, bool session) {
     out() << p.name << "  " << p.path << "\n";
     for (const auto &[label, u] : {std::pair<const char *, const WindowUsage *>{"weekly ", &p.weekly},
-                                   {"session", &p.session}, {"fable  ", &p.fable}}) {
+                                   {"session", &p.session},
+                                   {"fable  ", &p.fable}}) {
         if (u == &p.fable && u->tokens.total() == 0 && u->budget < 0)
             continue;
         if (u == &p.session && !session && u->budget < 0)
@@ -124,7 +130,8 @@ void printProject(const ProjectUsage &p, bool session) {
 }
 
 void printPlan(const Report &r) {
-    out() << "Account   " << r.account.label << (r.account.plan.isEmpty() ? QString() : " (" + r.account.plan + ")") << "\n";
+    out() << "Account   " << r.account.label << (r.account.plan.isEmpty() ? QString() : " (" + r.account.plan + ")")
+          << "\n";
     out() << "Plan      weekly " << pct(r.weekly.current) << " (resets " << when(r.weekly.resetsAt) << ")";
     if (r.session.shown())
         out() << "   session " << pct(r.session.current) << " (resets " << when(r.session.resetsAt) << ")";
@@ -180,9 +187,11 @@ int status(const QStringList &args) {
     }
     const ProjectUsage *p = r.find(QDir(directory).absolutePath());
     if (json) {
-        printJson({{"directory", QDir(directory).absolutePath()}, {"account", r.account.toJson()},
+        printJson({{"directory", QDir(directory).absolutePath()},
+                   {"account", r.account.toJson()},
                    {"project", p ? Report::projectJson(*p) : QJsonValue()},
-                   {"weekly", Report::windowJson(r.weekly)}, {"session", Report::windowJson(r.session)},
+                   {"weekly", Report::windowJson(r.weekly)},
+                   {"session", Report::windowJson(r.session)},
                    {"fable", Report::windowJson(r.fable)}});
         return 0;
     }
@@ -212,8 +221,8 @@ int budget(const QStringList &args) {
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
-                out() << it.key() << "  weekly " << pct(it->weekly) << "  session " << pct(it->session)
-                      << "  fable " << pct(it->fable) << "\n";
+                out() << it.key() << "  weekly " << pct(it->weekly) << "  session " << pct(it->session) << "  fable "
+                      << pct(it->fable) << "\n";
             out() << Qt::flush;
         }
         return 0;
@@ -230,8 +239,8 @@ int budget(const QStringList &args) {
             return fail(project + " is merged into " + budgets.resolve(project) + "; set the budget there", json);
         Budget b = budgets.get(project);
         bool any = false;
-        for (const auto &[flag, field] : {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session},
-                                                       {"--fable", &b.fable}}) {
+        for (const auto &[flag, field] :
+             {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session}, {"--fable", &b.fable}}) {
             const qsizetype at = args.indexOf(flag);
             if (at < 0)
                 continue;
@@ -252,13 +261,14 @@ int budget(const QStringList &args) {
         return fail(error, json);
     const Budget b = budgets.get(project);
     if (json)
-        printJson({{"ok", true}, {"project", project},
+        printJson({{"ok", true},
+                   {"project", project},
                    {"weekly", b.weekly < 0 ? QJsonValue() : QJsonValue(b.weekly)},
                    {"session", b.session < 0 ? QJsonValue() : QJsonValue(b.session)},
                    {"fable", b.fable < 0 ? QJsonValue() : QJsonValue(b.fable)}});
     else if (b.isSet())
-        out() << project << "  weekly " << pct(b.weekly) << "  session " << pct(b.session) << "  fable "
-              << pct(b.fable) << Qt::endl;
+        out() << project << "  weekly " << pct(b.weekly) << "  session " << pct(b.session) << "  fable " << pct(b.fable)
+              << Qt::endl;
     else
         out() << project << "  no budget" << Qt::endl;
     return 0;
@@ -306,7 +316,8 @@ int project(const QStringList &args) {
         const QString dir = projectPath(operands.value(0));
         if (clear == (operands.size() > 1) || operands.size() > 2)
             return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
-                              : "Give the new name: allot project rename DIR NAME (or --clear)", json);
+                              : "Give the new name: allot project rename DIR NAME (or --clear)",
+                        json);
         if (budgets.merges().contains(dir))
             return fail(dir + " is merged into " + budgets.resolve(dir) + "; rename that project instead", json);
         const QString name = clear ? QString() : operands.value(1).trimmed();
@@ -317,7 +328,9 @@ int project(const QStringList &args) {
             return fail(error, json);
         const QString shown = name.isEmpty() ? Reports::displayName(dir) : name;
         if (json)
-            printJson({{"ok", true}, {"project", dir}, {"name", name.isEmpty() ? QJsonValue() : QJsonValue(name)},
+            printJson({{"ok", true},
+                       {"project", dir},
+                       {"name", name.isEmpty() ? QJsonValue() : QJsonValue(name)},
                        {"displayName", shown}});
         else
             out() << dir << "  " << (name.isEmpty() ? "now named by its folder: " : "named ") << shown << Qt::endl;
@@ -336,12 +349,18 @@ int project(const QStringList &args) {
         const QString root = budgets.resolve(into);
         // Whose entry governs now: the target's own, or the one that joined it first.
         const QString governs = budgets.governing(root);
-        const QString note = bothBudgeted
-            ? QStringLiteral("Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
-                  .arg(governs, from)
-            : QString();
+        const QString note =
+            bothBudgeted
+                ? QStringLiteral(
+                      "Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
+                      .arg(governs, from)
+                : QString();
         if (json)
-            printJson({{"ok", true}, {"from", from}, {"into", into}, {"project", root}, {"bothHadBudgets", bothBudgeted},
+            printJson({{"ok", true},
+                       {"from", from},
+                       {"into", into},
+                       {"project", root},
+                       {"bothHadBudgets", bothBudgeted},
                        {"budgetFrom", governs.isEmpty() ? QJsonValue() : QJsonValue(governs)},
                        {"note", note.isEmpty() ? QJsonValue() : QJsonValue(note)}});
         else
@@ -406,7 +425,8 @@ int calibrationCheck(Store &store, const QString &account, bool json) {
             const QString to = QDateTime::fromMSecsSinceEpoch(c.step.to).toString("MMM d HH:mm");
             rows.append(QJsonObject{{"from", QDateTime::fromMSecsSinceEpoch(c.step.from).toUTC().toString(Qt::ISODate)},
                                     {"to", QDateTime::fromMSecsSinceEpoch(c.step.to).toUTC().toString(Qt::ISODate)},
-                                    {"official", c.step.delta}, {"predicted", c.predicted < 0 ? QJsonValue() : QJsonValue(c.predicted)},
+                                    {"official", c.step.delta},
+                                    {"predicted", c.predicted < 0 ? QJsonValue() : QJsonValue(c.predicted)},
                                     {"trainedOn", c.trainedOn}});
             if (!json) {
                 out() << "  " << from.leftJustified(13) << "→ " << to.leftJustified(13) << " official +"
@@ -441,8 +461,8 @@ int accounts(const QStringList &args) {
         return 0;
     }
     for (const auto &account : a.all())
-        out() << (account.id == a.active() ? "* " : "  ") << account.id.leftJustified(8) << account.label.leftJustified(10)
-              << account.plan << "\n";
+        out() << (account.id == a.active() ? "* " : "  ") << account.id.leftJustified(8)
+              << account.label.leftJustified(10) << account.plan << "\n";
     out() << Qt::flush;
     return 0;
 }
@@ -458,12 +478,14 @@ int calibration(const QStringList &args) {
         return calibrationCheck(c.store, account, args.contains("--json"));
     const Report r = Reports::build(c.store, c.budgets, QDateTime::currentMSecsSinceEpoch(), account, true);
     if (args.contains("--json")) {
-        printJson({{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}, {"fable", r.fable.fit.toJson()}});
+        printJson(
+            {{"weekly", r.weekly.fit.toJson()}, {"session", r.session.fit.toJson()}, {"fable", r.fable.fit.toJson()}});
         return 0;
     }
     for (const WindowState *w : r.windows()) {
         out() << w->window << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
-              << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2) << " pts\n";
+              << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2)
+              << " pts\n";
         for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {
             if (w->fit.calibrated)
                 out() << "  " << it.key() << ": 1M output tokens ≈ " << pct(it.value() * 5e6) << " of the plan\n";
@@ -545,8 +567,8 @@ int statusLine() {
     }
     if (r.weekly.current >= 0)
         line += dim + "  · plan " + pct(r.weekly.current) + " wk"
-              + (r.session.shown() ? " " + pct(r.session.current) + " 5h" : QString())
-              + (r.fable.known ? " " + pct(r.fable.current) + " fable" : QString()) + reset;
+                + (r.session.shown() ? " " + pct(r.session.current) + " 5h" : QString())
+                + (r.fable.known ? " " + pct(r.fable.current) + " fable" : QString()) + reset;
     out() << line << Qt::endl;
     return 0;
 }
@@ -574,9 +596,10 @@ int hook() {
 
     QStringList over, near;
     for (const auto &[u, label] : {std::pair<const WindowUsage *, QString>{&p->weekly, "weekly"},
-                                   {&p->session, "5-hour session"}, {&p->fable, "Fable weekly"}}) {
-        const QString line = QStringLiteral("%1 of the plan's %2 limit used, budget %3")
-                                 .arg(est(u->percent), label, pct(u->budget));
+                                   {&p->session, "5-hour session"},
+                                   {&p->fable, "Fable weekly"}}) {
+        const QString line =
+            QStringLiteral("%1 of the plan's %2 limit used, budget %3").arg(est(u->percent), label, pct(u->budget));
         if (u->state() == "over")
             over << line;
         else if (u->state() == "near")
@@ -609,10 +632,11 @@ int hook() {
 int barCommand(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
-    const QString source = qEnvironmentVariableIsEmpty("ALLOT_PLUGIN_SOURCE") ? QStringLiteral("/usr/share/allot/omarchy-plugin")
-                                                                             : qEnvironmentVariable("ALLOT_PLUGIN_SOURCE");
+    const QString source = qEnvironmentVariableIsEmpty("ALLOT_PLUGIN_SOURCE")
+                               ? QStringLiteral("/usr/share/allot/omarchy-plugin")
+                               : qEnvironmentVariable("ALLOT_PLUGIN_SOURCE");
     const QString configHome = qEnvironmentVariableIsEmpty("XDG_CONFIG_HOME") ? QDir::homePath() + "/.config"
-                                                                            : qEnvironmentVariable("XDG_CONFIG_HOME");
+                                                                              : qEnvironmentVariable("XDG_CONFIG_HOME");
     const QString link = configHome + "/omarchy/plugins/allot.bar";
     auto run = [](const QString &program, const QStringList &arguments, QString *output) {
         QProcess p;
@@ -659,7 +683,8 @@ int barCommand(const QStringList &args) {
     if (json)
         printJson({{"ok", true}, {"link", link}});
     else
-        out() << (action == "install" ? "allot is on the bar, next to Agents." : "Removed allot from the bar.") << Qt::endl;
+        out() << (action == "install" ? "allot is on the bar, next to Agents." : "Removed allot from the bar.")
+              << Qt::endl;
     return 0;
 }
 
@@ -673,8 +698,12 @@ int claude(const QStringList &args) {
         } else {
             out() << "MCP server   " << (s.mcp ? "registered (user scope)" : "not registered") << "\n"
                   << "Budget hook  " << (s.hook ? "installed" : "not installed") << "\n"
-                  << "Status line  " << (s.statusLine ? "allot" : s.otherStatusLine.isEmpty() ? "none" : "another: " + s.otherStatusLine)
-                  << "\n" << Qt::flush;
+                  << "Status line  "
+                  << (s.statusLine                  ? "allot"
+                      : s.otherStatusLine.isEmpty() ? "none"
+                                                    : "another: " + s.otherStatusLine)
+                  << "\n"
+                  << Qt::flush;
         }
         return s.connected() ? 0 : 1;
     }
@@ -682,7 +711,8 @@ int claude(const QStringList &args) {
     QStringList done;
     bool ok = false;
     if (action == "setup")
-        ok = ClaudeSetup::setup(QCoreApplication::applicationFilePath(), args.contains("--replace-statusline"), &error, &done);
+        ok = ClaudeSetup::setup(QCoreApplication::applicationFilePath(), args.contains("--replace-statusline"), &error,
+                                &done);
     else if (action == "remove")
         ok = ClaudeSetup::remove(&error, &done);
     else
@@ -709,8 +739,9 @@ QString tokens(qint64 count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status", "accounts", "budget", "project", "scan", "calibration", "statusline", "hook", "mcp", "bar",
-                                      "daemon", "claude", "help", "--help", "-h", "--version"};
+    static const QStringList commands{"status",     "accounts", "budget", "project",  "scan",   "calibration",
+                                      "statusline", "hook",     "mcp",    "bar",      "daemon", "claude",
+                                      "help",       "--help",   "-h",     "--version"};
     return !args.isEmpty() && commands.contains(args.first());
 }
 

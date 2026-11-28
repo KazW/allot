@@ -21,7 +21,7 @@ struct Account {
 };
 
 class Accounts {
-public:
+  public:
     // Reads the registry; without Omarchy's switcher there is one account,
     // "main", at Paths::claudeDir().
     static Accounts load();
@@ -49,12 +49,15 @@ public:
     // When each session started running as each account: from every
     // account's session-env/<session> folder, which Claude Code creates the
     // first time a session runs there.
-    struct Span { qint64 since; QString account; };
+    struct Span {
+        qint64 since;
+        QString account;
+    };
     QHash<QString, QVector<Span>> sessionSpans() const;
     // The account of a response at ts in a session, given its spans.
     static QString attribute(const QVector<Span> &spans, qint64 ts, const QString &fallback);
 
-private:
+  private:
     QVector<Account> m_accounts;
     QString m_active;
 };

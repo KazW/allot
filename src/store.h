@@ -8,7 +8,7 @@
 // a busy timeout, and every Store gets its own named connection (Qt's SQL
 // connections can't be shared across threads).
 class Store {
-public:
+  public:
     explicit Store(const QString &path = {});
     ~Store();
     Store(const Store &) = delete;
@@ -21,7 +21,7 @@ public:
     QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
 
-private:
+  private:
     bool migrate();
 
     QString m_name;

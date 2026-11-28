@@ -17,7 +17,7 @@ class Translator : public QTranslator {
     Q_OBJECT
     Q_PROPERTY(QString language READ language NOTIFY changed)
 
-public:
+  public:
     explicit Translator(const QString &languageFile = {}, const QString &catalogDirectory = ":/i18n",
                         QObject *parent = nullptr);
 
@@ -30,10 +30,10 @@ public:
     static QString pluralCategory(const QString &language, long long count);
     static QLocale formatLocale(const QString &language);
 
-signals:
+  signals:
     void changed();
 
-private:
+  private:
     void reload();
 
     QString m_languageFile;

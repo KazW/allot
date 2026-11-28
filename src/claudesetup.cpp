@@ -21,8 +21,8 @@ QJsonObject readJson(const QString &path, bool *ok = nullptr, QString *error = n
     if (!file.exists())
         return {};
     QJsonParseError parse;
-    const QJsonDocument doc = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll(), &parse)
-                                                             : QJsonDocument();
+    const QJsonDocument doc =
+        file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll(), &parse) : QJsonDocument();
     if (doc.isNull() || !doc.isObject()) {
         if (ok)
             *ok = false;
@@ -44,9 +44,7 @@ bool hasHook(const QJsonObject &settings) {
     return false;
 }
 
-QString quoted(const QString &path) {
-    return path.contains(' ') ? "'" + path + "'" : path;
-}
+QString quoted(const QString &path) { return path.contains(' ') ? "'" + path + "'" : path; }
 
 // Each account keeps its own user-scope MCP servers in its .claude.json
 // (the primary one beside ~/.claude), so allot is registered once per account.
@@ -77,8 +75,8 @@ bool runClaude(const QStringList &args, QString *error, const QString &configDir
     }
     p.start(claude, args);
     if (!p.waitForFinished(30000) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) {
-        *error = QStringLiteral("claude %1 failed: %2").arg(args.join(' '),
-                                                            QString::fromUtf8(p.readAllStandardError()).trimmed());
+        *error = QStringLiteral("claude %1 failed: %2")
+                     .arg(args.join(' '), QString::fromUtf8(p.readAllStandardError()).trimmed());
         return false;
     }
     return true;
@@ -108,7 +106,10 @@ QString claudeBinary() {
 }
 
 QJsonObject Status::toJson() const {
-    return {{"connected", connected()}, {"mcp", mcp}, {"hook", hook}, {"statusLine", statusLine},
+    return {{"connected", connected()},
+            {"mcp", mcp},
+            {"hook", hook},
+            {"statusLine", statusLine},
             {"otherStatusLine", otherStatusLine.isEmpty() ? QJsonValue() : QJsonValue(otherStatusLine)}};
 }
 
@@ -152,16 +153,17 @@ bool setup(const QString &binary, bool replaceStatusLine, QString *error, QStrin
     if (!before.hook) {
         QJsonObject hooks = settings.value("hooks").toObject();
         QJsonArray groups = hooks.value("UserPromptSubmit").toArray();
-        groups.append(QJsonObject{{"hooks", QJsonArray{QJsonObject{
-            {"type", "command"}, {"command", quoted(binary) + " hook"}, {"timeout", 10}}}}});
+        groups.append(QJsonObject{
+            {"hooks",
+             QJsonArray{QJsonObject{{"type", "command"}, {"command", quoted(binary) + " hook"}, {"timeout", 10}}}}});
         hooks.insert("UserPromptSubmit", groups);
         settings.insert("hooks", hooks);
         changed = true;
         done->append("Added the budget hook to Claude Code's settings");
     }
     if (!before.statusLine) {
-        settings.insert("statusLine", QJsonObject{{"type", "command"}, {"command", quoted(binary) + " statusline"},
-                                                  {"padding", 0}});
+        settings.insert("statusLine",
+                        QJsonObject{{"type", "command"}, {"command", quoted(binary) + " statusline"}, {"padding", 0}});
         changed = true;
         done->append("Set allot as Claude Code's status line");
     }
