@@ -706,7 +706,7 @@ class AllotTests : public QObject {
     // state (the window loads the file, then calls fromJson): nothing of the
     // later merge order may survive.
     void restoringASnapshotRestoresTheMergeOrder() {
-        QTemporaryDir dir;
+        const QTemporaryDir dir;
         Budgets budgets(dir.filePath("budgets.json"));
         budgets.set("/work/z", {40, -1});
         budgets.set("/work/a", {25, -1});
