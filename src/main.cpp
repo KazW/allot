@@ -6,6 +6,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTimer>
 #include <QUrl>
 
 #include "cli/cli.h"
@@ -68,6 +70,16 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    // `mise run sandbox:window` sets ALLOT_SCREENSHOT=<file>: once the window
+    // has settled, save a picture of it and quit. Normal runs never set it.
+    if (qEnvironmentVariableIsSet("ALLOT_SCREENSHOT")) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QTimer::singleShot(3000, &app, [window] {
+            const bool saved = window != nullptr && window->grabWindow().save(qEnvironmentVariable("ALLOT_SCREENSHOT"));
+            QCoreApplication::exit(saved ? 0 : 1);
+        });
+    }
 
     return QGuiApplication::exec();
 }

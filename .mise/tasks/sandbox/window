@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#MISE description="Open the window offscreen in a sandbox, fail on any QML warning; --shot FILE saves a screenshot: mise run sandbox:window -- [--name N] [--bin PATH] [--seed DIR] [--shot FILE]"
+#MISE depends=["build"]
+set -euo pipefail
+
+# Same sandbox as `mise run sandbox`. The window runs offscreen for a few
+# seconds (the ALLOT_SCREENSHOT hook in main.cpp grabs it and quits), and any
+# Qt warning or error on stderr fails the task.
+shot="" pass=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
+    --name | --bin | --seed) pass+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
+    --) shift; break ;;
+    *) echo "sandbox:window: unknown argument $1" >&2; exit 1 ;;
+  esac
+done
+[[ -z $shot ]] || shot="$(realpath -m "$shot")"
+
+# Reuse the sandbox task's setup by running it with the window command; the
+# screenshot lands in the sandbox, then moves to --shot.
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+export QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 ALLOT_SCREENSHOT="$scratch/shot.png"
+status=0
+mise run sandbox -- "${pass[@]}" open 2>"$scratch/stderr" || status=$?
+cat "$scratch/stderr" >&2
+if ((status != 0)); then echo "sandbox:window: the window exited $status" >&2; exit 1; fi
+if grep -Ev '^sandbox: |^\[sandbox' "$scratch/stderr" | grep -Eiq 'warning|error|binding loop'; then
+  echo "sandbox:window: warnings or errors in stderr" >&2
+  exit 1
+fi
+[[ -s $scratch/shot.png ]] || { echo "sandbox:window: no screenshot was taken" >&2; exit 1; }
+if [[ -n $shot ]]; then
+  mkdir -p "$(dirname "$shot")"
+  cp "$scratch/shot.png" "$shot"
+  echo "sandbox:window: screenshot saved to $shot"
+fi
+echo "sandbox:window: ok"

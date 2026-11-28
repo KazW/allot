@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#MISE description="Run build/allot with ARGS in a sandbox (never your data): mise run sandbox -- [--name N] [--bin PATH] [--seed DIR] ARGS"
+#MISE depends=["build"]
+set -euo pipefail
+
+# The only way to try the binary by hand. Everything allot and Claude Code
+# could touch lives under one sandbox directory (tests/sandbox.bash), and the
+# run refuses to start if any of it points outside.
+#
+#   --name N     keep the sandbox in build/sandbox/N between runs; set data up
+#                with one run, query it with the next. Default: a fresh temp
+#                directory, deleted when allot exits.
+#   --bin PATH   run this binary (a baseline build, say) instead of build/allot
+#   --seed DIR   copy fixtures in first: DIR/projects/ (transcripts), and
+#                DIR/budgets.json, omarchy-claude.json, accounts.json
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+bin="$root/build/allot" name="" seed=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --name) name="${2:?--name needs a value}"; shift 2 ;;
+    --bin) bin="${2:?--bin needs a path}"; shift 2 ;;
+    --seed) seed="${2:?--seed needs a directory}"; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+[[ -x $bin ]] || { echo "sandbox: $bin is not an executable" >&2; exit 1; }
+[[ -z $seed || -d $seed ]] || { echo "sandbox: --seed $seed is not a directory" >&2; exit 1; }
+
+# shellcheck source=tests/sandbox.bash
+source "$root/tests/sandbox.bash"
+if [[ -n $name ]]; then
+  [[ $name =~ ^[A-Za-z0-9._-]+$ && $name != . && $name != .. ]] || { echo "sandbox: bad --name '$name'" >&2; exit 1; }
+  dir="$root/build/sandbox/$name"
+  mkdir -p "$dir"
+else
+  dir="$(mktemp -d)"
+  trap 'rm -rf "$dir"' EXIT
+fi
+sandbox_setup "$dir"
+
+if [[ -n $seed ]]; then
+  [[ ! -d $seed/projects ]] || cp -r "$seed/projects/." "$ALLOT_CLAUDE_DIR/projects/"
+  mkdir -p "$ALLOT_CONFIG_DIR"
+  [[ ! -f $seed/budgets.json ]] || cp "$seed/budgets.json" "$ALLOT_CONFIG_DIR/budgets.json"
+  [[ ! -f $seed/omarchy-claude.json ]] || cp "$seed/omarchy-claude.json" "$ALLOT_OMARCHY_USAGE"
+  [[ ! -f $seed/accounts.json ]] || cp "$seed/accounts.json" "$ALLOT_ACCOUNTS"
+fi
+
+echo "sandbox: $dir" >&2
+sandbox_verify
+status=0
+"$bin" "$@" || status=$?
+exit "$status"
