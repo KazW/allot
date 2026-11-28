@@ -77,6 +77,17 @@ void Daemon::tick(qint64 now) {
             // a new window, so the alert repeated. Windows are at least 5
             // hours apart, so a reset within 2 hours of a recorded one (the
             // tolerance the report uses too) is the same window.
+            // Two daemons can run at once (nothing locks `allot daemon` to one
+            // instance), so the lookup and the insert happen in one write
+            // transaction: BEGIN IMMEDIATE takes SQLite's write lock first, and
+            // the second process waits (the store's busy timeout) and then sees
+            // the first one's row. Only the process that inserted sends. If the
+            // database is unavailable, skip the alert: one missed alert beats
+            // a flood.
+            QSqlQuery tx(store.db());
+            if (!tx.exec("BEGIN IMMEDIATE"))
+                continue;
+            bool claimed = false;
             QSqlQuery seen(store.db());
             seen.prepare("SELECT 1 FROM notified WHERE project = ? AND window = ? AND level = ?"
                          " AND ABS(resets_at - ?) <= ? LIMIT 1");
@@ -85,15 +96,22 @@ void Daemon::tick(qint64 now) {
             seen.addBindValue(level);
             seen.addBindValue(window->resetsAt);
             seen.addBindValue(2LL * 3600 * 1000);
-            if (!seen.exec() || seen.next())
-                continue;
-            QSqlQuery q(store.db());
-            q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
-            q.addBindValue(key);
-            q.addBindValue(window->window);
-            q.addBindValue(window->resetsAt);
-            q.addBindValue(level);
-            if (!q.exec() || q.numRowsAffected() == 0)
+            if (seen.exec() && !seen.next()) {
+                seen.finish();
+                QSqlQuery q(store.db());
+                q.prepare("INSERT OR IGNORE INTO notified(project, window, resets_at, level) VALUES(?, ?, ?, ?)");
+                q.addBindValue(key);
+                q.addBindValue(window->window);
+                q.addBindValue(window->resetsAt);
+                q.addBindValue(level);
+                claimed = q.exec() && q.numRowsAffected() > 0;
+            }
+            seen.finish();
+            if (!tx.exec(claimed ? "COMMIT" : "ROLLBACK")) {
+                tx.exec("ROLLBACK");
+                claimed = false;
+            }
+            if (!claimed)
                 continue;
             const QString which = window->window == "weekly"  ? QCoreApplication::translate("Daemon", "weekly")
                                 : window->window == "session" ? QCoreApplication::translate("Daemon", "session")

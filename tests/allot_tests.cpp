@@ -5,6 +5,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlQuery>
+#include <QtConcurrent>
+#include <QMutex>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -369,6 +371,41 @@ private slots:
         for (int i = 0; i < 4; ++i)
             pass(later + i * 60 * 1000, resets + length + (i % 2) * 5000, percent + i * 0.1);
         QCOMPARE(sent.size(), 2);
+    }
+
+    // Two `allot daemon` processes can run at once. Each tick opens its own
+    // connection, so two threads ticking the same crossed window stand in for
+    // them: exactly one alert may go out.
+    void twoDaemonsNotifyOnce() {
+        QTemporaryDir dir;
+        qputenv("ALLOT_CLAUDE_DIR", dir.filePath("claude").toUtf8());
+        qputenv("ALLOT_STATE_DIR", dir.filePath("state").toUtf8());
+        qputenv("ALLOT_CONFIG_DIR", dir.filePath("config").toUtf8());
+        qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("omarchy.json").toUtf8());
+        qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
+        const qint64 now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
+        write(dir.filePath("claude/projects/-work-a/s.jsonl"),
+              assistantLine("m1", QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"),
+                            100, "/work/a"));
+        Budgets budgets;
+        budgets.set("/work/a", {20, -1});
+        QVERIFY(budgets.save());
+        {
+            Store store;
+            Readings::record(store, {{now - 1000, "weekly", 22, now + 24 * Hour, "statusline"}});
+        }
+        QMutex lock;
+        int sent = 0;
+        auto run = [&] {
+            Daemon daemon;
+            daemon.setNotifier([&](const QString &, const QString &, bool) { QMutexLocker l(&lock); ++sent; });
+            daemon.tick(now);
+        };
+        auto first = QtConcurrent::run(run);
+        auto second = QtConcurrent::run(run);
+        first.waitForFinished();
+        second.waitForFinished();
+        QCOMPARE(sent, 1);
     }
 
     // Older accounts have no 5-hour window (the endpoint reports none, or
