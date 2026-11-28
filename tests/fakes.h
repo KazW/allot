@@ -1,9 +1,28 @@
 #pragma once
 
 // Test doubles for the ports in src/domain/: each is the smallest working
-// stand-in, so a service can be tested without files, a database or the clock.
+// stand-in, so a service can be tested without files, a database, processes
+// or the clock. Where a port has a real adapter (the SQLite store, the
+// budgets file), the adapter's own tests hold it to the same behavior.
 
+#include "domain/account_source.h"
+#include "domain/agent_setup.h"
+#include "domain/budget_store.h"
 #include "domain/clock.h"
+#include "domain/fit_cache.h"
+#include "domain/notification_log.h"
+#include "domain/notifier.h"
+#include "domain/project_resolver.h"
+#include "domain/reading_source.h"
+#include "domain/scan_ledger.h"
+#include "domain/usage_scanner.h"
+#include "domain/usage_store.h"
+#include "domain/workspace_probe.h"
+
+#include <QHash>
+#include <QSet>
+#include <QVector>
+#include <algorithm>
 
 // A clock that says whatever the test set it to.
 class FakeClock : public Clock {
@@ -16,13 +35,244 @@ class FakeClock : public Clock {
     qint64 m_now;
 };
 
-#include "domain/notifier.h"
-
-#include <QVector>
-
 // A notifier that keeps what it was asked to send.
 class FakeNotifier : public Notifier {
   public:
     void notify(const Notification &notification) override { sent.append(notification); }
     QVector<Notification> sent;
+};
+
+// Usage and readings held in memory, with the SQLite store's rules: one
+// reading per (ts, source, window), one row per (session, account).
+class FakeUsageStore : public UsageStore {
+  public:
+    QVector<Message> responses;
+    QVector<Reading> stored;
+    QVector<SessionAccount> sessions;
+
+    [[nodiscard]] QVector<Message> messages(qint64 since) const override {
+        QVector<Message> found;
+        for (const Message &m : responses)
+            if (m.ts >= since)
+                found.append(m);
+        std::sort(found.begin(), found.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; });
+        return found;
+    }
+
+    [[nodiscard]] QVector<ProjectTotal> projectTotals() const override {
+        QHash<QString, ProjectTotal> totals;
+        for (const Message &m : responses) {
+            ProjectTotal &t = totals[m.project];
+            t.project = m.project;
+            t.tokens += m.tokens;
+            t.lastActive = std::max(t.lastActive, m.ts);
+        }
+        return totals.values().toVector();
+    }
+
+    [[nodiscard]] qint64 lastMessageAt(const QString &session) const override {
+        qint64 last = 0;
+        for (const Message &m : responses)
+            if (m.session == session)
+                last = std::max(last, m.ts);
+        return last;
+    }
+
+    [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override {
+        QVector<Reading> found;
+        for (const Reading &r : stored) {
+            if (r.window != query.window || r.ts < query.since)
+                continue;
+            if ((!query.source.isEmpty() && r.source != query.source) || (query.withAccount && r.account.isEmpty())
+                || (query.withReset && r.resetsAt <= 0) || (query.atLeast >= 0 && r.percent < query.atLeast))
+                continue;
+            found.append(r);
+        }
+        std::sort(found.begin(), found.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+        return found;
+    }
+
+    [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override {
+        std::optional<Reading> latest;
+        for (const Reading &r : stored)
+            if (r.window == series.window && r.source == series.source && r.account == series.account
+                && r.session == series.session && (!latest || r.ts > latest->ts))
+                latest = r;
+        return latest;
+    }
+
+    [[nodiscard]] QVector<SessionAccount> sessionAccounts() const override { return sessions; }
+
+    bool insertReading(const Reading &reading) override {
+        for (const Reading &r : stored)
+            if (r.ts == reading.ts && r.source == reading.source && r.window == reading.window)
+                return false;
+        stored.append(reading);
+        return true;
+    }
+
+    void recordSession(const SessionAccount &session) override {
+        for (const SessionAccount &s : sessions)
+            if (s.session == session.session && s.account == session.account)
+                return;
+        sessions.append(session);
+    }
+};
+
+// Fits kept in memory; saves counts how often a report fitted again.
+class FakeFitCache : public FitCache {
+  public:
+    QHash<QString, CachedFit> fits;
+    int saves = 0;
+
+    [[nodiscard]] CachedFit load(const QString &account, const QString &window) const override {
+        return fits.value(account + "." + window);
+    }
+    void save(const QString &account, const QString &window, const CachedFit &cached) override {
+        fits.insert(account + "." + window, cached);
+        ++saves;
+    }
+};
+
+// Remembers which alerts it has seen, by exact key.
+class FakeNotificationLog : public NotificationLog {
+  public:
+    bool firstTime(const Alert &alert) override {
+        const QString key =
+            QStringLiteral("%1|%2|%3|%4").arg(alert.project, alert.window).arg(alert.resetsAt).arg(alert.level);
+        if (seen.contains(key))
+            return false;
+        seen.insert(key);
+        return true;
+    }
+    QSet<QString> seen;
+};
+
+// The scan bookkeeping in memory; commits keeps every batch it was given.
+class FakeScanLedger : public ScanLedger {
+  public:
+    QHash<QString, qint64> read;
+    QHash<QString, QString> folders;
+    QVector<ScanBatch> commits;
+
+    [[nodiscard]] qint64 offset(const QString &path) const override { return read.value(path); }
+    [[nodiscard]] QHash<QString, qint64> offsets() const override { return read; }
+    [[nodiscard]] QHash<QString, QString> projectFolders() const override { return folders; }
+    int commit(const ScanBatch &batch) override {
+        commits.append(batch);
+        read.insert(batch.path, batch.offset);
+        for (const ProjectLink &link : batch.projects)
+            folders.insert(link.folder, link.path);
+        return static_cast<int>(batch.messages.size());
+    }
+};
+
+// Budgets held in memory; failure makes both directions fail with its text.
+class FakeBudgetStore : public BudgetStore {
+  public:
+    QJsonObject stored;
+    QString failure;
+    int saves = 0;
+
+    Outcome load(Budgets &budgets) const override {
+        if (!failure.isEmpty())
+            return Outcome::failure(failure);
+        budgets.fromJson(stored);
+        return {};
+    }
+    Outcome save(const Budgets &budgets) override {
+        if (!failure.isEmpty())
+            return Outcome::failure(failure);
+        stored = budgets.toJson();
+        ++saves;
+        return {};
+    }
+};
+
+// Accounts the test names, and which one is running.
+class FakeAccounts : public AccountSource {
+  public:
+    Accounts known{{{"main", "Main", "/home/main", "Max", true}}, "main"};
+    QString current = "main";
+    QString commandLine = "main";
+    QHash<QString, QVector<SessionSpan>> spans;
+
+    [[nodiscard]] Accounts accounts() const override { return known; }
+    [[nodiscard]] QString currentAccount() const override { return current; }
+    [[nodiscard]] QString commandLineAccount() const override { return commandLine; }
+    [[nodiscard]] QHash<QString, QVector<SessionSpan>> sessionSpans() const override { return spans; }
+};
+
+// A polled source with the readings, change time and schedule the test gives it.
+class FakeReadingSource : public ReadingSource {
+  public:
+    QVector<Reading> held;
+    qint64 changed = 0;
+    QHash<QString, qint64> resets;
+    mutable QString askedFor;  // the primary account the last poll named
+
+    [[nodiscard]] QVector<Reading> readings(const QString &primary) const override {
+        askedFor = primary;
+        return held;
+    }
+    [[nodiscard]] qint64 changedAt() const override { return changed; }
+    [[nodiscard]] QHash<QString, qint64> weeklyResets() const override { return resets; }
+};
+
+// A scanner that only counts the calls it gets.
+class FakeScanner : public UsageScanner {
+  public:
+    int scans = 0;
+    QStringList files;
+
+    ScanResult scanAll(const ScanProgress &progress = {}) override {
+        ++scans;
+        if (progress)
+            progress(1, 2);
+        return {1, 10, 2};
+    }
+    ScanResult scanFile(const QString &path) override {
+        files.append(path);
+        return {};
+    }
+};
+
+// Every directory is its own project, unless the test maps it elsewhere.
+class FakeProjects : public ProjectResolver {
+  public:
+    QHash<QString, QString> mapped;
+    [[nodiscard]] QString canonical(const QString &directory) const override {
+        return mapped.value(directory, directory);
+    }
+};
+
+// Folders the test calls worktree workspaces.
+class FakeWorkspaces : public WorkspaceProbe {
+  public:
+    QSet<QString> workspaces;
+    [[nodiscard]] bool holdsCheckouts(const QString &directory) const override {
+        return workspaces.contains(directory);
+    }
+};
+
+// An agent that is connected or not, as the test says; calls records them.
+class FakeAgentSetup : public AgentSetup {
+  public:
+    SetupStatus current;
+    QString failure;
+    QStringList calls;
+
+    [[nodiscard]] SetupStatus status() const override { return current; }
+    SetupResult connect(const SetupRequest &request) override {
+        calls << "connect " + request.binary + (request.replaceStatusLine ? " replace" : "");
+        if (!failure.isEmpty())
+            return {failure, {}};
+        current = {true, true, true, {}};
+        return {{}, {"connected"}};
+    }
+    SetupResult disconnect() override {
+        calls << "disconnect";
+        current = {};
+        return {{}, {"disconnected"}};
+    }
 };

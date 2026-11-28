@@ -11,16 +11,20 @@
 #include <QtTest>
 
 #include "app/attribution.h"
+#include "app/budgetservice.h"
 #include "app/calibration.h"
 #include "app/notificationservice.h"
+#include "app/projectnames.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
+#include "app/sessionservice.h"
+#include "app/syncservice.h"
 #include "domain/budgets.h"
 #include "fakes.h"
 #include "infra/claude/accounts.h"
-#include "infra/config/budgetfile.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
+#include "infra/config/budgetfile.h"
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
 #include "infra/omarchy/usage.h"
@@ -904,6 +908,158 @@ class AllotTests : public QObject {
             QJsonDocument::fromJson(file.readAll(), &error);
             QVERIFY2(error.error == QJsonParseError::NoError, qPrintable(name));
         }
+    }
+
+    // The services against the fakes in fakes.h: no files, database or clock.
+    void budgetServiceStoresOnlyRealChanges() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        Budget budget;
+        budget.weekly = 20;
+        QVERIFY(service.setBudget("/p/a", budget).changed);
+        QCOMPARE(store.saves, 1);
+        const BudgetEdit again = service.setBudget("/p/a", budget);
+        QVERIFY(again.ok());
+        QVERIFY(!again.changed);
+        QCOMPARE(store.saves, 1);
+        QVERIFY(service.clearBudget("/p/a").changed);
+        QCOMPARE(store.saves, 2);
+    }
+
+    void budgetServiceReportsStoreFailures() {
+        FakeBudgetStore store;
+        store.failure = "disk full";
+        BudgetService service(store);
+        Budget budget;
+        budget.weekly = 10;
+        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        QVERIFY(!edit.ok());
+        QCOMPARE(edit.error, QString("disk full"));
+    }
+
+    void budgetServiceRefusesBudgetsOnMergedProjects() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.merge("/p/a", "/p/b").edit.ok());
+        Budget budget;
+        budget.weekly = 5;
+        QVERIFY(!service.setBudget("/p/a", budget).ok());
+        QVERIFY(service.unmerge("/p/a").ok());
+        QVERIFY(service.setBudget("/p/a", budget).ok());
+    }
+
+    void budgetServiceRestoresASnapshot() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        Budget budget;
+        budget.weekly = 30;
+        const BudgetEdit edit = service.setBudget("/p/a", budget);
+        QVERIFY(service.restore(edit.before).ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QVERIFY(!loaded.get("/p/a").isSet());
+    }
+
+    void readingServiceSkipsUnchangedReadings() {
+        FakeUsageStore store;
+        ReadingService service(store);
+        Reading r;
+        r.ts = 1'000'000;
+        r.window = "weekly";
+        r.percent = 12;
+        r.source = "statusline";
+        r.account = "main";
+        QCOMPARE(service.record({r}), 1);
+        r.ts += 1000;
+        QCOMPARE(service.record({r}), 0);
+        r.percent = 13;
+        r.ts += 1000;
+        QCOMPARE(service.record({r}), 1);
+        QCOMPARE(store.stored.size(), 2);
+    }
+
+    void syncServiceImportsOnlyWhenTheSourceChanged() {
+        FakeUsageStore store;
+        ReadingService readings(store);
+        FakeScanner scanner;
+        FakeReadingSource source;
+        const FakeAccounts accounts;
+        Reading r;
+        r.ts = 5000;
+        r.window = "weekly";
+        r.percent = 40;
+        r.source = "omarchy";
+        r.account = "main";
+        source.held = {r};
+        source.changed = 100;
+        SyncService sync(scanner, readings, source, accounts);
+        qint64 seen = 0;
+        QCOMPARE(sync.importReadingsChangedSince(seen), 1);
+        QCOMPARE(seen, qint64(100));
+        QCOMPARE(sync.importReadingsChangedSince(seen), 0);
+        QVERIFY(!source.askedFor.isEmpty());
+        sync.refresh();
+        QCOMPARE(scanner.scans, 1);
+        sync.scanTranscript("/t/x.jsonl");
+        QCOMPARE(scanner.files, QStringList{"/t/x.jsonl"});
+    }
+
+    void sessionServiceLetsPromptsThroughWhenBudgetsCannotBeRead() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeReadingSource source;
+        const FakeAccounts accounts;
+        const FakeWorkspaces workspaces;
+        const FakeProjects projects;
+        FakeScanner scanner;
+        FakeBudgetStore budgetStore;
+        const FakeClock clock(10'000);
+        const ProjectNames names(workspaces);
+        const ReportService reports(store, cache, source, accounts, names, clock);
+        ReadingService readings(store);
+        SyncService sync(scanner, readings, source, accounts);
+        BudgetService budgets(budgetStore);
+        SessionService sessions(sync, readings, store, reports, budgets, accounts, projects, clock);
+        SessionEvent event;
+        event.session = "s1";
+        event.transcript = "/t/s1.jsonl";
+        event.directories = {"/p/a"};
+
+        budgetStore.failure = "unreadable";
+        QVERIFY(!sessions.promptSubmitted(event).has_value());
+
+        budgetStore.failure.clear();
+        const std::optional<SessionView> view = sessions.promptSubmitted(event);
+        QVERIFY(view.has_value());
+        QVERIFY(view && !view->project.has_value());
+        QCOMPARE(scanner.files, QStringList({"/t/s1.jsonl", "/t/s1.jsonl"}));
+        QCOMPARE(store.sessions.size(), 1);
+        QCOMPARE(store.sessions.first().account, QString("main"));
+    }
+
+    void projectNamesPrefixCheckoutsInAWorkspace() {
+        FakeWorkspaces workspaces;
+        workspaces.workspaces.insert("/w/app");
+        const ProjectNames names(workspaces);
+        QCOMPARE(names.displayName("/w/app/master"), QString("app/master"));
+        QCOMPARE(names.displayName("/w/other/master"), QString("master"));
+    }
+
+    void notificationServiceStaysQuietWithNothingBudgeted() {
+        const FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeReadingSource source;
+        const FakeAccounts accounts;
+        const FakeWorkspaces workspaces;
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        const FakeClock clock(10'000);
+        const ProjectNames names(workspaces);
+        const ReportService reports(store, cache, source, accounts, names, clock);
+        NotificationService service(reports, accounts, log, notifier);
+        QCOMPARE(service.notifyBudgets(Budgets()), 0);
+        QCOMPARE(service.notifyBudgets(Budgets()), 0);
+        QVERIFY(notifier.sent.isEmpty());
     }
 };
 }  // namespace
