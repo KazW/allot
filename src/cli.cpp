@@ -333,12 +333,15 @@ int project(const QStringList &args) {
         if (!budgets.save(&error))
             return fail(error, json);
         const QString root = budgets.resolve(into);
+        // Whose entry governs now: the target's own, or the one that joined it first.
+        const QString governs = budgets.governing(root);
         const QString note = bothBudgeted
             ? QStringLiteral("Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
-                  .arg(root, from)
+                  .arg(governs, from)
             : QString();
         if (json)
             printJson({{"ok", true}, {"from", from}, {"into", into}, {"project", root}, {"bothHadBudgets", bothBudgeted},
+                       {"budgetFrom", governs.isEmpty() ? QJsonValue() : QJsonValue(governs)},
                        {"note", note.isEmpty() ? QJsonValue() : QJsonValue(note)}});
         else
             out() << from << "  merged into " << into << (root != into ? " (counted under " + root + ")" : QString())

@@ -103,3 +103,15 @@ expect "split restored" "$(jq -c '[.projects[] | {path, p: .weekly.percent}] | s
 expect "old budget back" "$(allot budget list --json | jq -r --arg p "$old" '.projects[$p].weekly')" 3
 if allot project unmerge "$old" 2>/dev/null >/dev/null; then fail "unmerged a project that isn't merged"; fi
 if allot project frobnicate 2>/dev/null >/dev/null; then fail "accepted an unknown action"; fi
+
+# --- which budget governs: the first to join, and the message says so ---
+z="$sandbox/work/zeta"; a="$sandbox/work/alpha"; target="$sandbox/work/target"
+allot budget set "$z" --weekly 40 >/dev/null
+allot budget set "$a" --weekly 25 >/dev/null
+allot project merge "$z" "$target" --json >"$sandbox/out"
+expect "first merge, no conflict" "$(jq -r .bothHadBudgets "$sandbox/out")" false
+allot project merge "$a" "$target" --json >"$sandbox/out"
+expect "second merge conflicts" "$(jq -r .bothHadBudgets "$sandbox/out")" true
+expect "the earlier budget governs" "$(jq -r .budgetFrom "$sandbox/out")" "$z"
+expect "note names it" "$(jq -r .note "$sandbox/out")" "Both projects had budgets: $z's budget applies, and $a's is kept and returns if you unmerge."
+expect "report agrees" "$(allot status --all --json | jq -r --arg p "$target" '.projects[] | select(.path == $p) | .weekly.budget')" 40

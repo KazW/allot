@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <algorithm>
 #include <QSaveFile>
 
 Budgets::Budgets(const QString &path) : m_path(path.isEmpty() ? Paths::budgets() : path) {}
@@ -47,6 +49,15 @@ void Budgets::fromJson(const QJsonObject &o) {
         if (!into.isEmpty() && it.key() != into && resolve(into) != it.key())
             m_merges.insert(it.key(), into);
     }
+    // Files from before the order was kept list merges alphabetically.
+    for (const auto &v : o.value("mergeOrder").toArray())
+        if (m_merges.contains(v.toString()) && !m_order.contains(v.toString()))
+            m_order.append(v.toString());
+    QStringList rest = m_merges.keys();
+    rest.sort();
+    for (const QString &from : std::as_const(rest))
+        if (!m_order.contains(from))
+            m_order.append(from);
     const QJsonObject projects = o.value("projects").toObject();
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         const QJsonObject b = it.value().toObject();
@@ -76,8 +87,10 @@ QJsonObject Budgets::toJson() const {
     QJsonObject o{{"projects", projects}};
     if (!names.isEmpty())
         o.insert("names", names);
-    if (!merges.isEmpty())
+    if (!merges.isEmpty()) {
         o.insert("merges", merges);
+        o.insert("mergeOrder", QJsonArray::fromStringList(m_order));
+    }
     return o;
 }
 
@@ -123,23 +136,36 @@ QStringList Budgets::mergedInto(const QString &target) const {
         QStringList next;
         for (const QString &parent : level)
             for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
-                if (it.value() == parent && !found.contains(it.key()))
+                if (it.value() == parent && !found.contains(it.key()) && !next.contains(it.key()))
                     next.append(it.key());
-        next.sort();
         found += next;
         level = next;
     }
+    // A project joined the target when the last link of its chain was made.
+    QHash<QString, QPair<int, int>> rank;
+    for (const QString &member : std::as_const(found)) {
+        int joined = -1;
+        for (QString at = member; at != target; at = m_merges.value(at))
+            joined = std::max(joined, int(m_order.indexOf(at)));
+        rank.insert(member, {joined, int(m_order.indexOf(member))});
+    }
+    std::sort(found.begin(), found.end(), [&](const QString &x, const QString &y) { return rank.value(x) < rank.value(y); });
     return found;
 }
 
-Budget Budgets::effective(const QString &project) const {
+QString Budgets::governing(const QString &project) const {
     const QString root = resolve(project);
     if (m_budgets.value(root).isSet())
-        return m_budgets.value(root);
+        return root;
     for (const QString &member : mergedInto(root))
         if (m_budgets.value(member).isSet())
-            return m_budgets.value(member);
+            return member;
     return {};
+}
+
+Budget Budgets::effective(const QString &project) const {
+    const QString from = governing(project);
+    return from.isEmpty() ? Budget{} : m_budgets.value(from);
 }
 
 bool Budgets::merge(const QString &from, const QString &into, QString *error) {
@@ -159,5 +185,7 @@ bool Budgets::merge(const QString &from, const QString &into, QString *error) {
                                      "it the other way would make a loop")
                           .arg(into, from));
     m_merges.insert(from, into);
+    m_order.removeAll(from);
+    m_order.append(from);
     return true;
 }

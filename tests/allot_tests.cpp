@@ -471,7 +471,7 @@ private slots:
         QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
         QVERIFY(budgets.merge("/work/storefront", "/work/api"));
         QCOMPARE(budgets.resolve("/work/old-storefront"), QString("/work/api"));
-        QCOMPARE(budgets.mergedInto("/work/api"), (QStringList{"/work/storefront", "/work/old-storefront"}));
+        QCOMPARE(budgets.mergedInto("/work/api"), (QStringList{"/work/old-storefront", "/work/storefront"}));
         const Report r = projectsReport(dir, budgets);
         QCOMPARE(r.projects.size(), 1);
         QCOMPARE(r.projects.first().name, QString("payments"));
@@ -479,6 +479,68 @@ private slots:
         QCOMPARE(r.projects.first().weekly.budget, 10.0);
         // Together they hold all of the plan's 60% the projects explain.
         QVERIFY(qAbs(r.projects.first().weekly.percent - 60) < 1e-6);
+    }
+
+    // The budget that governs a target is the first merged one, not the
+    // alphabetically first: a later merge must not swap it.
+    void laterMergeDoesNotChangeTheGoverningBudget() {
+        QTemporaryDir dir;
+        Budgets budgets(dir.filePath("budgets.json"));
+        budgets.set("/work/z", {40, -1});
+        budgets.set("/work/a", {25, -1});
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        QVERIFY(budgets.merge("/work/a", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        QCOMPARE(budgets.governing("/work/target"), QString("/work/z"));
+        QCOMPARE(budgets.mergedInto("/work/target"), (QStringList{"/work/z", "/work/a"}));
+        QCOMPARE(budgets.effective("/work/a").weekly, 40.0);
+        // The order survives a save and load.
+        QVERIFY(budgets.save());
+        Budgets loaded(dir.filePath("budgets.json"));
+        QVERIFY(loaded.load());
+        QCOMPARE(loaded.effective("/work/target").weekly, 40.0);
+        // The target's own budget still beats both.
+        loaded.set("/work/target", {10, -1});
+        QCOMPARE(loaded.effective("/work/target").weekly, 10.0);
+
+        // The other order: a first, so a governs.
+        Budgets other;
+        other.set("/work/z", {40, -1});
+        other.set("/work/a", {25, -1});
+        QVERIFY(other.merge("/work/a", "/work/target"));
+        QVERIFY(other.merge("/work/z", "/work/target"));
+        QCOMPARE(other.effective("/work/target").weekly, 25.0);
+    }
+
+    void governingBudgetSurvivesChainsAndUnmerge() {
+        Budgets budgets;
+        budgets.set("/work/z", {40, -1});
+        budgets.set("/work/a", {25, -1});
+        budgets.set("/work/m", {5, -1});
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        // m (and a below it) joins the target later, as one chain.
+        QVERIFY(budgets.merge("/work/a", "/work/m"));
+        QVERIFY(budgets.merge("/work/m", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 40.0);
+        const QJsonObject before = budgets.toJson();
+        const Budget aOwn = budgets.get("/work/a"), mOwn = budgets.get("/work/m");
+        // Splitting the first one out hands the governing budget to the next
+        // to have joined.
+        budgets.unmerge("/work/z");
+        QCOMPARE(budgets.effective("/work/target").weekly, 25.0);
+        QCOMPARE(budgets.get("/work/z").weekly, 40.0);
+        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QCOMPARE(budgets.effective("/work/target").weekly, 25.0);
+        budgets.unmerge("/work/z");
+        budgets.unmerge("/work/m");
+        budgets.unmerge("/work/a");
+        QVERIFY(budgets.merges().isEmpty());
+        QVERIFY(!budgets.toJson().contains("mergeOrder"));
+        QCOMPARE(budgets.get("/work/a").weekly, aOwn.weekly);
+        QCOMPARE(budgets.get("/work/m").weekly, mOwn.weekly);
+        QCOMPARE(budgets.get("/work/z").weekly, 40.0);
+        QCOMPARE(budgets.toJson().value("projects"), before.value("projects"));
     }
 
     void refusesSelfMergesAndCycles() {
