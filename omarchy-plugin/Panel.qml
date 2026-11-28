@@ -60,6 +60,15 @@ Panel {
   function pct(value) {
     return value === null || value === undefined ? "–" : Commons.I18n.formatNumber(value, 1) + "%"
   }
+  // The report's shape, checked before anything uses it: the output of a
+  // program is not trusted to be what it should.
+  function validReport(r) {
+    if (!r || typeof r !== "object" || !Array.isArray(r.windows) || r.windows.length === 0 || r.windows.length > 16)
+      return false
+    return r.windows.every(function(w) {
+      return w && typeof w === "object" && typeof w.id === "string" && w.id !== "" && w.id.length <= 64
+    }) && (r.projects === undefined || Array.isArray(r.projects))
+  }
   function windowOf(key) { return report && report[key] ? report[key] : null }
   function refresh() {
     if (statusProc.running) { refreshAgain = true; return }
@@ -141,7 +150,12 @@ Panel {
           return
         }
         try {
-          root.report = JSON.parse(raw)
+          const parsed = JSON.parse(raw)
+          if (!root.validReport(parsed)) {
+            root.problem = strings.t("missing").arg("unexpected output")
+            return
+          }
+          root.report = parsed
           root.problem = ""
         } catch (e) {
           root.problem = strings.t("missing").arg("unreadable output")
