@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Run every linter"
+#MISE depends=["lint:shell", "lint:packaging"]
+set -euo pipefail
