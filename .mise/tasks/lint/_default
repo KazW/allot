@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 #MISE description="Run every linter"
-#MISE depends=["lint:cpp", "lint:format", "lint:shell", "lint:packaging"]
+#MISE depends=["lint:cpp", "lint:tidy", "lint:format", "lint:shell", "lint:packaging"]
 set -euo pipefail

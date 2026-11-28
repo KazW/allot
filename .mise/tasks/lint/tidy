@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="clang-tidy (.clang-tidy) over allot's sources, with every finding an error"
+#MISE depends=["lint:compdb"]
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+
+# Every check switched off in .clang-tidy needs its reason there.
+status=0
+while IFS= read -r check; do
+  grep -qE "^# .*-${check#-}\b" .clang-tidy ||
+    { echo ".clang-tidy: no reason given for $check" >&2; status=1; }
+done < <(sed -n '/^Checks:/,/^WarningsAsErrors/p' .clang-tidy | grep -oE '^  -[a-z][a-z0-9.-]+' | grep -v -- '^  -\*' | tr -d ' ' | sed 's/,$//')
+(( status == 0 )) || exit 1
+
+# One run per source file: the unit-test build compiles the same sources
+# again, so each is listed once here.
+printf "%s\n" src/*.cpp tests/allot_tests.cpp | xargs -P "$(nproc)" -n 3 clang-tidy --quiet -p build/compdb

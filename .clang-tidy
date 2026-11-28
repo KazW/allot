@@ -1,0 +1,78 @@
+# Every check family the project cares about, every finding an error. What is
+# switched off is either a taste check with no safety value or a check that
+# misfires on Qt idioms. Prefer fixing the code, and prefer a NOLINT with a
+# reason on the one line over a global switch-off.
+#
+# YAML has no comments inside the Checks string, so each switched-off check is
+# explained here as "# -name: reason"; `mise run lint` fails on a "-name" in
+# Checks that has no such line.
+#
+# -modernize-use-trailing-return-type: taste, no safety value; every function
+#   here is written the classic way.
+# -readability-identifier-length: i, p, q and x are the right names for a loop
+#   index, a query or a pair.
+# -cppcoreguidelines-avoid-magic-numbers, -readability-magic-numbers: numbers
+#   like 3600 * 1000 or 0.5 sit next to the formula they belong to; a named
+#   constant for each would hide it.
+# -readability-braces-around-statements: the code, and .clang-format, keep a
+#   one-statement body unbraced.
+# -readability-trailing-comma: clang-format puts a braced list that ends in a
+#   comma one item per line.
+# -misc-include-cleaner: Qt's forwarding headers (<QString>) never match the
+#   header that declares the symbol, so it flags nearly every include.
+# -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access: flags every
+#   operator[] on a Qt container, including loops bounded by the same
+#   container; code where a miss matters uses .value() or .at().
+# -portability-avoid-pragma-once: #pragma once is supported by every compiler
+#   allot builds with.
+# -cppcoreguidelines-owning-memory: Qt's parent-child ownership deletes
+#   `new QObject(parent)`; the check only understands gsl::owner and smart
+#   pointers.
+# -bugprone-easily-swappable-parameters: fires on any two parameters of one
+#   type (project and account are both QString); the fix, a type per
+#   argument, is out of scale for this app.
+# -cppcoreguidelines-avoid-const-or-ref-data-members: a Scanner holding a
+#   Store& for its lifetime is the intended design.
+# -readability-convert-member-functions-to-static: the theme's accessors and
+#   other Q_PROPERTY/Q_INVOKABLE members stay instance methods because QML
+#   reaches them through the object.
+# -readability-avoid-nested-conditional-operator: a ? x : b ? y : z reads as a
+#   table, and the plural rules in translator.cpp are one; if-chains would be
+#   longer, not clearer.
+# -readability-function-cognitive-complexity: a size metric, not a defect. The
+#   CLI's command handlers, the plural rules and the test cases are long
+#   straight sequences, and splitting them to satisfy a number risks changing
+#   behaviour for no safety gain.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  cppcoreguidelines-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers,
+  -readability-braces-around-statements,
+  -readability-trailing-comma,
+  -misc-include-cleaner,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -portability-avoid-pragma-once,
+  -cppcoreguidelines-owning-memory,
+  -bugprone-easily-swappable-parameters,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -readability-convert-member-functions-to-static,
+  -readability-avoid-nested-conditional-operator,
+  -readability-function-cognitive-complexity
+WarningsAsErrors: '*'
+# Our headers, not Qt's and not the moc output.
+HeaderFilterRegex: '.*/(src|tests)/[^/]*\.h$'
+CheckOptions:
+  # Plain data structs with a helper or two (Budget, Reading) are fine.
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
+  readability-implicit-bool-conversion.AllowPointerConditions: true
