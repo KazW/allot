@@ -47,7 +47,7 @@ QString when(qint64 ms) {
 
 // --account ID, or whoever this command runs as.
 QString accountArg(const QStringList &args) {
-    const int at = args.indexOf("--account");
+    const qsizetype at = args.indexOf("--account");
     return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : Accounts::load().forCommandLine();
 }
 
@@ -57,7 +57,8 @@ QString projectPath(const QString &directory) {
 
 QByteArray readStdin() {
     QFile in;
-    in.open(stdin, QIODevice::ReadOnly);
+    if (!in.open(stdin, QIODevice::ReadOnly))
+        return {};
     return in.readAll();
 }
 
@@ -231,7 +232,7 @@ int budget(const QStringList &args) {
         bool any = false;
         for (const auto &[flag, field] : {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session},
                                                        {"--fable", &b.fable}}) {
-            const int at = args.indexOf(flag);
+            const qsizetype at = args.indexOf(flag);
             if (at < 0)
                 continue;
             bool ok = false;

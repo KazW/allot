@@ -41,7 +41,7 @@ const WindowUsage &ProjectUsage::usage(const QString &window) const {
 const ProjectUsage *Report::find(const QString &directory) const {
     const QString dir = QDir::cleanPath(directory);
     const ProjectUsage *best = nullptr;
-    int bestLength = -1;
+    qsizetype bestLength = -1;
     auto consider = [&](const QString &path, const ProjectUsage &p) {
         if ((dir == path || dir.startsWith(path + "/")) && path.size() > bestLength) {
             best = &p;

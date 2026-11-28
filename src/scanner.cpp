@@ -23,7 +23,7 @@ Scanner::Scanner(Store &store, const QString &projectsDir)
 
 QString Scanner::canonicalProject(const QString &cwd) {
     QString path = QDir::cleanPath(cwd);
-    const int worktree = path.indexOf("/.claude/worktrees/");
+    const qsizetype worktree = path.indexOf("/.claude/worktrees/");
     if (worktree > 0)
         path = path.left(worktree);
     return path;

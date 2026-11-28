@@ -111,7 +111,7 @@ qint64 parseReset(const QString &when, const QString &zone, qint64 ts) {
     if (!m.captured(1).isEmpty()) {
         static const QStringList months{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-        date = QDate(seen.date().year(), months.indexOf(m.captured(1)) + 1, m.captured(2).toInt());
+        date = QDate(seen.date().year(), int(months.indexOf(m.captured(1))) + 1, m.captured(2).toInt());
         if (date < seen.date().addDays(-1))  // "Jan 2" seen in late December.
             date = date.addYears(1);
     }

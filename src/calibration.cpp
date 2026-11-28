@@ -43,7 +43,7 @@ Fit Fit::fromJson(const QJsonObject &o) {
 
 namespace Calibration {
 QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y) {
-    const int n = a.isEmpty() ? 0 : a.first().size();
+    const qsizetype n = a.isEmpty() ? 0 : a.first().size();
     // Normal equations, then cyclic coordinate descent clamped at zero: with
     // a handful of model families this converges quickly and needs no
     // linear-algebra library.
@@ -167,7 +167,7 @@ QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<do
         double sum = 0;
         for (int r = 0; r < a.size(); ++r)
             sum += (y[r] - dot(a[r], x)) * (y[r] - dot(a[r], x));
-        *error = a.isEmpty() ? 0 : std::sqrt(sum / a.size());
+        *error = a.isEmpty() ? 0 : std::sqrt(sum / double(a.size()));
         return x;
     };
     QVector<double> x = solve(rows, deltas, rmse);
@@ -184,7 +184,7 @@ QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<do
     }
     if (*outliers > 0)
         x = solve(keptRows, keptDeltas, rmse);
-    *kept = keptRows.size();
+    *kept = int(keptRows.size());
     return x;
 }
 }

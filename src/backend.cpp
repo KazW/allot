@@ -83,9 +83,10 @@ void Backend::refresh() {
             return {{"error", store.error()}};
         Scanner(store, Paths::claudeProjects()).scanAll([self](qint64 done, qint64 total) {
             QMetaObject::invokeMethod(self.data(), [self, done, total] {
-                if (self && total > 0) {
-                    self->m_progress = double(done) / double(total);
-                    emit self->busyChanged();
+                Backend *backend = self.data();
+                if (backend && total > 0) {
+                    backend->m_progress = double(done) / double(total);
+                    emit backend->busyChanged();
                 }
             }, Qt::QueuedConnection);
         });
