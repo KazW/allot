@@ -1560,6 +1560,24 @@ class AllotTests : public QObject {
         QCOMPARE(store.commit(batch), 1);
         QCOMPARE(store.offset("/t/a"), qint64(100));
 
+        // A reading that breaks a constraint other than "already there" fails the
+        // batch; a duplicate is still fine.
+        Reading nameless;
+        nameless.provider = "claude";
+        nameless.ts = 1;
+        nameless.window = "weekly";  // the source is null
+        batch.readings = {nameless};
+        batch.path = "/t/c";
+        QVERIFY(store.commit(batch) < 0);
+        QCOMPARE(store.offset("/t/c"), qint64(0));
+        Reading twice = nameless;
+        twice.source = "limit";
+        batch.readings = {twice, twice};
+        QCOMPARE(store.commit(batch), 1);
+        QCOMPARE(store.offset("/t/c"), qint64(100));
+        batch.readings.clear();
+        batch.offset = 100;
+
         // A reading that can't be written undoes the batch as well (the table
         // is gone, so the insert itself fails).
         Reading reading;
