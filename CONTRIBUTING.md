@@ -20,6 +20,15 @@ public. Made-up names (`storefront`, `api`) work fine in examples.
 - A pull request needs one approving review. Pushing new commits to it
   dismisses earlier approvals, so it's reviewed as it will land.
 - `master` can't be force-pushed or deleted.
+- Pull requests land as merge commits. Squash and rebase merging are turned
+  off, so every merged branch stays one merge on `master` (which keeps
+  `git bisect --first-parent` useful) with its own commits intact beneath it.
+  Those commits are what gets merged, so tidy them before review: rebase your
+  branch (`git rebase -i master`) to fold fixups into the commits they fix,
+  and force-push your branch (`git push --force-with-lease`). Rewriting your
+  own branch is fine; only `master` is protected.
+- Workflows for pull requests from forks wait for a maintainer to approve
+  them before they run.
 
 ## Commit messages make the releases
 
