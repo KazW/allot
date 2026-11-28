@@ -270,7 +270,11 @@ QVector<SessionAccount> SqliteStore::sessionAccounts(const QString &provider) co
     return rows;
 }
 
-bool SqliteStore::insertReading(const Reading &reading) {
+bool SqliteStore::insertReading(const Reading &reading) { return writeReading(reading, nullptr); }
+
+// Whether the row is new; *failed is set when the write itself went wrong
+// (a duplicate is not a failure).
+bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
     QSqlQuery q(m_db);
     q.prepare("INSERT OR IGNORE INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
               " VALUES(?, ?, ?, ?, ?, ?, ?, ?)");
@@ -282,7 +286,10 @@ bool SqliteStore::insertReading(const Reading &reading) {
     q.addBindValue(reading.resetsAt);
     q.addBindValue(reading.session.isEmpty() ? QVariant() : QVariant(reading.session));
     q.addBindValue(reading.account.isEmpty() ? QVariant() : QVariant(reading.account));
-    return q.exec() && q.numRowsAffected() > 0;
+    const bool ran = q.exec();
+    if (failed != nullptr)
+        *failed = !ran;
+    return ran && q.numRowsAffected() > 0;
 }
 
 void SqliteStore::recordSession(const SessionAccount &session) {
@@ -429,8 +436,12 @@ int SqliteStore::commit(const ScanBatch &batch) {
             return abandon();
         ++stored;
     }
-    for (const Reading &reading : batch.readings)
-        insertReading(reading);
+    for (const Reading &reading : batch.readings) {
+        bool failed = false;
+        writeReading(reading, &failed);
+        if (failed)
+            return abandon();
+    }
     QSqlQuery done(m_db);
     done.prepare("INSERT OR REPLACE INTO files(provider, path, size, offset) VALUES(?, ?, ?, ?)");
     done.addBindValue(batch.provider);

@@ -126,6 +126,8 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
     if (!file.open(QIODevice::ReadOnly) || !file.seek(offset))
         return result;
 
+    // Restored if the batch is refused: what it learned of folders goes with it.
+    const QHash<QString, QString> projectsBefore = cursor.projects;
     const QString folder = folderOf(info.absoluteFilePath());
     QString cwd = cursor.projects.contains(folder) ? QStringLiteral("known") : QString();
 
@@ -165,6 +167,7 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
     batch.offset = position;
     const int stored = sink(batch);
     if (stored < 0) {
+        cursor.projects = projectsBefore;
         result.failed = true;  // not stored, so not read: the next scan starts at the same line
         return result;
     }
