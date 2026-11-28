@@ -7,11 +7,13 @@ TEMPLATE = app
 include(core.pri)
 
 HEADERS += \
+    src/cli/daemon.h \
     src/cli/cli.h \
     src/ui/backend.h
 
 SOURCES += \
     src/main.cpp \
+    src/cli/daemon.cpp \
     src/cli/cli.cpp \
     src/ui/backend.cpp
 

@@ -133,7 +133,7 @@ CalibrationData ReportService::calibrationData(const QString &account, const QSt
 }
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
-    const qint64 now = request.now > 0 ? request.now : m_clock.now();
+    const qint64 now = m_clock.now();
     const Accounts accounts = Accounts::load();
     const QString account = request.account.isEmpty() ? accounts.current() : request.account;
     const Attribution attribution(m_reader, m_readings, accounts);

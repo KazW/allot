@@ -15,3 +15,14 @@ class FakeClock : public Clock {
   private:
     qint64 m_now;
 };
+
+#include "domain/notifier.h"
+
+#include <QVector>
+
+// A notifier that keeps what it was asked to send.
+class FakeNotifier : public Notifier {
+  public:
+    void notify(const Notification &notification) override { sent.append(notification); }
+    QVector<Notification> sent;
+};

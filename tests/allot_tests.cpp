@@ -12,7 +12,7 @@
 
 #include "app/attribution.h"
 #include "app/calibration.h"
-#include "cli/daemon.h"
+#include "app/notificationservice.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "domain/budgets.h"
@@ -410,40 +410,38 @@ class AllotTests : public QObject {
         Budget b;
         (window == "weekly" ? b.weekly : b.session) = budget;
         budgets.set("/work/a", b);
-        QVERIFY(BudgetFile().save(budgets).ok());
 
-        QStringList sent;
-        auto notifier = [&sent](const QString &title, const QString &, bool) { sent << title; };
+        FakeNotifier notifier;
         // The percent used by /work/a is the whole reading (it's the only project).
         const qint64 start = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
         const qint64 resets = start + length - Hour;
         const double percent = 22;  // 110% of a 20 budget (over), 92% of a 24 budget (near)
         int n = 0;
-        // Each pass builds a new Daemon over the same database, as a restart does.
+        // Each pass builds new objects over the same database, as a restart does.
         const auto pass = [&](qint64 now, qint64 resetsAt, double level) {
-            {
-                SqliteStore store;
-                ReadingService(store).record({reading(now - 1000, window, level, resetsAt, "statusline")});
-            }
+            SqliteStore store;
+            ReadingService(store).record({reading(now - 1000, window, level, resetsAt, "statusline")});
             write(transcript,
                   assistantLine(QString("m%1").arg(++n),
                                 QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"),
                                 100, "/work/a"),
                   true);
-            Daemon daemon;
-            daemon.setNotifier(notifier);
-            daemon.tick(now);
+            Scanner(store, dir.filePath("claude/projects")).scanAll();
+            const FakeClock clock(now);
+            const OmarchyUsage readings;
+            const ReportService reports(store, store, readings, clock);
+            NotificationService(reports, store, notifier).notifyBudgets(budgets);
         };
         // Crossing the line, then many refreshes with more usage and readings
         // whose reset time drifts by seconds: one alert.
         for (int i = 0; i < 6; ++i)
             pass(start + (i * 60LL * 1000), resets + ((i % 3) * 7000LL) - 7000, percent + (i * 0.1));
-        QCOMPARE(sent.size(), 1);
+        QCOMPARE(notifier.sent.size(), 1);
         // The next window: one more, and only one.
         const qint64 later = start + length + Hour;
         for (int i = 0; i < 4; ++i)
             pass(later + (i * 60LL * 1000), resets + length + ((i % 2) * 5000LL), percent + (i * 0.1));
-        QCOMPARE(sent.size(), 2);
+        QCOMPARE(notifier.sent.size(), 2);
     }
 
     // Two `allot daemon` processes can run at once. Each tick opens its own
@@ -463,7 +461,6 @@ class AllotTests : public QObject {
                             "/work/a"));
         Budgets budgets;
         budgets.set("/work/a", {20, -1});
-        QVERIFY(BudgetFile().save(budgets).ok());
         {
             SqliteStore store;
             ReadingService(store).record({reading(now - 1000, "weekly", 22, now + (24 * Hour), "statusline")});
@@ -471,12 +468,15 @@ class AllotTests : public QObject {
         QMutex lock;
         int sent = 0;
         const auto run = [&] {
-            Daemon daemon;
-            daemon.setNotifier([&](const QString &, const QString &, bool) {
-                const QMutexLocker l(&lock);
-                ++sent;
-            });
-            daemon.tick(now);
+            SqliteStore store;
+            Scanner(store, dir.filePath("claude/projects")).scanAll();
+            const FakeClock clock(now);
+            const OmarchyUsage readings;
+            const ReportService reports(store, store, readings, clock);
+            FakeNotifier notifier;
+            NotificationService(reports, store, notifier).notifyBudgets(budgets);
+            const QMutexLocker l(&lock);
+            sent += static_cast<int>(notifier.sent.size());
         };
         auto first = QtConcurrent::run(run);
         auto second = QtConcurrent::run(run);

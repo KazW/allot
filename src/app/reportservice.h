@@ -14,7 +14,6 @@
 struct ReportRequest {
     QString account;     // empty: the one this process runs as
     bool refit = false;  // fit the calibration again even when a recent one is cached
-    qint64 now = 0;      // ms since epoch; 0: the clock's
 };
 
 // The steps of one window of one account are fitted from these: the

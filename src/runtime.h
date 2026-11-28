@@ -1,12 +1,14 @@
 #pragma once
 
 #include "app/budgetservice.h"
+#include "app/notificationservice.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
 #include "infra/claude/scanner.h"
 #include "infra/config/budgetfile.h"
+#include "infra/notify/notifysend.h"
 #include "infra/omarchy/usage.h"
 #include "infra/sqlite/store.h"
 #include "infra/system/clock.h"
@@ -35,11 +37,13 @@ class Runtime {
     SessionService &sessions() { return *m_sessions; }
     Clock &clock() { return m_clock; }
     // The budgets file needs no database, so this works before open().
+    NotificationService &alerts() { return *m_alerts; }
     BudgetService &budgets() { return m_budgets; }
 
   private:
     SystemClock m_clock;
     OmarchyUsage m_readingSource;
+    NotifySend m_notifier;
     BudgetFile m_budgetFile;
     BudgetService m_budgets{m_budgetFile};
     QString m_error;
@@ -48,5 +52,6 @@ class Runtime {
     std::unique_ptr<Scanner> m_scanner;
     std::unique_ptr<ReadingService> m_readings;
     std::unique_ptr<SyncService> m_sync;
+    std::unique_ptr<NotificationService> m_alerts;
     std::unique_ptr<SessionService> m_sessions;
 };

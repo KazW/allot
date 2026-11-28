@@ -31,6 +31,9 @@ HEADERS += \
     $$PWD/src/app/budgetservice.h \
     $$PWD/src/app/sessionservice.h \
     $$PWD/src/app/syncservice.h \
+    $$PWD/src/app/notificationservice.h \
+    $$PWD/src/domain/notifier.h \
+    $$PWD/src/infra/notify/notifysend.h \
     $$PWD/src/domain/usage_scanner.h \
     $$PWD/src/domain/clock.h \
     $$PWD/src/domain/reading_source.h \
@@ -45,7 +48,6 @@ HEADERS += \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
     $$PWD/src/mcp/mcpserver.h \
-    $$PWD/src/cli/daemon.h \
     $$PWD/src/infra/omarchy/theme.h \
     $$PWD/src/infra/omarchy/translator.h
 
@@ -66,6 +68,8 @@ SOURCES += \
     $$PWD/src/app/budgetservice.cpp \
     $$PWD/src/app/sessionservice.cpp \
     $$PWD/src/app/syncservice.cpp \
+    $$PWD/src/app/notificationservice.cpp \
+    $$PWD/src/infra/notify/notifysend.cpp \
     $$PWD/src/infra/time.cpp \
     $$PWD/src/infra/system/clock.cpp \
     $$PWD/src/infra/omarchy/usage.cpp \
@@ -73,7 +77,6 @@ SOURCES += \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \
     $$PWD/src/mcp/mcpserver.cpp \
-    $$PWD/src/cli/daemon.cpp \
     $$PWD/src/infra/omarchy/theme.cpp \
     $$PWD/src/infra/omarchy/translator.cpp
 
