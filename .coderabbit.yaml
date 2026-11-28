@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews every pull request. The repo's conventions live in
+# AGENTS.md and CONTRIBUTING.md; these point it at them and at the parts of
+# the code with rules of their own.
+language: en-US
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "omarchy-plugin/**"
+      instructions: >-
+        This is an Omarchy shell plugin: it runs inside the user's long-lived,
+        unsandboxed shell. Every Text that shows data must set
+        textFormat: Text.PlainText. Strings go through the plugin's i18n
+        catalogs (omarchy-plugin/i18n/*.json). Output from the allot CLI is
+        untrusted: check its size and shape before using it.
+    - path: "src/**/*.qml"
+      instructions: >-
+        Visible strings use qsTr() with %1 placeholders, never glued
+        sentences, and each new string needs a Danish entry in
+        src/i18n/da.json. Colors, fonts, and corner radii come from the theme
+        object, never hard-coded.
+    - path: "src/**/*.{h,cpp}"
+      instructions: >-
+        C++17 with Qt 6. Files are written atomically (QSaveFile). Comments
+        explain why, in full sentences. The hook and status line must fail
+        open: an allot error must never block the user's prompt.
+    - path: "tests/**"
+      instructions: >-
+        Tests must never touch the user's real ~/.claude or allot data (use
+        the ALLOT_* sandbox variables, as tests/cli/lib.bash does), and
+        fixtures use made-up project names and paths.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Untrusted input (commit messages, PR titles, branch names) must reach
+        shell steps through env variables, never ${{ }} interpolation inside
+        run blocks.
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - AGENTS.md
+      - CONTRIBUTING.md
