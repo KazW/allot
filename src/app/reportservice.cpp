@@ -217,7 +217,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
             WindowUsage &u = it->usage(w->window);
             u.percent = scale < 0 ? -1 : estimate.value(it.key()) * scale;
             const Budget b = budgets.effective(it.key());
-            u.budget = w->window == "weekly" ? b.weekly : w->window == "session" ? b.session : b.fable;
+            u.budget = b.share(w->window);
         }
     }
 

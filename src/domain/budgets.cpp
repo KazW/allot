@@ -32,8 +32,10 @@ void Budgets::fromJson(const QJsonObject &o) {
     const QJsonObject projects = o.value("projects").toObject();
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         const QJsonObject b = it.value().toObject();
-        const Budget budget{b.value("weekly").toDouble(-1), b.value("session").toDouble(-1),
-                            b.value("fable").toDouble(-1)};
+        Budget budget;
+        for (auto share = b.begin(); share != b.end(); ++share)
+            if (share.value().isDouble() && share.value().toDouble() >= 0)
+                budget.setShare(share.key(), share.value().toDouble());
         if (budget.isSet())
             m_budgets.insert(it.key(), budget);
     }
@@ -43,12 +45,8 @@ QJsonObject Budgets::toJson() const {
     QJsonObject projects;
     for (auto it = m_budgets.begin(); it != m_budgets.end(); ++it) {
         QJsonObject b;
-        if (it->weekly >= 0)
-            b.insert("weekly", it->weekly);
-        if (it->session >= 0)
-            b.insert("session", it->session);
-        if (it->fable >= 0)
-            b.insert("fable", it->fable);
+        for (auto share = it->shares.begin(); share != it->shares.end(); ++share)
+            b.insert(share.key(), share.value());
         projects.insert(it.key(), b);
     }
     QJsonObject names;

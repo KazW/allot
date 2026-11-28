@@ -156,8 +156,11 @@ bool Backend::finish(const BudgetEdit &edit) {
 }
 
 bool Backend::setBudget(const QString &project, double weekly, double session, double fable) {
-    return finish(m_runtime.budgets().setBudget(
-        project, {weekly > 0 ? weekly : -1, session > 0 ? session : -1, fable > 0 ? fable : -1}));
+    Budget budget;
+    budget.setShare("weekly", weekly > 0 ? weekly : -1);
+    budget.setShare("session", session > 0 ? session : -1);
+    budget.setShare("fable", fable > 0 ? fable : -1);
+    return finish(m_runtime.budgets().setBudget(project, budget));
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }

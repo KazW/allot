@@ -221,8 +221,8 @@ int budget(const QStringList &args) {
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
-                out() << it.key() << "  weekly " << pct(it->weekly) << "  session " << pct(it->session) << "  fable "
-                      << pct(it->fable) << "\n";
+                out() << it.key() << "  weekly " << pct(it->share("weekly")) << "  session "
+                      << pct(it->share("session")) << "  fable " << pct(it->share("fable")) << "\n";
             out() << Qt::flush;
         }
         return 0;
@@ -238,8 +238,8 @@ int budget(const QStringList &args) {
     } else if (action == "set") {
         Budget b = budgets.get(project);
         bool any = false;
-        for (const auto &[flag, field] :
-             {std::pair<QString, double *>{"--weekly", &b.weekly}, {"--session", &b.session}, {"--fable", &b.fable}}) {
+        for (const auto &[flag, window] :
+             {std::pair<QString, QString>{"--weekly", "weekly"}, {"--session", "session"}, {"--fable", "fable"}}) {
             const qsizetype at = args.indexOf(flag);
             if (at < 0)
                 continue;
@@ -247,7 +247,7 @@ int budget(const QStringList &args) {
             const double value = args.value(at + 1).toDouble(&ok);
             if (!ok || !Budget::validShare(value))
                 return fail(flag + " takes a percentage of the plan, above 0 and at most 100", json);
-            *field = value;
+            b.setShare(window, value);
             any = true;
         }
         if (!any)
@@ -266,12 +266,12 @@ int budget(const QStringList &args) {
     if (json)
         printJson({{"ok", true},
                    {"project", project},
-                   {"weekly", b.weekly < 0 ? QJsonValue() : QJsonValue(b.weekly)},
-                   {"session", b.session < 0 ? QJsonValue() : QJsonValue(b.session)},
-                   {"fable", b.fable < 0 ? QJsonValue() : QJsonValue(b.fable)}});
+                   {"weekly", b.share("weekly") < 0 ? QJsonValue() : QJsonValue(b.share("weekly"))},
+                   {"session", b.share("session") < 0 ? QJsonValue() : QJsonValue(b.share("session"))},
+                   {"fable", b.share("fable") < 0 ? QJsonValue() : QJsonValue(b.share("fable"))}});
     else if (b.isSet())
-        out() << project << "  weekly " << pct(b.weekly) << "  session " << pct(b.session) << "  fable " << pct(b.fable)
-              << Qt::endl;
+        out() << project << "  weekly " << pct(b.share("weekly")) << "  session " << pct(b.share("session"))
+              << "  fable " << pct(b.share("fable")) << Qt::endl;
     else
         out() << project << "  no budget" << Qt::endl;
     return 0;
