@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="qmllint the window's QML and the bar widget, any warning an error (.qmllint.ini files say what is off)"
+set -euo pipefail
+
+# The Qt tool, not whatever qmllint is first on PATH. Its text output leaves
+# out some warnings that still fail the run, so read the JSON and print every
+# one as file:line:column.
+qmllint="$(qmake6 -query QT_INSTALL_BINS)/qmllint"
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+
+status=0
+check() {
+  local json
+  json=$("$qmllint" --json - "$@") || true
+  jq -r '.files[] | .filename as $f | .warnings[] | "\($f):\(.line):\(.column): \(.id): \(.message | split("\n")[0])"' <<<"$json" >&2
+  if [[ $(jq '[.files[].warnings[]] | length' <<<"$json") -gt 0 ]]; then status=1; fi
+}
+
+# --resource lets the window's `import "Model.js"` resolve through the
+# resource file, where Model.js is the bar widget's own file.
+check --resource src/resources.qrc src/*.qml
+check omarchy-plugin/*.qml
+exit "$status"
