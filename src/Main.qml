@@ -582,8 +582,14 @@ ApplicationWindow {
                 spacing: 28
                 ColumnLayout {
                     Layout.preferredWidth: 300
+                    Layout.maximumWidth: 300
+                    Layout.alignment: Qt.AlignTop
                     spacing: 4
+                    // Nothing below may be wider than the column: the model
+                    // table sits right of it.
                     Text {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                         text: win.current ? win.current.name : ""
                         color: theme.foreground
                         font.family: theme.fontFamily
@@ -601,6 +607,8 @@ ApplicationWindow {
                                        .arg(win.budgetText(win.current.weekly.budget))
                                        .arg(win.budgetText(win.current.fable.budget)))
                               : ""
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         color: theme.soft
                         font.family: theme.fontFamily
                         font.pixelSize: 12
@@ -615,7 +623,9 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     Text {
-                        text: qsTr("space budget · n name · m merge · u split · delete removes the budget")
+                        text: qsTr("space budget · n name · m merge · u split")
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 11
@@ -667,19 +677,24 @@ ApplicationWindow {
 
             // ── Footer ───────────────────────────────────────────────
             RowLayout {
+                id: footer
                 Layout.fillWidth: true
                 Text {
+                    id: hints
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
                         : win.view === "pie"
-                          ? qsTr("↑↓ segment   ←→ window   space budget   n name   m merge   v bars   tab account   ? help   q quit")
-                          : qsTr("↑↓ select   space budget   n name   m merge   v pie   tab account   r refresh   c connect   ? help   q quit")
+                          ? qsTr("↑↓ segment   ←→ window   space budget   n name   m merge   v bars   ? help   q quit")
+                          : qsTr("↑↓ select   space budget   n name   m merge   v pie   r refresh   ? help   q quit")
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11
                     elide: Text.ElideRight
                 }
                 Text {
+                    // The hints matter more: the note drops out when both
+                    // can't fit, rather than cutting a hint short.
+                    visible: hints.implicitWidth + implicitWidth + footer.spacing <= footer.width
                     text: qsTr("estimates: the plan's accounting isn't published")
                     color: theme.dim
                     font.family: theme.fontFamily

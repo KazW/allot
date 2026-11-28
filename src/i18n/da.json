@@ -72,7 +72,6 @@
   "Its usage, history and budget count under the project you pick. Ctrl+Z undoes it.": "Dets forbrug, historik og budget tæller under det projekt, du vælger. Ctrl+Z fortryder det.",
   "It goes back to being its own project, with its own history and budget.": "Det bliver igen et projekt for sig selv med egen historik og eget budget.",
   "includes %1": "omfatter %1",
-  "space budget · n name · m merge · u split · delete removes the budget": "mellemrum budget · n navn · m sammenlæg · u adskil · delete fjerner budgettet",
   "There is no other project to merge into.": "Der er intet andet projekt at slå sammen med.",
   "Nothing is merged into this project.": "Intet er slået sammen med dette projekt.",
   "Name the selected project (empty: the folder's name)": "Giv det valgte projekt et navn (tomt: mappens navn)",
@@ -80,6 +79,7 @@
   "Split a merged project back out": "Adskil et sammenlagt projekt igen",
   "Undo a budget, name, or merge change": "Fortryd en ændring af budget, navn eller sammenlægning",
   "Both projects had budgets: the target's applies, and the other's comes back if you split them.": "Begge projekter havde budgetter: målets gælder, og det andets vender tilbage, hvis du adskiller dem.",
-  "↑↓ segment   ←→ window   space budget   n name   m merge   v bars   tab account   ? help   q quit": "↑↓ segment   ←→ vindue   mellemrum budget   n navn   m sammenlæg   v søjler   tab konto   ? hjælp   q afslut",
-  "↑↓ select   space budget   n name   m merge   v pie   tab account   r refresh   c connect   ? help   q quit": "↑↓ vælg   mellemrum budget   n navn   m sammenlæg   v cirkel   tab konto   r opdater   c forbind   ? hjælp   q afslut"
+  "space budget · n name · m merge · u split": "mellemrum budget · n navn · m sammenlæg · u adskil",
+  "↑↓ segment   ←→ window   space budget   n name   m merge   v bars   ? help   q quit": "↑↓ segment   ←→ vindue   mellemrum budget   n navn   m sammenlæg   v søjler   ? hjælp   q afslut",
+  "↑↓ select   space budget   n name   m merge   v pie   r refresh   ? help   q quit": "↑↓ vælg   mellemrum budget   n navn   m sammenlæg   v cirkel   r opdater   ? hjælp   q afslut"
 }
