@@ -20,7 +20,15 @@ Rectangle {
         field.forceActiveFocus()
         field.selectAll()
     }
-    function close() { project = null; done() }
+    // Hiding doesn't release keyboard focus: the hidden field would keep
+    // eating the window's shortcuts, so hand focus back to the window.
+    function close() {
+        field.focus = false
+        if (Window.window)
+            Window.window.contentItem.forceActiveFocus()
+        project = null
+        done()
+    }
     function save() {
         backend.rename(project.path, field.text.trim())
         close()

@@ -22,7 +22,16 @@ Rectangle {
         weekly.forceActiveFocus()
         weekly.selectAll()
     }
-    function close() { project = null; done() }
+    // Hiding doesn't release keyboard focus: a hidden field would keep
+    // eating the window's shortcuts, so hand focus back to the window.
+    function close() {
+        for (const field of [weekly, session, fable])
+            field.focus = false
+        if (Window.window)
+            Window.window.contentItem.forceActiveFocus()
+        project = null
+        done()
+    }
     function parse(text) {
         const v = Number(String(text).replace(",", "."))
         return text.trim() === "" ? -1 : v
