@@ -1,7 +1,7 @@
 # allot, for agents
 
-allot measures each Claude Code project's share of the Claude plan and holds
-projects to budgets. It's a C++17 / Qt 6 Quick app built the way Omarchy's own
+allot measures each project's share of an AI coding agent's plan (today
+Claude Code's) and holds projects to budgets. It's a C++17 / Qt 6 Quick app built the way Omarchy's own
 apps are (qmake6 + make, one binary), plus a CLI, an MCP server, a Claude Code
 hook and status line, a daemon, and an Omarchy bar widget. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) first: its rules apply to agents too.
@@ -28,19 +28,27 @@ data. Never run `mise run run`: it opens the window on the user's real data.
   types, `app` imports `domain`, and the adapters import both.
   `mise run lint:layers` enforces it.
   - `domain/`: value types (usage, readings, budgets, the report, the fit),
-    the pure rules on them, and the ports: abstract classes (`UsageReader`,
-    `UsageWriter`, `FitCache`, `NotificationLog`, `ScanLedger`, `BudgetStore`,
-    `Notifier`, `Clock`, `ReadingSource`, `UsageScanner`, `AccountSource`,
-    `ProjectResolver`, `WorkspaceProbe`, `AgentSetup`). Their names say
-    nothing about Claude.
+    the pure rules on them, and the ports: abstract classes. Storage and
+    system ports are `UsageReader`, `UsageWriter`, `FitCache`,
+    `NotificationLog`, `ScanLedger`, `BudgetStore`, `Notifier`, `Clock`,
+    `WorkspaceProbe`. A provider (an AI coding agent) is declared by
+    `ProviderInfo` (id, name, plan name, `WindowSpec`s, prices) and reached
+    through `Provider`, which bundles one port per concern: `UsageSource`
+    (new usage since a cursor), `PlanSource` (the plan's readings),
+    `Integration` (install/remove its hook, status line and MCP config, with
+    a neutral `SetupStatus` of parts), `AccountSource` and `ProjectResolver`.
+    Their names say nothing about Claude.
   - `app/`: the services that coordinate ports (`ReportService`,
     `ReadingService`, `SyncService`, `SessionService`, `BudgetService`,
-    `NotificationService`, `ProjectNames`, `Attribution`, `Calibration`).
-    The logic that isn't a pure rule lives here.
-  - `infra/`: adapters: `sqlite/` (the store), `config/` (budgets.json),
+    `BudgetHistory`, `NotificationService`, `ProjectNames`, `Attribution`,
+    `Calibration`). The logic that isn't a pure rule lives here. Services
+    take a `Provider` and loop over its windows; none names one.
+  - `infra/`: adapters: `sqlite/` (the store; rows carry a provider column,
+    schema migrations by `user_version`), `config/` (budgets.json),
     `notify/` (notify-send), `system/` (the clock), `workspace/` (git
-    worktree layout), `omarchy/` (its usage poller, theme, language), and
-    `claude/` (transcripts, accounts, hook input, `claude` CLI setup).
+    worktree layout), `omarchy/` (theme, language), and `claude/` (the one
+    provider so far: its windows and prices, transcripts, accounts, plan
+    record, hook input, `claude` CLI setup).
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
     server, the QML window and its `Backend`). They parse and format; the
     decisions are the services'.
@@ -49,7 +57,19 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     everything else to the window.
   - Includes are relative to `src/` (`#include "domain/usage.h"`).
   - New behavior goes in a service against ports; give each new port a fake
-    in `tests/fakes.h` and test the service on it.
+    in `tests/fakes.h` and test the service on it. `FakeProvider` declares
+    two windows of its own (`fake.week`, `fake.day`): test services against
+    it, never against Claude's windows.
+  - Windows and budgets: a window id is the key in budgets.json, readings and
+    the report's JSON. A budget is a map of window id to percent. Claude's ids
+    are the plain `weekly`, `session`, `fable` (so old files and JSON keep
+    working); any other provider prefixes its ids (`codex.weekly`).
+  - Adding a provider: write `src/infra/<name>/` implementing `Provider` (its
+    `describe()` declares the windows), build it in `Runtime`, and add it to
+    `core.pri`. Domain, services and UI don't change. `mise run lint:layers`
+    fails if anything but `runtime.*` includes `infra/claude/`, or if
+    "claude" or "fable" appears (any case, comments too) outside
+    `src/infra/claude`, `runtime.*`, `src/i18n` and the SQLite migration.
 - `omarchy-plugin/`: the bar widget (Omarchy shell plugin). `Model.js` is
   shared with the window: the pie's segments, colors, and painting.
 - `tests/`: Qt tests, CLI shell tests (`tests/cli/*.sh`), the bar model test.
@@ -66,6 +86,8 @@ data. Never run `mise run run`: it opens the window on the user's real data.
 - Run `mise run ci` before calling anything done. It includes the linters
   (`mise run lint`: warnings as errors, clang-tidy, clang-format, qmllint,
   actionlint, the layer check); fix what they report instead of switching a check off.
+  `ALLOT_FORMAT_FIX=1 mise run lint:format` rewrites files to the format
+  instead of reporting.
 - You may push branches other than `master`. Opening pull requests, merging,
   and starting workflow runs need the user's specific ask; never push
   `master`. Merging to `master` cuts a public release.
