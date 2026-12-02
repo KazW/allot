@@ -10,6 +10,8 @@
 #include <QSaveFile>
 #include <QTimer>
 #include <QUrl>
+#include <cstdlib>
+#include <new>
 
 #include "cli/cli.h"
 #include "infra/omarchy/theme.h"
@@ -23,6 +25,10 @@ constexpr const char *Version = ALLOT_VERSION;
 }
 
 int main(int argc, char *argv[]) {
+    // Allocation failure aborts here, so bad_alloc never unwinds through the
+    // core's frames (docs/code-standards.md, section 3).
+    std::set_new_handler([] { std::abort(); });
+
     QStringList args;
     for (int i = 1; i < argc; ++i)
         args << QString::fromLocal8Bit(

@@ -199,8 +199,9 @@ One macro in `src/domain/contract.h`, the only macro in the core (D2):
     (static_cast<bool>(cond) ? void() : allot::contractViolated(#cond, __FILE__, __LINE__))
 ```
 
-`contractViolated` is `[[noreturn]]`, prints one line to stderr and calls
-`std::abort()`. There is no release variant and no switch: a violated
+`contractViolated` is `[[noreturn]]`, defined in `src/domain/contract.cpp`,
+prints one line (`allot: assertion failed: <cond> (<file>:<line>)`) to stderr
+and calls `std::abort()`. The header itself includes nothing. There is no release variant and no switch: a violated
 assertion means the program's own state is wrong, and continuing risks
 corrupting the user's budget data. systemd restarts the daemon and
 `coredumpctl` keeps the core file.
@@ -217,8 +218,9 @@ What an assertion is for, and what it is not:
 - Side-effect free (`bugprone-assert-side-effect`), and meaningful. A reviewer
   rejects a tautology (`x == x`, `size() >= 0` on an unsigned, a check the
   line above just made, a condition the type already guarantees).
-- Each assertion gets a test that violates it, run in a child process because
-  it aborts.
+- Each assertion gets a test that violates it, run in a forked child because
+  it aborts: `runForDeath` in `tests/death.h` returns whether the child
+  aborted and what it wrote to stderr.
 
 Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
 
@@ -229,11 +231,15 @@ Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
   dropping braces, blank lines and comments. Accessors, forwarding calls and
   constructors that only initialise members fall below that.
 - The measure is the count of `ALLOT_EXPECT` uses in non-trivial functions
-  divided by the number of non-trivial functions. The script fails below 2.0
-  and prints per-file figures and the functions with none, for review.
-- The script reads function extents from the compiler's AST (`clang -Xclang
-  -ast-dump=json -fsyntax-only`), not a regex, so the count follows the
-  definitions.
+  divided by the number of non-trivial functions. The script prints per-file
+  figures, the functions with none and the overall density. It fails below 2.0
+  only when `ALLOT_ASSERTIONS_GATE=1` is set; until the core reaches the
+  target it reports and exits 0, and it is not part of `mise run lint`.
+- The script reads function extents and uses from the compiler's AST
+  (`clang-query` dumping every function definition in the core over the
+  compilation database), not a regex, so the count follows the definitions. A
+  use is a call to `contractViolated`, which is what the macro expands to. A
+  lambda belongs to the function that contains it.
 
 The target is an average, as in Power of Ten; it does not excuse a function
 whose preconditions are plainly unstated.
@@ -373,7 +379,10 @@ lands.
    complexity limits on for the core.
 3. Add `ALLOT_EXPECT`, `contract.h`, the death-test helper, and
    `lint:assertions`; add assertions function by function (by area, one or
-   two PRs) until the average reaches 2.0, then make the script fail CI.
+   two PRs) until the average reaches 2.0, then make the script fail CI. The
+   infrastructure is in; `lint:assertions` reports only, and the gate turns on
+   (`ALLOT_ASSERTIONS_GATE=1` in the task, the task in `lint`) once the core
+   reaches the target. Today's density is 0.00 over 85 functions.
 4. Add `lint:clazy` and `lint:cppcheck` to `mise run lint`, the CI image and
    CONTRIBUTING.md; fix or document what they find.
 5. Turn the function-size and complexity limits on for the edges; split the
