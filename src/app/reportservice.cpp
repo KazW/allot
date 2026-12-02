@@ -255,7 +255,19 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         if (!projects.contains(root))
             projects[root].path = root;
     }
+    // A folder allot has no project for yet is one of its own, as long as no
+    // known project (or merged path) contains it.
+    for (const QString &directory : request.directories) {
+        const auto covers = [&](const QString &path) { return directory == path || directory.startsWith(path + "/"); };
+        const QStringList merged = budgets.merges().keys();
+        const bool inside =
+            std::any_of(projects.begin(), projects.end(), [&](const ProjectUsage &p) { return covers(p.path); })
+            || std::any_of(merged.begin(), merged.end(), covers);
+        if (!inside)
+            projects[directory].path = directory;
+    }
     for (auto it = projects.begin(); it != projects.end(); ++it) {
+        it->reserveUser = budgets.isReserveUser(it.key());
         it->renamed = !budgets.name(it.key()).isEmpty();
         it->name = it->renamed ? budgets.name(it.key()) : m_names.displayName(it.key());
         it->merged = budgets.mergedInto(it.key());
@@ -349,6 +361,18 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
             held = holdShares(before, w->start, computed, units, w->fit, m_provider.info().prices, scale,
                               w->known ? w->current : -1);
         }
+        // The plan-wide reserve in this window; a followed one holds only
+        // where the account has the window, like a followed share.
+        const Budget reserve = budgets.reserve();
+        w->reserve = reserve.effective(w->spec.id, primaryId);
+        if (reserve.follows(w->spec.id, primaryId)) {
+            if (w->available())
+                w->reserveFollows = primaryId;
+            else
+                w->reserve = -1;
+        }
+        const QString reserveState = w->reserveState();
+
         double given = 0;
         for (auto it = projects.begin(); it != projects.end(); ++it) {
             WindowUsage &u = it->windows[w->spec.id];
@@ -361,8 +385,14 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
                     if (budgets.resolve(h.key()) == it.key())
                         u.percent += h->percent;
             }
+            if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
+                u.reserve = reserveState == "ok" ? QString() : reserveState;
+                u.reserveRoom = std::max(0.0, w->reserveLine() - w->current);
+            }
             given += std::max(0.0, u.percent);
-            const Budget b = budgets.effective(it.key());
+            const Budgets::Applied applied = budgets.applied(it.key());
+            u.budgetDefault = applied.byDefault;
+            const Budget b = applied.budget;
             u.budget = b.effective(w->spec.id, primaryId);
             if (b.follows(w->spec.id, primaryId)) {
                 // A followed share holds only where the account has the window.

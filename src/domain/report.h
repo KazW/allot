@@ -34,6 +34,15 @@ struct WindowState {
     // or it runs on an account that read it recently. A share that only
     // follows another window's applies only where this holds.
     [[nodiscard]] bool available() const { return shown() || inferredActive; }
+    // The plan-wide reserve in this window: percent held back, set or
+    // followed from the primary window's; -1 none. Once the plan's usage
+    // reaches 100 minus it, only reserve users may go on.
+    double reserve = -1;
+    QString reserveFollows;                      // the window whose reserve this is, when none was set here; else empty
+    static constexpr double ReserveWarning = 5;  // points before the line at which it is "near"
+    // "none", "ok", "near" (within ReserveWarning points of the line), "reached"
+    [[nodiscard]] QString reserveState() const;
+    [[nodiscard]] double reserveLine() const { return reserve < 0 ? -1 : 100 - reserve; }
     [[nodiscard]] bool shown() const {
         using Show = WindowSpec::Show;
         return spec.show == Show::Always ? known : known && (spec.show == Show::WhenRead || current > 0);
@@ -41,18 +50,27 @@ struct WindowState {
 };
 
 struct WindowUsage {
-    double percent = -1;    // estimated percent of the plan's window; -1 unknown
-    double budget = -1;     // the project's budget in this window, set or followed; -1 none
-    QString budgetFollows;  // the window whose share this budget is, when none was set here; else empty
+    double percent = -1;         // estimated percent of the plan's window; -1 unknown
+    double budget = -1;          // the project's budget in this window, set or followed; -1 none
+    QString budgetFollows;       // the window whose share this budget is, when none was set here; else empty
+    bool budgetDefault = false;  // the budget is the plan-wide default, not the project's own
+    // The plan's reserve against this project: "" when it doesn't apply (no
+    // reserve, or the project is a reserve user), else the window's
+    // reserveState(). Reached blocks the project.
+    QString reserve;
+    double reserveRoom = -1;  // points of the plan left before the reserve line; -1 when it doesn't apply
     Tokens tokens;
-    [[nodiscard]] QString state() const;  // "none", "ok", "near" (80% of budget), "over"
+    // "none", "ok", "near" (80% of budget, or near the reserve), "over" (over
+    // budget, or blocked by the reserve)
+    [[nodiscard]] QString state() const;
 };
 
 struct ProjectUsage {
     QString path;
-    QString name;          // the display name: set by the user, else the folder's
-    bool renamed = false;  // name was set with `allot project rename`
-    QStringList merged;    // projects whose usage counts here, nearest first
+    bool reserveUser = false;  // may use the plan's reserve
+    QString name;              // the display name: set by the user, else the folder's
+    bool renamed = false;      // name was set with `allot project rename`
+    QStringList merged;        // projects whose usage counts here, nearest first
     qint64 lastActive = 0;
     Tokens total;
     QMap<QString, WindowUsage> windows;    // by window id

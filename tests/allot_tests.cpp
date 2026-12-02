@@ -168,6 +168,47 @@ void write(const QString &path, const QByteArray &contents, bool append = false)
 }
 
 // In the same anonymous namespace as the helpers: nothing else names it.
+// A fake provider's plan with two projects that used 75% and 25% of a week
+// whose official reading is the test's to set, and a day window that read
+// the same as the week: what the default budget and the reserve act on.
+struct PlanWorld {
+    FakeUsageStore store;
+    FakeFitCache cache;
+    FakeProvider provider;
+    FakeWorkspaces workspaces;
+    ProjectNames names{workspaces};
+    qint64 now = 1'000'000'000'000;
+    FakeClock clock{now};
+    ReportService reports{provider, store, cache, names, clock};
+
+    explicit PlanWorld(double percent) {
+        Message a;
+        a.ts = now - Hour;
+        a.project = "/p/a";
+        a.session = "s1";
+        a.family = "any";
+        a.tokens.output = 3000;
+        Message b = a;
+        b.project = "/p/b";
+        b.tokens.output = 1000;
+        store.responses = {a, b};
+        setPlan(percent);
+    }
+    void setPlan(double percent) {
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = percent;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        week.provider = "fake";
+        Reading day = week;
+        day.window = "fake.day";
+        day.resetsAt = now + (2 * Hour);
+        store.stored = {week, day};
+    }
+};
+
 class AllotTests : public QObject {
     Q_OBJECT
 
@@ -2399,6 +2440,228 @@ class AllotTests : public QObject {
         QCOMPARE(child.exitStatus(), QProcess::CrashExit);
         // Qt prints "ASSERT: ..." before it aborts: an unrelated crash doesn't.
         QVERIFY2(child.readAll().contains("ASSERT"), "the child crashed without a Qt assertion");
+    }
+
+    void aDefaultBudgetCapsProjectsWithoutTheirOwn() {
+        PlanWorld w(40);  // /p/a is at 30 points, /p/b at 10
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 50}}));
+
+        // Off while unset: /p/b has no budget, as before.
+        Report r = w.reports.build(budgets);
+        QCOMPARE(r.find("/p/b")->usage("fake.week").budget, -1.0);
+        QCOMPARE(r.find("/p/b")->state(), QString("none"));
+
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 12}}));
+        r = w.reports.build(budgets);
+        const WindowUsage b = r.find("/p/b")->usage("fake.week");
+        QCOMPARE(b.budget, 12.0);
+        QVERIFY(b.budgetDefault);
+        QCOMPARE(b.state(), QString("near"));  // 10 of 12
+        // The window without a share follows the primary's, as a budget does.
+        QCOMPARE(r.find("/p/b")->usage("fake.day").budget, 12.0);
+        QCOMPARE(r.find("/p/b")->usage("fake.day").budgetFollows, QString("fake.week"));
+        // A project's own budget is unaffected, and the default is no listing.
+        const WindowUsage a = r.find("/p/a")->usage("fake.week");
+        QCOMPARE(a.budget, 50.0);
+        QVERIFY(!a.budgetDefault);
+        QVERIFY(r.active(*r.find("/p/b")));  // it used the week
+        QCOMPARE(r.toJson()
+                     .value("projects")
+                     .toArray()
+                     .first()
+                     .toObject()
+                     .value("fake.week")
+                     .toObject()
+                     .value("budgetKind")
+                     .toString(),
+                 QString("own"));
+
+        // An explicit default share in the day window wins over following.
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 12}, {"fake.day", 5}}));
+        r = w.reports.build(budgets);
+        QCOMPARE(r.find("/p/b")->usage("fake.day").budget, 5.0);
+        QCOMPARE(r.find("/p/b")->usage("fake.day").state(), QString("over"));
+
+        // Merged projects are held by the budget that governs them, and a
+        // default only where none does.
+        budgets.merge("/p/b", "/p/a");
+        r = w.reports.build(budgets);
+        QVERIFY(!r.find("/p/a")->usage("fake.week").budgetDefault);
+        budgets.unmerge("/p/b");
+        budgets.clear("/p/a");
+        QVERIFY(w.reports.build(budgets).find("/p/a")->usage("fake.week").budgetDefault);
+    }
+
+    void aFolderWithoutUsageIsHeldToTheDefaultBudget() {
+        PlanWorld w(40);
+        Budgets budgets;
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 12}}));
+        ReportRequest request;
+        request.directories = {"/p/new", "/p/a/src"};
+        const Report r = w.reports.build(budgets, request);
+        const ProjectUsage *fresh = r.find("/p/new");
+        QVERIFY(fresh);
+        QCOMPARE(fresh->path, QString("/p/new"));
+        QCOMPARE(fresh->usage("fake.week").percent, 0.0);
+        QCOMPARE(fresh->usage("fake.week").budget, 12.0);
+        QVERIFY(fresh->usage("fake.week").budgetDefault);
+        // A folder inside a project allot knows is that project, not a new one.
+        QCOMPARE(r.find("/p/a/src")->path, QString("/p/a"));
+        QVERIFY(!r.active(*fresh));
+        // Without the request it isn't listed.
+        QVERIFY(!w.reports.build(budgets).find("/p/new"));
+    }
+
+    void theReserveBlocksEveryoneButItsUsersOnceReached_data() {
+        QTest::addColumn<double>("plan");
+        QTest::addColumn<QString>("state");  // of a project that isn't a reserve user
+        QTest::newRow("far") << 60.0 << "none";
+        QTest::newRow("near") << 87.0 << "near";
+        QTest::newRow("at the line") << 90.0 << "over";
+        QTest::newRow("past it") << 96.0 << "over";
+    }
+
+    void theReserveBlocksEveryoneButItsUsersOnceReached() {
+        QFETCH(double, plan);    // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(QString, state);  // NOLINT(misc-const-correctness): QFETCH declares it
+        PlanWorld w(plan);
+        Budgets budgets;
+        budgets.setReserve(Budget::of({{"fake.week", 10}}));
+        budgets.setReserveUser("/p/b", true);
+        const Report r = w.reports.build(budgets);
+        const ProjectUsage *a = r.find("/p/a");
+        const ProjectUsage *b = r.find("/p/b");
+        QVERIFY(!a->reserveUser);
+        QVERIFY(b->reserveUser);
+        QCOMPARE(r.window("fake.week")->reserve, 10.0);
+        QCOMPARE(a->usage("fake.week").state(), state);
+        // A reserve user may go on into the reserve.
+        QCOMPARE(b->usage("fake.week").state(), QString("none"));
+        QVERIFY(b->usage("fake.week").reserve.isEmpty());
+        if (state == "over") {
+            QCOMPARE(a->usage("fake.week").reserve, QString("reached"));
+            QCOMPARE(a->remaining(), 0.0);
+            QCOMPARE(r.window("fake.week")->reserveState(), QString("reached"));
+        } else if (state == "near") {
+            QCOMPARE(a->usage("fake.week").reserve, QString("near"));
+            QCOMPARE(a->remaining(), 3.0);
+        } else {
+            QCOMPARE(r.window("fake.week")->reserveState(), QString("ok"));
+        }
+        // The reserve follows the primary window like a budget: the day
+        // window reads the same here, so it is reached there too.
+        QCOMPARE(r.window("fake.day")->reserveFollows, QString("fake.week"));
+        QCOMPARE(a->usage("fake.day").state(), state);
+    }
+
+    void theReserveIsOffWhenUnsetAndOwnWindowsOverrideIt() {
+        PlanWorld w(95);
+        Budgets budgets;
+        Report r = w.reports.build(budgets);
+        QCOMPARE(r.window("fake.week")->reserve, -1.0);
+        QCOMPARE(r.window("fake.week")->reserveState(), QString("none"));
+        QCOMPARE(r.find("/p/a")->state(), QString("none"));
+        // The day window's own reserve (2%) is not reached at 95%.
+        budgets.setReserve(Budget::of({{"fake.week", 10}, {"fake.day", 2}}));
+        r = w.reports.build(budgets);
+        QCOMPARE(r.window("fake.week")->reserveState(), QString("reached"));
+        QCOMPARE(r.window("fake.day")->reserve, 2.0);
+        QCOMPARE(r.window("fake.day")->reserveState(), QString("near"));  // the line is at 98
+        QVERIFY(r.window("fake.day")->reserveFollows.isEmpty());
+    }
+
+    void aMergedProjectIsAReserveUserLikeItsBudgetIsGoverned() {
+        Budgets budgets;
+        budgets.setReserveUser("/p/old", true);
+        QVERIFY(budgets.isReserveUser("/p/old"));
+        QVERIFY(!budgets.isReserveUser("/p/target"));
+        // Merged into a target without the mark: the group is a reserve user.
+        QVERIFY(budgets.merge("/p/old", "/p/target"));
+        QVERIFY(budgets.isReserveUser("/p/target"));
+        QVERIFY(budgets.isReserveUser("/p/old"));
+        // The mark on the target holds the merged ones too.
+        budgets.unmerge("/p/old");
+        QVERIFY(!budgets.isReserveUser("/p/target"));
+        budgets.setReserveUser("/p/target", true);
+        QVERIFY(budgets.merge("/p/other", "/p/target"));
+        QVERIFY(budgets.isReserveUser("/p/other"));
+        // Taking the mark away from the group removes every mark that made it one.
+        QVERIFY(budgets.merge("/p/old", "/p/target"));
+        budgets.setReserveUser("/p/target", false);
+        QVERIFY(!budgets.isReserveUser("/p/target"));
+        QVERIFY(!budgets.isReserveUser("/p/old"));
+        QVERIFY(budgets.reserveUsers().isEmpty());
+
+        // Through the service: refused on a merged project, like a budget.
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.merge("/p/a", "/p/b").edit.ok());
+        QVERIFY(!service.setReserveUser("/p/a", true).ok());
+        QVERIFY(service.setReserveUser("/p/b", true).ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QVERIFY(loaded.isReserveUser("/p/a"));
+        // Split out, /p/a is not one: the mark was the target's.
+        QVERIFY(service.unmerge("/p/a").ok());
+        QVERIFY(service.load(loaded).ok());
+        QVERIFY(!loaded.isReserveUser("/p/a"));
+        QVERIFY(loaded.isReserveUser("/p/b"));
+    }
+
+    void theDefaultBudgetAndReserveAreStoredAndUndone() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("budgets.json");
+        // A file from before them loads unchanged and writes back without them.
+        write(path, R"({"projects":{"/p/a":{"weekly":20}},"names":{"/p/a":"app"}})");
+        Budgets old;
+        QVERIFY(loadBudgets(old, path));
+        QVERIFY(!old.defaultBudget().isSet() && !old.reserve().isSet() && old.reserveUsers().isEmpty());
+        QCOMPARE(old.toJson(), (QJsonObject{{"projects", QJsonObject{{"/p/a", QJsonObject{{"weekly", 20}}}}},
+                                            {"names", QJsonObject{{"/p/a", "app"}}}}));
+
+        BudgetFile file(path);
+        BudgetService service(file);
+        BudgetHistory history(service);
+        history.record(service.changeDefault({{"weekly", 5}}).before);
+        history.record(service.changeReserve({{"weekly", 10}}).before);
+        history.record(service.setReserveUser("/p/infra", true).before);
+        Budgets b;
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        QCOMPARE(b.reserve().share("weekly"), 10.0);
+        QCOMPARE(b.reserveUsers(), QStringList{"/p/infra"});
+        QCOMPARE(b.get("/p/a").share("weekly"), 20.0);
+
+        // Changing one window keeps the others; clearing removes it whole.
+        QVERIFY(service.changeDefault({{"session", 7}}).ok());
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        QCOMPARE(b.defaultBudget().share("session"), 7.0);
+        QVERIFY(service.changeDefault({{"session", -1}}).ok());
+        QVERIFY(service.clearDefault().changed);
+        QVERIFY(!service.clearDefault().changed);
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(!b.defaultBudget().isSet());
+
+        // Undo walks back through each, redo forward again.
+        QVERIFY(history.undo().ok());  // the reserve user
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(b.reserveUsers().isEmpty());
+        QVERIFY(history.undo().ok());  // the reserve
+        QVERIFY(history.undo().ok());  // the default
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(!b.reserve().isSet() && !b.defaultBudget().isSet());
+        QCOMPARE(b.toJson(), old.toJson());
+        QVERIFY(history.redo().ok());
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        // Out-of-range values in a hand-edited file are dropped.
+        write(path, R"({"default":{"weekly":0,"session":150},"reserve":{"weekly":100,"session":12}})");
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(!b.defaultBudget().isSet());
+        QCOMPARE(b.reserve().shares.size(), 1);
+        QCOMPARE(b.reserve().share("session"), 12.0);
     }
 
     void aSetupStatusSpeaksInParts() {

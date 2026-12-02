@@ -19,6 +19,8 @@ struct Budget {
     }
     // Whether a number is a share of the plan one can budget: above 0, at most 100.
     static bool validShare(double percent) { return percent > 0 && percent <= 100; }
+    // Whether a number is a reserve one can hold back: above 0, below 100.
+    static bool validReserve(double percent) { return percent > 0 && percent < 100; }
     // The share for a window, or a negative number when it has none.
     [[nodiscard]] double share(const QString &window) const { return shares.value(window, -1); }
     // The share that applies in a window: its own when set, else the primary
@@ -48,6 +50,10 @@ struct Budget {
 //  (each project maps window ids to percents; the keys are the ids the
 //  providers declare, which for the first provider are the names this file
 //  has always used, so a file from before windows were declared reads as it is)
+//  "default":  {"weekly": 5},   // the budget of every project without its own
+//  "reserve":  {"weekly": 10},  // percent of each window held back for the reserve users
+//  "reserveUsers": ["/home/me/Work/infra"],  // projects that may use the reserve
+//  (all three are left out while unset, so files from before them read as they are)
 //  "names":    {"/home/me/Work/app": "storefront"},
 //  "merges":   {"/home/me/Work/old-app": "/home/me/Work/app"},
 //  "mergeOrder": ["/home/me/Work/old-app"]}  // oldest merge first
@@ -71,6 +77,31 @@ class Budgets {
     [[nodiscard]] Budget effective(const QString &project) const;
     // The project whose budget entry effective() uses; empty when none has one.
     [[nodiscard]] QString governing(const QString &project) const;
+
+    // What holds a project: its own budget (see effective), else the default
+    // budget when one is set, else nothing.
+    struct Applied {
+        Budget budget;
+        bool byDefault = false;  // the budget is the default one, not the project's own
+    };
+    [[nodiscard]] Applied applied(const QString &project) const;
+
+    // The budget of every project that has none of its own; unset: they are not capped.
+    [[nodiscard]] Budget defaultBudget() const { return m_default; }
+    void setDefaultBudget(const Budget &budget) { m_default = budget; }
+
+    // The plan-wide reserve: the percent of each window held back, as a map
+    // of window ids that follows the primary window like a budget does. Once
+    // a window's usage reaches 100 minus it, only reserve users may go on.
+    [[nodiscard]] Budget reserve() const { return m_reserve; }
+    void setReserve(const Budget &reserve) { m_reserve = reserve; }
+    // The projects marked as reserve users, as set (merges aside).
+    [[nodiscard]] QStringList reserveUsers() const { return m_reserveUsers; }
+    // A merged project is one when it, the project it ended up in, or any
+    // project merged into that one is marked: the budget's rule, which also
+    // lets a merged project's mark return when it is split out.
+    [[nodiscard]] bool isReserveUser(const QString &project) const;
+    void setReserveUser(const QString &project, bool allowed);
 
     // The display name set for a project, or empty for its folder name.
     [[nodiscard]] QString name(const QString &project) const { return m_names.value(project); }
@@ -97,6 +128,8 @@ class Budgets {
 
   private:
     QHash<QString, Budget> m_budgets;
+    Budget m_default, m_reserve;
+    QStringList m_reserveUsers;
     QHash<QString, QString> m_names, m_merges;
     QStringList m_order;  // merged projects, oldest merge first
 };

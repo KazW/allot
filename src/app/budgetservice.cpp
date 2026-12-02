@@ -55,6 +55,50 @@ BudgetEdit BudgetService::clearBudget(const QString &project) {
     });
 }
 
+BudgetEdit BudgetService::changeDefault(const QMap<QString, double> &shares) {
+    return edit([&](Budgets &b) {
+        Budget budget = b.defaultBudget();
+        for (auto it = shares.begin(); it != shares.end(); ++it)
+            budget.setShare(it.key(), it.value());
+        b.setDefaultBudget(budget);
+        return QString();
+    });
+}
+
+BudgetEdit BudgetService::clearDefault() {
+    return edit([&](Budgets &b) {
+        b.setDefaultBudget({});
+        return QString();
+    });
+}
+
+BudgetEdit BudgetService::changeReserve(const QMap<QString, double> &shares) {
+    return edit([&](Budgets &b) {
+        Budget reserve = b.reserve();
+        for (auto it = shares.begin(); it != shares.end(); ++it)
+            reserve.setShare(it.key(), it.value());
+        b.setReserve(reserve);
+        return QString();
+    });
+}
+
+BudgetEdit BudgetService::clearReserve() {
+    return edit([&](Budgets &b) {
+        b.setReserve({});
+        return QString();
+    });
+}
+
+BudgetEdit BudgetService::setReserveUser(const QString &project, bool allowed) {
+    return edit([&](Budgets &b) {
+        if (b.merges().contains(project))
+            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; set the reserve use there")
+                .arg(project, b.resolve(project));
+        b.setReserveUser(project, allowed);
+        return QString();
+    });
+}
+
 BudgetEdit BudgetService::rename(const QString &project, const QString &name) {
     return edit([&](Budgets &b) {
         if (b.merges().contains(project))

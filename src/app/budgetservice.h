@@ -36,6 +36,17 @@ class BudgetService {
     // share removes that window's), keeping its shares in every other window.
     BudgetEdit changeShares(const QString &project, const QMap<QString, double> &shares);
     BudgetEdit clearBudget(const QString &project);
+    // The default budget, held by every project without a budget of its own,
+    // changes like a project's: only the given windows' shares (a negative
+    // one removes that window's), and clearDefault removes it whole.
+    BudgetEdit changeDefault(const QMap<QString, double> &shares);
+    BudgetEdit clearDefault();
+    // The plan-wide reserve, the same way: percent of a window held back.
+    BudgetEdit changeReserve(const QMap<QString, double> &shares);
+    BudgetEdit clearReserve();
+    // Marks a project as one that may use the reserve, or takes the mark
+    // away. A merged project is the target's, so it is refused there.
+    BudgetEdit setReserveUser(const QString &project, bool allowed);
     // An empty name goes back to the folder name. A merged project is named
     // through its target.
     BudgetEdit rename(const QString &project, const QString &name);
