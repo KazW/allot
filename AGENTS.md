@@ -71,7 +71,7 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     "claude" or "fable" appears (any case, comments too) outside
     `src/infra/claude`, `runtime.*`, `src/i18n` and the SQLite migration.
 - `omarchy-plugin/`: the bar widget (Omarchy shell plugin). `Model.js` is
-  shared with the window: the pie's segments, colors, and painting.
+  shared with the window: the segments and colors (the window draws them as a donut itself, in `src/ui/DonutChart.qml`; the bar paints a pie).
 - `tests/`: Qt tests, CLI shell tests (`tests/cli/*.sh`), the bar model test.
 - `pkgbuild/`: the local Arch package (`mise run install`). `aur/`: the AUR
   package that the release workflow publishes.

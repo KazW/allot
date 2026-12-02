@@ -1,7 +1,7 @@
 .pragma library
 
 // Turns an `allot status --all --json` report into the slices of one plan
-// window's pie: the busiest projects, the rest folded into one slice, use
+// window's donut or pie: the busiest projects, the rest folded into one slice, use
 // from outside Claude Code, and what's left. Kept apart from the QML so the
 // shell-free tests can run it.
 
@@ -98,8 +98,8 @@ function palette(colors) {
   return out
 }
 
-// Paints a pie from slices() onto a 2D canvas context; the bar panel and the
-// window both draw with it. Each segment is filled from the center and edged
+// Paints a pie from slices() onto a 2D canvas context for the bar panel (the
+// window's donut has its own painting). Each segment is filled from the center and edged
 // in the background color; slices() folds anything thin enough for those
 // edges to swallow into one segment, so every segment reads to the center.
 //   o: { cx, cy, radius, pull, slices, focused, dim, color(i), gap, over, lineWidth }

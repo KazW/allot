@@ -8,7 +8,7 @@ Code respects.
 Claude's plan has a weekly limit, a separate weekly allowance for Fable, and
 on some plans a 5-hour limit. Anthropic reports how much of each you've used,
 but not *which project* used it. allot works that out per project folder from
-Claude Code's transcripts, shows the plan as a pie with a segment per project,
+Claude Code's transcripts, shows the plan as a donut with a segment per project,
 lets you give each project a budget (a share of any of those limits), and
 stops new prompts in a project once it's spent.
 
@@ -107,12 +107,12 @@ allot accounts                   # the Claude accounts, * marks the one new sess
 allot claude setup | remove | status
 ```
 
-## Pie or bars
+## Donut or bars
 
-The window opens on a pie of the plan with a segment per project, and a
+The window opens on a donut of the plan with a segment per project, and a
 legend beside it with each project's share and budget. Point at a segment to
 name it, or select it with ↑/↓ to see its models and set its budget with
-Space. ←/→ switches between the weekly, 5-hour, and Fable pies, and V switches
+Space. ←/→ switches between the weekly, 5-hour, and Fable donuts, and V switches
 to per-project bars (all three windows side by side). allot remembers the
 view you left it on.
 

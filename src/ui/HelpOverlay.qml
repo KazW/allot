@@ -9,9 +9,9 @@ Rectangle {
     color: Qt.rgba(0, 0, 0, 0.55)
 
     readonly property var keys: [
-        ["↑ ↓  J K", qsTr("Select a project, or a segment of the pie")],
-        ["← →  H L", qsTr("Pie of another window")],
-        ["V", qsTr("Switch between the pie and the bars")],
+        ["↑ ↓  J K", qsTr("Select a project, or a segment of the ring")],
+        ["← →  H L", qsTr("Donut of another window")],
+        ["V", qsTr("Switch between the donut and the bars")],
         ["Space  Enter", qsTr("Set the selected project's budget")],
         ["Delete", qsTr("Remove its budget")],
         ["N", qsTr("Name the selected project (empty: the folder's name)")],
