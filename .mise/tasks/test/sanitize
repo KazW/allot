@@ -26,9 +26,27 @@ done
 
 # Any report stops the process (and so fails the run). Leaks count, except the
 # ones in tests/sanitizer.supp.
-export ASAN_OPTIONS="halt_on_error=1:detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1"
-export LSAN_OPTIONS="suppressions=$root/tests/sanitizer.supp:print_suppressions=0"
-export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+#
+# Reports go to files, not stderr: a test that expects allot to fail (or reads
+# its stderr) would otherwise take a sanitizer abort for the failure it wants,
+# or cut the report short. Any file left in $reports fails the run, with the
+# whole report printed. Full unwinding keeps stacks through libraries without
+# frame pointers.
+reports="$(mktemp -d)"
+trap 'find "$reports" -delete' EXIT
+report_check() {
+  local file found=0
+  for file in "$reports"/*; do
+    [[ -e $file ]] || continue
+    found=1
+    echo "test:sanitize: sanitizer report $(basename "$file"):" >&2
+    cat "$file" >&2
+  done
+  [[ $found -eq 0 ]] || exit 1
+}
+export ASAN_OPTIONS="halt_on_error=1:detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1:fast_unwind_on_malloc=0:log_path=$reports/asan"
+export LSAN_OPTIONS="suppressions=$root/tests/sanitizer.supp:print_suppressions=0:log_path=$reports/lsan"
+export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$reports/ubsan"
 # The desktop's GTK theme plugin would leak through GTK and fontconfig.
 unset QT_QPA_PLATFORMTHEME
 export QT_QPA_PLATFORM=offscreen
@@ -48,7 +66,8 @@ if [[ -z $only ]]; then
     source "$root/tests/sandbox.bash"
     sandbox_setup "$home"
     "$out/tests/allot_tests"
-  )
+  ) || { report_check; exit 1; }
+  report_check
 
   echo "test:sanitize: shell tests"
   failed=0
@@ -62,10 +81,12 @@ if [[ -z $only ]]; then
       failed=1
     fi
   done
+  report_check
   [[ $failed -eq 0 ]] || exit 1
 fi
 
 echo "test:sanitize: daemon soak"
 # shellcheck disable=SC2031 # as above
-bash "$root/tests/soak/daemon.sh"
+bash "$root/tests/soak/daemon.sh" || { report_check; exit 1; }
+report_check
 echo "test:sanitize: no sanitizer reports"

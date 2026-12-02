@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QTextStream>
+#include <QTimer>
 
 // Test hooks for the sanitizer soak (tests/soak/daemon.sh): ALLOT_TICK_MS
 // ticks faster, ALLOT_TICK_LIMIT exits after that many ticks. Both are unset
@@ -16,8 +17,10 @@ Daemon::Daemon(QObject *parent) : QObject(parent), m_limit(qEnvironmentVariableI
 }
 
 void Daemon::start() {
-    tick();
+    // Queued, so the first tick runs once the event loop is: a limit of 1 quits
+    // from it, and quit() before exec() is ignored.
     m_timer.start();
+    QTimer::singleShot(0, this, [this] { tick(); });
 }
 
 void Daemon::tick() {
