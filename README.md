@@ -162,7 +162,7 @@ it off.
 | Key | Action |
 | --- | --- |
 | ↑ ↓ / J K | Select a project |
-| Space / Enter | Set the selected project's budget |
+| Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |
 | N | Name the selected project (empty: the folder's name) |
 | M | Merge it into another project |

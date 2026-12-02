@@ -3,7 +3,7 @@
 #MISE depends=["build"]
 set -euo pipefail
 
-# The README screenshot's data, made reproducible: seven made-up projects
+# The README screenshot's data, made reproducible: eight made-up projects, two of them under 3% (folded into "Other projects")
 # whose week was read eight times (8% apart, 12 hours apart, 65% now), so the
 # fit is calibrated, with allot's hook, status line and MCP entry written
 # into the sandbox's own home so the window reads as connected. Each run
@@ -34,10 +34,12 @@ reset="$(iso '+3 days')"
 
 # 64 messages, 8 in each 12-hour step, spread over the projects by weight.
 mapfile -t slots < <(
-  for entry in storefront:20 api:14 mobile-app:9 docs-site:8 inkwell:6 infra:4 scripts:3; do
+  for entry in storefront:20 api:14 mobile-app:9 docs-site:8 inkwell:6 infra:4 scripts:2 notes:1; do
     for ((n = 0; n < ${entry#*:}; n++)); do echo "${entry%%:*}"; done
   done | shuf --random-source=<(yes)
 )
+# The loop below writes exactly 64 messages; a seed of another size would drop some silently.
+((${#slots[@]} == 64)) || { echo "sandbox:demo: the seed has ${#slots[@]} messages, not 64" >&2; exit 1; }
 storefront_models=(claude-sonnet-5-5 claude-opus-5-5 claude-haiku-5 claude-sonnet-5-5)
 declare -A seen=()
 for ((j = 0; j < 64; j++)); do

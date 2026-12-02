@@ -29,9 +29,12 @@ ApplicationWindow {
     readonly property bool overlay: helpVisible || editing
     // "donut" or "bars"; V switches, and the choice is remembered.
     property string view: "donut"
+    // Whether "Other projects" shows the projects folded into it; remembered.
+    property bool othersOpen: true
     Settings {
         location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/allot.conf"
         property alias view: win.view
+        property alias othersOpen: win.othersOpen
     }
     // Settings saved before the donut name the view "pie".
     Component.onCompleted: if (view === "pie") view = "donut"
@@ -58,14 +61,50 @@ ApplicationWindow {
         return result
     }
     readonly property var segmentColors: Model.palette(theme.colors)
-    property int donutSelected: 0
+    // The legend's rows: each segment, and under an expanded "Other projects"
+    // the projects folded into it (child is their index there, else -1).
+    readonly property var legendRows: {
+        const rows = []
+        donut.slices.forEach((slice, i) => {
+            rows.push({ slice: i, child: -1 })
+            if (slice.kind === "other" && othersOpen)
+                slice.members.forEach((m, j) => rows.push({ slice: i, child: j }))
+        })
+        return rows
+    }
+    property int legendSelected: 0
+    // The selected row's identity, so a refresh that adds or drops projects
+    // keeps the selection on the same entry instead of the same index.
+    property string legendKey: ""
+    function rowKey(row) {
+        if (!row) return ""
+        const slice = donut.slices[row.slice]
+        if (!slice) return ""
+        const entry = row.child >= 0 ? slice.members[row.child] : slice
+        return windowKey + "|" + (row.child >= 0 ? "m:" : "") + (entry.kind === "project" ? entry.path : entry.kind)
+    }
+    onLegendSelectedChanged: legendKey = rowKey(legendRows[legendRow])
+    onLegendRowsChanged: {
+        const at = legendRows.findIndex(r => rowKey(r) === legendKey)
+        if (at >= 0 && at !== legendSelected) legendSelected = at
+        else if (at < 0) legendKey = rowKey(legendRows[legendRow])
+    }
+    readonly property int legendRow: Math.min(legendSelected, legendRows.length - 1)
+    readonly property int donutSelected: legendRow >= 0 ? legendRows[legendRow].slice : 0
+    // The selected project inside "Other projects", if one is selected.
+    readonly property var selectedMember: {
+        const row = legendRows[legendRow]
+        return row && row.child >= 0 ? donut.slices[row.slice].members[row.child] : null
+    }
     property int donutHover: -1
     readonly property int donutFocus: donutHover >= 0 ? donutHover : (donutSelected < donut.slices.length ? donutSelected : -1)
     readonly property var donutSlice: donutFocus >= 0 ? donut.slices[donutFocus] : null
+    // What the center names: a selected folded project, unless the pointer is elsewhere.
+    readonly property var centerSlice: donutHover < 0 && selectedMember ? selectedMember : donutSlice
 
     readonly property var current: {
         if (view === "donut") {
-            const slice = donut.slices[donutSelected]
+            const slice = selectedMember || donut.slices[donutSelected]
             if (!slice || slice.kind !== "project") return null
             return backend.projects.find(p => p.path === slice.path) || null
         }
@@ -94,10 +133,18 @@ ApplicationWindow {
         const w = backend.windows.find(x => x.id === key)
         return w ? qsTr(w.label) : key
     }
-    function stepSlice(step) {
-        if (donut.slices.length > 0)
-            donutSelected = Math.max(0, Math.min(donut.slices.length - 1, donutSelected + step))
+    // A click on a segment selects its legend row (the "Other projects" row for its segment).
+    function selectSlice(index) {
+        const row = legendRows.findIndex(r => r.slice === index && r.child < 0)
+        if (row >= 0) legendSelected = row
     }
+    function stepSlice(step) {
+        if (legendRows.length > 0)
+            legendSelected = Math.max(0, Math.min(legendRows.length - 1, legendRow + step))
+    }
+    // Whether the selection is the "Other projects" row, which folds and unfolds.
+    readonly property bool onOthersRow: view === "donut" && legendRow >= 0 && !selectedMember
+                                        && donut.slices[donutSelected].kind === "other"
 
     function pct(v, digits) {
         return v === null || v === undefined ? "–" : Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 1 : digits) + "%"
@@ -149,6 +196,7 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: Qt.quit() }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
     Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: editor.open(win.current) }
+    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.onOthersRow; onActivated: win.othersOpen = !win.othersOpen }
     Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: nameEditor.open(win.current) }
     Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickMergeTarget() }
     Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickSplit() }
@@ -160,9 +208,9 @@ ApplicationWindow {
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
     Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "donut" ? "bars" : "donut" }
     Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
-               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.donutSelected = 0 } }
+               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.legendSelected = 0 } }
     Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
-               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.donutSelected = 0 } }
+               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.legendSelected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectAgent() }
 
@@ -367,7 +415,7 @@ ApplicationWindow {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: { win.windowIndex = index; win.donutSelected = 0 }
+                                    onClicked: { win.windowIndex = index; win.legendSelected = 0 }
                                 }
                             }
                         }
@@ -387,12 +435,12 @@ ApplicationWindow {
                         over: theme.danger
                         empty: theme.sunken
                         fontFamily: theme.fontFamily
-                        centerColor: win.donutHover >= 0 && win.donutSlice && win.donutSlice.state === "over" ? theme.danger : theme.foreground
+                        centerColor: win.centerSlice && win.centerSlice.state === "over" && (win.donutHover >= 0 || win.selectedMember) ? theme.danger : theme.foreground
                         labelColor: theme.dim
-                        centerText: win.donutSlice ? (win.donutSlice.kind === "left" ? "" : "~") + win.pct(win.donutSlice.percent) : win.pct(win.donut.used)
-                        centerLabel: win.donutSlice ? win.sliceName(win.donutSlice) : qsTr("used")
+                        centerText: win.centerSlice ? (win.centerSlice.kind === "left" ? "" : "~") + win.pct(win.centerSlice.percent) : win.pct(win.donut.used)
+                        centerLabel: win.centerSlice ? win.sliceName(win.centerSlice) : qsTr("used")
                         onHoveredSlice: index => win.donutHover = index
-                        onClickedSlice: index => win.donutSelected = index
+                        onClickedSlice: index => win.selectSlice(index)
                     }
 
                     // What the pointer or cursor is on, or the whole window.
@@ -438,44 +486,49 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     clip: true
                     spacing: 2
-                    model: win.donut.slices
-                    currentIndex: win.donutSelected
+                    model: win.legendRows
+                    currentIndex: win.legendRow
+                    onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
                     delegate: Rectangle {
+                        id: legendItem
                         required property var modelData
                         required property int index
+                        readonly property bool child: modelData.child >= 0
+                        readonly property var entry: child ? win.donut.slices[modelData.slice].members[modelData.child]
+                                                           : win.donut.slices[modelData.slice]
                         width: legend.width
-                        height: 34
+                        height: child ? 30 : 34
                         radius: Math.min(4, theme.radius)
-                        color: index === win.donutSelected ? theme.selection
-                               : index === win.donutHover ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
+                        color: index === win.legendRow ? theme.selection
+                               : (!child && modelData.slice === win.donutHover) || rowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
+                            anchors.leftMargin: legendItem.child ? 34 : 12
                             anchors.rightMargin: 12
                             spacing: 12
                             Rectangle {
                                 Layout.preferredWidth: 12
                                 Layout.preferredHeight: 12
                                 radius: Math.min(2, theme.radius)
-                                color: win.sliceColor(index)
-                                border.width: modelData.kind === "left" ? 1 : 0
+                                color: win.sliceColor(legendItem.modelData.slice)
+                                border.width: legendItem.entry.kind === "left" ? 1 : 0
                                 border.color: theme.muted
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: win.sliceName(modelData)
+                                text: (legendItem.entry.kind === "other" ? (win.othersOpen ? "▾ " : "▸ ") : "") + win.sliceName(legendItem.entry)
                                 elide: Text.ElideRight
-                                color: modelData.kind === "project" ? theme.foreground : theme.soft
+                                color: legendItem.entry.kind === "project" ? theme.foreground : theme.soft
                                 font.family: theme.fontFamily
                                 font.pixelSize: 13
-                                font.italic: modelData.kind !== "project"
+                                font.italic: legendItem.entry.kind !== "project"
                             }
                             Text {
-                                text: (modelData.kind === "left" ? "" : "~") + win.pct(modelData.percent)
-                                color: modelData.state === "over" ? theme.danger
-                                       : modelData.state === "near" ? theme.warning : theme.foreground
+                                text: (legendItem.entry.kind === "left" ? "" : "~") + win.pct(legendItem.entry.percent)
+                                color: legendItem.entry.state === "over" ? theme.danger
+                                       : legendItem.entry.state === "near" ? theme.warning : theme.foreground
                                 font.family: theme.fontFamily
                                 font.pixelSize: 13
                                 font.bold: true
@@ -483,19 +536,23 @@ ApplicationWindow {
                             Text {
                                 Layout.preferredWidth: 70
                                 horizontalAlignment: Text.AlignRight
-                                text: modelData.budget !== null ? "/ " + win.budgetText(modelData.budget) : ""
+                                text: legendItem.entry.budget !== null ? "/ " + win.budgetText(legendItem.entry.budget) : ""
                                 color: theme.dim
                                 font.family: theme.fontFamily
                                 font.pixelSize: 12
                             }
                         }
                         MouseArea {
+                            id: rowMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            onEntered: win.donutHover = index
-                            onExited: if (win.donutHover === index) win.donutHover = -1
-                            onClicked: win.donutSelected = index
-                            onDoubleClicked: { win.donutSelected = index; if (win.current) editor.open(win.current) }
+                            onEntered: win.donutHover = legendItem.modelData.slice
+                            onExited: if (win.donutHover === legendItem.modelData.slice) win.donutHover = -1
+                            onClicked: {
+                                win.legendSelected = legendItem.index
+                                if (legendItem.entry.kind === "other") win.othersOpen = !win.othersOpen
+                            }
+                            onDoubleClicked: { win.legendSelected = legendItem.index; if (win.current) editor.open(win.current) }
                         }
                     }
                 }

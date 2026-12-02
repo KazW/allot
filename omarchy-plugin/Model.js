@@ -41,9 +41,21 @@ function slices(report, key) {
       state: usage && typeof usage.state === "string" ? usage.state : "none"
     })
   })
-  var rest = projects.slice(shown.length).reduce(function(sum, p) { return sum + projectPercent(p, key) }, 0)
-  var folded = projects.length - shown.length
-  if (rest > 0) result.push({ kind: "other", percent: rest, count: folded, budget: null, state: "none" })
+  // The folded projects stay listed, for the window's legend to expand; the
+  // bar draws only the combined segment.
+  var members = projects.slice(shown.length).map(function(p) {
+    var usage = p[key]
+    return {
+      kind: "project",
+      name: p.name.slice(0, 120),
+      path: String(p.path || ""),
+      percent: projectPercent(p, key),
+      budget: usage && typeof usage.budget === "number" ? usage.budget : null,
+      state: usage && typeof usage.state === "string" ? usage.state : "none"
+    }
+  })
+  var rest = members.reduce(function(sum, m) { return sum + m.percent }, 0)
+  if (rest > 0) result.push({ kind: "other", percent: rest, count: members.length, members: members, budget: null, state: "none" })
   if (typeof window.elsewhere === "number" && window.elsewhere > 0)
     result.push({ kind: "elsewhere", percent: window.elsewhere, budget: null, state: "none" })
 
@@ -58,6 +70,10 @@ function slices(report, key) {
     // Readings are whole percents, so a sliver of use can go unassigned.
     if (used - total > 0.05) result.push({ kind: "elsewhere", percent: used - total, share: used - total, budget: null, state: "none", unassigned: true })
   }
+  // The members' shares scale with the segment they make up, so they add up to it.
+  result.forEach(function(s) {
+    if (s.members) s.members.forEach(function(m) { m.share = s.percent > 0 ? m.percent * s.share / s.percent : 0 })
+  })
   // Merge the unassigned remainder into an existing elsewhere slice.
   var merged = []
   result.forEach(function(s) {

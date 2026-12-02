@@ -85,5 +85,6 @@
   "%1: other apps, other machines, anything allot has no record of here": "%1: andre apps, andre maskiner, alt allot ikke har noget spor af her",
   "budget  %1": "budget  %1",
   "%1% · follows %2": "%1% · følger %2",
-  "follows %1": "følger %1"
+  "follows %1": "følger %1",
+  "On \"Other projects\": fold or unfold the projects inside it": "På \"Andre projekter\": fold projekterne i det sammen eller ud"
 }
