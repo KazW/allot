@@ -7,6 +7,7 @@
 #include "infra/paths.h"
 #include "infra/system/zone.h"
 #include "runtime.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -136,7 +137,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {
         *isError = true;
-        return {{"error", loaded.error}};
+        return {{"error", toQt(loaded.error)}};
     }
     // The agent starts the server in the session's environment, which names the account.
     if (name == "usage_report" && arguments.contains("week")) {

@@ -2,6 +2,7 @@
 
 #include "domain/budgets.h"
 #include "runtime.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QTextStream>
@@ -43,7 +44,7 @@ void Daemon::runOnce() {
 
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {
-        QTextStream(stderr) << "allot daemon: " << loaded.error << Qt::endl;
+        QTextStream(stderr) << "allot daemon: " << toQt(loaded.error) << Qt::endl;
         return;
     }
     runtime.alerts().notifyBudgets(budgets);

@@ -1,15 +1,15 @@
 #pragma once
 
-#include <QString>
 #include <cstdint>
+#include <string>
 
 // One budget alert: a project reached a level in a window's current run.
 struct Alert {
-    QString project;  // "<account>:<path>"
-    QString window;
+    std::string project;  // "<account>:<path>"
+    std::string window;
     std::int64_t resetsAt = 0;  // the window's reset, so the next run alerts again
     int level = 0;              // 1 near, 2 over
-    QString provider;
+    std::string provider;
 };
 
 // Remembers which alerts went out, so each is sent once per window.

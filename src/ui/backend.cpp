@@ -3,6 +3,7 @@
 #include "app/reportservice.h"
 #include "infra/paths.h"
 #include "runtime.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -113,7 +114,7 @@ void Backend::refresh() {
         });
         Budgets budgets;
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-            return {{"error", loaded.error}};
+            return {{"error", toQt(loaded.error)}};
         if (week < 0) {
             const WeekReport past = runtime.weeks().build(budgets, {account, {week, 0}});
             return past.ok() ? QJsonObject{{"past", past.toJson()}} : QJsonObject{{"error", past.error}};

@@ -1230,22 +1230,22 @@ class AllotTests : public QObject {
     void syncServiceKeepsTheLedgerAsTheCursor() {
         FakeUsageStore store;
         FakeScanLedger ledger;
-        ledger.read.insert("/t/a", 30);
-        ledger.folders.insert("-a", "/p/a");
+        ledger.read["/t/a"] = 30;
+        ledger.folders["-a"] = "/p/a";
         ReadingService readings(store, "fake");
         FakeProvider provider;
         ScanBatch batch;
         batch.path = "/t/a";
         batch.offset = 80;
-        batch.messages.append(Message{});
+        batch.messages.push_back(Message{});
         provider.source.pending = {batch};
         SyncService sync(provider, ledger, readings);
         QCOMPARE(sync.scan().messages, 1);
-        QCOMPARE(provider.source.seen.positions.value("/t/a"), std::int64_t(30));
-        QCOMPARE(provider.source.seen.projects.value("-a"), QString("/p/a"));
-        QCOMPARE(ledger.read.value("/t/a"), std::int64_t(80));
+        QCOMPARE(provider.source.seen.positions.at("/t/a"), std::int64_t(30));
+        QCOMPARE(provider.source.seen.projects.at("-a"), std::string("/p/a"));
+        QCOMPARE(ledger.read.at("/t/a"), std::int64_t(80));
         QCOMPARE(sync.scan().messages, 0);
-        QCOMPARE(provider.source.seen.positions.value("/t/a"), std::int64_t(80));
+        QCOMPARE(provider.source.seen.positions.at("/t/a"), std::int64_t(80));
     }
 
     void sessionServiceLetsPromptsThroughWhenBudgetsCannotBeRead() {
@@ -1416,7 +1416,7 @@ class AllotTests : public QObject {
         FakeNotifier notifier;
         NotificationService service(provider, reports, log, notifier);
         QCOMPARE(service.notifyBudgets(budgets), 1);
-        QVERIFY(notifier.sent.first().title.contains("day"));
+        QVERIFY(toQt(notifier.sent.first().title).contains("day"));
         QCOMPARE(service.notifyBudgets(budgets), 0);
     }
 
@@ -1838,7 +1838,7 @@ class AllotTests : public QObject {
         FakeNotifier notifier;
         NotificationService service(provider, reports, log, notifier);
         QCOMPARE(service.notifyBudgets(budgets), 1);
-        QVERIFY(notifier.sent.first().title.contains("day"));
+        QVERIFY(toQt(notifier.sent.first().title).contains("day"));
 
         // An explicit share wins over the followed one, even when it is the same number.
         budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 90}}));
@@ -2304,21 +2304,21 @@ class AllotTests : public QObject {
         SqliteStore store(path);
         QVERIFY2(store.ok(), qPrintable(store.error()));
         QCOMPARE(store.messages("claude", 0).size(), 1);
-        QCOMPARE(store.messages("claude", 0).first().tokens.output, std::int64_t(2));
-        QVERIFY(store.messages("other", 0).isEmpty());
+        QCOMPARE(store.messages("claude", 0).front().tokens.output, std::int64_t(2));
+        QVERIFY(store.messages("other", 0).empty());
         QCOMPARE(store.projectTotals("claude").size(), 1);
-        QCOMPARE(store.projectFolders("claude").value("-a"), QString("/p/a"));
-        QVERIFY(store.projectFolders("other").isEmpty());
+        QCOMPARE(store.projectFolders("claude").at("-a"), std::string("/p/a"));
+        QVERIFY(store.projectFolders("other").empty());
         QCOMPARE(store.offset("/t/a"), std::int64_t(10));
         ReadingQuery query;
         query.provider = "claude";
         query.window = "weekly";
         QCOMPARE(store.readings(query).size(), 1);
-        QCOMPARE(store.readings(query).first().account, QString("main"));
+        QCOMPARE(store.readings(query).front().account, std::string("main"));
         query.provider = "other";
-        QVERIFY(store.readings(query).isEmpty());
+        QVERIFY(store.readings(query).empty());
         QCOMPARE(store.sessionAccounts("claude").size(), 1);
-        QVERIFY(store.sessionAccounts("other").isEmpty());
+        QVERIFY(store.sessionAccounts("other").empty());
         QVERIFY(!store.firstTime({"/p/a", "weekly", 900, 1, "claude"}));  // already told
         QVERIFY(store.firstTime({"/p/a", "weekly", 900, 1, "other"}));
         // Fits were keyed without a provider: dropped, so they fit again.
@@ -2339,15 +2339,15 @@ class AllotTests : public QObject {
         QVERIFY(store.ok());
         for (const QString &provider : QStringList{"claude", "other"}) {
             ScanBatch batch;
-            batch.provider = provider;
-            batch.path = "/t/" + provider;
+            batch.provider = toStd(provider);
+            batch.path = toStd("/t/" + provider);
             Message m;
             m.id = "same-id";  // another provider may use the same ids
             m.ts = 100;
             m.project = "/p/a";
             m.tokens.output = provider == "claude" ? 1 : 20;
-            batch.messages.append(m);
-            batch.projects.append({"-a", "/p/" + provider, "/p/a"});
+            batch.messages.push_back(m);
+            batch.projects.push_back({"-a", toStd("/p/" + provider), "/p/a"});
             QCOMPARE(store.commit(batch), 1);
             Reading r;
             r.provider = toStd(provider);
@@ -2358,13 +2358,13 @@ class AllotTests : public QObject {
             QVERIFY(store.insertReading(r));
         }
         QCOMPARE(store.messages("claude", 0).size(), 1);
-        QCOMPARE(store.messages("claude", 0).first().tokens.output, std::int64_t(1));
-        QCOMPARE(store.messages("other", 0).first().tokens.output, std::int64_t(20));
+        QCOMPARE(store.messages("claude", 0).front().tokens.output, std::int64_t(1));
+        QCOMPARE(store.messages("other", 0).front().tokens.output, std::int64_t(20));
         // The same session and account under two providers are two records.
         store.recordSession({"s1", "main", 10, "claude"});
         store.recordSession({"s1", "main", 20, "other"});
         QCOMPARE(store.sessionAccounts("claude").size(), 1);
-        QCOMPARE(store.sessionAccounts("other").first().since, std::int64_t(20));
+        QCOMPARE(store.sessionAccounts("other").front().since, std::int64_t(20));
         QCOMPARE(store.lastMessageAt("claude", "s1"), std::int64_t(0));
         Message later;
         later.id = "m2";
@@ -2375,15 +2375,15 @@ class AllotTests : public QObject {
         ScanBatch more;
         more.provider = "other";
         more.path = "/t/more";
-        more.messages.append(later);
+        more.messages.push_back(later);
         QCOMPARE(store.commit(more), 1);
         QCOMPARE(store.lastMessageAt("other", "s1"), std::int64_t(900));
         QCOMPARE(store.lastMessageAt("claude", "s1"), std::int64_t(0));
-        QCOMPARE(store.projectFolders("other").value("-a"), QString("/p/other"));
+        QCOMPARE(store.projectFolders("other").at("-a"), std::string("/p/other"));
         ReadingQuery query;
         query.window = "w";
         query.provider = "other";
-        QCOMPARE(store.readings(query).first().percent, 90.0);
+        QCOMPARE(store.readings(query).front().percent, 90.0);
         CachedFit cached;
         cached.at = 7;
         store.save("claude", "main", "w", cached);
@@ -2463,7 +2463,7 @@ class AllotTests : public QObject {
         batch.path = "/t/a";
         batch.messages = {empty, absent};
         QCOMPARE(store.commit(batch), 2);
-        const QVector<Message> back = store.messages("claude", 0);
+        const std::vector<Message> back = store.messages("claude", 0);
         QCOMPARE(back.size(), 2);
         QVERIFY(back[0].session.has_value());
         QCOMPARE(back[0].session.value_or("x"), std::string());
@@ -2505,7 +2505,7 @@ class AllotTests : public QObject {
         batch.messages = {good, bad};
         QVERIFY(store.commit(batch) < 0);
         QCOMPARE(store.offset("/t/a"), std::int64_t(0));
-        QVERIFY(store.messages("claude", 0).isEmpty());  // the good one was undone too
+        QVERIFY(store.messages("claude", 0).empty());  // the good one was undone too
 
         batch.messages = {good};
         QCOMPARE(store.commit(batch), 1);
@@ -2555,8 +2555,8 @@ class AllotTests : public QObject {
         UsageCursor cursor;
         const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
         QVERIFY(refused.failed);
-        QVERIFY(cursor.positions.isEmpty());
-        QVERIFY(cursor.projects.isEmpty());  // what the refused batch learned is forgotten with it
+        QVERIFY(cursor.positions.empty());
+        QVERIFY(cursor.projects.empty());  // what the refused batch learned is forgotten with it
         int linked = 0;
         const ScanResult taken = scanner.scanAll(cursor, [&linked](const ScanBatch &batch) {
             linked += static_cast<int>(batch.projects.size());
@@ -2901,13 +2901,13 @@ class AllotTests : public QObject {
         NotificationService service(w.provider, w.reports, log, notifier);
         // Near the line: the week's alert, and the day window follows the week's reserve.
         QCOMPARE(service.notifyBudgets(budgets), 2);
-        QVERIFY(notifier.sent.first().title.contains("about to be reached"));
+        QVERIFY(toQt(notifier.sent.first().title).contains("about to be reached"));
         QVERIFY(!notifier.sent.first().critical);
         QCOMPARE(service.notifyBudgets(budgets), 0);
         // Reached: once more, urgent.
         w.setPlan(91);
         QCOMPARE(service.notifyBudgets(budgets), 2);
-        QVERIFY(notifier.sent.last().title.contains("is reached"));
+        QVERIFY(toQt(notifier.sent.last().title).contains("is reached"));
         QVERIFY(notifier.sent.last().critical);
         QCOMPARE(service.notifyBudgets(budgets), 0);
         // Nothing is said when no reserve is set, however full the plan.
@@ -2920,7 +2920,7 @@ class AllotTests : public QObject {
         Budgets capped;
         capped.setDefaultBudget(Budget::of({{"fake.week", 12}}));
         QVERIFY(service.notifyBudgets(capped) > 0);
-        QVERIFY(notifier.sent.last().title.contains("default"));
+        QVERIFY(toQt(notifier.sent.last().title).contains("default"));
     }
 
     void adviceNamesTheWindowThatBlocks() {

@@ -27,13 +27,13 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     [[nodiscard]] QString error() const { return m_error; }
     QSqlDatabase &db() { return m_db; }
 
-    [[nodiscard]] QVector<Message> messages(const QString &provider, std::int64_t since) const override;
-    [[nodiscard]] QVector<ProjectTotal> projectTotals(const QString &provider) const override;
-    [[nodiscard]] std::int64_t lastMessageAt(const QString &provider, const QString &session) const override;
-    [[nodiscard]] std::int64_t firstMessageAt(const QString &provider) const override;
-    [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override;
+    [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override;
+    [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string &provider) const override;
+    [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const override;
+    [[nodiscard]] std::int64_t firstMessageAt(const std::string &provider) const override;
+    [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query) const override;
     [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override;
-    [[nodiscard]] QVector<SessionAccount> sessionAccounts(const QString &provider) const override;
+    [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
     bool insertReading(const Reading &reading) override;
     bool writeReading(const Reading &reading, bool *failed);
     void recordSession(const SessionAccount &session) override;
@@ -47,9 +47,9 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
 
     bool firstTime(const Alert &alert) override;
 
-    [[nodiscard]] std::int64_t offset(const QString &path) const override;
-    [[nodiscard]] QHash<QString, std::int64_t> offsets() const override;
-    [[nodiscard]] QHash<QString, QString> projectFolders(const QString &provider) const override;
+    [[nodiscard]] std::int64_t offset(const std::string &path) const override;
+    [[nodiscard]] std::map<std::string, std::int64_t> offsets() const override;
+    [[nodiscard]] std::map<std::string, std::string> projectFolders(const std::string &provider) const override;
     int commit(const ScanBatch &batch) override;
 
   private:

@@ -14,7 +14,7 @@ class Scanner : public UsageSource {
     explicit Scanner(const QString &projectsDir);
 
     ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) override;
-    ScanResult scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink &sink) override;
+    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) override;
 
     // One transcript line to a Message, or false when the line isn't a
     // billable assistant response. Pure, so the tests can feed it lines.

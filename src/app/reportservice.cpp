@@ -41,7 +41,7 @@ struct AccountScope {
 QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
                       const Budgets *budgets = nullptr) {
     QVector<Row> rows;
-    for (const Message &m : reader.messages(scope.provider, since)) {
+    for (const Message &m : reader.messages(toStd(scope.provider), since)) {
         Row r{m.ts, toQt(m.project), toQt(m.project), toQt(m.family), toQt(m.model), m.tokens, 0, toQt(m.session)};
         if (scope.attribution.account(r.session, r.ts) != scope.account)
             continue;
@@ -57,8 +57,8 @@ QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &sco
                               std::int64_t since) {
     QVector<Reading> kept;
     ReadingQuery query;
-    query.provider = scope.provider;
-    query.window = window;
+    query.provider = toStd(scope.provider);
+    query.window = toStd(window);
     query.since = since;
     for (const Reading &r : reader.readings(query)) {
         // A limit message belongs to the account whose schedule its reset
@@ -364,9 +364,9 @@ Report startReport(const BuildContext &ctx) {
 }
 
 void addTotals(const BuildContext &ctx, Projects &projects) {
-    for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
+    for (const ProjectTotal &t : ctx.reader.projectTotals(toStd(ctx.provider.info().id))) {
         // A merged project's history counts under the project it was merged into.
-        const QString path = ctx.budgets.resolve(t.project);
+        const QString path = ctx.budgets.resolve(toQt(t.project));
         ProjectUsage &p = projects[path];
         p.path = path;
         p.total += t.tokens;
