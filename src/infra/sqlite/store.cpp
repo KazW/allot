@@ -475,14 +475,18 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
             q.finish();
         }
     }
+    // Read back what is stored while the write lock still holds, so another
+    // process replacing the window after the commit can't be returned as ours.
+    // (loadShares' own BEGIN is refused inside this transaction, and it reads
+    // through it.)
+    WindowShares saved;
+    if (ok)
+        saved = loadShares(provider, account, window);
     if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
         tx.exec("ROLLBACK");
         return failed;
     }
-    if (!ok)
-        return failed;
-    const WindowShares saved = loadShares(provider, account, window);
-    return saved.failed ? failed : saved;
+    return ok && !saved.failed ? saved : failed;
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {
