@@ -38,11 +38,13 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     bool writeReading(const Reading &reading, bool *failed);
     void recordSession(const SessionAccount &session) override;
 
-    [[nodiscard]] CachedFit load(const QString &provider, const QString &account, const QString &window) const override;
-    void save(const QString &provider, const QString &account, const QString &window, const CachedFit &cached) override;
-    [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
-                                          const QString &window) const override;
-    WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+    [[nodiscard]] CachedFit load(const std::string &provider, const std::string &account,
+                                 const std::string &window) const override;
+    void save(const std::string &provider, const std::string &account, const std::string &window,
+              const CachedFit &cached) override;
+    [[nodiscard]] WindowShares loadShares(const std::string &provider, const std::string &account,
+                                          const std::string &window) const override;
+    WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                             const WindowShares &shares, double reading = -1) override;
 
     bool firstTime(const Alert &alert) override;

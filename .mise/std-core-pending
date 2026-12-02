@@ -23,14 +23,7 @@ src/app/weekservice.cpp
 src/app/weekservice.h
 src/domain/budgets.cpp
 src/domain/budgets.h
-src/domain/fit_cache.h
-src/domain/fit.cpp
-src/domain/fit.h
-src/domain/integration.cpp
-src/domain/integration.h
 src/domain/report.cpp
 src/domain/report.h
-src/domain/session.h
-src/domain/shares.h
 src/domain/week_report.cpp
 src/domain/week_report.h

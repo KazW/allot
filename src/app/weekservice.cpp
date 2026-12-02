@@ -81,7 +81,7 @@ QVector<Sample> countedSamples(const QVector<Row> &rows, const WindowSpec &windo
     QVector<Sample> samples;
     for (const Row &r : rows)
         if (window.counts(toStd(r.family)))
-            samples.append({r.ts, r.family, r.units});
+            samples.append({r.ts, toStd(r.family), r.units});
     return samples;
 }
 
@@ -103,7 +103,7 @@ WeekTally tallyRows(WeekReport &report, const QVector<Row> &rows, const WindowSp
         report.tokens += r.tokens;
         if (!window.counts(toStd(r.family)))
             continue;
-        const double pct = fit.percentFor(r.family, r.units, prices);
+        const double pct = fit.percentFor(toStd(r.family), r.units, prices);
         t.estimate[r.project] += pct;
         t.local += pct;
     }
