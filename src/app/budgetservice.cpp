@@ -1,4 +1,5 @@
 #include "app/budgetservice.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 
@@ -6,7 +7,7 @@ BudgetEdit BudgetService::edit(const std::function<QString(Budgets &)> &change) 
     BudgetEdit result;
     Budgets budgets;
     if (const Outcome loaded = m_store.load(budgets); !loaded.ok()) {
-        result.error = loaded.error;
+        result.error = toQt(loaded.error);
         return result;
     }
     result.before = budgets.toJson();
@@ -16,7 +17,7 @@ BudgetEdit BudgetService::edit(const std::function<QString(Budgets &)> &change) 
     if (budgets.toJson() == result.before)
         return result;
     if (const Outcome saved = m_store.save(budgets); !saved.ok()) {
-        result.error = saved.error;
+        result.error = toQt(saved.error);
         return result;
     }
     result.changed = true;

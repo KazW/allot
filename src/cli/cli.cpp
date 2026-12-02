@@ -9,6 +9,7 @@
 #include "infra/system/zone.h"
 #include "mcp/mcpserver.h"
 #include "runtime.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -328,7 +329,7 @@ int status(const QStringList &args) {
     if (!c.runtime.open())
         return fail(c.runtime.error(), json);
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
-        return fail(loaded.error, json);
+        return fail(toQt(loaded.error), json);
     c.runtime.sync().refresh();
     if (week && !week->current()) {
         const WeekReport w =
@@ -403,7 +404,7 @@ int defaultBudget(Runtime &runtime, const QStringList &args, bool json) {
         return fail(edit.error, json);
     Budgets saved;
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail(readBack.error, json);
+        return fail(toQt(readBack.error), json);
     const Budget b = saved.defaultBudget();
     if (json)
         printJson({{"ok", true}, {"default", b.isSet() ? sharesJson(runtime.info(), b) : QJsonValue()}});
@@ -420,7 +421,7 @@ int budget(const QStringList &args) {
     Runtime runtime;
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-        return fail(loaded.error, json);
+        return fail(toQt(loaded.error), json);
 
     if (action == "default")
         return defaultBudget(runtime, args.mid(1), json);
@@ -473,7 +474,7 @@ int budget(const QStringList &args) {
     // The edit is stored by now; a failure to read it back is a separate error.
     Budgets saved;
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail("The budget was saved, but reading it back failed: " + readBack.error, json);
+        return fail("The budget was saved, but reading it back failed: " + toQt(readBack.error), json);
     const Budget b = saved.get(project);
     if (json) {
         QJsonObject o{{"ok", true}, {"project", project}};
@@ -524,7 +525,7 @@ int reserve(const QStringList &args) {
         return fail(edit.error, json);
     Budgets saved;
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail(readBack.error, json);
+        return fail(toQt(readBack.error), json);
     const Budget held = saved.reserve();
     QStringList users = saved.reserveUsers();
     users.sort();
@@ -561,7 +562,7 @@ int project(const QStringList &args) {
     Runtime runtime;
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-        return fail(loaded.error, json);
+        return fail(toQt(loaded.error), json);
 
     if (action == "list") {
         if (json) {
