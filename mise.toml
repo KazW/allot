@@ -7,7 +7,9 @@
 # pkgbuild/PKGBUILD names them as depends/makedepends, and `mise run doctor`
 # checks they are present before a build. The same goes for the linters that
 # have to match the system LLVM and Qt: clang-tidy and clang-format (the
-# `clang` package) and qmllint (qt6-declarative); `mise run lint` needs them.
+# `clang` package), clazy (the `clazy` package, a clang plugin built against
+# that LLVM and Qt) and qmllint (qt6-declarative); `mise run lint` needs them.
+# cppcheck is not tied to either, so it is pinned below.
 
 [tools]
 # The shell test suite (tests/cli/*.sh) asserts on the CLI's --json output.
@@ -16,6 +18,8 @@ jq = "1.8.1"
 shellcheck = "0.11.0"
 # `mise run lint` checks the workflows in .github/workflows/.
 "aqua:rhysd/actionlint" = "1.7.12"
+# `mise run lint` runs cppcheck over src/ (lint:cppcheck).
+"conda:cppcheck" = "2.22.0"
 
 # Tasks are shellscripts in .mise/tasks/. Run `mise tasks` to list,
 # `mise run <name>` to execute.

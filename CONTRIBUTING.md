@@ -56,8 +56,9 @@ changelog: short, imperative, and about what changes for someone using allot.
 
 Tools are pinned with [mise](https://mise.jdx.dev/) (`mise.toml`); Qt 6 and a
 C++ compiler come from the system (`base-devel qt6-base qt6-declarative
-qt6-wayland`), and so do clang-tidy and clang-format (`clang`), which `mise run
-lint` needs. Tasks are scripts in `.mise/tasks/`:
+qt6-wayland`), and so do clang-tidy and clang-format (`clang`) and clazy
+(`clazy`), which `mise run lint` needs (they have to match the system LLVM and
+Qt); cppcheck is pinned by mise. Tasks are scripts in `.mise/tasks/`:
 
 ```bash
 mise run build     # build/allot
@@ -75,6 +76,8 @@ mise run install   # build the Arch package and install it with pacman
 | --- | --- |
 | `lint:cpp` | builds the app and tests with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion ...` and `-Werror` (`ALLOT_WERROR=1`; package builds never use it) |
 | `lint:tidy` | clang-tidy, per `.clang-tidy`, every finding an error |
+| `lint:clazy` | clazy's Qt checks (levels 0 to 2 and a set of manual ones, see `docs/code-standards.md`), every finding an error |
+| `lint:cppcheck` | cppcheck (warning, style, performance, portability) over `src/`, every finding an error |
 | `lint:format` | clang-format, per `.clang-format` (`clang-format -i` on the files it names fixes it) |
 | `lint:qml` | qmllint over `src/ui/*.qml` and `omarchy-plugin/*.qml` |
 | `lint:actions` | actionlint over `.github/workflows/` |
@@ -83,7 +86,7 @@ mise run install   # build the Arch package and install it with pacman
 | `lint:std-core` | files in `src/domain` and `src/app` that have been moved to the standard library stay free of Qt (the ratchet list is `.mise/std-core-pending`) |
 
 A check that misfires on a Qt idiom gets a `NOLINT(check): reason` on that
-line. Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
+line (`// cppcheck-suppress id` for cppcheck). Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
 and needs a reason written next to it.
 
 Every change comes with tests: Qt Test cases in `tests/allot_tests.cpp` for the
