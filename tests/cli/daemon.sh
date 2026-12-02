@@ -17,7 +17,7 @@ transcript "$sandbox/proj" s1 m1 5 500 >/dev/null
 env "${env_args[@]}" "$ALLOT_BIN" daemon >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 # A failed check exits early: stop and reap the daemon, then remove the sandbox.
-trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null; rm -rf "$sandbox"' EXIT
+trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
 sleep 4
 kill -0 "$pid" 2>/dev/null || { wait "$pid" && status=0 || status=$?; fail "the daemon exited early with $status: $(cat "$sandbox/err")"; }
 # The tunable only works with libc_malloc_debug loaded: prove the check is active, not just set.
