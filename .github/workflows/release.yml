@@ -2,14 +2,22 @@ name: Release
 
 # Every push to master is tested, then tagged when its conventional commits
 # call for a release (feat: minor, fix: patch, a breaking change: major;
-# anything else, no release). A new tag gets a GitHub release with the
-# changelog, and the AUR package is updated to it.
+# anything else, no release). While the version is 0.x a breaking change bumps
+# the minor instead, and 1.0.0 (or any explicit version) is cut by a
+# `Release-As: X.Y.Z` footer in a commit since the last tag. The rules live in
+# .github/scripts/release-decision.sh. A new tag gets a GitHub release with
+# the changelog, and the AUR package is updated to it.
 on:
   push:
     branches: [master]
 
 permissions:
   contents: write
+
+# Runs queue rather than overlap, so each plans against the tags the last left.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -33,16 +41,45 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     outputs:
-      new_tag: ${{ steps.tag_version.outputs.new_tag }}
-      changelog: ${{ steps.tag_version.outputs.changelog }}
+      new_tag: ${{ steps.tag_normal.outputs.new_tag || steps.tag_minor.outputs.new_tag || steps.tag_custom.outputs.new_tag }}
+      changelog: ${{ steps.tag_normal.outputs.changelog || steps.tag_minor.outputs.changelog || steps.tag_custom.outputs.changelog }}
       should_release: ${{ steps.check_tag.outputs.should_release }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
+      # Works out what the action would do, without tagging.
+      - name: Plan the version
+        id: plan
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          default_bump: false
+          release_branches: ^master$
+          tag_prefix: v
+          dry_run: true
+
+      - name: Decide how to tag
+        id: decide
+        env:
+          PREVIOUS_TAG: ${{ steps.plan.outputs.previous_tag }}
+          PREVIOUS_VERSION: ${{ steps.plan.outputs.previous_version }}
+          RELEASE_TYPE: ${{ steps.plan.outputs.release_type }}
+        run: |
+          # So a rejected Release-As fails the step instead of passing as tee's 0.
+          set -o pipefail
+          # With no tag yet, every commit counts.
+          if git rev-parse --verify --quiet "refs/tags/${PREVIOUS_TAG}" >/dev/null; then
+            range="${PREVIOUS_TAG}..HEAD"
+          else
+            range="HEAD"
+          fi
+          git log "$range" --format=%B | .github/scripts/release-decision.sh "$PREVIOUS_VERSION" "$RELEASE_TYPE" | tee -a "$GITHUB_OUTPUT"
+
       - name: Bump version and create tag
-        id: tag_version
+        id: tag_normal
+        if: steps.decide.outputs.action == 'normal'
         uses: mathieudutour/github-tag-action@v7
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -50,10 +87,32 @@ jobs:
           release_branches: ^master$
           tag_prefix: v
 
+      # A breaking change while 0.x: force the minor bump. The changelog is
+      # still built from the same commits.
+      - name: Bump minor for a breaking change before 1.0
+        id: tag_minor
+        if: steps.decide.outputs.action == 'minor'
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          force_bump: minor
+          release_branches: ^master$
+          tag_prefix: v
+
+      - name: Tag the Release-As version
+        id: tag_custom
+        if: steps.decide.outputs.action == 'custom'
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          custom_tag: ${{ steps.decide.outputs.custom_tag }}
+          release_branches: ^master$
+          tag_prefix: v
+
       - name: Check if new tag was created
         id: check_tag
         env:
-          NEW_TAG: ${{ steps.tag_version.outputs.new_tag }}
+          NEW_TAG: ${{ steps.tag_normal.outputs.new_tag || steps.tag_minor.outputs.new_tag || steps.tag_custom.outputs.new_tag }}
         run: |
           if [ -n "$NEW_TAG" ]; then
             echo "should_release=true" >> "$GITHUB_OUTPUT"

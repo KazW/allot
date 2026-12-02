@@ -10,13 +10,26 @@ void SessionService::recordSession(const SessionEvent &event, const QString &acc
 
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
     SessionView result;
-    result.report = m_reports.build(budgets, {account});
+    QStringList directories;
+    for (const QString &directory : event.directories)
+        directories << m_provider.projects().canonical(directory);
     // The transcript's folder names the project exactly; the working
     // directories are the fallback.
-    for (const QString &directory : event.directories)
-        if (!result.project)
-            if (const ProjectUsage *p = result.report.find(m_provider.projects().canonical(directory)))
-                result.project = *p;
+    const auto locate = [&] {
+        for (const QString &directory : std::as_const(directories))
+            if (!result.project)
+                if (const ProjectUsage *p = result.report.find(directory))
+                    result.project = *p;
+    };
+    result.report = m_reports.build(budgets, {account});
+    locate();
+    // A folder with no usage yet is a project too, held to the default
+    // budget and the reserve from its first prompt.
+    const bool held = budgets.defaultBudget().isSet() || budgets.reserve().isSet();
+    if (held && !result.project && !directories.isEmpty()) {
+        result.report = m_reports.build(budgets, {account, false, {directories.first()}});
+        locate();
+    }
     return result;
 }
 

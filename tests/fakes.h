@@ -79,6 +79,13 @@ class FakeUsageStore : public UsageStore {
         return last;
     }
 
+    [[nodiscard]] qint64 firstMessageAt(const QString & /*provider*/) const override {
+        qint64 first = 0;
+        for (const Message &m : responses)
+            first = first == 0 ? m.ts : std::min(first, m.ts);
+        return first;
+    }
+
     [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override {
         QVector<Reading> found;
         for (const Reading &r : stored) {
@@ -127,11 +134,13 @@ class FakeUsageStore : public UsageStore {
     }
 };
 
-// Fits kept in memory; saves counts how often a report fitted again.
+// Fits and shares kept in memory; saves counts how often a report fitted again.
 class FakeFitCache : public FitCache {
   public:
     QHash<QString, CachedFit> fits;
+    QHash<QString, WindowShares> shares;
     int saves = 0;
+    bool failShares = false;  // makes shares unreadable and unsavable, like a broken store
 
     [[nodiscard]] CachedFit load(const QString &provider, const QString &account,
                                  const QString &window) const override {
@@ -141,6 +150,36 @@ class FakeFitCache : public FitCache {
               const CachedFit &cached) override {
         fits.insert(provider + "." + account + "." + window, cached);
         ++saves;
+    }
+    [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
+                                          const QString &window) const override {
+        WindowShares found = shares.value(provider + "." + account + "." + window);
+        found.failed = failShares;
+        return found;
+    }
+    WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+                            const WindowShares &held, double reading = -1) override {
+        if (failShares) {
+            WindowShares failed = held;
+            failed.failed = true;
+            return failed;
+        }
+        // The SQLite store's rule: a value only grows, and a window that
+        // starts earlier than the stored one is a stale writer's.
+        WindowShares &stored = shares[provider + "." + account + "." + window];
+        const bool same = stored.start != 0 && std::llabs(stored.start - held.start) <= 2LL * 3600 * 1000;
+        if (stored.start > held.start && !same)
+            return held;
+        if (!same)
+            stored = {held.start, {}, false};
+        const QHash<QString, double> percents = roomedPercents(stored, held, reading);
+        for (auto it = held.projects.begin(); it != held.projects.end(); ++it) {
+            ProjectShare &share = stored.projects[it.key()];
+            share.percent = std::max(share.percent, percents.value(it.key()));
+            for (auto f = it->counted.begin(); f != it->counted.end(); ++f)
+                share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());
+        }
+        return stored;
     }
 };
 

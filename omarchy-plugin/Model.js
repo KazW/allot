@@ -1,7 +1,7 @@
 .pragma library
 
 // Turns an `allot status --all --json` report into the slices of one plan
-// window's pie: the busiest projects, the rest folded into one slice, use
+// window's donut or pie: the busiest projects, the rest folded into one slice, use
 // from outside Claude Code, and what's left. Kept apart from the QML so the
 // shell-free tests can run it.
 
@@ -41,9 +41,34 @@ function slices(report, key) {
       state: usage && typeof usage.state === "string" ? usage.state : "none"
     })
   })
-  var rest = projects.slice(shown.length).reduce(function(sum, p) { return sum + projectPercent(p, key) }, 0)
-  var folded = projects.length - shown.length
-  if (rest > 0) result.push({ kind: "other", percent: rest, count: folded, budget: null, state: "none" })
+  // The folded projects stay listed, for the window's legend to expand; the
+  // bar draws only the combined segment.
+  var members = projects.slice(shown.length).map(function(p) {
+    var usage = p[key]
+    return {
+      kind: "project",
+      name: p.name.slice(0, 120),
+      path: String(p.path || ""),
+      percent: projectPercent(p, key),
+      budget: usage && typeof usage.budget === "number" ? usage.budget : null,
+      state: usage && typeof usage.state === "string" ? usage.state : "none"
+    }
+  })
+  var rest = members.reduce(function(sum, m) { return sum + m.percent }, 0)
+  if (rest > 0) result.push({ kind: "other", percent: rest, count: members.length, members: members, budget: null, state: "none" })
+  // A project given its own budget that has used nothing yet still gets its
+  // line (at 0%, no segment), so it shows before work starts. The default
+  // budget holds every project and lists none.
+  var unused = (list && typeof list.length === "number" ? Array.prototype.slice.call(list) : [])
+    .filter(function(p) {
+      var usage = p ? p[key] : null
+      return p && typeof p.name === "string" && projectPercent(p, key) === 0 && usage
+        && typeof usage.budget === "number" && usage.budgetKind === "own"
+    })
+  unused.forEach(function(p) {
+    result.push({ kind: "project", name: p.name.slice(0, 120), path: String(p.path || ""), percent: 0, unused: true,
+                  budget: p[key].budget, state: typeof p[key].state === "string" ? p[key].state : "none" })
+  })
   if (typeof window.elsewhere === "number" && window.elsewhere > 0)
     result.push({ kind: "elsewhere", percent: window.elsewhere, budget: null, state: "none" })
 
@@ -58,6 +83,10 @@ function slices(report, key) {
     // Readings are whole percents, so a sliver of use can go unassigned.
     if (used - total > 0.05) result.push({ kind: "elsewhere", percent: used - total, share: used - total, budget: null, state: "none", unassigned: true })
   }
+  // The members' shares scale with the segment they make up, so they add up to it.
+  result.forEach(function(s) {
+    if (s.members) s.members.forEach(function(m) { m.share = s.percent > 0 ? m.percent * s.share / s.percent : 0 })
+  })
   // Merge the unassigned remainder into an existing elsewhere slice.
   var merged = []
   result.forEach(function(s) {
@@ -98,8 +127,8 @@ function palette(colors) {
   return out
 }
 
-// Paints a pie from slices() onto a 2D canvas context; the bar panel and the
-// window both draw with it. Each segment is filled from the center and edged
+// Paints a pie from slices() onto a 2D canvas context for the bar panel (the
+// window's donut has its own painting). Each segment is filled from the center and edged
 // in the background color; slices() folds anything thin enough for those
 // edges to swallow into one segment, so every segment reads to the center.
 //   o: { cx, cy, radius, pull, slices, focused, dim, color(i), gap, over, lineWidth }

@@ -8,6 +8,21 @@ void Budgets::fromJson(const QJsonObject &o) {
     m_names.clear();
     m_merges.clear();
     m_order.clear();
+    m_default = {};
+    m_reserve = {};
+    m_reserveUsers.clear();
+    const auto shares = [](const QJsonObject &object, bool (*valid)(double)) {
+        Budget budget;
+        for (auto share = object.begin(); share != object.end(); ++share)
+            if (share.value().isDouble() && valid(share.value().toDouble()))
+                budget.setShare(share.key(), share.value().toDouble());
+        return budget;
+    };
+    m_default = shares(o.value("default").toObject(), [](double v) { return v > 0 && v <= 100; });
+    m_reserve = shares(o.value("reserve").toObject(), Budget::validReserve);
+    for (const auto &v : o.value("reserveUsers").toArray())
+        if (!v.toString().isEmpty() && !m_reserveUsers.contains(v.toString()))
+            m_reserveUsers.append(v.toString());
     const QJsonObject names = o.value("names").toObject();
     for (auto it = names.begin(); it != names.end(); ++it)
         if (!it.value().toString().trimmed().isEmpty())
@@ -56,6 +71,21 @@ QJsonObject Budgets::toJson() const {
     for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
         merges.insert(it.key(), it.value());
     QJsonObject o{{"projects", projects}};
+    const auto sharesJson = [](const Budget &budget) {
+        QJsonObject b;
+        for (auto share = budget.shares.begin(); share != budget.shares.end(); ++share)
+            b.insert(share.key(), share.value());
+        return b;
+    };
+    if (m_default.isSet())
+        o.insert("default", sharesJson(m_default));
+    if (m_reserve.isSet())
+        o.insert("reserve", sharesJson(m_reserve));
+    if (!m_reserveUsers.isEmpty()) {
+        QStringList users = m_reserveUsers;
+        users.sort();
+        o.insert("reserveUsers", QJsonArray::fromStringList(users));
+    }
     if (!names.isEmpty())
         o.insert("names", names);
     if (!merges.isEmpty()) {
@@ -149,4 +179,33 @@ bool Budgets::merge(const QString &from, const QString &into, QString *error) {
     m_order.removeAll(from);
     m_order.append(from);
     return true;
+}
+
+Budgets::Applied Budgets::applied(const QString &project) const {
+    const Budget own = effective(project);
+    if (own.isSet())
+        return {own, false};
+    return {m_default, m_default.isSet()};
+}
+
+bool Budgets::isReserveUser(const QString &project) const {
+    const QString root = resolve(project);
+    if (m_reserveUsers.contains(root))
+        return true;
+    const QStringList members = mergedInto(root);
+    return std::any_of(members.begin(), members.end(), [&](const QString &m) { return m_reserveUsers.contains(m); });
+}
+
+void Budgets::setReserveUser(const QString &project, bool allowed) {
+    if (allowed) {
+        if (!m_reserveUsers.contains(project))
+            m_reserveUsers.append(project);
+        return;
+    }
+    // Not a reserve user means none of the merged group is: the marks that
+    // would still make it one are dropped with it.
+    const QString root = resolve(project);
+    m_reserveUsers.removeAll(root);
+    for (const QString &member : mergedInto(root))
+        m_reserveUsers.removeAll(member);
 }

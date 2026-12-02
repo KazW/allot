@@ -16,7 +16,7 @@ public. Made-up names (`storefront`, `api`) work fine in examples.
 
 - Nothing is pushed to `master` directly. Work on a branch and open a pull
   request.
-- The `ci` check (`mise run ci`: lint and every test) has to pass.
+- The `ci` check (`mise run ci`: lint, every test, and the sanitizer run) has to pass.
 - A pull request needs one approving review. Pushing new commits to it
   dismisses earlier approvals, so it's reviewed as it will land.
 - `master` can't be force-pushed or deleted.
@@ -39,8 +39,14 @@ and they aren't just style: every merge to `master` is versioned from them.
 | --- | --- |
 | `fix: ...` | patch (0.1.0 → 0.1.1) |
 | `feat: ...` | minor (0.1.0 → 0.2.0) |
-| `feat!: ...` or a `BREAKING CHANGE:` footer | major |
+| `feat!: ...` or a `BREAKING CHANGE:` footer | major (minor while the version is 0.x) |
 | `docs:`, `test:`, `ci:`, `chore:`, `refactor:`, ... | no release |
+
+Until 1.0, a breaking change bumps the minor (0.3.0 → 0.4.0), not the major.
+1.0.0, and any later explicit version, is cut on purpose: merge a commit (an
+empty `chore: release 1.0.0` works) with a `Release-As: 1.0.0` footer. It must
+be a version greater than the current one, and the release fails if two
+different ones are pending. After 1.0, breaking changes bump the major.
 
 A release is tagged `vX.Y.Z`, gets a GitHub release with the changelog, and
 is published to the AUR. Write the subject as you'd want it in that
@@ -56,6 +62,7 @@ lint` needs. Tasks are scripts in `.mise/tasks/`:
 ```bash
 mise run build     # build/allot
 mise run test      # Qt unit tests and the CLI tests
+mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
 mise run sandbox -- status   # run build/allot on throwaway data (see AGENTS.md)
@@ -92,5 +99,6 @@ and never touch your real `~/.claude` or allot data.
 - The bar widget in `omarchy-plugin/` runs inside Omarchy's shell: every
   `Text` with data in it uses `textFormat: Text.PlainText`, and its strings
   live in `omarchy-plugin/i18n/`.
-- Screenshots in issues, pull requests, or the README use made-up data.
+- Screenshots in issues, pull requests, or the README use made-up data:
+  `mise run sandbox:demo -- --shot FILE` builds it and takes the shot.
 - Comments explain why, in full sentences.

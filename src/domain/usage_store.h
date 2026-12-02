@@ -44,6 +44,8 @@ class UsageReader {
     [[nodiscard]] virtual QVector<ProjectTotal> projectTotals(const QString &provider) const = 0;
     // When a session last answered; 0 when it never has.
     [[nodiscard]] virtual qint64 lastMessageAt(const QString &provider, const QString &session) const = 0;
+    // When the first response was made; 0 when there is none.
+    [[nodiscard]] virtual qint64 firstMessageAt(const QString &provider) const = 0;
     [[nodiscard]] virtual QVector<Reading> readings(const ReadingQuery &query) const = 0;
     // The newest reading of the same window, source, account and session as
     // the one given.

@@ -20,6 +20,15 @@ header="#define ALLOT_VERSION \"$version\""
 if [[ ! -f version.h || $(<version.h) != "$header" ]]; then
   printf '%s\n' "$header" >version.h
 fi
+# make doesn't notice a changed flag: when the files that set them change,
+# drop the old objects so the new flags reach every one.
+key=$(cat "$root/hardening.pri" "$root/core.pri" "$root/allot.pro" | sha256sum | cut -c1-12)
+if [[ $(cat flags.key 2>/dev/null || true) != "$key" ]]; then
+  if [[ -f Makefile ]]; then
+    make clean --no-print-directory >/dev/null 2>&1 || { echo "make clean failed: stale objects remain" >&2; exit 1; }
+  fi
+  printf '%s\n' "$key" >flags.key
+fi
 # -Werror only where ALLOT_WERROR=1 (CI and lint); a package build never sets it.
 qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/allot.pro" >/dev/null
 make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null

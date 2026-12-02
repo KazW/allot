@@ -21,3 +21,20 @@ expect "output tokens" "$(jq -r .project.weekly.tokens.output <<<"$status")" 400
 
 # Garbage in still prints a line and never fails Claude Code's status bar.
 echo "not json" | allot statusline >/dev/null
+
+# The reserve shows: held back, near, reached, and in use by a reserve user.
+cfg="$ALLOT_CONFIG_DIR/budgets.json"
+echo '{"projects":{},"reserve":{"weekly":10}}' >"$cfg"
+transcript "$project" s1 msg_2 25 100 >/dev/null
+line="$(statusline_input "$project" "$file" 40 10 | allot statusline)"
+[[ $line == *"reserve 10.0%"* ]] || fail "status line doesn't show the reserve: $line"
+transcript "$project" s1 msg_3 20 100 >/dev/null
+line="$(statusline_input "$project" "$file" 93 10 | allot statusline)"
+[[ $line == *"reserve reached"* ]] || fail "status line doesn't show the reserve reached: $line"
+echo '{"projects":{},"reserve":{"weekly":10},"reserveUsers":["'"$project"'"]}' >"$cfg"
+transcript "$project" s1 msg_4 15 100 >/dev/null
+line="$(statusline_input "$project" "$file" 93 10 | allot statusline)"
+[[ $line == *"reserve in use"* ]] || fail "status line doesn't show a reserve user: $line"
+status="$(cd "$project" && allot status)"
+[[ $status == *"Reserve"*"held back above 90.0%"*"reached"* ]] || fail "status doesn't show the reserve: $status"
+[[ $status == *"reserve user"* ]] || fail "status doesn't say the project is a reserve user: $status"

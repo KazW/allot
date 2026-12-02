@@ -24,6 +24,10 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap integration READ integration NOTIFY integrationChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountChanged)
     Q_PROPERTY(QString account READ account WRITE setAccount NOTIFY accountChanged)
+    Q_PROPERTY(QVariantMap limits READ limits NOTIFY limitsChanged)
+    Q_PROPERTY(QString screenshotOpen READ screenshotOpen CONSTANT)
+    Q_PROPERTY(int week READ week NOTIFY weekChanged)
+    Q_PROPERTY(QVariantMap weekInfo READ weekInfo NOTIFY reportChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
@@ -45,8 +49,30 @@ class Backend : public QObject {
     void setAccount(const QString &account);
     // Tab: the next account's report.
     Q_INVOKABLE void nextAccount();
+    // Which week the window shows: 0 is the current one, -1 last week, and so on.
+    int week() const { return m_week; }
+    // A past week's span and whether it has readings; empty for the current one.
+    QVariantMap weekInfo() const { return m_weekInfo; }
+    // [ and ]: a week back, a week forward (never past the current one, or
+    // before the first recorded usage).
+    Q_INVOKABLE void earlierWeek();
+    Q_INVOKABLE void laterWeek();
     bool canUndo() const { return m_history.canUndo(); }
     bool canRedo() const { return m_history.canRedo(); }
+
+    // The default budget, the reserve (each a map of window id to percent,
+    // only the windows set) and the reserve users, as stored.
+    QVariantMap limits() const { return m_limits; }
+    // What `mise run sandbox:window --open` asks the window to show for a screenshot; empty otherwise.
+    QString screenshotOpen() const { return qEnvironmentVariable("ALLOT_SCREENSHOT_OPEN"); }
+    // Sets the default budget's and the reserve's shares of the windows given (a missing or
+    // non-positive one removes that window's) in one undo step.
+    Q_INVOKABLE bool setLimits(const QVariantMap &defaultShares, const QVariantMap &reserveShares);
+    // Marks a folder as one that may use the reserve, or takes the mark away.
+    Q_INVOKABLE bool setReserveUser(const QString &project, bool allowed);
+    // The project path a folder the person typed or picked stands for ("~" and "file://" understood);
+    // empty, with the reason in a message, when it isn't a folder.
+    Q_INVOKABLE QString projectFolder(const QString &text);
 
     Q_INVOKABLE void refresh();
     // The share for each window id; a missing or non-positive one removes that window's budget.
@@ -68,19 +94,29 @@ class Backend : public QObject {
     void problemChanged();
     void integrationChanged();
     void historyChanged();
+    void limitsChanged();
     void accountChanged();
+    void weekChanged();
     void message(const QString &text);
 
   private:
     void apply(const QJsonObject &report);
+    // A past week, in the shape of the current report: one window (the
+    // week's, with no reset to come) and the projects with their usage in it,
+    // so the pie and bars draw it unchanged.
+    void applyPast(const QJsonObject &past);
     // Takes a change to the budgets into the undo history and reloads; false when it was refused.
     bool finish(const BudgetEdit &edit);
     void setProblem(const QString &problem);
     void refreshIntegration();
+    void loadLimits();
 
     QVariantList m_projects;
     QVariantList m_windows;
     QVariantMap m_integration;
+    QVariantMap m_limits;
+    QVariantMap m_weekInfo;
+    int m_week = 0;
     bool m_loaded = false, m_busy = false, m_again = false;
     double m_progress = 0;
     QString m_problem;

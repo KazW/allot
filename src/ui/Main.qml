@@ -25,14 +25,19 @@ ApplicationWindow {
     property bool helpVisible: false
     property int selected: 0
     property string toast: ""
-    readonly property bool editing: editor.visible || nameEditor.visible || picker.visible
+    readonly property bool editing: editor.visible || nameEditor.visible || picker.visible || limits.visible || adder.visible
     readonly property bool overlay: helpVisible || editing
-    // "pie" or "bars"; V switches, and the choice is remembered.
-    property string view: "pie"
+    // "donut" or "bars"; V switches, and the choice is remembered.
+    property string view: "donut"
+    // Whether "Other projects" shows the projects folded into it; remembered.
+    property bool othersOpen: true
     Settings {
         location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/allot.conf"
         property alias view: win.view
+        property alias othersOpen: win.othersOpen
     }
+    // Settings saved before the donut name the view "pie".
+    Component.onCompleted: if (view === "pie") view = "donut"
     // The windows the provider declares that are worth showing: the primary
     // one, and the others once there is something to show (see WindowState::shown).
     readonly property var listedWindows: backend.windows.filter(w => w.listed)
@@ -40,14 +45,30 @@ ApplicationWindow {
     property int windowIndex: 0
     readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)] || ""
     readonly property var primaryWindow: backend.windows.find(w => w.primary) || ({})
-    // The report as the pie wants it: each window under its id, and the projects.
+    // The report as the donut wants it: each window under its id, and the projects.
     readonly property var planReport: {
         const report = { projects: backend.projects }
         for (const w of backend.windows)
             report[w.id] = w
         return report
     }
-    readonly property var pie: Model.slices(planReport, windowKey)
+    // A week gone by is usage only: no budgets to edit, and when the plan
+    // read nothing in it, the projects show their share of the week's tokens.
+    // Also true while a past report is still on show after stepping forward, until the current one arrives.
+    readonly property bool past: backend.week !== 0 || Object.keys(backend.weekInfo).length > 0
+    readonly property bool byTokens: past && backend.weekInfo.known === false
+    readonly property var donut: {
+        const shown = Model.slices(planReport, windowKey)
+        if (!byTokens)
+            return shown
+        return { known: shown.known, used: shown.used, slices: shown.slices.filter(s => s.kind !== "left") }
+    }
+    // The percent held back in the window on show, or -1: none set, or a past week.
+    readonly property real donutReserve: {
+        if (past || byTokens) return -1
+        const w = backend.windows.find(x => x.id === windowKey)
+        return w && w.reserve !== null && w.reserve !== undefined ? w.reserve : -1
+    }
     // Bars share one scale per window (see scaleFor).
     readonly property var scales: {
         const result = {}
@@ -56,22 +77,60 @@ ApplicationWindow {
         return result
     }
     readonly property var segmentColors: Model.palette(theme.colors)
-    property int pieSelected: 0
-    property int pieHover: -1
-    readonly property int pieFocus: pieHover >= 0 ? pieHover : (pieSelected < pie.slices.length ? pieSelected : -1)
-    readonly property var pieSlice: pieFocus >= 0 ? pie.slices[pieFocus] : null
+    // The legend's rows: each segment, and under an expanded "Other projects"
+    // the projects folded into it (child is their index there, else -1).
+    readonly property var legendRows: {
+        const rows = []
+        donut.slices.forEach((slice, i) => {
+            rows.push({ slice: i, child: -1 })
+            if (slice.kind === "other" && othersOpen)
+                slice.members.forEach((m, j) => rows.push({ slice: i, child: j }))
+        })
+        return rows
+    }
+    property int legendSelected: 0
+    // The selected row's identity, so a refresh that adds or drops projects
+    // keeps the selection on the same entry instead of the same index.
+    property string legendKey: ""
+    function rowKey(row) {
+        if (!row) return ""
+        const slice = donut.slices[row.slice]
+        if (!slice) return ""
+        const entry = row.child >= 0 ? slice.members[row.child] : slice
+        return windowKey + "|" + (row.child >= 0 ? "m:" : "") + (entry.kind === "project" ? entry.path : entry.kind)
+    }
+    onLegendSelectedChanged: legendKey = rowKey(legendRows[legendRow])
+    onLegendRowsChanged: {
+        const at = legendRows.findIndex(r => rowKey(r) === legendKey)
+        if (at >= 0 && at !== legendSelected) legendSelected = at
+        else if (at < 0) legendKey = rowKey(legendRows[legendRow])
+    }
+    readonly property int legendRow: Math.min(legendSelected, legendRows.length - 1)
+    readonly property int donutSelected: legendRow >= 0 ? legendRows[legendRow].slice : 0
+    // The selected project inside "Other projects", if one is selected.
+    readonly property var selectedMember: {
+        const row = legendRows[legendRow]
+        return row && row.child >= 0 ? donut.slices[row.slice].members[row.child] : null
+    }
+    property int donutHover: -1
+    readonly property int donutFocus: donutHover >= 0 ? donutHover : (donutSelected < donut.slices.length ? donutSelected : -1)
+    readonly property var donutSlice: donutFocus >= 0 ? donut.slices[donutFocus] : null
+    // What the center names: a selected folded project, unless the pointer is elsewhere.
+    readonly property var centerSlice: donutHover < 0 && selectedMember ? selectedMember : donutSlice
 
     readonly property var current: {
-        if (view === "pie") {
-            const slice = pie.slices[pieSelected]
+        if (view === "donut") {
+            const slice = selectedMember || donut.slices[donutSelected]
             if (!slice || slice.kind !== "project") return null
             return backend.projects.find(p => p.path === slice.path) || null
         }
         return backend.projects.length > 0 ? backend.projects[Math.min(selected, backend.projects.length - 1)] : null
     }
 
+    readonly property string currentPath: current ? current.path : ""
+
     function sliceColor(index) {
-        const slice = pie.slices[index]
+        const slice = donut.slices[index]
         if (!slice) return theme.muted
         if (slice.kind === "left") return theme.selection
         if (slice.kind === "elsewhere") return theme.muted
@@ -90,13 +149,25 @@ ApplicationWindow {
         const w = backend.windows.find(x => x.id === key)
         return w ? qsTr(w.label) : key
     }
-    function stepSlice(step) {
-        if (pie.slices.length > 0)
-            pieSelected = Math.max(0, Math.min(pie.slices.length - 1, pieSelected + step))
+    // A click on a segment selects its legend row (the "Other projects" row for its segment).
+    function selectSlice(index) {
+        const row = legendRows.findIndex(r => r.slice === index && r.child < 0)
+        if (row >= 0) legendSelected = row
     }
+    function stepSlice(step) {
+        if (legendRows.length > 0)
+            legendSelected = Math.max(0, Math.min(legendRows.length - 1, legendRow + step))
+    }
+    // Whether the selection is the "Other projects" row, which folds and unfolds.
+    readonly property bool onOthersRow: view === "donut" && legendRow >= 0 && !selectedMember
+                                        && donut.slices[donutSelected].kind === "other"
 
     function pct(v, digits) {
         return v === null || v === undefined ? "–" : Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 1 : digits) + "%"
+    }
+    function day(iso) {
+        void translator.language
+        return iso ? new Date(iso).toLocaleString(Qt.locale(), "ddd MMM d, HH:mm") : "–"
     }
     function when(iso) {
         void translator.language  // Re-render on a language switch.
@@ -115,7 +186,7 @@ ApplicationWindow {
         return Math.min(100, top * 1.15)
     }
     function move(step) {
-        if (view === "pie")
+        if (view === "donut")
             stepSlice(step)
         else if (backend.projects.length > 0)
             selected = Math.max(0, Math.min(backend.projects.length - 1, selected + step))
@@ -132,6 +203,16 @@ ApplicationWindow {
         if (!picker.visible)
             flash(qsTr("Nothing is merged into this project."))
     }
+    function toggleReserveUse() {
+        const allowed = !win.current.reserveUser
+        if (backend.setReserveUser(win.current.path, allowed))
+            flash(allowed ? qsTr("%1 may now use the plan's reserve.").arg(win.current.name)
+                          : qsTr("%1 can no longer use the plan's reserve.").arg(win.current.name))
+    }
+    // The windows with a reserve, as "weekly 10%".
+    readonly property var reserved: backend.windows.filter(w => w.listed && w.reserve !== null && w.reserve !== undefined)
+    readonly property string reserveState: reserved.some(w => w.reserveState === "reached") ? "reached"
+                                           : reserved.some(w => w.reserveState === "near") ? "near" : "ok"
     function budgetText(v) { return v === null || v === undefined ? "–" : win.pct(v, v % 1 ? 1 : 0) }
     function flash(text) { toast = text; toastTimer.restart() }
 
@@ -144,21 +225,27 @@ ApplicationWindow {
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: Qt.quit() }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
-    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: editor.open(win.current) }
-    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: nameEditor.open(win.current) }
-    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickMergeTarget() }
-    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickSplit() }
+    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: editor.open(win.current) }
+    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.onOthersRow; onActivated: win.othersOpen = !win.othersOpen }
+    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: nameEditor.open(win.current) }
+    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past; onActivated: adder.open() }
+    Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past; onActivated: limits.open() }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.toggleReserveUse() }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.pickMergeTarget() }
+    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.pickSplit() }
     Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(-1) }
     Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(1) }
-    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
-    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.redo() }
+    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
-    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "pie" ? "bars" : "pie" }
-    Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
-               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.pieSelected = 0 } }
-    Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
-               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.pieSelected = 0 } }
+    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "donut" ? "bars" : "donut" }
+    Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
+               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.legendSelected = 0 } }
+    Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
+               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.legendSelected = 0 } }
+    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.earlierWeek(); win.legendSelected = 0; win.selected = 0 } }
+    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.laterWeek(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectAgent() }
 
@@ -232,6 +319,30 @@ ApplicationWindow {
                 }
             }
 
+            // ── A past week ──────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                visible: win.past
+                implicitHeight: weekNote.implicitHeight + 16
+                color: theme.surface
+                border.color: theme.muted
+                radius: Math.min(4, theme.radius)
+                Text {
+                    id: weekNote
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    anchors.leftMargin: 12
+                    wrapMode: Text.WordWrap
+                    color: theme.soft
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    text: !win.past ? ""
+                          : win.byTokens
+                            ? qsTr("Week %1 to %2 · usage only, budgets have no history\nThe plan's percentage isn't known for this week (no readings of it), so each project shows its share of the week's tokens.").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
+                            : qsTr("Week %1 to %2 · usage only, budgets have no history").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
+                }
+            }
+
             // ── Problems ─────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
@@ -294,12 +405,13 @@ ApplicationWindow {
                             Meter {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 8
-                                value: w.percent === null || w.percent === undefined ? -1 : w.percent
+                                value: win.byTokens || w.percent === null || w.percent === undefined ? -1 : w.percent
+                                reserveLine: w.reserve === null || w.reserve === undefined ? -1 : 100 - w.reserve
                             }
                             Text {
                                 Layout.preferredWidth: 64
                                 horizontalAlignment: Text.AlignRight
-                                text: win.pct(w.percent)
+                                text: win.byTokens ? "–" : win.pct(w.percent)
                                 color: theme.foreground
                                 font.family: theme.fontFamily
                                 font.pixelSize: 13
@@ -307,7 +419,7 @@ ApplicationWindow {
                             }
                             Text {
                                 Layout.preferredWidth: 180
-                                text: qsTr("resets %1").arg(win.when(w.resetsAt))
+                                text: win.past ? qsTr("ended %1").arg(win.when(backend.weekInfo.end)) : qsTr("resets %1").arg(win.when(w.resetsAt))
                                 color: theme.dim
                                 font.family: theme.fontFamily
                                 font.pixelSize: 11
@@ -318,7 +430,9 @@ ApplicationWindow {
                                 color: theme.dim
                                 font.family: theme.fontFamily
                                 font.pixelSize: 11
-                                text: !w.known ? qsTr("no readings yet")
+                                text: win.byTokens ? qsTr("no readings that week")
+                                    : win.past ? (w.calibration.calibrated ? qsTr("calibrated on that week's readings") : qsTr("split by API price ratios"))
+                                    : !w.known ? qsTr("no readings yet")
                                     : w.calibration && w.calibration.calibrated
                                       ? qsTr("calibrated · %1 steps · ±%2 pts")
                                             .arg(w.calibration.steps).arg(Number(w.calibration.error).toLocaleString(Qt.locale(), 'f', 1))
@@ -329,11 +443,29 @@ ApplicationWindow {
                 }
             }
 
+            // The plan-wide reserve, when there is one.
+            Text {
+                Layout.fillWidth: true
+                visible: win.reserved.length > 0
+                elide: Text.ElideRight
+                font.family: theme.fontFamily
+                font.pixelSize: 11
+                color: win.reserveState === "reached" ? theme.danger : win.reserveState === "near" ? theme.warning : theme.dim
+                text: {
+                    const held = win.reserved.map(w => qsTr(w.label) + " " + win.pct(w.reserve, 0)).join(" · ")
+                    if (win.reserveState === "reached")
+                        return qsTr("reserve  %1 held back for reserve users · reached: every other project is blocked").arg(held)
+                    if (win.reserveState === "near")
+                        return qsTr("reserve  %1 held back for reserve users · about to be reached").arg(held)
+                    return qsTr("reserve  %1 held back for reserve users").arg(held)
+                }
+            }
+
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
-            // ── Pie ──────────────────────────────────────────────────
+            // ── Donut ──────────────────────────────────────────────────
             RowLayout {
-                visible: win.view === "pie"
+                visible: win.view === "donut"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 32
@@ -363,28 +495,35 @@ ApplicationWindow {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: { win.windowIndex = index; win.pieSelected = 0 }
+                                    onClicked: { win.windowIndex = index; win.legendSelected = 0 }
                                 }
                             }
                         }
                     }
 
-                    PieChart {
+                    DonutChart {
+                        id: donutChart
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        slices: win.pie.slices
-                        known: win.pie.known
-                        focused: win.pieFocus
+                        slices: win.donut.slices
+                        known: win.donut.known
+                        focused: win.donutFocus
                         // The selection is always there, so it is pulled out
                         // without fading the rest; pointing at one fades them.
-                        dimOthers: win.pieHover >= 0
+                        dimOthers: win.donutHover >= 0
                         colorFor: win.sliceColor
                         paletteRevision: win.segmentColors.length + (theme.dark ? 100 : 0) + theme.background.length
-                        gap: theme.background
                         over: theme.danger
+                        reserve: win.donutReserve
+                        reserveColor: theme.foreground
                         empty: theme.sunken
-                        onHoveredSlice: index => win.pieHover = index
-                        onClickedSlice: index => win.pieSelected = index
+                        fontFamily: theme.fontFamily
+                        centerColor: win.centerSlice && win.centerSlice.state === "over" && (win.donutHover >= 0 || win.selectedMember) ? theme.danger : theme.foreground
+                        labelColor: theme.dim
+                        centerText: win.centerSlice ? (win.centerSlice.kind === "left" || win.byTokens ? "" : "~") + win.pct(win.centerSlice.percent) : win.byTokens ? "–" : win.pct(win.donut.used)
+                        centerLabel: win.centerSlice ? win.sliceName(win.centerSlice) : win.byTokens ? qsTr("share of tokens") : qsTr("used")
+                        onHoveredSlice: index => win.donutHover = index
+                        onClickedSlice: index => win.selectSlice(index)
                     }
 
                     // What the pointer or cursor is on, or the whole window.
@@ -395,10 +534,12 @@ ApplicationWindow {
                         font.family: theme.fontFamily
                         font.pixelSize: 14
                         font.bold: true
-                        color: win.pieHover >= 0 && win.pieSlice && win.pieSlice.state === "over" ? theme.danger : theme.foreground
-                        text: !win.pie.known ? qsTr("no readings yet")
-                              : win.pieHover >= 0 && win.pieSlice ? win.sliceName(win.pieSlice)
-                              : qsTr("%1 used").arg(win.pct(win.pie.used))
+                        color: win.donutHover >= 0 && win.donutSlice && win.donutSlice.state === "over" ? theme.danger : theme.foreground
+                        text: !win.donut.known ? qsTr("no readings yet")
+                              : win.byTokens && !(win.donutHover >= 0 && win.donutSlice) ? qsTr("share of tokens")
+                              : donutChart.reserveHovered && win.donutReserve > 0 ? qsTr("Reserve · %1 held back").arg(win.pct(win.donutReserve, 0))
+                              : win.donutHover >= 0 && win.donutSlice ? win.sliceName(win.donutSlice)
+                              : qsTr("%1 used").arg(win.pct(win.donut.used))
                     }
                     Text {
                         Layout.fillWidth: true
@@ -408,21 +549,23 @@ ApplicationWindow {
                         font.pixelSize: 12
                         color: theme.dim
                         text: {
-                            if (!win.pie.known) return ""
-                            const slice = win.pieHover >= 0 ? win.pieSlice : null
+                            if (!win.donut.known) return ""
+                            const slice = win.donutHover >= 0 ? win.donutSlice : null
                             if (slice) {
-                                let line = (slice.kind === "left" ? "" : "~") + win.pct(slice.percent)
+                                let line = (slice.kind === "left" || win.byTokens ? "" : "~") + win.pct(slice.percent)
                                 if (slice.kind === "other") line += " · " + qsTr("%n projects", "", slice.count)
                                 if (slice.budget !== null) line += " / " + win.budgetText(slice.budget)
                                 return line
                             }
-                            return qsTr("%1 left").arg(win.pct(100 - win.pie.used)) + " · "
+                            if (win.byTokens) return ""
+                            if (win.past) return qsTr("%1 left").arg(win.pct(100 - win.donut.used))
+                            return qsTr("%1 left").arg(win.pct(100 - win.donut.used)) + " · "
                                    + qsTr("resets %1").arg(win.when(win.windowKey === "" ? 0 : (backend.windows.find(w => w.id === win.windowKey) || {}).resetsAt))
                         }
                     }
                 }
 
-                // Every segment, in the pie's order, with its color.
+                // Every segment, in the donut's order, with its color.
                 ListView {
                     id: legend
                     Layout.fillWidth: true
@@ -430,44 +573,49 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     clip: true
                     spacing: 2
-                    model: win.pie.slices
-                    currentIndex: win.pieSelected
+                    model: win.legendRows
+                    currentIndex: win.legendRow
+                    onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
                     delegate: Rectangle {
+                        id: legendItem
                         required property var modelData
                         required property int index
+                        readonly property bool child: modelData.child >= 0
+                        readonly property var entry: child ? win.donut.slices[modelData.slice].members[modelData.child]
+                                                           : win.donut.slices[modelData.slice]
                         width: legend.width
-                        height: 34
+                        height: child ? 30 : 34
                         radius: Math.min(4, theme.radius)
-                        color: index === win.pieSelected ? theme.selection
-                               : index === win.pieHover ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
+                        color: index === win.legendRow ? theme.selection
+                               : (!child && modelData.slice === win.donutHover) || rowMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 12
+                            anchors.leftMargin: legendItem.child ? 34 : 12
                             anchors.rightMargin: 12
                             spacing: 12
                             Rectangle {
                                 Layout.preferredWidth: 12
                                 Layout.preferredHeight: 12
                                 radius: Math.min(2, theme.radius)
-                                color: win.sliceColor(index)
-                                border.width: modelData.kind === "left" ? 1 : 0
+                                color: win.sliceColor(legendItem.modelData.slice)
+                                border.width: legendItem.entry.kind === "left" ? 1 : 0
                                 border.color: theme.muted
                             }
                             Text {
                                 Layout.fillWidth: true
-                                text: win.sliceName(modelData)
+                                text: (legendItem.entry.kind === "other" ? (win.othersOpen ? "▾ " : "▸ ") : "") + win.sliceName(legendItem.entry)
                                 elide: Text.ElideRight
-                                color: modelData.kind === "project" ? theme.foreground : theme.soft
+                                color: legendItem.entry.kind === "project" ? theme.foreground : theme.soft
                                 font.family: theme.fontFamily
                                 font.pixelSize: 13
-                                font.italic: modelData.kind !== "project"
+                                font.italic: legendItem.entry.kind !== "project"
                             }
                             Text {
-                                text: (modelData.kind === "left" ? "" : "~") + win.pct(modelData.percent)
-                                color: modelData.state === "over" ? theme.danger
-                                       : modelData.state === "near" ? theme.warning : theme.foreground
+                                text: (legendItem.entry.kind === "left" ? "" : win.byTokens ? "" : "~") + win.pct(legendItem.entry.percent)
+                                color: legendItem.entry.state === "over" ? theme.danger
+                                       : legendItem.entry.state === "near" ? theme.warning : theme.foreground
                                 font.family: theme.fontFamily
                                 font.pixelSize: 13
                                 font.bold: true
@@ -475,19 +623,23 @@ ApplicationWindow {
                             Text {
                                 Layout.preferredWidth: 70
                                 horizontalAlignment: Text.AlignRight
-                                text: modelData.budget !== null ? "/ " + win.budgetText(modelData.budget) : ""
+                                text: legendItem.entry.budget !== null ? "/ " + win.budgetText(legendItem.entry.budget) : ""
                                 color: theme.dim
                                 font.family: theme.fontFamily
                                 font.pixelSize: 12
                             }
                         }
                         MouseArea {
+                            id: rowMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            onEntered: win.pieHover = index
-                            onExited: if (win.pieHover === index) win.pieHover = -1
-                            onClicked: win.pieSelected = index
-                            onDoubleClicked: { win.pieSelected = index; if (win.current) editor.open(win.current) }
+                            onEntered: win.donutHover = legendItem.modelData.slice
+                            onExited: if (win.donutHover === legendItem.modelData.slice) win.donutHover = -1
+                            onClicked: {
+                                win.legendSelected = legendItem.index
+                                if (legendItem.entry.kind === "other") win.othersOpen = !win.othersOpen
+                            }
+                            onDoubleClicked: { win.legendSelected = legendItem.index; if (win.current && !win.past) editor.open(win.current) }
                         }
                     }
                 }
@@ -509,7 +661,7 @@ ApplicationWindow {
                     Repeater {
                         model: [[qsTr("PROJECT"), 200, false]]
                                .concat(win.listedWindows.map(w => [qsTr(w.label).toLocaleUpperCase(), 160, true]))
-                               .concat([[qsTr("TOKENS THIS WEEK"), 150, false]])
+                               .concat([[win.past ? qsTr("TOKENS THAT WEEK") : qsTr("TOKENS THIS WEEK"), 150, false]])
                         delegate: Text {
                             required property var modelData
                             required property int index
@@ -550,13 +702,13 @@ ApplicationWindow {
                             scales: win.scales
                             primaryId: win.primaryWindow.id
                             onClicked: win.selected = index
-                            onActivated: { win.selected = index; editor.open(modelData) }
+                            onActivated: { win.selected = index; if (!win.past) editor.open(modelData) }
                         }
                     }
                     Text {
                         anchors.centerIn: parent
                         visible: backend.loaded && backend.projects.length === 0
-                        text: qsTr("No %1 usage this week.").arg(backend.provider.name)
+                        text: win.past ? qsTr("No %1 usage in that week.").arg(backend.provider.name) : qsTr("No %1 usage this week.").arg(backend.provider.name)
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 13
@@ -590,14 +742,21 @@ ApplicationWindow {
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
             // ── Selected project ─────────────────────────────────────
+            // A fixed height: the donut above never moves with the number of
+            // models, and a project with more of them scrolls here. The donut
+            // view keeps the space even when the selection is no project.
             RowLayout {
                 Layout.fillWidth: true
-                visible: win.current !== null
+                Layout.preferredHeight: 104
+                Layout.minimumHeight: 104
+                Layout.maximumHeight: 104
+                visible: win.view === "donut" || win.current !== null
                 spacing: 28
                 ColumnLayout {
                     Layout.preferredWidth: 300
                     Layout.maximumWidth: 300
                     Layout.alignment: Qt.AlignTop
+                    visible: win.current !== null
                     spacing: 4
                     // Nothing below may be wider than the column: the model
                     // table sits right of it.
@@ -611,15 +770,26 @@ ApplicationWindow {
                         font.bold: true
                     }
                     Text {
+                        visible: !win.past
                         text: win.current
                               ? qsTr("budget  %1").arg(win.listedWindows.map(w => qsTr(w.label) + " " + win.budgetText(win.current[w.id].budget)
                                                                + (win.current[w.id].budgetFollows ? " (" + qsTr("follows %1").arg(win.windowName(win.current[w.id].budgetFollows)) + ")" : "")).join(" · "))
+                                + ((win.current[win.primaryWindow.id] || {}).budgetKind === "default" ? " · " + qsTr("default") : "")
                               : ""
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: theme.soft
                         font.family: theme.fontFamily
                         font.pixelSize: 12
+                    }
+                    Text {
+                        visible: win.current !== null && win.current.reserveUser === true
+                        text: qsTr("reserve user: may go on into the plan's reserve")
+                        color: theme.soft
+                        font.family: theme.fontFamily
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
                     Text {
                         visible: win.current !== null && (win.current.merged || []).length > 0
@@ -631,7 +801,8 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     Text {
-                        text: qsTr("space budget · n name · m merge · u split")
+                        visible: !win.past
+                        text: qsTr("space budget · n name · m merge · u split · e reserve use")
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: theme.dim
@@ -639,45 +810,61 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                 }
-                GridLayout {
+                Flickable {
+                    id: modelsView
                     Layout.fillWidth: true
-                    columns: 5
-                    columnSpacing: 18
-                    rowSpacing: 3
-                    Repeater {
-                        model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: index === 0
-                            horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
-                            text: modelData
-                            color: theme.dim
-                            font.family: theme.fontFamily
-                            font.pixelSize: 11
-                        }
+                    Layout.fillHeight: true
+                    visible: win.current !== null
+                    clip: true
+                    contentWidth: width
+                    contentHeight: models.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    Connections {
+                        target: win
+                        function onCurrentPathChanged() { modelsView.contentY = 0 }
                     }
-                    Repeater {
-                        model: {
-                            const rows = []
-                            if (!win.current) return rows
-                            const models = win.current.byModel
-                            for (const name of Object.keys(models).sort()) {
-                                const t = models[name]
-                                rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
-                                          backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                    GridLayout {
+                        id: models
+                        width: modelsView.width - 12
+                        columns: 5
+                        columnSpacing: 18
+                        rowSpacing: 3
+                        Repeater {
+                            model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: index === 0
+                                horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
+                                text: modelData
+                                color: theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
                             }
-                            return rows
                         }
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: index % 5 === 0
-                            horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
-                            text: modelData
-                            color: index % 5 === 1 ? theme.foreground : theme.soft
-                            font.family: theme.fontFamily
-                            font.pixelSize: 12
+                        Repeater {
+                            model: {
+                                const rows = []
+                                if (!win.current) return rows
+                                const models = win.current.byModel
+                                for (const name of Object.keys(models).sort()) {
+                                    const t = models[name]
+                                    rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
+                                              backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                                }
+                                return rows
+                            }
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: index % 5 === 0
+                                horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
+                                text: modelData
+                                color: index % 5 === 1 ? theme.foreground : theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 12
+                            }
                         }
                     }
                 }
@@ -691,9 +878,11 @@ ApplicationWindow {
                     id: hints
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
-                        : win.view === "pie"
-                          ? qsTr("↑↓ segment   ←→ window   space budget   n name   m merge   v bars   ? help   q quit")
-                          : qsTr("↑↓ select   space budget   n name   m merge   v pie   r refresh   ? help   q quit")
+                        : win.view === "donut"
+                          ? (win.past ? qsTr("↑↓ segment   ←→ window   [ ] week   v bars   ? help   q quit")
+                                     : qsTr("↑↓ segment   ←→ window   [ ] week   space budget   a add   d defaults   n name   m merge   v bars   ? help   q quit"))
+                          : (win.past ? qsTr("↑↓ select   [ ] week   v donut   r refresh   ? help   q quit")
+                                      : qsTr("↑↓ select   [ ] week   space budget   a add   d defaults   n name   m merge   v donut   r refresh   ? help   q quit"))
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11
@@ -718,5 +907,27 @@ ApplicationWindow {
         BudgetEditor { id: editor }
         NameEditor { id: nameEditor }
         ProjectPicker { id: picker }
+        LimitsEditor { id: limits; onAddReserveUser: adder.open("reserve") }
+        ProjectAdder {
+            id: adder
+            // A folder added: its budget is the next thing to set. It isn't a project allot lists until the budget exists.
+            onChosen: path => {
+                if (purpose === "reserve")
+                    backend.setReserveUser(path, true)
+                else
+                    // A folder that already has a budget opens with it, so saving unedited keeps it.
+                    editor.open(backend.projects.find(p => p.path === path) || { path: path, name: path.split("/").pop() })
+            }
+        }
+        // `mise run sandbox:window --open NAME` shows a panel in the screenshot.
+        Timer {
+            interval: 1200
+            running: backend.screenshotOpen !== ""
+            onTriggered: {
+                if (backend.screenshotOpen === "limits") limits.open()
+                else if (backend.screenshotOpen === "add") adder.open()
+                else if (backend.screenshotOpen === "budget" && win.current) editor.open(win.current)
+            }
+        }
     }
 }

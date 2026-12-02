@@ -7,4 +7,12 @@ mkdir -p "$root/build/tests"
 cd "$root/build/tests"
 qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/tests/allot_tests.pro" >/dev/null
 make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+# The tests read the account and plan files by their usual paths unless told
+# otherwise: run them in the sandbox so they never see the user's real ones.
+sandbox="$(mktemp -d)"
+trap 'rm -rf "$sandbox"' EXIT
+# shellcheck source=tests/sandbox.bash
+source "$root/tests/sandbox.bash"
+sandbox_setup "$sandbox"
+sandbox_verify
 QT_QPA_PLATFORM=offscreen ./allot_tests

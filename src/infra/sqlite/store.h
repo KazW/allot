@@ -29,6 +29,7 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     [[nodiscard]] QVector<Message> messages(const QString &provider, qint64 since) const override;
     [[nodiscard]] QVector<ProjectTotal> projectTotals(const QString &provider) const override;
     [[nodiscard]] qint64 lastMessageAt(const QString &provider, const QString &session) const override;
+    [[nodiscard]] qint64 firstMessageAt(const QString &provider) const override;
     [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override;
     [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override;
     [[nodiscard]] QVector<SessionAccount> sessionAccounts(const QString &provider) const override;
@@ -38,6 +39,10 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
 
     [[nodiscard]] CachedFit load(const QString &provider, const QString &account, const QString &window) const override;
     void save(const QString &provider, const QString &account, const QString &window, const CachedFit &cached) override;
+    [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
+                                          const QString &window) const override;
+    WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+                            const WindowShares &shares, double reading = -1) override;
 
     bool firstTime(const Alert &alert) override;
 

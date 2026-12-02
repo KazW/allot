@@ -10,11 +10,17 @@
 #include "domain/usage_store.h"
 
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 struct ReportRequest {
     QString account;     // empty: the one this process runs as
     bool refit = false;  // fit the calibration again even when a recent one is cached
+    // Project paths to hold to the budgets even when allot has seen no usage
+    // there: a folder that isn't inside a known project is listed (at 0%)
+    // under the default budget, so a first prompt is capped too.
+    // NOLINTNEXTLINE(readability-redundant-member-init): without it, braces that stop at refit warn
+    QStringList directories = {};
 };
 
 // The steps of one window of one account are fitted from these: the

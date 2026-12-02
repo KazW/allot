@@ -8,11 +8,14 @@
 #include <QtConcurrent>
 #include <QMutex>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QtTest>
+#include <unistd.h>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
 #include "app/budgethistory.h"
+#include "app/budgetrules.h"
 #include "app/calibration.h"
 #include "app/notificationservice.h"
 #include "app/projectnames.h"
@@ -20,7 +23,9 @@
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
+#include "app/weekservice.h"
 #include "domain/budgets.h"
+#include "domain/week.h"
 #include "fakes.h"
 #include "infra/claude/accounts.h"
 #include "infra/claude/provider.h"
@@ -34,8 +39,14 @@
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
 
+// The memory checks of hardening.pri must reach the compiler, in every build.
+#if !defined(QT_FORCE_ASSERTS) || !defined(_GLIBCXX_ASSERTIONS)
+#error "hardening.pri's memory checks are off"
+#endif
+
 namespace {
 const qint64 Hour = 3600LL * 1000;
+const qint64 Minute = 60LL * 1000;
 const qint64 Week = 7LL * 24 * Hour;
 // Reads transcripts into a store the way SyncService does: a cursor from the
 // ledger, and every batch committed back to it.
@@ -110,6 +121,47 @@ const char *const OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limi
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
             {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
 
+// The fake provider's plan over a week: every two hours one project works
+// for some blocks of usage and the plan's reading rises by the rate. The
+// rises are the steps the calibration fits.
+struct PlanWeek {
+    FakeUsageStore store;
+    FakeFitCache cache;
+    FakeProvider provider;
+    FakeWorkspaces workspaces;
+    ProjectNames names{workspaces};
+    qint64 start = 1'000'000'000'000;
+    qint64 resetsAt = start + Week;
+    double level = 0;
+
+    static Message response(qint64 ts, const QString &project, double blocks) {
+        Message m;
+        m.ts = ts;
+        m.project = project;
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = static_cast<qint64>(1000 * blocks);
+        return m;
+    }
+    void read(qint64 ts, double percent) {
+        Reading r;
+        r.ts = ts;
+        r.window = "fake.week";
+        r.percent = percent;
+        r.resetsAt = resetsAt;
+        r.source = "poll";
+        r.provider = "fake";
+        store.stored.append(r);
+    }
+    // The reading at the end of step k, after `blocks` of usage at the given rate.
+    void step(int k, const QString &project, double blocks, double rate) {
+        const qint64 t = start + (2 * Hour * k);
+        store.responses.append(response(t - (Hour / 2), project, blocks));
+        level += blocks * rate;
+        read(t, level);
+    }
+};
+
 bool saveBudgets(const Budgets &budgets, const QString &path) { return BudgetFile(path).save(budgets).ok(); }
 bool loadBudgets(Budgets &budgets, const QString &path) { return BudgetFile(path).load(budgets).ok(); }
 
@@ -121,6 +173,47 @@ void write(const QString &path, const QByteArray &contents, bool append = false)
 }
 
 // In the same anonymous namespace as the helpers: nothing else names it.
+// A fake provider's plan with two projects that used 75% and 25% of a week
+// whose official reading is the test's to set, and a day window that read
+// the same as the week: what the default budget and the reserve act on.
+struct PlanWorld {
+    FakeUsageStore store;
+    FakeFitCache cache;
+    FakeProvider provider;
+    FakeWorkspaces workspaces;
+    ProjectNames names{workspaces};
+    qint64 now = 1'000'000'000'000;
+    FakeClock clock{now};
+    ReportService reports{provider, store, cache, names, clock};
+
+    explicit PlanWorld(double percent) {
+        Message a;
+        a.ts = now - Hour;
+        a.project = "/p/a";
+        a.session = "s1";
+        a.family = "any";
+        a.tokens.output = 3000;
+        Message b = a;
+        b.project = "/p/b";
+        b.tokens.output = 1000;
+        store.responses = {a, b};
+        setPlan(percent);
+    }
+    void setPlan(double percent) {
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = percent;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        week.provider = "fake";
+        Reading day = week;
+        day.window = "fake.day";
+        day.resetsAt = now + (2 * Hour);
+        store.stored = {week, day};
+    }
+};
+
 class AllotTests : public QObject {
     Q_OBJECT
 
@@ -341,29 +434,37 @@ class AllotTests : public QObject {
                              QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
                                         QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
                 .toJson());
-        const qint64 workReset = QDateTime::fromString("2026-12-02T04:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
-        write(dir.filePath("usage.json"),
-              QJsonDocument(
-                  QJsonObject{
-                      {"accounts", QJsonArray{QJsonObject{
-                                       {"id", "work"},
-                                       {"stale", true},
-                                       {"fetchedAt", 1},
-                                       {"limits", QJsonArray{QJsonObject{{"label", "Weekly (7-day)"},
-                                                                         {"percent", 1.0},
-                                                                         {"resetsAt", "2026-12-02T04:00:00Z"}}}}}}}})
-                  .toJson());
+        // Dates ahead of the real clock: a session's account is known from when
+        // its folder was created, which is now, so a fixed past date would
+        // come before the session existed.
+        const QDateTime resetsAt =
+            QDateTime::fromSecsSinceEpoch(((QDateTime::currentSecsSinceEpoch() / 3600) + 96) * 3600, QTimeZone::UTC);
+        const qint64 workReset = resetsAt.toMSecsSinceEpoch();
+        const QString resetText =
+            QLocale::c().toString(resetsAt.toTimeZone(QTimeZone("America/Edmonton")), "MMM d, hap");
+        write(
+            dir.filePath("usage.json"),
+            QJsonDocument(
+                QJsonObject{{"accounts",
+                             QJsonArray{QJsonObject{
+                                 {"id", "work"},
+                                 {"stale", true},
+                                 {"fetchedAt", 1},
+                                 {"limits", QJsonArray{QJsonObject{{"label", "Weekly (7-day)"},
+                                                                   {"percent", 1.0},
+                                                                   {"resetsAt", resetsAt.toString(Qt::ISODate)}}}}}}}})
+                .toJson());
         SqliteStore store(dir.filePath("allot.db"));
         const qint64 hit = workReset - (3LL * 24 * Hour);
         ReadingService(store, "claude")
-            .record(Readings::fromLimitMessage("You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)",
-                                               hit, "s1"));
+            .record(Readings::fromLimitMessage(
+                "You've hit your weekly limit · resets " + resetText + " (America/Edmonton)", hit, "s1"));
 
         const ClaudeProvider claude;
         const Attribution attribution(claude.info(), store, claude.plan(), claude.accounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
-        QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
+        QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until its reset.
         QCOMPARE(attribution.account("other", hit - Hour), QString("main"));
         qunsetenv("ALLOT_ACCOUNTS");
         qunsetenv("ALLOT_OMARCHY_USAGE");
@@ -993,6 +1094,54 @@ class AllotTests : public QObject {
         QCOMPARE(store.saves, 2);
     }
 
+    // A store that can't save or read shares is reported on stderr once, and
+    // the report still comes out.
+    void failedShareSavesAndReadsAreReportedOnceAndTheReportGoesOn() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        cache.failShares = true;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = 30;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        week.provider = "fake";
+        store.stored = {week};
+        const ReportService reports(provider, store, cache, names, clock);
+
+        QTemporaryFile captured;
+        QVERIFY(captured.open());
+        static_cast<void>(fflush(stderr));
+        const int saved = dup(fileno(stderr));
+        QVERIFY(saved >= 0);
+        QVERIFY(dup2(captured.handle(), fileno(stderr)) >= 0);
+        const Report first = reports.build(Budgets());
+        const Report second = reports.build(Budgets());
+        static_cast<void>(fflush(stderr));
+        if (saved >= 0)
+            static_cast<void>(dup2(saved, fileno(stderr)));
+        close(saved);
+
+        QVERIFY(first.find("/p/a"));
+        QVERIFY(second.find("/p/a"));
+        captured.seek(0);
+        const QString text = QString::fromUtf8(captured.readAll());
+        QCOMPARE(text.count("the held shares"), 1);
+    }
+
     void budgetServiceReportsStoreFailures() {
         FakeBudgetStore store;
         store.failure = "disk full";
@@ -1262,6 +1411,299 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(budgets), 1);
         QVERIFY(notifier.sent.first().title.contains("day"));
         QCOMPARE(service.notifyBudgets(budgets), 0);
+    }
+
+    // Within a window a project's tokens only grow, so its share must not
+    // move when it stops: not when the calibration refits (the fitted rate
+    // applied to everything already sent), and not while there is no fit and
+    // the plan's reading is split by what each project used.
+    void aStoppedProjectsShareHoldsWhileOthersWork_data() {
+        QTest::addColumn<int>("steps");
+        QTest::addColumn<int>("rateFalls");  // after this step
+        QTest::newRow("calibrated") << 16 << 8;
+        QTest::newRow("uncalibrated") << 5 << 2;
+    }
+    void aStoppedProjectsShareHoldsWhileOthersWork() {
+        QFETCH(int, steps);      // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, rateFalls);  // NOLINT(misc-const-correctness): QFETCH declares it
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        Budgets budgets;
+        budgets.set("/p/stopped", Budget::of({{"fake.week", 8}}));
+        double held = -1;
+        double busy = 0;
+        for (int k = 1; k <= steps; ++k) {
+            // The rate the plan charges falls part of the way through, so a
+            // fit or a split that starts from the first part is wrong about the rest.
+            const double rate = k <= rateFalls ? 5 : 2.5;
+            w.step(k, "/p/busy", 1, rate);
+            if (k == 2)
+                w.step(k, "/p/stopped", 2, rate);
+            if (k < 2)
+                continue;
+            clock.set(w.start + (2 * Hour * k) + (10 * Minute));
+            const Report r = reports.build(budgets, {{}, true});
+            const WindowUsage stopped = r.find("/p/stopped")->usage("fake.week");
+            const WindowUsage worker = r.find("/p/busy")->usage("fake.week");
+            if (held < 0)
+                held = stopped.percent;
+            QVERIFY2(qAbs(stopped.percent - held) < 1e-9,
+                     qPrintable(QString("step %1: %2 became %3").arg(k).arg(held).arg(stopped.percent)));
+            QCOMPARE(stopped.state(), QString("over"));
+            QVERIFY2(worker.percent >= busy - 1e-9, qPrintable(QString("step %1: busy fell").arg(k)));
+            busy = worker.percent;
+        }
+        QVERIFY(held > 8);
+    }
+
+    // Usage that is already imported while the plan's readings are still
+    // coming in (a fresh install reading weeks of history, the daemon catching
+    // up) must stay with its projects as the reading rises: shares held from an
+    // earlier, lower reading must not push the rest to "elsewhere".
+    void importedUsageStaysWithItsProjectsAsTheReadingRises() {
+        PlanWeek w;
+        const qint64 now = w.start + (20 * Hour);
+        const FakeClock clock(now);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        // Everything the projects sent is in the store before any report.
+        for (int k = 0; k < 8; ++k) {
+            w.store.responses.append(PlanWeek::response(w.start + (2 * Hour * k) + Hour, "/p/a", 3));
+            w.store.responses.append(PlanWeek::response(w.start + (2 * Hour * k) + Hour + (10 * Minute), "/p/b", 1));
+        }
+        // The readings come in one at a time, a report after each.
+        Report last;
+        for (int k = 1; k <= 8; ++k) {
+            w.read(w.start + (2 * Hour * k) + (30 * Minute), k == 8 ? 65.0 : 8.0 * k);
+            last = reports.build(budgets);
+        }
+        const WindowState *week = last.window("fake.week");
+        QVERIFY(week);
+        QCOMPARE(week->current, 65.0);
+        const double a = last.find("/p/a")->usage("fake.week").percent;
+        const double b = last.find("/p/b")->usage("fake.week").percent;
+        QVERIFY2(week->elsewhere < 1.0, qPrintable(QString("elsewhere is %1 of 65").arg(week->elsewhere)));
+        QVERIFY2(qAbs((a + b) - 65.0) < 1.0, qPrintable(QString("%1 + %2 is not the plan's 65").arg(a).arg(b)));
+        QVERIFY2(qAbs(a - (3 * b)) < 1.0, qPrintable(QString("a %1 should be 3 times b %2").arg(a).arg(b)));
+    }
+
+    // A project first seen after others hold shares only gets what is left of
+    // the plan's reading: together they never add up to more than it.
+    void aNewProjectOnlyGetsWhatTheHeldSharesLeave() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        w.step(1, "/p/a", 1, 40);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        const Report first = reports.build(budgets);
+        QCOMPARE(first.find("/p/a")->usage("fake.week").percent, 40.0);
+        w.step(2, "/p/b", 1, 10);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const Report second = reports.build(budgets);
+        const double a = second.find("/p/a")->usage("fake.week").percent;
+        const double b = second.find("/p/b")->usage("fake.week").percent;
+        QVERIFY(a >= 40.0 - 1e-9);
+        QVERIFY2(a + b <= 50.0 + 1e-9, qPrintable(QString("%1 + %2 is over the plan's 50").arg(a).arg(b)));
+    }
+
+    // Held shares, the default budget and the reserve work on the same report:
+    // a project's held share still counts toward its budget, and the reserve
+    // line comes from the window total, not from any one project.
+    void heldSharesAndTheReserveCompose() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        Budgets budgets;
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 30}}));
+        budgets.setReserve(Budget::of({{"fake.week", 20}}));
+        budgets.setReserveUser("/p/a", true);
+        w.step(1, "/p/a", 1, 40);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        QCOMPARE(reports.build(budgets).find("/p/a")->usage("fake.week").percent, 40.0);
+        w.step(2, "/p/b", 1, 10);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const Report r = reports.build(budgets);
+        const WindowState *week = r.window("fake.week");
+        QVERIFY(week);
+        // The line is 100 - 20 of the window total; the plan is at 50.
+        QCOMPARE(week->reserve, 20.0);
+        QCOMPARE(week->reserveLine(), 80.0);
+        QCOMPARE(week->reserveState(), QString("ok"));
+        const WindowUsage a = r.find("/p/a")->usage("fake.week");
+        const WindowUsage b = r.find("/p/b")->usage("fake.week");
+        // A's held share is still over its default budget.
+        QVERIFY(a.percent >= 40.0 - 1e-9);
+        QVERIFY(a.budgetDefault);
+        QCOMPARE(a.state(), QString("over"));
+        QCOMPARE(b.budget, 30.0);
+        QCOMPARE(b.reserveRoom, 80.0 - week->current);
+        // A reserve user is held back by its own budget alone.
+        QCOMPARE(a.reserveRoom, -1.0);
+    }
+
+    // Resets drift between sources: a window that starts later than before is
+    // still the same one, and what a project sent in the part that dropped out
+    // must not hide the usage that comes next.
+    void aWindowStartThatDriftsForwardStillCountsNewUsage() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        w.store.responses.append(PlanWeek::response(w.start + (30 * Minute), "/p/a", 1));
+        w.level = 5;
+        w.step(1, "/p/a", 1, 5);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        const double before = reports.build(budgets).find("/p/a")->usage("fake.week").percent;
+        w.resetsAt += Hour;  // the next source puts the reset an hour later
+        w.step(2, "/p/a", 1, 5);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const double after = reports.build(budgets).find("/p/a")->usage("fake.week").percent;
+        QVERIFY2(after > before + 1e-9, qPrintable(QString("%1 did not grow from %2").arg(after).arg(before)));
+    }
+
+    // Reports are built by the daemon, the hook, the status line, MCP and the
+    // window, each in a process (a connection) of its own, so a writer can
+    // hold a report older than what another stored.
+    void theStoreKeepsTheHigherSharesWhoeverWritesLast_data() {
+        QTest::addColumn<bool>("higherFirst");
+        QTest::newRow("higher first") << true;
+        QTest::newRow("lower first") << false;
+    }
+    void theStoreKeepsTheHigherSharesWhoeverWritesLast() {
+        QFETCH(bool, higherFirst);  // NOLINT(misc-const-correctness): QFETCH declares it
+        const QTemporaryDir dir;
+        SqliteStore one(dir.filePath("allot.db"));
+        SqliteStore two(dir.filePath("allot.db"));
+        QCOMPARE(one.loadShares("claude", "main", "weekly").start, qint64(0));
+        const auto written = [](double percent, double units) {
+            WindowShares shares;
+            shares.start = 1234;
+            shares.projects.insert("/p/a", {percent, {{"opus", units}}});
+            return shares;
+        };
+        if (higherFirst) {
+            QVERIFY(!one.saveShares("claude", "main", "weekly", written(12.5, 300)).failed);
+            QVERIFY(!two.saveShares("claude", "main", "weekly", written(9, 200)).failed);
+        } else {
+            QVERIFY(!two.saveShares("claude", "main", "weekly", written(9, 200)).failed);
+            QVERIFY(!one.saveShares("claude", "main", "weekly", written(12.5, 300)).failed);
+        }
+        for (const SqliteStore *store : {&one, &two}) {
+            const WindowShares loaded = store->loadShares("claude", "main", "weekly");
+            QCOMPARE(loaded.start, qint64(1234));
+            QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
+            QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
+            QVERIFY(store->loadShares("claude", "main", "day").projects.isEmpty());
+        }
+        // A later window starts over; an earlier one is a stale writer's and is dropped.
+        WindowShares next = written(1, 10);
+        next.start = 1234 + Week;
+        QVERIFY(!two.saveShares("claude", "main", "weekly", next).failed);
+        QVERIFY(!one.saveShares("claude", "main", "weekly", written(50, 900)).failed);
+        const WindowShares now = one.loadShares("claude", "main", "weekly");
+        QCOMPARE(now.start, 1234 + Week);
+        QCOMPARE(now.projects.value("/p/a").percent, 1.0);
+        // A stale writer is told its own shares, not the newer window's.
+        QCOMPARE(one.saveShares("claude", "main", "weekly", written(50, 900)).start, qint64(1234));
+    }
+
+    // Two reports built from the same stored shares can each spend the room
+    // the reading leaves on a different project. Merged by a per-project
+    // maximum the shares would add up to more than the reading.
+    void sharesSavedFromTheSameStateNeverExceedTheReading() {
+        const QTemporaryDir dir;
+        SqliteStore one(dir.filePath("allot.db"));
+        SqliteStore two(dir.filePath("allot.db"));
+        FakeFitCache fake;
+        const auto shares = [](double a, double b) {
+            WindowShares s;
+            s.start = 1234;
+            s.projects.insert("/p/a", {a, {}});
+            s.projects.insert("/p/b", {b, {}});
+            return s;
+        };
+        const auto total = [](const WindowShares &s) {
+            double sum = 0;
+            for (const ProjectShare &p : s.projects)
+                sum += p.percent;
+            return sum;
+        };
+        for (FitCache *cache : std::initializer_list<FitCache *>{&one, &fake}) {
+            FitCache &other = cache == &one ? static_cast<FitCache &>(two) : *cache;
+            cache->saveShares("claude", "main", "weekly", shares(15, 5), 20);
+            // The reading has risen to 40. One report lifts a, another has imported usage for b.
+            cache->saveShares("claude", "main", "weekly", shares(30, 10), 40);
+            const WindowShares returned = other.saveShares("claude", "main", "weekly", shares(15, 25), 40);
+            const WindowShares loaded = other.loadShares("claude", "main", "weekly");
+            QVERIFY2(total(loaded) <= 40 + 1e-9, qPrintable(QString("%1 is more than the reading").arg(total(loaded))));
+            QCOMPARE(returned, loaded);                            // the writer is told what was stored
+            QVERIFY(loaded.projects.value("/p/a").percent >= 30);  // nobody's fell
+            QVERIFY(loaded.projects.value("/p/b").percent >= 10);
+            // A reading that has not changed leaves a full set as it is.
+            cache->saveShares("claude", "main", "weekly", loaded, 40);
+            QCOMPARE(other.loadShares("claude", "main", "weekly"), loaded);
+        }
+    }
+
+    // Each project is held as it was before a merge, so merging, unmerging and
+    // merging again gives back the same shares: the merged project's is the
+    // sum, and nobody keeps the other's.
+    void mergingAndUnmergingKeepsEachProjectsShare() {
+        PlanWeek w;
+        w.step(1, "/p/a", 1, 5);
+        w.step(2, "/p/b", 2, 5);
+        const FakeClock clock(w.start + (4 * Hour) + (10 * Minute));
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const auto share = [&](const Report &r, const QString &path) {
+            return r.find(path)->usage("fake.week").percent;
+        };
+        Budgets budgets;
+        const Report split = reports.build(budgets);
+        const double a = share(split, "/p/a");
+        const double b = share(split, "/p/b");
+        QVERIFY(a > 0 && b > a);
+        QString error;
+        for (int round = 0; round < 2; ++round) {
+            QVERIFY(budgets.merge("/p/b", "/p/a", &error));
+            // Usage while merged is the merged project's.
+            const Report merged = reports.build(budgets);
+            QVERIFY(qAbs(share(merged, "/p/a") - (a + b)) < 1e-9);
+            budgets.unmerge("/p/b");
+            const Report again = reports.build(budgets);
+            QVERIFY(qAbs(share(again, "/p/a") - a) < 1e-9);
+            QVERIFY(qAbs(share(again, "/p/b") - b) < 1e-9);
+        }
+    }
+
+    // The plan's reading already holds what was used before it was taken:
+    // a level that is read again later is the total, with nothing added for
+    // the usage between its first and its latest reading.
+    void aWindowsTotalIsItsLatestReadingPlusOnlyWhatCameAfter() {
+        PlanWeek w;
+        for (int k = 1; k <= 8; ++k)
+            w.step(k, "/p/busy", 1, 5);
+        const qint64 reached = w.start + (16 * Hour);
+        FakeClock clock(reached);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        QCOMPARE(reports.build(Budgets(), {{}, true}).window("fake.week")->current, 40.0);
+
+        // The same 40% is read again half an hour later; a response in between is in it.
+        w.store.responses.append(PlanWeek::response(reached + (10 * Minute), "/p/busy", 0.2));
+        w.read(reached + (30 * Minute), 40);
+        clock.set(reached + (31 * Minute));
+        Report r = reports.build(Budgets(), {{}, true});
+        QCOMPARE(r.window("fake.week")->current, 40.0);
+        QCOMPARE(r.window("fake.week")->reading, 40.0);
+
+        // Usage after the reading is added at the fitted rate: 0.4 of a block
+        // is 2 points, off by no more than the fit says it is.
+        w.store.responses.append(PlanWeek::response(reached + (40 * Minute), "/p/busy", 0.4));
+        clock.set(reached + (45 * Minute));
+        r = reports.build(Budgets(), {{}, true});
+        QVERIFY(r.window("fake.week")->fit.calibrated);
+        QVERIFY(qAbs(r.window("fake.week")->current - 42.0) <= r.window("fake.week")->fit.rmse + 1e-6);
     }
 
     // A window with no share of its own follows the primary window's.
@@ -2133,6 +2575,564 @@ class AllotTests : public QObject {
         QVERIFY(service.load(loaded).ok());
         QCOMPARE(loaded.effective("/p/target").share("weekly"), 30.0);
         QCOMPARE(loaded.effective("/p/target").share("codex.weekly"), 40.0);
+    }
+
+    // The child runs this binary again with the variable set; see below.
+    void anOutOfRangeAccessAborts() {
+        if (qEnvironmentVariableIsSet("ALLOT_TEST_OVERRUN")) {
+            QList<int> list{1, 2, 3};
+            // volatile: the compiler may not fold the access away.
+            const volatile qsizetype at = list.size() + 8;
+            const int value = list[at];
+            Q_UNUSED(value)
+            return;  // Only reached when nothing checked the index.
+        }
+        QProcess child;
+        child.setProcessEnvironment([] {
+            auto env = QProcessEnvironment::systemEnvironment();
+            env.insert("ALLOT_TEST_OVERRUN", "1");
+            return env;
+        }());
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start(QCoreApplication::applicationFilePath(), {"anOutOfRangeAccessAborts"});
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(child.exitStatus(), QProcess::CrashExit);
+        // Qt prints "ASSERT: ..." before it aborts: an unrelated crash doesn't.
+        QVERIFY2(child.readAll().contains("ASSERT"), "the child crashed without a Qt assertion");
+    }
+
+    void aDefaultBudgetCapsProjectsWithoutTheirOwn() {
+        const PlanWorld w(40);  // /p/a is at 30 points, /p/b at 10
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 50}}));
+
+        // Off while unset: /p/b has no budget, as before.
+        Report r = w.reports.build(budgets);
+        QCOMPARE(r.find("/p/b")->usage("fake.week").budget, -1.0);
+        QCOMPARE(r.find("/p/b")->state(), QString("none"));
+
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 12}}));
+        r = w.reports.build(budgets);
+        const WindowUsage b = r.find("/p/b")->usage("fake.week");
+        QCOMPARE(b.budget, 12.0);
+        QVERIFY(b.budgetDefault);
+        QCOMPARE(b.state(), QString("near"));  // 10 of 12
+        // The window without a share follows the primary's, as a budget does.
+        QCOMPARE(r.find("/p/b")->usage("fake.day").budget, 12.0);
+        QCOMPARE(r.find("/p/b")->usage("fake.day").budgetFollows, QString("fake.week"));
+        // A project's own budget is unaffected, and the default is no listing.
+        const WindowUsage a = r.find("/p/a")->usage("fake.week");
+        QCOMPARE(a.budget, 50.0);
+        QVERIFY(!a.budgetDefault);
+        QVERIFY(r.active(*r.find("/p/b")));  // it used the week
+        QCOMPARE(r.toJson()
+                     .value("projects")
+                     .toArray()
+                     .first()
+                     .toObject()
+                     .value("fake.week")
+                     .toObject()
+                     .value("budgetKind")
+                     .toString(),
+                 QString("own"));
+
+        // An explicit default share in the day window wins over following.
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 12}, {"fake.day", 5}}));
+        r = w.reports.build(budgets);
+        QCOMPARE(r.find("/p/b")->usage("fake.day").budget, 5.0);
+        QCOMPARE(r.find("/p/b")->usage("fake.day").state(), QString("over"));
+
+        // Merged projects are held by the budget that governs them, and a
+        // default only where none does.
+        budgets.merge("/p/b", "/p/a");
+        r = w.reports.build(budgets);
+        QVERIFY(!r.find("/p/a")->usage("fake.week").budgetDefault);
+        budgets.unmerge("/p/b");
+        budgets.clear("/p/a");
+        QVERIFY(w.reports.build(budgets).find("/p/a")->usage("fake.week").budgetDefault);
+    }
+
+    void aFolderWithoutUsageIsHeldToTheDefaultBudget() {
+        const PlanWorld w(40);
+        Budgets budgets;
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 12}}));
+        ReportRequest request;
+        request.directories = {"/p/new", "/p/a/src"};
+        const Report r = w.reports.build(budgets, request);
+        const ProjectUsage *fresh = r.find("/p/new");
+        QVERIFY(fresh);
+        QCOMPARE(fresh->path, QString("/p/new"));
+        QCOMPARE(fresh->usage("fake.week").percent, 0.0);
+        QCOMPARE(fresh->usage("fake.week").budget, 12.0);
+        QVERIFY(fresh->usage("fake.week").budgetDefault);
+        // A folder inside a project allot knows is that project, not a new one.
+        QCOMPARE(r.find("/p/a/src")->path, QString("/p/a"));
+        QVERIFY(!r.active(*fresh));
+        // Without the request it isn't listed.
+        QVERIFY(!w.reports.build(budgets).find("/p/new"));
+    }
+
+    void theReserveBlocksEveryoneButItsUsersOnceReached_data() {
+        QTest::addColumn<double>("plan");
+        QTest::addColumn<QString>("state");  // of a project that isn't a reserve user
+        QTest::newRow("far") << 60.0 << "none";
+        QTest::newRow("near") << 87.0 << "near";
+        QTest::newRow("at the line") << 90.0 << "over";
+        QTest::newRow("past it") << 96.0 << "over";
+    }
+
+    void theReserveBlocksEveryoneButItsUsersOnceReached() {
+        QFETCH(double, plan);    // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(QString, state);  // NOLINT(misc-const-correctness): QFETCH declares it
+        const PlanWorld w(plan);
+        Budgets budgets;
+        budgets.setReserve(Budget::of({{"fake.week", 10}}));
+        budgets.setReserveUser("/p/b", true);
+        const Report r = w.reports.build(budgets);
+        const ProjectUsage *a = r.find("/p/a");
+        const ProjectUsage *b = r.find("/p/b");
+        QVERIFY(!a->reserveUser);
+        QVERIFY(b->reserveUser);
+        QCOMPARE(r.window("fake.week")->reserve, 10.0);
+        QCOMPARE(a->usage("fake.week").state(), state);
+        // A reserve user may go on into the reserve.
+        QCOMPARE(b->usage("fake.week").state(), QString("none"));
+        QVERIFY(b->usage("fake.week").reserve.isEmpty());
+        if (state == "over") {
+            QCOMPARE(a->usage("fake.week").reserve, QString("reached"));
+            QCOMPARE(a->remaining(), 0.0);
+            QCOMPARE(r.window("fake.week")->reserveState(), QString("reached"));
+        } else if (state == "near") {
+            QCOMPARE(a->usage("fake.week").reserve, QString("near"));
+            QCOMPARE(a->remaining(), 3.0);
+        } else {
+            QCOMPARE(r.window("fake.week")->reserveState(), QString("ok"));
+        }
+        // The reserve follows the primary window like a budget: the day
+        // window reads the same here, so it is reached there too.
+        QCOMPARE(r.window("fake.day")->reserveFollows, QString("fake.week"));
+        QCOMPARE(a->usage("fake.day").state(), state);
+    }
+
+    void theReserveIsOffWhenUnsetAndOwnWindowsOverrideIt() {
+        const PlanWorld w(95);
+        Budgets budgets;
+        Report r = w.reports.build(budgets);
+        QCOMPARE(r.window("fake.week")->reserve, -1.0);
+        QCOMPARE(r.window("fake.week")->reserveState(), QString("none"));
+        QCOMPARE(r.find("/p/a")->state(), QString("none"));
+        // The day window's own reserve (2%) is not reached at 95%.
+        budgets.setReserve(Budget::of({{"fake.week", 10}, {"fake.day", 2}}));
+        r = w.reports.build(budgets);
+        QCOMPARE(r.window("fake.week")->reserveState(), QString("reached"));
+        QCOMPARE(r.window("fake.day")->reserve, 2.0);
+        QCOMPARE(r.window("fake.day")->reserveState(), QString("near"));  // the line is at 98
+        QVERIFY(r.window("fake.day")->reserveFollows.isEmpty());
+    }
+
+    void aMergedProjectIsAReserveUserLikeItsBudgetIsGoverned() {
+        Budgets budgets;
+        budgets.setReserveUser("/p/old", true);
+        QVERIFY(budgets.isReserveUser("/p/old"));
+        QVERIFY(!budgets.isReserveUser("/p/target"));
+        // Merged into a target without the mark: the group is a reserve user.
+        QVERIFY(budgets.merge("/p/old", "/p/target"));
+        QVERIFY(budgets.isReserveUser("/p/target"));
+        QVERIFY(budgets.isReserveUser("/p/old"));
+        // The mark on the target holds the merged ones too.
+        budgets.unmerge("/p/old");
+        QVERIFY(!budgets.isReserveUser("/p/target"));
+        budgets.setReserveUser("/p/target", true);
+        QVERIFY(budgets.merge("/p/other", "/p/target"));
+        QVERIFY(budgets.isReserveUser("/p/other"));
+        // Taking the mark away from the group removes every mark that made it one.
+        QVERIFY(budgets.merge("/p/old", "/p/target"));
+        budgets.setReserveUser("/p/target", false);
+        QVERIFY(!budgets.isReserveUser("/p/target"));
+        QVERIFY(!budgets.isReserveUser("/p/old"));
+        QVERIFY(budgets.reserveUsers().isEmpty());
+
+        // Through the service: refused on a merged project, like a budget.
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.merge("/p/a", "/p/b").edit.ok());
+        QVERIFY(!service.setReserveUser("/p/a", true).ok());
+        QVERIFY(service.setReserveUser("/p/b", true).ok());
+        Budgets loaded;
+        QVERIFY(service.load(loaded).ok());
+        QVERIFY(loaded.isReserveUser("/p/a"));
+        // Split out, /p/a is not one: the mark was the target's.
+        QVERIFY(service.unmerge("/p/a").ok());
+        QVERIFY(service.load(loaded).ok());
+        QVERIFY(!loaded.isReserveUser("/p/a"));
+        QVERIFY(loaded.isReserveUser("/p/b"));
+    }
+
+    void theDefaultBudgetAndReserveAreStoredAndUndone() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("budgets.json");
+        // A file from before them loads unchanged and writes back without them.
+        write(path, R"({"projects":{"/p/a":{"weekly":20}},"names":{"/p/a":"app"}})");
+        Budgets old;
+        QVERIFY(loadBudgets(old, path));
+        QVERIFY(!old.defaultBudget().isSet() && !old.reserve().isSet() && old.reserveUsers().isEmpty());
+        QCOMPARE(old.toJson(), (QJsonObject{{"projects", QJsonObject{{"/p/a", QJsonObject{{"weekly", 20}}}}},
+                                            {"names", QJsonObject{{"/p/a", "app"}}}}));
+
+        BudgetFile file(path);
+        BudgetService service(file);
+        BudgetHistory history(service);
+        history.record(service.changeDefault({{"weekly", 5}}).before);
+        history.record(service.changeReserve({{"weekly", 10}}).before);
+        history.record(service.setReserveUser("/p/infra", true).before);
+        Budgets b;
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        QCOMPARE(b.reserve().share("weekly"), 10.0);
+        QCOMPARE(b.reserveUsers(), QStringList{"/p/infra"});
+        QCOMPARE(b.get("/p/a").share("weekly"), 20.0);
+
+        // Changing one window keeps the others; clearing removes it whole.
+        QVERIFY(service.changeDefault({{"session", 7}}).ok());
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        QCOMPARE(b.defaultBudget().share("session"), 7.0);
+        QVERIFY(service.changeDefault({{"session", -1}}).ok());
+        QVERIFY(service.clearDefault().changed);
+        QVERIFY(!service.clearDefault().changed);
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(!b.defaultBudget().isSet());
+
+        // Undo walks back through each, redo forward again.
+        QVERIFY(history.undo().ok());  // the reserve user
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(b.reserveUsers().isEmpty());
+        QVERIFY(history.undo().ok());  // the reserve
+        QVERIFY(history.undo().ok());  // the default
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(!b.reserve().isSet() && !b.defaultBudget().isSet());
+        QCOMPARE(b.toJson(), old.toJson());
+        QVERIFY(history.redo().ok());
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        // The window sets both at once: one change, one undo step.
+        BudgetHistory window(service);
+        window.record(service.changeLimits({{"weekly", 8}}, {{"weekly", 20}}).before);
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 8.0);
+        QCOMPARE(b.reserve().share("weekly"), 20.0);
+        QVERIFY(window.undo().ok());
+        QVERIFY(!window.canUndo());
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        QVERIFY(!b.reserve().isSet());  // as it was before: only the default came back with the redo
+        // Out-of-range values in a hand-edited file are dropped.
+        write(path, R"({"default":{"weekly":0,"session":150},"reserve":{"weekly":100,"session":12}})");
+        QVERIFY(loadBudgets(b, path));
+        QVERIFY(!b.defaultBudget().isSet());
+        QCOMPARE(b.reserve().shares.size(), 1);
+        QCOMPARE(b.reserve().share("session"), 12.0);
+        // Whatever a reserve edit accepts survives a reload; 100 doesn't.
+        write(path, R"({"reserve":{"weekly":99.999,"session":100}})");
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.reserve().share("weekly"), 99.999);
+        QVERIFY(!b.reserve().shares.contains("session"));
+    }
+
+    void theReserveAlertsOncePerWindowAndLevel() {
+        PlanWorld w(87);
+        Budgets budgets;
+        budgets.setReserve(Budget::of({{"fake.week", 10}}));
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        NotificationService service(w.provider, w.reports, log, notifier);
+        // Near the line: the week's alert, and the day window follows the week's reserve.
+        QCOMPARE(service.notifyBudgets(budgets), 2);
+        QVERIFY(notifier.sent.first().title.contains("about to be reached"));
+        QVERIFY(!notifier.sent.first().critical);
+        QCOMPARE(service.notifyBudgets(budgets), 0);
+        // Reached: once more, urgent.
+        w.setPlan(91);
+        QCOMPARE(service.notifyBudgets(budgets), 2);
+        QVERIFY(notifier.sent.last().title.contains("is reached"));
+        QVERIFY(notifier.sent.last().critical);
+        QCOMPARE(service.notifyBudgets(budgets), 0);
+        // Nothing is said when no reserve is set, however full the plan.
+        FakeNotifier quiet;
+        FakeNotificationLog fresh;
+        QCOMPARE(NotificationService(w.provider, w.reports, fresh, quiet).notifyBudgets(Budgets()), 0);
+
+        // A default budget alerts like an own one, and says which it is.
+        w.setPlan(40);
+        Budgets capped;
+        capped.setDefaultBudget(Budget::of({{"fake.week", 12}}));
+        QVERIFY(service.notifyBudgets(capped) > 0);
+        QVERIFY(notifier.sent.last().title.contains("default"));
+    }
+
+    void adviceNamesTheWindowThatBlocks() {
+        const PlanWorld w(40);  // /p/a is at 30 points of the week and of the day
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 90}, {"fake.day", 5}}));
+        const Report r = w.reports.build(budgets);
+        const ProjectUsage *a = r.find("/p/a");
+        const QString text = BudgetRules::sentence(*a, BudgetRules::judge(w.provider.info(), r, *a), true);
+        QVERIFY(text.contains("allot budget set /p/a --fake.day N"));
+        QVERIFY(!text.contains("--fake.week N"));
+    }
+
+    void rulingsNameTheRuleAndHowToChangeIt() {
+        const PlanWorld w(92);
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 20}}));
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 5}}));
+        budgets.setReserve(Budget::of({{"fake.week", 10}}));
+        budgets.setReserveUser("/p/b", true);
+        const Report r = w.reports.build(budgets);
+        const ProviderInfo &info = w.provider.info();
+        const ProjectUsage *a = r.find("/p/a");
+        const QString own = BudgetRules::sentence(*a, BudgetRules::judge(info, r, *a), true);
+        QVERIFY(own.contains("over its budget"));
+        QVERIFY(own.contains("allot budget set /p/a --fake.week N"));
+        QVERIFY(own.contains("reserve is reached"));
+        QVERIFY(own.contains("allot reserve allow /p/a"));
+
+        // A project the default budget holds, which isn't a reserve user.
+        budgets.clear("/p/a");
+        const Report d = w.reports.build(budgets);
+        const QString dflt = BudgetRules::sentence(*d.find("/p/a"), BudgetRules::judge(info, d, *d.find("/p/a")), true);
+        QVERIFY(dflt.contains("over the default budget"));
+        QVERIFY(dflt.contains("allot budget default --fake.week N"));
+        // A reserve user is held by the budget alone: 23 points of the plan is over 5 too.
+        const ProjectUsage *b = d.find("/p/b");
+        const QVector<Ruling> forB = BudgetRules::judge(info, d, *b);
+        for (const Ruling &ruling : forB)
+            QVERIFY(ruling.rule != "reserve");
+        // Under the lines there is nothing to say.
+        const PlanWorld calm(10);
+        const Report c = calm.reports.build(Budgets());
+        QVERIFY(BudgetRules::judge(info, c, *c.find("/p/a")).isEmpty());
+    }
+
+    void aFirstPromptInANewFolderIsHeldToTheDefaultBudget() {
+        FakeUsageStore store;
+        FakeScanLedger ledger;
+        FakeFitCache cache;
+        FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        FakeBudgetStore budgetStore;
+        const FakeClock clock(10'000);
+        const ProjectNames names(workspaces);
+        const ReportService reports(provider, store, cache, names, clock);
+        ReadingService readings(store, "fake");
+        SyncService sync(provider, ledger, readings);
+        BudgetService budgets(budgetStore);
+        SessionService sessions(provider, sync, readings, store, reports, budgets, clock);
+        SessionEvent event;
+        event.session = "s1";
+        event.directories = {"/p/new"};
+
+        // Nothing is set: an unknown folder is still no project.
+        std::optional<SessionView> view = sessions.promptSubmitted(event);
+        QVERIFY(view.has_value() && !view->project.has_value());
+        QVERIFY(budgets.changeDefault({{"fake.week", 5}}).ok());
+        view = sessions.promptSubmitted(event);
+        if (!view || !view->project)
+            QFAIL("a folder with no usage is a project under the default budget");
+        QCOMPARE(view->project->path, QString("/p/new"));
+        QCOMPARE(view->project->usage("fake.week").budget, 5.0);
+        // The reserve alone holds it too, as a project that isn't a reserve user.
+        QVERIFY(budgets.clearDefault().ok());
+        QVERIFY(budgets.changeReserve({{"fake.week", 10}}).ok());
+        view = sessions.promptSubmitted(event);
+        QVERIFY(view.has_value() && view->project.has_value());
+    }
+
+    // A week is a run of the primary window between two resets: the moment of
+    // a reset starts the next one, and the length never changes, so the
+    // reset's hour is the same in UTC all year even where the clock moves.
+    void weeksFollowTheResetSchedule() {
+        const QTimeZone zone("Europe/Copenhagen");
+        // Tuesday 2026-10-20 22:00 local (summer time), a reset; the clocks go
+        // back on Sunday 2026-10-25.
+        const qint64 reset = QDateTime(QDate(2026, 10, 20), QTime(22, 0), zone).toMSecsSinceEpoch();
+        if (!zone.isValid()
+            || zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(reset, zone))
+                   == zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(reset + Week, zone)))
+            QSKIP("this system's time zone data has no clock change in that week");
+        const Weeks::Span first = Weeks::holding(reset, Week, reset + (3 * Hour));
+        QCOMPARE(first.start, reset);
+        QCOMPARE(first.end, reset + Week);
+        // Just before a reset still belongs to the week it closes; the reset itself opens the next.
+        QCOMPARE(Weeks::holding(reset, Week, reset + Week - 1).end, reset + Week);
+        QCOMPARE(Weeks::holding(reset, Week, reset + Week).start, reset + Week);
+        QCOMPARE(Weeks::holding(reset, Week, reset - 1).end, reset);
+        // The schedule runs back as well as forward.
+        QCOMPARE(Weeks::holding(reset, Week, reset - (240 * Hour)).end, reset - Week);
+        QCOMPARE(Weeks::shifted(first, Week, -2).start, reset - (2 * Week));
+        // After daylight time ends the reset is an hour earlier on the clock, not in UTC.
+        const QDateTime next = QDateTime::fromMSecsSinceEpoch(first.end, zone);
+        QCOMPARE(next.time(), QTime(21, 0));
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(first.end, QTimeZone::UTC).time(),
+                 QDateTime::fromMSecsSinceEpoch(first.start, QTimeZone::UTC).time());
+    }
+
+    void aDateNamesTheWeekHoldingItsNoon() {
+        // Fixed offsets, so the test doesn't depend on a zone database.
+        const QTimeZone mountain(QByteArray("UTC-07:00"));
+        const QTimeZone tokyo(QByteArray("UTC+09:00"));
+        const QDate date(2026, 11, 3);
+        // The same date is a different moment in each zone, so a different week can hold it.
+        QCOMPARE(Weeks::noon(date, mountain),
+                 QDateTime(QDate(2026, 11, 3), QTime(19, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(Weeks::noon(date, tokyo),
+                 QDateTime(QDate(2026, 11, 3), QTime(3, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+        // A reset at Tuesday 22:00 in UTC-7 (05:00 UTC Wednesday) leaves Tuesday's noon in the week before it.
+        const qint64 reset = QDateTime(QDate(2026, 11, 4), QTime(5, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(date, mountain)).end, reset);
+        QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(QDate(2026, 11, 4), mountain)).start, reset);
+
+        QCOMPARE(Weeks::parse("-1", mountain).value_or(WeekRequest{99, 0}).offset, -1);
+        const auto now = Weeks::parse("0", mountain);
+        QVERIFY(now.has_value() && now->current());
+        QVERIFY(!Weeks::parse("1", mountain));
+        QVERIFY(!Weeks::parse("last", mountain));
+        QVERIFY(!Weeks::parse("2026-13-40", mountain));
+        QCOMPARE(Weeks::parse("2026-11-03", mountain).value_or(WeekRequest{}).at, Weeks::noon(date, mountain));
+    }
+
+    // A week with readings: the plan's level at its end is shared out among the
+    // projects, and the token totals are exactly what the store holds for it.
+    void aPastWeekWithReadingsHasCalibratedShares() {
+        FakeUsageStore store;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const qint64 reset = now + (48 * Hour);  // closes the current week
+        const qint64 end = reset - Week;         // closes last week
+        const FakeClock clock(now);
+        const auto response = [&](qint64 ts, const QString &project, qint64 output) {
+            Message m;
+            m.ts = ts;
+            m.project = project;
+            m.session = "s1";
+            m.family = "any";
+            m.model = "m1";
+            m.tokens.output = output;
+            return m;
+        };
+        store.responses = {response(end - Week - 1, "/p/a", 5),  // the week before
+                           response(end - Week, "/p/a", 700),    // a reset starts its week
+                           response(end - Hour, "/p/b", 300),    //
+                           response(end, "/p/a", 9000)};         // the next reset belongs to the next week
+        const auto reading = [&](qint64 ts, double percent) {
+            Reading r;
+            r.ts = ts;
+            r.window = "fake.week";
+            r.percent = percent;
+            r.resetsAt = end;
+            r.source = "poll";
+            r.account = "main";
+            r.provider = "fake";
+            return r;
+        };
+        Reading current = reading(now - Hour, 10);
+        current.resetsAt = reset;
+        store.stored = {reading(end - (3 * Hour), 25), reading(end - Hour, 40), reading(end - (2 * Hour), 30), current};
+
+        const WeekService weeks(provider, store, names, clock);
+        const WeekReport r = weeks.build(Budgets(), {"main", {-1, 0}});
+        QVERIFY(r.ok());
+        QCOMPARE(r.offset, -1);
+        QCOMPARE(r.start, end - Week);
+        QCOMPARE(r.end, end);
+        QVERIFY(r.hasEarlier);
+        QVERIFY(r.known);
+        QCOMPARE(r.percent, 40.0);  // the highest reading of that week, not the current week's
+        QCOMPARE(r.tokens.output, qint64(1000));
+        QCOMPARE(r.projects.size(), 2);
+        QCOMPARE(r.projects[0].path, QString("/p/a"));
+        QCOMPARE(r.projects[0].tokens.output, qint64(700));
+        QCOMPARE(r.projects[0].byModel.value("m1").output, qint64(700));
+        QVERIFY(qAbs(r.projects[0].percent - 28.0) < 1e-6);
+        QVERIFY(qAbs(r.projects[1].percent - 12.0) < 1e-6);
+        QVERIFY(qAbs(r.projects[0].tokenShare - 70.0) < 1e-6);
+        QCOMPARE(r.toJson().value("known").toBool(), true);
+        QCOMPARE(r.toJson()
+                     .value("projects")
+                     .toArray()
+                     .first()
+                     .toObject()
+                     .value("tokens")
+                     .toObject()
+                     .value("total")
+                     .toInteger(),
+                 qint64(700));
+
+        // A reading with no local usage in its week is all elsewhere.
+        store.responses = {};
+        const WeekReport away = weeks.build(Budgets(), {"main", {-1, 0}});
+        QVERIFY(away.ok() && away.known && away.projects.isEmpty());
+        QCOMPARE(away.local, 0.0);
+        QCOMPARE(away.elsewhere, 40.0);
+        store.responses = {response(end - Week, "/p/a", 700), response(end - Hour, "/p/b", 300)};
+
+        // The week named by a moment in it is the same one; a moment on its closing reset is the next.
+        QCOMPARE(weeks.build(Budgets(), {"main", {0, end - Hour}}).start, end - Week);
+        QCOMPARE(weeks.build(Budgets(), {"main", {0, end}}).start, end);
+    }
+
+    // A week the plan read nothing in has no percentage to claim: projects
+    // show their share of the week's tokens, and the report says so.
+    void aPastWeekWithoutReadingsSharesTokens() {
+        FakeUsageStore store;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const qint64 reset = now + (48 * Hour);
+        const FakeClock clock(now);
+        Reading current;
+        current.ts = now - Hour;
+        current.window = "fake.week";
+        current.percent = 10;
+        current.resetsAt = reset;
+        current.source = "poll";
+        current.account = "main";
+        current.provider = "fake";
+        store.stored = {current};
+        Message a;
+        a.ts = reset - (3 * Week) + Hour;
+        a.project = "/p/a";
+        a.session = "s1";
+        a.family = "any";
+        a.model = "m1";
+        a.tokens.output = 750;
+        Message b = a;
+        b.project = "/p/b";
+        b.tokens.output = 250;
+        store.responses = {a, b};
+
+        const WeekService weeks(provider, store, names, clock);
+        const WeekReport r = weeks.build(Budgets(), {"main", {-2, 0}});
+        QVERIFY(r.ok());
+        QVERIFY(!r.known);
+        QCOMPARE(r.percent, -1.0);
+        QVERIFY(!r.hasEarlier);
+        QCOMPARE(r.projects.size(), 2);
+        QCOMPARE(r.projects[0].percent, -1.0);
+        QCOMPARE(r.projects[0].tokenShare, 75.0);
+        QCOMPARE(r.projects[1].tokenShare, 25.0);
+        const QJsonObject json = r.toJson();
+        QVERIFY(json.value("percent").isNull());
+        QVERIFY(json.value("note").toString().contains("isn't known"));
+
+        // Nothing was used the week before: an empty week, not an error.
+        const WeekReport empty = weeks.build(Budgets(), {"main", {-3, 0}});
+        QVERIFY(empty.ok() && empty.projects.isEmpty());
+        // And a week that hasn't happened has no report.
+        QVERIFY(!weeks.build(Budgets(), {"main", {0, reset + Hour}}).ok());
     }
 
     void aSetupStatusSpeaksInParts() {

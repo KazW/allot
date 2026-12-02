@@ -6,6 +6,9 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
+#include <QUrl>
 #include <QJsonArray>
 #include <QLocale>
 #include <QMetaObject>
@@ -27,6 +30,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_timer.start();
     m_account = m_runtime.provider().accounts().accounts().active();
     refreshIntegration();
+    loadLimits();
     refresh();
 }
 
@@ -60,6 +64,22 @@ void Backend::nextAccount() {
         setAccount(all.first().id);
 }
 
+void Backend::earlierWeek() {
+    if (m_week < 0 && !m_weekInfo.value("hasEarlier").toBool())
+        return;
+    --m_week;
+    emit weekChanged();
+    refresh();
+}
+
+void Backend::laterWeek() {
+    if (m_week >= 0)
+        return;
+    ++m_week;
+    emit weekChanged();
+    refresh();
+}
+
 void Backend::refresh() {
     if (m_busy) {
         m_again = true;
@@ -70,10 +90,11 @@ void Backend::refresh() {
     emit busyChanged();
     const QPointer<Backend> self(this);
     const QString account = m_account;
+    const int week = m_week;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
     // reports progress back.
-    m_watcher.setFuture(QtConcurrent::run([self, account]() -> QJsonObject {
+    m_watcher.setFuture(QtConcurrent::run([self, account, week]() -> QJsonObject {
         Runtime runtime;
         if (!runtime.open())
             return {{"error", runtime.error()}};
@@ -92,6 +113,10 @@ void Backend::refresh() {
         Budgets budgets;
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
             return {{"error", loaded.error}};
+        if (week < 0) {
+            const WeekReport past = runtime.weeks().build(budgets, {account, {week, 0}});
+            return past.ok() ? QJsonObject{{"past", past.toJson()}} : QJsonObject{{"error", past.error}};
+        }
         return runtime.reports().build(budgets, {account}).toJson();
     }));
     refreshIntegration();
@@ -103,6 +128,13 @@ void Backend::apply(const QJsonObject &report) {
         return;
     }
     setProblem({});
+    if (report.contains("past")) {
+        applyPast(report.value("past").toObject());
+        return;
+    }
+    if (!m_weekInfo.isEmpty()) {
+        m_weekInfo.clear();
+    }
     QVariantList projects;
     // Projects that did nothing this week and have no budget stay out of the
     // list; they'd only push the active ones down.
@@ -114,7 +146,9 @@ void Backend::apply(const QJsonObject &report) {
             const QJsonObject usage = p.value(declared.toObject().value("id").toString()).toObject();
             if (declared.toObject().value("primary").toBool())
                 active = usage.value("tokens").toObject().value("total").toDouble() > 0;
-            budgeted = budgeted || !usage.value("budget").isNull();
+            // The default budget holds every project: it lists none of them.
+            budgeted =
+                budgeted || (!usage.value("budget").isNull() && usage.value("budgetKind").toString() != "default");
         }
         if (active || budgeted)
             projects.append(p.toVariantMap());
@@ -130,6 +164,50 @@ void Backend::apply(const QJsonObject &report) {
         windows.append(window.toVariantMap());
     }
     m_windows = windows;
+    loadLimits();
+    m_loaded = true;
+    emit reportChanged();
+}
+
+void Backend::applyPast(const QJsonObject &past) {
+    const QString id = past.value("window").toString();
+    const bool known = past.value("known").toBool();
+    QVariantList projects;
+    for (const auto &value : past.value("projects").toArray()) {
+        const QJsonObject p = value.toObject();
+        // A week without readings has no share of the plan: each project shows
+        // its share of the week's tokens instead, drawn as the whole window.
+        const QJsonValue share = known ? p.value("percent") : p.value("tokenShare");
+        const QJsonObject usage{{"percent", share},
+                                {"budget", QJsonValue()},
+                                {"budgetFollows", QJsonValue()},
+                                {"state", "none"},
+                                {"tokens", p.value("tokens")}};
+        projects.append(QJsonObject{
+            {"path", p.value("path")},
+            {"name", p.value("name")},
+            {"merged", p.value("merged")},
+            {"byModel", p.value("byModel")},
+            {id, usage}}.toVariantMap());
+    }
+    m_projects = projects;
+    const QJsonObject window{
+        {"id", id},
+        {"label", past.value("label")},
+        {"primary", true},
+        {"listed", true},
+        {"known", true},
+        {"percent", known ? past.value("percent") : QJsonValue(projects.isEmpty() ? 0 : 100)},
+        {"elsewhere", past.value("elsewhere")},
+        {"resetsAt", QJsonValue()},
+        {"calibration", QJsonObject{{"calibrated", past.value("calibrated")}, {"steps", 0}, {"error", 0}}}};
+    m_windows = QVariantList{window.toVariantMap()};
+    m_weekInfo = {{"offset", past.value("offset").toInt()},
+                  {"start", past.value("start").toString()},
+                  {"end", past.value("end").toString()},
+                  {"hasEarlier", past.value("hasEarlier").toBool()},
+                  {"known", known},
+                  {"calibrated", past.value("calibrated").toBool()}};
     m_loaded = true;
     emit reportChanged();
 }
@@ -163,6 +241,7 @@ bool Backend::finish(const BudgetEdit &edit) {
         return true;
     m_history.record(edit.before);
     emit historyChanged();
+    loadLimits();
     refresh();
     return true;
 }
@@ -176,6 +255,58 @@ bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
         changed.insert(it.key(), share > 0 ? share : -1);
     }
     return finish(m_runtime.budgets().changeShares(project, changed));
+}
+
+void Backend::loadLimits() {
+    Budgets budgets;
+    if (!m_runtime.budgets().load(budgets).ok())
+        return;
+    const auto shares = [](const Budget &budget) {
+        QVariantMap map;
+        for (auto it = budget.shares.begin(); it != budget.shares.end(); ++it)
+            map.insert(it.key(), it.value());
+        return map;
+    };
+    QStringList users = budgets.reserveUsers();
+    users.sort();
+    const QVariantMap limits{
+        {"default", shares(budgets.defaultBudget())}, {"reserve", shares(budgets.reserve())}, {"reserveUsers", users}};
+    if (limits != m_limits) {
+        m_limits = limits;
+        emit limitsChanged();
+    }
+}
+
+bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &reserveShares) {
+    const auto changes = [](const QVariantMap &shares) {
+        QMap<QString, double> changed;
+        for (auto it = shares.begin(); it != shares.end(); ++it) {
+            const double share = it.value().toDouble();
+            changed.insert(it.key(), share > 0 ? share : -1);
+        }
+        return changed;
+    };
+    return finish(m_runtime.budgets().changeLimits(changes(defaultShares), changes(reserveShares)));
+}
+
+bool Backend::setReserveUser(const QString &project, bool allowed) {
+    return finish(m_runtime.budgets().setReserveUser(project, allowed));
+}
+
+QString Backend::projectFolder(const QString &text) {
+    QString path = text.trimmed();
+    if (path.startsWith("file://"))
+        path = QUrl(path).toLocalFile();
+    if (path == "~" || path.startsWith("~/"))
+        path = QDir::homePath() + path.mid(1);
+    if (path.isEmpty())
+        return {};
+    const QFileInfo info(path);
+    if (!info.isDir()) {
+        emit message(tr("%1 isn't a folder.").arg(path));
+        return {};
+    }
+    return m_runtime.provider().projects().canonical(info.absoluteFilePath());
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }
@@ -202,6 +333,7 @@ void Backend::undo() {
     if (!edit.ok())
         setProblem(edit.error);
     emit historyChanged();
+    loadLimits();
     refresh();
 }
 
@@ -212,6 +344,7 @@ void Backend::redo() {
     if (!edit.ok())
         setProblem(edit.error);
     emit historyChanged();
+    loadLimits();
     refresh();
 }
 

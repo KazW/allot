@@ -5,6 +5,8 @@
 
 INCLUDEPATH += $$PWD/src
 
+include($$PWD/hardening.pri)
+
 # Objects go in folders that mirror the sources: domain/report.cpp and
 # app/report.cpp would otherwise both build to report.o.
 CONFIG += object_parallel_to_source
@@ -27,6 +29,9 @@ HEADERS += \
     $$PWD/src/domain/account_source.h \
     $$PWD/src/domain/fit.h \
     $$PWD/src/domain/report.h \
+    $$PWD/src/domain/week.h \
+    $$PWD/src/domain/week_report.h \
+    $$PWD/src/app/weekservice.h \
     $$PWD/src/infra/claude/scanner.h \
     $$PWD/src/app/calibration.h \
     $$PWD/src/domain/budgets.h \
@@ -37,6 +42,7 @@ HEADERS += \
     $$PWD/src/app/attribution.h \
     $$PWD/src/app/readingservice.h \
     $$PWD/src/app/budgetservice.h \
+    $$PWD/src/app/budgetrules.h \
     $$PWD/src/app/budgethistory.h \
     $$PWD/src/app/sessionservice.h \
     $$PWD/src/app/syncservice.h \
@@ -49,6 +55,7 @@ HEADERS += \
     $$PWD/src/domain/plan_source.h \
     $$PWD/src/domain/usage_store.h \
     $$PWD/src/domain/fit_cache.h \
+    $$PWD/src/domain/shares.h \
     $$PWD/src/domain/notification_log.h \
     $$PWD/src/domain/scan_ledger.h \
     $$PWD/src/infra/time.h \
@@ -77,6 +84,9 @@ SOURCES += \
     $$PWD/src/domain/account.cpp \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/domain/report.cpp \
+    $$PWD/src/domain/week.cpp \
+    $$PWD/src/domain/week_report.cpp \
+    $$PWD/src/app/weekservice.cpp \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \
     $$PWD/src/domain/budgets.cpp \
@@ -85,6 +95,7 @@ SOURCES += \
     $$PWD/src/app/attribution.cpp \
     $$PWD/src/app/readingservice.cpp \
     $$PWD/src/app/budgetservice.cpp \
+    $$PWD/src/app/budgetrules.cpp \
     $$PWD/src/app/budgethistory.cpp \
     $$PWD/src/app/sessionservice.cpp \
     $$PWD/src/app/syncservice.cpp \

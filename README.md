@@ -8,7 +8,7 @@ Code respects.
 Claude's plan has a weekly limit, a separate weekly allowance for Fable, and
 on some plans a 5-hour limit. Anthropic reports how much of each you've used,
 but not *which project* used it. allot works that out per project folder from
-Claude Code's transcripts, shows the plan as a pie with a segment per project,
+Claude Code's transcripts, shows the plan as a donut with a segment per project,
 lets you give each project a budget (a share of any of those limits), and
 stops new prompts in a project once it's spent.
 
@@ -74,6 +74,58 @@ both. At 80% the daemon notifies you and the hook tells Claude to work
 frugally; at 100% the hook blocks new prompts in that project, saying how to
 raise the budget. If allot itself fails, the hook lets the prompt through.
 
+Budget a project before it has any usage: `allot budget set ~/Work/new-app
+--weekly 10` works for a folder allot has not seen yet, and the window's A key
+does the same from a folder picker. It shows at 0% until it has usage.
+
+### Default budget
+
+Without one, a project with no budget of its own can use the whole plan. A
+**default budget** caps them all: every project without its own budget gets
+it, a new folder from its very first prompt, and a project's own budget is
+unaffected. It is a percentage per window like any budget, and a window left
+unset follows the weekly one.
+
+```sh
+allot budget default --weekly 5    # every project without a budget: 5% of the week
+allot budget default clear         # off again (the default, until you set it)
+```
+
+### Reserve
+
+A **reserve** holds part of the plan back for work that must not run dry,
+such as troubleshooting the machine. Once a window's usage reaches 100% minus
+the reserve, every project is blocked, except the **reserve users** you
+mark (an infrastructure folder, say), which may keep going into the reserve.
+Other windows follow the weekly reserve unless set; the reserve is off until
+you set it.
+
+```sh
+allot reserve set --weekly 10      # hold back the last 10% of the week
+allot reserve allow ~/Work/infra   # this folder may use it
+allot reserve disallow ~/Work/infra
+allot reserve                      # the reserve and its users
+allot reserve clear
+```
+
+The hook says which rule applied when it blocks: the project's own budget,
+the default budget, or the reserve being reached by a project that is not a
+reserve user, each with the command that changes it. The status line shows the
+reserve (held back, near, reached, or in use by a reserve user),
+`budget_status` and `allot status` report the same, and the daemon notifies
+when the reserve is about to be reached (within 5 points) and when it is,
+once per window like budget alerts. Merged projects count as a reserve user
+when the target or any project merged into it is one, the same way a merged
+budget is found.
+
+In the window, D opens the default budget and the reserve (with the reserve
+users, which E also toggles for the selected project) and A adds a folder
+that has no usage yet; the plan row marks where the reserve begins. All of it
+undoes with Ctrl+Z.
+
+Everything is kept in `budgets.json` beside the budgets (`"default"`,
+`"reserve"`, `"reserveUsers"`); files from before read unchanged.
+
 ## Agents
 
 `allot claude setup` registers, for every Claude Code session:
@@ -95,9 +147,12 @@ Every command takes `--json`, exits 0 or 1, and writes errors to stderr:
 ```sh
 allot status                     # this directory's project
 allot status --all --json        # every project
+allot status --week -1           # last week; --week 2026-11-24 for the week holding that date
 allot budget set ~/Work/app --weekly 25 --session 40
 allot budget set ~/Work/app --session clear  # a window with no share of its own follows the weekly one
 allot budget clear ~/Work/app
+allot budget default --weekly 5  # a budget for every project without one; `clear` removes it
+allot reserve set --weekly 10    # hold back the last 10%; `allow DIR`, `disallow DIR`, `clear`
 allot project rename ~/Work/app storefront   # a display name; --clear brings back the folder's
 allot project merge ~/Work/old-app ~/Work/app  # count old-app's usage and budget under app
 allot project unmerge ~/Work/old-app
@@ -107,12 +162,12 @@ allot accounts                   # the Claude accounts, * marks the one new sess
 allot claude setup | remove | status
 ```
 
-## Pie or bars
+## Donut or bars
 
-The window opens on a pie of the plan with a segment per project, and a
+The window opens on a donut of the plan with a segment per project, and a
 legend beside it with each project's share and budget. Point at a segment to
 name it, or select it with ↑/↓ to see its models and set its budget with
-Space. ←/→ switches between the weekly, 5-hour, and Fable pies, and V switches
+Space. ←/→ switches between the weekly, 5-hour, and Fable donuts, and V switches
 to per-project bars (all three windows side by side). allot remembers the
 view you left it on.
 
@@ -162,12 +217,16 @@ it off.
 | Key | Action |
 | --- | --- |
 | ↑ ↓ / J K | Select a project |
-| Space / Enter | Set the selected project's budget |
+| [ ] | A week back / forward: past weeks show usage only |
+| Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |
+| A | Add a project with no usage yet (type its folder, or Ctrl+O to pick it) and budget it |
+| D | Default budget, reserve and reserve users |
+| E | Let the selected project (also one listed inside "Other projects") use the plan's reserve, or stop it |
 | N | Name the selected project (empty: the folder's name) |
 | M | Merge it into another project |
 | U | Split a merged project back out |
-| Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget, name, or merge change |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget, reserve, name, or merge change |
 | R | Refresh now |
 | C | Connect Claude Code |
 | ? | Show every shortcut |

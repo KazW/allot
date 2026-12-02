@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Check that the app and the tests build with the memory checks on"
+set -euo pipefail
+
+# qmake writes the flags into the Makefile, so reading that is enough: no
+# compile. The checks stay on in release builds, which is where a heap bug
+# has to leave a useful core dump (see hardening.pri).
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+
+for target in allot.pro tests/allot_tests.pro; do
+  mkdir -p "$dir/$target"
+  (cd "$dir/$target" && qmake6 "$root/$target" >/dev/null)
+  for flag in QT_FORCE_ASSERTS _GLIBCXX_ASSERTIONS -fstack-protector-strong \
+    -fstack-clash-protection -D_FORTIFY_SOURCE=3 -fno-omit-frame-pointer; do
+    grep -qF -- "$flag" "$dir/$target/Makefile" || {
+      echo "lint:hardening: $target builds without $flag" >&2
+      exit 1
+    }
+  done
+done
+echo "lint:hardening: the memory checks are on"

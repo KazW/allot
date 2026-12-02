@@ -10,14 +10,17 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
 
 Anything that builds, tests, lints, or runs allot or its tools (compilers,
 qmake/make, clang-*, qmllint, the allot binary, before/after comparisons) goes
-through a mise task: `build`, `test`, `lint`, `ci`, `sandbox`,
-`sandbox:window`. Git for the branch workflow, `gh` for reading issues and
+through a mise task: `build`, `test`, `test:sanitize`, `lint`, `ci`, `sandbox`,
+`sandbox:window`, `sandbox:demo`. Git for the branch workflow, `gh` for reading issues and
 PRs, and read-only inspection (reading and searching files) are fine.
 
 To try something by hand, use `mise run sandbox -- <allot args>` (`--name N`
 keeps the data between runs, `--seed DIR` copies fixtures in, `--bin PATH`
 runs another build, e.g. a baseline, in the same sandbox);
-`mise run sandbox:window -- --shot FILE` shows the window. They run inside
+`mise run sandbox:window -- --shot FILE` shows the window (`ALLOT_SCREENSHOT_WEEK=N` in
+front of it steps back N weeks first);
+`mise run sandbox:demo -- --shot FILE` does the same on made-up, calibrated,
+connected data (how the README screenshot is made). They run inside
 `tests/sandbox.bash`, which refuses to start if anything points at your real
 data. Never run `mise run run`: it opens the window on the user's real data.
 
@@ -71,7 +74,7 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     "claude" or "fable" appears (any case, comments too) outside
     `src/infra/claude`, `runtime.*`, `src/i18n` and the SQLite migration.
 - `omarchy-plugin/`: the bar widget (Omarchy shell plugin). `Model.js` is
-  shared with the window: the pie's segments, colors, and painting.
+  shared with the window: the segments and colors (the window draws them as a donut itself, in `src/ui/DonutChart.qml`; the bar paints a pie).
 - `tests/`: Qt tests, CLI shell tests (`tests/cli/*.sh`), the bar model test.
 - `pkgbuild/`: the local Arch package (`mise run install`). `aur/`: the AUR
   package that the release workflow publishes.

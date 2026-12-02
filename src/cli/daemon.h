@@ -15,7 +15,10 @@ class Daemon : public QObject {
 
   private:
     void tick();
+    void runOnce();
 
     QTimer m_timer;
+    int m_limit;  // ALLOT_TICK_LIMIT: stop after this many ticks (0: never)
+    int m_ticks = 0;
     qint64 m_omarchyModified = 0;
 };

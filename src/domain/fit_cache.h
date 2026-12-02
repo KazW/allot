@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/fit.h"
+#include "domain/shares.h"
 
 #include <QString>
 
@@ -10,8 +11,10 @@ struct CachedFit {
     qint64 at = 0;  // ms since epoch; 0 when nothing is cached
 };
 
-// Where a provider's account's fits are kept, so a report doesn't refit on every call.
-// A cached fit with an empty window means there is none.
+// What a report remembers between calls, for a provider's account: the fits,
+// so it doesn't refit on every call (a cached fit with an empty window means
+// there is none), and the shares it gave the projects, so a share doesn't
+// move when the fit does.
 class FitCache {
   public:
     virtual ~FitCache() = default;
@@ -19,4 +22,19 @@ class FitCache {
                                          const QString &window) const = 0;
     virtual void save(const QString &provider, const QString &account, const QString &window,
                       const CachedFit &cached) = 0;
+    // The shares last given in a window; empty (start 0) when there are none,
+    // and marked failed when the store couldn't be read.
+    [[nodiscard]] virtual WindowShares loadShares(const QString &provider, const QString &account,
+                                                  const QString &window) const = 0;
+    // Saves shares, merged with what is stored when the window is the same: a
+    // share never falls. `reading` is the plan's reading the shares were
+    // worked out against (-1 for none); what they would add to the stored
+    // shares is cut back to the room the reading leaves, so reports built
+    // from the same state that grow different projects can't together
+    // exceed it. Returns the shares as stored afterwards, which the caller
+    // should report instead of its own. A window older than the stored one is
+    // a stale writer's: it is dropped and `shares` comes back. `failed` is set
+    // on the result when the store couldn't save.
+    virtual WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+                                    const WindowShares &shares, double reading = -1) = 0;
 };
