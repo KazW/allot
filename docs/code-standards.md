@@ -246,8 +246,9 @@ Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
 - Scope: function and member-function definitions in `src/domain` and
   `src/app`, headers and sources, excluding generated code and anything under
   `tests/`.
-- A function is non-trivial when its body has more than 5 lines after
-  dropping braces, blank lines and comments. Accessors, forwarding calls and
+- A function is non-trivial when its body has more than 5 lines holding code:
+  a line counts when it has a token other than `{`, `}` or `;`, so blank lines,
+  comment-only lines and lines of braces don't. Accessors, forwarding calls and
   constructors that only initialise members fall below that.
 - The measure is the count of `ALLOT_EXPECT` uses in non-trivial functions
   divided by the number of non-trivial functions. The script prints per-file
@@ -256,8 +257,11 @@ Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
   target it reports and exits 0, and it is not part of `mise run lint`.
 - The script reads function extents and uses from the compiler's AST
   (`clang-query` dumping every function definition in the core over the
-  compilation database), not a regex, so the count follows the definitions. A
-  use is a call to `contractViolated`, which is what the macro expands to. A
+  compilation database), not a regex, so the count follows the definitions.
+  The code lines come from clang's lexer (`-Xclang -dump-raw-tokens`), so
+  comment delimiters inside string literals, raw strings and macros need no
+  special cases; `mise run test-assertions` checks the counting against the
+  fixtures in `tests/assertions/`. A use is a call to `contractViolated`, which is what the macro expands to. A
   lambda belongs to the function that contains it.
 
 The target is an average, as in Power of Ten; it does not excuse a function

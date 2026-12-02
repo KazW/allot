@@ -1,0 +1,19 @@
+raw_identifier 'int'	Loc=<f:1:1>	 [StartOfLine]
+unknown ' '	Loc=<f:1:4>
+raw_identifier 'f'	Loc=<f:1:5>
+l_brace '{'	Loc=<f:1:9>
+unknown '
+   '	Loc=<f:1:10>
+comment '/* c */'	Loc=<f:2:4>
+unknown ' '	Loc=<f:2:11>
+string_literal 'R"x(
+// not a comment
+/* nor this
+)x"'	Loc=<f:2:12>
+semi ';'	Loc=<f:5:4>
+unknown '
+'	Loc=<f:5:5>
+comment '// tail'	Loc=<f:6:1>
+unknown '
+'	Loc=<f:6:8>
+r_brace '}'	Loc=<f:7:1>	 [StartOfLine]
