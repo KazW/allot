@@ -5,6 +5,7 @@
 #include "domain/budgets.h"
 #include "domain/week.h"
 #include "infra/paths.h"
+#include "infra/system/zone.h"
 #include "runtime.h"
 
 #include <QCoreApplication>
@@ -145,8 +146,9 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
                            && number <= std::numeric_limits<int>::max();
         const auto week =
             value.isString() || whole
-                ? Weeks::parse(value.isString() ? value.toString() : QString::number(static_cast<int>(number)),
-                               QTimeZone::systemTimeZone())
+                ? Weeks::parse(
+                      (value.isString() ? value.toString() : QString::number(static_cast<int>(number))).toStdString(),
+                      SystemZone())
                 : std::nullopt;
         if (!week) {
             *isError = true;

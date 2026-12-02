@@ -12,6 +12,7 @@
 #include <QtTest>
 #include <unistd.h>
 #include <cstdint>
+#include <limits>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
@@ -37,6 +38,7 @@
 #include "infra/omarchy/translator.h"
 #include "infra/claude/plan.h"
 #include "infra/sqlite/store.h"
+#include "infra/system/zone.h"
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
 
@@ -2981,18 +2983,16 @@ class AllotTests : public QObject {
 
     void aDateNamesTheWeekHoldingItsNoon() {
         // Fixed offsets, so the test doesn't depend on a zone database.
-        const QTimeZone mountain(QByteArray("UTC-07:00"));
-        const QTimeZone tokyo(QByteArray("UTC+09:00"));
-        const QDate date(2026, 11, 3);
+        const SystemZone mountain{QTimeZone(QByteArray("UTC-07:00"))};
+        const SystemZone tokyo{QTimeZone(QByteArray("UTC+09:00"))};
+        const CivilDate date{2026, 11, 3};
         // The same date is a different moment in each zone, so a different week can hold it.
-        QCOMPARE(Weeks::noon(date, mountain),
-                 QDateTime(QDate(2026, 11, 3), QTime(19, 0), QTimeZone::UTC).toMSecsSinceEpoch());
-        QCOMPARE(Weeks::noon(date, tokyo),
-                 QDateTime(QDate(2026, 11, 3), QTime(3, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(mountain.noon(date), QDateTime(QDate(2026, 11, 3), QTime(19, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(tokyo.noon(date), QDateTime(QDate(2026, 11, 3), QTime(3, 0), QTimeZone::UTC).toMSecsSinceEpoch());
         // A reset at Tuesday 22:00 in UTC-7 (05:00 UTC Wednesday) leaves Tuesday's noon in the week before it.
         const std::int64_t reset = QDateTime(QDate(2026, 11, 4), QTime(5, 0), QTimeZone::UTC).toMSecsSinceEpoch();
-        QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(date, mountain)).end, reset);
-        QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(QDate(2026, 11, 4), mountain)).start, reset);
+        QCOMPARE(Weeks::holding(reset, Week, mountain.noon(date)).end, reset);
+        QCOMPARE(Weeks::holding(reset, Week, mountain.noon({2026, 11, 4})).start, reset);
 
         QCOMPARE(Weeks::parse("-1", mountain).value_or(WeekRequest{99, 0}).offset, -1);
         const auto now = Weeks::parse("0", mountain);
@@ -3000,7 +3000,132 @@ class AllotTests : public QObject {
         QVERIFY(!Weeks::parse("1", mountain));
         QVERIFY(!Weeks::parse("last", mountain));
         QVERIFY(!Weeks::parse("2026-13-40", mountain));
-        QCOMPARE(Weeks::parse("2026-11-03", mountain).value_or(WeekRequest{}).at, Weeks::noon(date, mountain));
+        QCOMPARE(Weeks::parse("2026-11-03", mountain).value_or(WeekRequest{}).at, mountain.noon(date));
+    }
+
+    void weekTextIsParsedAsQtParsedIt_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<bool>("valid");
+        QTest::addColumn<int>("offset");
+        QTest::addColumn<QString>("date");  // yyyy-MM-dd, when the text names a date
+        QTest::newRow("this week") << "0" << true << 0 << "";
+        QTest::newRow("signed zero") << "-0" << true << 0 << "";
+        QTest::newRow("plus zero") << "+0" << true << 0 << "";
+        QTest::newRow("padded step") << " -2 " << true << -2 << "";
+        QTest::newRow("tab padded") << "\t-1\n" << true << -1 << "";
+        QTest::newRow("int minimum") << "-2147483648" << true << std::numeric_limits<int>::min() << "";
+        QTest::newRow("forward") << "+1" << false << 0 << "";
+        QTest::newRow("padded forward") << " 2" << false << 0 << "";
+        QTest::newRow("past int") << "2147483648" << false << 0 << "";
+        QTest::newRow("far past int") << "99999999999" << false << 0 << "";
+        QTest::newRow("empty") << "" << false << 0 << "";
+        QTest::newRow("sign only") << "-" << false << 0 << "";
+        QTest::newRow("exponent") << "1e2" << false << 0 << "";
+        QTest::newRow("hex") << "0x10" << false << 0 << "";
+        QTest::newRow("fullwidth digits") << QString::fromUtf8("\xef\xbc\x90\xef\xbc\x90") << false << 0 << "";
+        QTest::newRow("no-break space") << QString::fromUtf8("\xc2\xa0-1") << false << 0 << "";
+        QTest::newRow("date") << "2026-11-03" << true << 0 << "2026-11-03";
+        QTest::newRow("trailing space") << "2026-11-03 " << true << 0 << "2026-11-03";
+        QTest::newRow("with time") << "2026-11-03T10:00" << true << 0 << "2026-11-03";
+        QTest::newRow("other separators") << "2026/11/03" << true << 0 << "2026-11-03";
+        QTest::newRow("dots") << "2026.11.03" << true << 0 << "2026-11-03";
+        QTest::newRow("letter after") << "2026-11-03x" << true << 0 << "2026-11-03";
+        QTest::newRow("first day") << "0001-01-01" << true << 0 << "0001-01-01";
+        QTest::newRow("last day") << "9999-12-31" << true << 0 << "9999-12-31";
+        QTest::newRow("leap day") << "2028-02-29" << true << 0 << "2028-02-29";
+        QTest::newRow("century leap day") << "2000-02-29" << true << 0 << "2000-02-29";
+        QTest::newRow("not a leap day") << "2026-02-29" << false << 0 << "";
+        QTest::newRow("century not leap") << "1900-02-29" << false << 0 << "";
+        QTest::newRow("day 30 of February") << "2026-02-30" << false << 0 << "";
+        QTest::newRow("day 31 of April") << "2026-04-31" << false << 0 << "";
+        QTest::newRow("month 13") << "2026-13-01" << false << 0 << "";
+        QTest::newRow("day 0") << "2026-11-00" << false << 0 << "";
+        QTest::newRow("month 0") << "2026-00-10" << false << 0 << "";
+        QTest::newRow("year 0") << "0000-01-01" << false << 0 << "";
+        QTest::newRow("short parts") << "2026-1-3" << false << 0 << "";
+        QTest::newRow("no separators") << "20261103" << false << 0 << "";
+        QTest::newRow("leading space") << " 2026-11-03" << false << 0 << "";
+        QTest::newRow("signed year") << "+2026-11-03" << false << 0 << "";
+        QTest::newRow("symbol separator") << "2026+11+03" << false << 0 << "";
+        QTest::newRow("signed month") << "2026-+1-03" << false << 0 << "";
+        QTest::newRow("digit after") << "2026-11-033" << false << 0 << "";
+    }
+
+    // The text rules were Qt's (QString::toInt, QDate::fromString); this holds the
+    // standard-library version to the same answers.
+    void weekTextIsParsedAsQtParsedIt() {
+        QFETCH(QString, text);  // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(bool, valid);    // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, offset);    // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(QString, date);  // NOLINT(misc-const-correctness): QFETCH declares it
+        const SystemZone utc{QTimeZone::UTC};
+        const auto request = Weeks::parse(text.toStdString(), utc);
+        QCOMPARE(request.has_value(), valid);
+        if (!valid)
+            return;
+        const WeekRequest got = request.value_or(WeekRequest{99, 99});
+        QCOMPARE(got.offset, offset);
+        if (date.isEmpty()) {
+            QCOMPARE(got.at, 0);
+            return;
+        }
+        const QDate d = QDate::fromString(date, Qt::ISODate);
+        QCOMPARE(got.at, QDateTime(d, QTime(12, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+    }
+
+    // The zone's own rules decide where a date's noon is: a day with a clock
+    // change, and a zone whose standard time itself changed. The tz database
+    // on the machine is the oracle, so the test reads the rule rather than
+    // assuming it.
+    void noonFollowsTheZoneDatabase_data() {
+        QTest::addColumn<QByteArray>("zone");
+        QTest::addColumn<int>("year");
+        QTest::addColumn<int>("month");
+        QTest::addColumn<int>("day");
+        QTest::addColumn<QString>("utc");  // the expected moment, ISO in UTC
+        // Spring forward 2026-03-08 in Alberta: the day before is MST (UTC-7), the day itself MDT (UTC-6).
+        QTest::newRow("Edmonton before spring forward")
+            << QByteArray("America/Edmonton") << 2026 << 3 << 7 << "2026-03-07T19:00:00Z";
+        QTest::newRow("Edmonton spring forward day")
+            << QByteArray("America/Edmonton") << 2026 << 3 << 8 << "2026-03-08T18:00:00Z";
+        // 2026-11-01: Edmonton's offset rule changes. Clocks go back to UTC-6 and stay (tz 2026 data), so noon on
+        // the day before (MDT, UTC-6) and on the day itself (CST, UTC-6) are both 18:00 UTC.
+        QTest::newRow("Edmonton last day of daylight time")
+            << QByteArray("America/Edmonton") << 2026 << 10 << 31 << "2026-10-31T18:00:00Z";
+        QTest::newRow("Edmonton day the rule changes")
+            << QByteArray("America/Edmonton") << 2026 << 11 << 1 << "2026-11-01T18:00:00Z";
+        // Winter noon is UTC-6 (new rule) rather than the UTC-7 of 2025.
+        QTest::newRow("Edmonton winter 2026")
+            << QByteArray("America/Edmonton") << 2026 << 12 << 15 << "2026-12-15T18:00:00Z";
+        QTest::newRow("Edmonton winter 2025")
+            << QByteArray("America/Edmonton") << 2025 << 12 << 15 << "2025-12-15T19:00:00Z";
+        // Europe: fall back 2026-10-25 (CEST to CET).
+        QTest::newRow("Berlin before fall back")
+            << QByteArray("Europe/Berlin") << 2026 << 10 << 24 << "2026-10-24T10:00:00Z";
+        QTest::newRow("Berlin fall back day")
+            << QByteArray("Europe/Berlin") << 2026 << 10 << 25 << "2026-10-25T11:00:00Z";
+    }
+
+    void noonFollowsTheZoneDatabase() {
+        QFETCH(QByteArray, zone);  // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, year);         // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, month);        // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, day);          // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(QString, utc);      // NOLINT(misc-const-correctness): QFETCH declares it
+        const QTimeZone tz(zone);
+        if (!tz.isValid())
+            QSKIP("the tz database has no such zone");
+        // Older tz data has Edmonton going back to UTC-7 for the winter of 2026.
+        const bool newRule =
+            tz.offsetFromUtc(QDateTime(QDate(2026, 12, 15), QTime(12, 0), QTimeZone::UTC)) == -6 * 3600;
+        if (zone == "America/Edmonton" && year == 2026 && month >= 11 && !newRule)
+            QSKIP("this tz database predates Alberta's 2026 change");
+        const SystemZone system{tz};
+        QCOMPARE(system.noon({year, month, day}), QDateTime::fromString(utc, Qt::ISODate).toMSecsSinceEpoch());
+        // And through the week rules: the date names the week holding that noon.
+        const QString text =
+            QStringLiteral("%1-%2-%3").arg(year).arg(month, 2, 10, QLatin1Char('0')).arg(day, 2, 10, QLatin1Char('0'));
+        QCOMPARE(Weeks::parse(text.toStdString(), system).value_or(WeekRequest{}).at, system.noon({year, month, day}));
     }
 
     // A week with readings: the plan's level at its end is shared out among the
