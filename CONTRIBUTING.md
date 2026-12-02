@@ -85,8 +85,10 @@ mise run install   # build the Arch package and install it with pacman
 | `lint:layers` | `src/domain` includes no infrastructure (files, processes, SQL, network, QML) and `src/app` includes nothing from `src/infra` |
 | `lint:std-core` | files in `src/domain` and `src/app` that have been moved to the standard library stay free of Qt (the ratchet list is `.mise/std-core-pending`) |
 
-A check that misfires on a Qt idiom gets a `NOLINT(check): reason` on that
-line. Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
+A check that misfires on a Qt idiom gets a `NOLINT(check): D<n>, reason` on
+that line, where `D<n>` is an existing deviation in section 6 of
+`docs/code-standards.md`. A new deviation merges in its own pull request
+before anything refers to it. Turning one off for good is a change to `.clang-tidy` or `.qmllint.ini`
 and needs a reason written next to it.
 
 Every change comes with tests: Qt Test cases in `tests/allot_tests.cpp` for the
