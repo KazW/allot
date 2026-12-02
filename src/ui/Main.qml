@@ -403,9 +403,14 @@ ApplicationWindow {
                 font.family: theme.fontFamily
                 font.pixelSize: 11
                 color: win.reserveState === "reached" ? theme.danger : win.reserveState === "near" ? theme.warning : theme.dim
-                text: qsTr("reserve  %1 held back for reserve users").arg(win.reserved.map(w => qsTr(w.label) + " " + win.pct(w.reserve, 0)).join(" · "))
-                      + (win.reserveState === "reached" ? " · " + qsTr("reached: every other project is blocked")
-                         : win.reserveState === "near" ? " · " + qsTr("about to be reached") : "")
+                text: {
+                    const held = win.reserved.map(w => qsTr(w.label) + " " + win.pct(w.reserve, 0)).join(" · ")
+                    if (win.reserveState === "reached")
+                        return qsTr("reserve  %1 held back for reserve users · reached: every other project is blocked").arg(held)
+                    if (win.reserveState === "near")
+                        return qsTr("reserve  %1 held back for reserve users · about to be reached").arg(held)
+                    return qsTr("reserve  %1 held back for reserve users").arg(held)
+                }
             }
 
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
