@@ -20,7 +20,7 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
     const auto locate = [&] {
         for (const QString &directory : std::as_const(directories))
             if (!result.project)
-                if (const ProjectUsage *p = result.report.find(directory))
+                if (const ProjectUsage *p = result.report.find(toStd(directory)))
                     result.project = *p;
     };
     result.report = m_reports.build(budgets, {account});

@@ -43,6 +43,7 @@
 #include "infra/system/zone.h"
 #include "qtjson.h"
 #include "qtstd.h"
+#include "reportjson.h"
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
 
@@ -266,7 +267,7 @@ class AllotTests : public QObject {
         for (const QString &directory : directories) {
             const QString clean = QDir::cleanPath(directory);
             const bool inside = clean == "/work/app" || clean.startsWith("/work/app/");
-            QVERIFY2((report.find(directory) != nullptr) == inside, qPrintable(directory));
+            QVERIFY2((report.find(toStd(directory)) != nullptr) == inside, qPrintable(directory));
         }
     }
 
@@ -666,7 +667,7 @@ class AllotTests : public QObject {
         weekly.known = true;
         weekly.current = 0;
         QVERIFY(weekly.shown());
-        QCOMPARE(Report::windowJson(session).value("shown").toBool(), true);
+        QCOMPARE(windowJson(session).value("shown").toBool(), true);
     }
 
     // Plans by their current names (Oct 30 2026: Max 20x became Ultra, Max
@@ -757,7 +758,7 @@ class AllotTests : public QObject {
         const ProjectUsage *p = named.find("/work/api");
         QCOMPARE(p->name, QString("payments"));
         QVERIFY(p->renamed);
-        QCOMPARE(named.projectJson(*p).value("name").toString(), QString("payments"));
+        QCOMPARE(projectJson(named, *p).value("name").toString(), QString("payments"));
         // The budget and history are untouched.
         QCOMPARE(p->usage("weekly").budget, 30.0);
         QCOMPARE(p->usage("weekly").percent, before.find("/work/api")->usage("weekly").percent);
@@ -785,7 +786,7 @@ class AllotTests : public QObject {
         QVERIFY(qAbs(s->usage("weekly").percent - (old + current)) < 1e-6);
         QCOMPARE(s->total.output,
                  split.find("/work/storefront")->total.output + split.find("/work/old-storefront")->total.output);
-        QCOMPARE(s->merged, QStringList{"/work/old-storefront"});
+        QCOMPARE(s->merged, std::vector<std::string>{"/work/old-storefront"});
         // The target had no budget, so the merged project's carries over.
         QCOMPARE(s->usage("weekly").budget, 25.0);
         // A merged path, and anything under it, is its target.
@@ -846,11 +847,11 @@ class AllotTests : public QObject {
         QCOMPARE(budgets.mergedInto("/work/api"), (QStringList{"/work/old-storefront", "/work/storefront"}));
         const Report r = projectsReport(dir, budgets);
         QCOMPARE(r.projects.size(), 1);
-        QCOMPARE(r.projects.first().name, QString("payments"));
+        QCOMPARE(r.projects.front().name, std::string("payments"));
         QCOMPARE(r.find("/work/old-storefront/x")->path, QString("/work/api"));
-        QCOMPARE(r.projects.first().usage("weekly").budget, 10.0);
+        QCOMPARE(r.projects.front().usage("weekly").budget, 10.0);
         // Together they hold all of the plan's 60% the projects explain.
-        QVERIFY(qAbs(r.projects.first().usage("weekly").percent - 60) < 1e-6);
+        QVERIFY(qAbs(r.projects.front().usage("weekly").percent - 60) < 1e-6);
     }
 
     // The budget that governs a target is the first merged one, not the
@@ -1403,7 +1404,7 @@ class AllotTests : public QObject {
         QCOMPARE(a->primaryByModel.size(), 1);
 
         // The JSON has a key per declared window, none for any other.
-        const QJsonObject json = r.toJson();
+        const QJsonObject json = reportJson(r);
         QVERIFY(json.contains("fake.week") && json.contains("fake.day"));
         QVERIFY(!json.contains("weekly") && !json.contains("fable"));
         QCOMPARE(json.value("windows").toArray().size(), 2);
@@ -1665,7 +1666,7 @@ class AllotTests : public QObject {
         const FakeClock clock(w.start + (4 * Hour) + (10 * Minute));
         const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
         const auto share = [&](const Report &r, const QString &path) {
-            return r.find(path)->usage("fake.week").percent;
+            return r.find(toStd(path))->usage("fake.week").percent;
         };
         Budgets budgets;
         const Report split = reports.build(budgets);
@@ -1823,12 +1824,12 @@ class AllotTests : public QObject {
         const ProjectUsage *a = r.find("/p/a");
         QVERIFY(a);
         QCOMPARE(a->usage("fake.week").budget, 40.0);
-        QVERIFY(a->usage("fake.week").budgetFollows.isEmpty());
+        QVERIFY(a->usage("fake.week").budgetFollows.empty());
         QCOMPARE(a->usage("fake.day").budget, 40.0);
         QCOMPARE(a->usage("fake.day").budgetFollows, QString("fake.week"));
         QCOMPARE(a->usage("fake.day").state(), QString("over"));
         QCOMPARE(a->usage("fake.week").state(), QString("ok"));
-        const QJsonObject project = r.toJson().value("projects").toArray().first().toObject();
+        const QJsonObject project = reportJson(r).value("projects").toArray().first().toObject();
         QCOMPARE(project.value("fake.day").toObject().value("budget").toDouble(), 40.0);
         QCOMPARE(project.value("fake.day").toObject().value("budgetSource").toString(), QString("follows"));
         QCOMPARE(project.value("fake.day").toObject().value("budgetFollows").toString(), QString("fake.week"));
@@ -1845,10 +1846,10 @@ class AllotTests : public QObject {
         budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 90}}));
         r = reports.build(budgets);
         QCOMPARE(r.find("/p/a")->usage("fake.day").budget, 90.0);
-        QVERIFY(r.find("/p/a")->usage("fake.day").budgetFollows.isEmpty());
+        QVERIFY(r.find("/p/a")->usage("fake.day").budgetFollows.empty());
         QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
         budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 40}}));
-        QVERIFY(reports.build(budgets).find("/p/a")->usage("fake.day").budgetFollows.isEmpty());
+        QVERIFY(reports.build(budgets).find("/p/a")->usage("fake.day").budgetFollows.empty());
 
         // A budget with no primary share leaves the other windows without one.
         budgets.set("/p/a", Budget::of({{"fake.day", 90}}));
@@ -2611,10 +2612,10 @@ class AllotTests : public QObject {
         QCOMPARE(r.primary().spec.id, QString("fake.week"));
         QVERIFY(r.window("fake.week")->spec.primary);
         QVERIFY(!r.window("fake.day")->spec.primary);
-        QCOMPARE(r.shownWindows().first()->spec.id, QString("fake.week"));
-        QVERIFY(r.find("/p/a")->primaryByModel.contains("opus"));
+        QCOMPARE(r.shownWindows().front()->spec.id, std::string("fake.week"));
+        QVERIFY(r.find("/p/a")->primaryByModel.count("opus") > 0);
         QVERIFY(r.find("/p/a")->lists(*r.window("fake.week")));
-        const QJsonArray listed = r.toJson().value("windows").toArray();
+        const QJsonArray listed = reportJson(r).value("windows").toArray();
         QVERIFY(listed.first().toObject().value("primary").toBool());
     }
 
@@ -2679,7 +2680,7 @@ class AllotTests : public QObject {
         QCOMPARE(a.budget, 50.0);
         QVERIFY(!a.budgetDefault);
         QVERIFY(r.active(*r.find("/p/b")));  // it used the week
-        QCOMPARE(r.toJson()
+        QCOMPARE(reportJson(r)
                      .value("projects")
                      .toArray()
                      .first()
@@ -2751,7 +2752,7 @@ class AllotTests : public QObject {
         QCOMPARE(a->usage("fake.week").state(), state);
         // A reserve user may go on into the reserve.
         QCOMPARE(b->usage("fake.week").state(), QString("none"));
-        QVERIFY(b->usage("fake.week").reserve.isEmpty());
+        QVERIFY(b->usage("fake.week").reserve.empty());
         if (state == "over") {
             QCOMPARE(a->usage("fake.week").reserve, QString("reached"));
             QCOMPARE(a->remaining(), 0.0);
@@ -2781,7 +2782,7 @@ class AllotTests : public QObject {
         QCOMPARE(r.window("fake.week")->reserveState(), QString("reached"));
         QCOMPARE(r.window("fake.day")->reserve, 2.0);
         QCOMPARE(r.window("fake.day")->reserveState(), QString("near"));  // the line is at 98
-        QVERIFY(r.window("fake.day")->reserveFollows.isEmpty());
+        QVERIFY(r.window("fake.day")->reserveFollows.empty());
     }
 
     void aMergedProjectIsAReserveUserLikeItsBudgetIsGoverned() {
@@ -3231,12 +3232,12 @@ class AllotTests : public QObject {
         QCOMPARE(r.projects.size(), 2);
         QCOMPARE(r.projects[0].path, QString("/p/a"));
         QCOMPARE(r.projects[0].tokens.output, std::int64_t(700));
-        QCOMPARE(r.projects[0].byModel.value("m1").output, std::int64_t(700));
+        QCOMPARE(r.projects[0].byModel.at("m1").output, std::int64_t(700));
         QVERIFY(qAbs(r.projects[0].percent - 28.0) < 1e-6);
         QVERIFY(qAbs(r.projects[1].percent - 12.0) < 1e-6);
         QVERIFY(qAbs(r.projects[0].tokenShare - 70.0) < 1e-6);
-        QCOMPARE(r.toJson().value("known").toBool(), true);
-        QCOMPARE(r.toJson()
+        QCOMPARE(weekReportJson(r).value("known").toBool(), true);
+        QCOMPARE(weekReportJson(r)
                      .value("projects")
                      .toArray()
                      .first()
@@ -3250,7 +3251,7 @@ class AllotTests : public QObject {
         // A reading with no local usage in its week is all elsewhere.
         store.responses = {};
         const WeekReport away = weeks.build(Budgets(), {"main", {-1, 0}});
-        QVERIFY(away.ok() && away.known && away.projects.isEmpty());
+        QVERIFY(away.ok() && away.known && away.projects.empty());
         QCOMPARE(away.local, 0.0);
         QCOMPARE(away.elsewhere, 40.0);
         store.responses = {response(end - Week, "/p/a", 700), response(end - Hour, "/p/b", 300)};
@@ -3301,13 +3302,13 @@ class AllotTests : public QObject {
         QCOMPARE(r.projects[0].percent, -1.0);
         QCOMPARE(r.projects[0].tokenShare, 75.0);
         QCOMPARE(r.projects[1].tokenShare, 25.0);
-        const QJsonObject json = r.toJson();
+        const QJsonObject json = weekReportJson(r);
         QVERIFY(json.value("percent").isNull());
         QVERIFY(json.value("note").toString().contains("isn't known"));
 
         // Nothing was used the week before: an empty week, not an error.
         const WeekReport empty = weeks.build(Budgets(), {"main", {-3, 0}});
-        QVERIFY(empty.ok() && empty.projects.isEmpty());
+        QVERIFY(empty.ok() && empty.projects.empty());
         // And a week that hasn't happened has no report.
         QVERIFY(!weeks.build(Budgets(), {"main", {0, reset + Hour}}).ok());
     }
