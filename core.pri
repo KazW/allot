@@ -5,6 +5,8 @@
 
 INCLUDEPATH += $$PWD/src
 
+include($$PWD/hardening.pri)
+
 # Objects go in folders that mirror the sources: domain/report.cpp and
 # app/report.cpp would otherwise both build to report.o.
 CONFIG += object_parallel_to_source

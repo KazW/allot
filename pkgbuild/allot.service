@@ -3,6 +3,13 @@ Description=allot: reads Claude Code transcripts and warns when a project nears 
 After=graphical-session.target
 
 [Service]
+# glibc 2.34 moved its heap checking into libc_malloc_debug, which only the
+# preload turns on. check=3 validates the heap on every allocation and free and
+# aborts at the first sign of damage; the daemon is mostly idle, so the cost
+# doesn't matter. The checks follow child processes (notify-send, git), which
+# is harmless.
+Environment=LD_PRELOAD=libc_malloc_debug.so.0
+Environment=GLIBC_TUNABLES=glibc.malloc.check=3
 ExecStart=/usr/bin/allot daemon
 Restart=on-failure
 RestartSec=10
