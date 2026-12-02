@@ -164,9 +164,33 @@ WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QS
     // Nothing retained: the first report gets its normal allocation.
     if (plan >= 0 && adding > 0 && !out.projects.isEmpty())
         factor = std::min(1.0, std::max(0.0, plan - held) / adding);
+    // A held share can sit below what the fit now says the project used: the
+    // earlier reports ran on less of the reading or less imported usage (a
+    // first install reading weeks of history, the daemon catching up). Usage
+    // allot can see is not "elsewhere", so a share is lifted toward its fresh
+    // value with whatever the plan's reading still leaves. It is a floor,
+    // never a cut: nobody's falls, and the total stays within the reading.
+    QHash<QString, double> lift;
+    double lifting = 0;
+    if (plan >= 0) {
+        for (const QString &key : std::as_const(keys)) {
+            const double have = base.value(key) + (added.value(key) * factor);
+            if (const double gap = computed.value(key) - have; gap > 1e-9) {
+                lift[key] = gap;
+                lifting += gap;
+            }
+        }
+        double total = 0;
+        for (const QString &key : std::as_const(keys))
+            total += base.value(key) + (added.value(key) * factor);
+        const double room = std::max(0.0, plan - total);
+        const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
+        for (auto it = lift.begin(); it != lift.end(); ++it)
+            it.value() *= take;
+    }
     for (const QString &key : std::as_const(keys)) {
         ProjectShare &share = out.projects[key];
-        share.percent = base.value(key) + (added.value(key) * factor);
+        share.percent = base.value(key) + (added.value(key) * factor) + lift.value(key);
         const auto used = units.value(key);
         for (auto f = used.begin(); f != used.end(); ++f)
             share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());

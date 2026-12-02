@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build a calibrated, connected demo sandbox of made-up projects (build/sandbox/demo-TIME) and show its window: mise run sandbox:demo -- [--shot FILE]"
+#MISE description="Build a calibrated, connected demo sandbox of made-up projects (build/sandbox/demo-TIME) and show its window: mise run sandbox:demo -- [--bin PATH] [--shot FILE]"
 #MISE depends=["build"]
 set -euo pipefail
 
@@ -14,6 +14,7 @@ bin="$root/build/allot" shot=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
+    --bin) bin="$(realpath -- "${2:?--bin needs a path}")"; shift 2 ;;
     --) shift ;;
     *) echo "sandbox:demo: unknown argument $1" >&2; exit 1 ;;
   esac
@@ -83,6 +84,6 @@ sandbox_emit "$ALLOT_CLAUDE_DIR/.claude.json" 644 <<'J'
 J
 "$bin" claude status >/dev/null || { echo "sandbox:demo: the demo isn't connected" >&2; exit 1; }
 
-args=(--name "$name")
+args=(--name "$name" --bin "$bin")
 [[ -z $shot ]] || args+=(--shot "$shot")
 exec bash "$root/.mise/tasks/sandbox/window" "${args[@]}"
