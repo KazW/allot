@@ -451,7 +451,14 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     if (q.exec())
         while (q.next())
             current.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+    // Without all of what is stored the room can't be worked out: store
+    // nothing rather than something over the reading.
+    const bool read = q.lastError().type() == QSqlError::NoError;
     q.finish();
+    if (!read) {
+        tx.exec("ROLLBACK");
+        return failed;
+    }
     const QHash<QString, double> percents = roomedPercents(current, shares, reading);
     for (auto it = shares.projects.begin(); it != shares.projects.end(); ++it) {
         q.prepare("INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
