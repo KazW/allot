@@ -51,6 +51,7 @@ HEADERS += \
     $$PWD/src/domain/plan_source.h \
     $$PWD/src/domain/usage_store.h \
     $$PWD/src/domain/fit_cache.h \
+    $$PWD/src/domain/shares.h \
     $$PWD/src/domain/notification_log.h \
     $$PWD/src/domain/scan_ledger.h \
     $$PWD/src/infra/time.h \

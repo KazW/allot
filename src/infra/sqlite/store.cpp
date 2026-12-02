@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QSqlError>
 #include <QJsonDocument>
+#include <QScopeGuard>
+#include <cmath>
 #include <QSqlQuery>
 #include <QUuid>
 #include <array>
@@ -39,6 +41,22 @@ bool SqliteStore::migrate() {
     q.exec("PRAGMA synchronous=NORMAL");
     q.exec("PRAGMA user_version");
     const int version = q.next() ? q.value(0).toInt() : 0;
+    // The shares reports gave the projects, by window. Plain tables that
+    // nothing older reads, so they need no version of their own.
+    const std::array shareTables{
+        "CREATE TABLE IF NOT EXISTS share_windows(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
+        " start INTEGER NOT NULL, PRIMARY KEY(provider, account, window))",
+        "CREATE TABLE IF NOT EXISTS shares(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
+        " project TEXT NOT NULL, percent REAL NOT NULL, PRIMARY KEY(provider, account, window, project))",
+        "CREATE TABLE IF NOT EXISTS share_units(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
+        " project TEXT NOT NULL, family TEXT NOT NULL, units REAL NOT NULL,"
+        " PRIMARY KEY(provider, account, window, project, family))",
+    };
+    for (const char *statement : shareTables)
+        if (!q.exec(statement)) {
+            m_error = q.lastError().text();
+            return false;
+        }
     if (version >= 3)
         return true;
 
@@ -315,6 +333,119 @@ void SqliteStore::save(const QString &provider, const QString &account, const QS
     const QString key = "fit." + provider + "." + account + "." + window;
     setMeta(key, QString::fromUtf8(QJsonDocument(cached.fit.toJson()).toJson(QJsonDocument::Compact)));
     setMeta(key + ".at", QString::number(cached.at));
+}
+
+WindowShares SqliteStore::loadShares(const QString &provider, const QString &account, const QString &window) const {
+    WindowShares shares;
+    // One read transaction, so the start, percentages and counted units all
+    // come from the same saved state even when another process saves between.
+    QSqlQuery tx(m_db);
+    const bool inTx = tx.exec("BEGIN");
+    const auto end = qScopeGuard([&] {
+        if (inTx)
+            tx.exec("COMMIT");
+    });
+    QSqlQuery q(m_db);
+    q.prepare("SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
+    q.addBindValue(provider);
+    q.addBindValue(account);
+    q.addBindValue(window);
+    if (!q.exec() || !q.next())
+        return shares;
+    shares.start = q.value(0).toLongLong();
+    q.finish();
+    q.prepare("SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
+    q.addBindValue(provider);
+    q.addBindValue(account);
+    q.addBindValue(window);
+    if (q.exec())
+        while (q.next())
+            shares.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+    q.finish();
+    q.prepare("SELECT project, family, units FROM share_units WHERE provider = ? AND account = ? AND window = ?");
+    q.addBindValue(provider);
+    q.addBindValue(account);
+    q.addBindValue(window);
+    if (q.exec())
+        while (q.next())
+            shares.projects[q.value(0).toString()].counted[q.value(1).toString()] = q.value(2).toDouble();
+    return shares;
+}
+
+void SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
+                             const WindowShares &shares) {
+    // The daemon, the hook, the status line, MCP and the window all report in
+    // processes of their own, so a writer can be working from a report that
+    // is older than what is stored. Every value is written as the larger of
+    // the two, in one write transaction (BEGIN IMMEDIATE, as for alerts), so
+    // a stale writer can't lower a share or what it was worked out from. A
+    // window that starts later replaces the stored one; one that starts
+    // earlier is a stale writer's, and is dropped. Resets drift by up to two
+    // hours between sources, so starts that close are the same window.
+    QSqlQuery tx(m_db);
+    if (!tx.exec("BEGIN IMMEDIATE"))
+        return;
+    const auto bind = [&](QSqlQuery &q) {
+        q.addBindValue(provider);
+        q.addBindValue(account);
+        q.addBindValue(window);
+    };
+    bool ok = true;
+    QSqlQuery q(m_db);
+    q.prepare("SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
+    bind(q);
+    qint64 stored = 0;
+    bool known = false;
+    if (q.exec() && q.next()) {
+        known = true;
+        stored = q.value(0).toLongLong();
+    }
+    q.finish();
+    const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
+    if (known && !same && stored > shares.start) {
+        tx.exec("ROLLBACK");
+        return;
+    }
+    if (known && !same) {
+        for (const char *table : {"shares", "share_units"}) {
+            q.prepare(QString("DELETE FROM %1 WHERE provider = ? AND account = ? AND window = ?").arg(table));
+            bind(q);
+            ok = q.exec() && ok;
+            q.finish();
+        }
+    }
+    if (!same) {
+        q.prepare("INSERT INTO share_windows(provider, account, window, start) VALUES(?, ?, ?, ?)"
+                  " ON CONFLICT(provider, account, window) DO UPDATE SET start = excluded.start");
+        bind(q);
+        q.addBindValue(shares.start);
+        ok = q.exec() && ok;
+        q.finish();
+    }
+    for (auto it = shares.projects.begin(); it != shares.projects.end(); ++it) {
+        q.prepare("INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
+                  " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
+                  " percent = max(percent, excluded.percent)");
+        bind(q);
+        q.addBindValue(it.key());
+        q.addBindValue(it->percent);
+        ok = q.exec() && ok;
+        q.finish();
+        for (auto f = it->counted.begin(); f != it->counted.end(); ++f) {
+            q.prepare("INSERT INTO share_units(provider, account, window, project, family, units)"
+                      " VALUES(?, ?, ?, ?, ?, ?)"
+                      " ON CONFLICT(provider, account, window, project, family) DO UPDATE SET"
+                      " units = max(units, excluded.units)");
+            bind(q);
+            q.addBindValue(it.key());
+            q.addBindValue(f.key());
+            q.addBindValue(f.value());
+            ok = q.exec() && ok;
+            q.finish();
+        }
+    }
+    if (!tx.exec(ok ? "COMMIT" : "ROLLBACK"))
+        tx.exec("ROLLBACK");
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {

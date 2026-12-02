@@ -116,6 +116,47 @@ const char *const OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limi
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
             {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
 
+// The fake provider's plan over a week: every two hours one project works
+// for some blocks of usage and the plan's reading rises by the rate. The
+// rises are the steps the calibration fits.
+struct PlanWeek {
+    FakeUsageStore store;
+    FakeFitCache cache;
+    FakeProvider provider;
+    FakeWorkspaces workspaces;
+    ProjectNames names{workspaces};
+    qint64 start = 1'000'000'000'000;
+    qint64 resetsAt = start + Week;
+    double level = 0;
+
+    static Message response(qint64 ts, const QString &project, double blocks) {
+        Message m;
+        m.ts = ts;
+        m.project = project;
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = static_cast<qint64>(1000 * blocks);
+        return m;
+    }
+    void read(qint64 ts, double percent) {
+        Reading r;
+        r.ts = ts;
+        r.window = "fake.week";
+        r.percent = percent;
+        r.resetsAt = resetsAt;
+        r.source = "poll";
+        r.provider = "fake";
+        store.stored.append(r);
+    }
+    // The reading at the end of step k, after `blocks` of usage at the given rate.
+    void step(int k, const QString &project, double blocks, double rate) {
+        const qint64 t = start + (2 * Hour * k);
+        store.responses.append(response(t - (Hour / 2), project, blocks));
+        level += blocks * rate;
+        read(t, level);
+    }
+};
+
 bool saveBudgets(const Budgets &budgets, const QString &path) { return BudgetFile(path).save(budgets).ok(); }
 bool loadBudgets(Budgets &budgets, const QString &path) { return BudgetFile(path).load(budgets).ok(); }
 
@@ -1276,6 +1317,193 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(budgets), 1);
         QVERIFY(notifier.sent.first().title.contains("day"));
         QCOMPARE(service.notifyBudgets(budgets), 0);
+    }
+
+    // Within a window a project's tokens only grow, so its share must not
+    // move when it stops: not when the calibration refits (the fitted rate
+    // applied to everything already sent), and not while there is no fit and
+    // the plan's reading is split by what each project used.
+    void aStoppedProjectsShareHoldsWhileOthersWork_data() {
+        QTest::addColumn<int>("steps");
+        QTest::addColumn<int>("rateFalls");  // after this step
+        QTest::newRow("calibrated") << 16 << 8;
+        QTest::newRow("uncalibrated") << 5 << 2;
+    }
+    void aStoppedProjectsShareHoldsWhileOthersWork() {
+        QFETCH(int, steps);      // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, rateFalls);  // NOLINT(misc-const-correctness): QFETCH declares it
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        Budgets budgets;
+        budgets.set("/p/stopped", Budget::of({{"fake.week", 8}}));
+        double held = -1;
+        double busy = 0;
+        for (int k = 1; k <= steps; ++k) {
+            // The rate the plan charges falls part of the way through, so a
+            // fit or a split that starts from the first part is wrong about the rest.
+            const double rate = k <= rateFalls ? 5 : 2.5;
+            w.step(k, "/p/busy", 1, rate);
+            if (k == 2)
+                w.step(k, "/p/stopped", 2, rate);
+            if (k < 2)
+                continue;
+            clock.set(w.start + (2 * Hour * k) + (10 * Minute));
+            const Report r = reports.build(budgets, {{}, true});
+            const WindowUsage stopped = r.find("/p/stopped")->usage("fake.week");
+            const WindowUsage worker = r.find("/p/busy")->usage("fake.week");
+            if (held < 0)
+                held = stopped.percent;
+            QVERIFY2(qAbs(stopped.percent - held) < 1e-9,
+                     qPrintable(QString("step %1: %2 became %3").arg(k).arg(held).arg(stopped.percent)));
+            QCOMPARE(stopped.state(), QString("over"));
+            QVERIFY2(worker.percent >= busy - 1e-9, qPrintable(QString("step %1: busy fell").arg(k)));
+            busy = worker.percent;
+        }
+        QVERIFY(held > 8);
+    }
+
+    // A project first seen after others hold shares only gets what is left of
+    // the plan's reading: together they never add up to more than it.
+    void aNewProjectOnlyGetsWhatTheHeldSharesLeave() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        w.step(1, "/p/a", 1, 40);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        const Report first = reports.build(budgets);
+        QCOMPARE(first.find("/p/a")->usage("fake.week").percent, 40.0);
+        w.step(2, "/p/b", 1, 10);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const Report second = reports.build(budgets);
+        const double a = second.find("/p/a")->usage("fake.week").percent;
+        const double b = second.find("/p/b")->usage("fake.week").percent;
+        QVERIFY(a >= 40.0 - 1e-9);
+        QVERIFY2(a + b <= 50.0 + 1e-9, qPrintable(QString("%1 + %2 is over the plan's 50").arg(a).arg(b)));
+    }
+
+    // Resets drift between sources: a window that starts later than before is
+    // still the same one, and what a project sent in the part that dropped out
+    // must not hide the usage that comes next.
+    void aWindowStartThatDriftsForwardStillCountsNewUsage() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        w.store.responses.append(PlanWeek::response(w.start + (30 * Minute), "/p/a", 1));
+        w.level = 5;
+        w.step(1, "/p/a", 1, 5);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        const double before = reports.build(budgets).find("/p/a")->usage("fake.week").percent;
+        w.resetsAt += Hour;  // the next source puts the reset an hour later
+        w.step(2, "/p/a", 1, 5);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const double after = reports.build(budgets).find("/p/a")->usage("fake.week").percent;
+        QVERIFY2(after > before + 1e-9, qPrintable(QString("%1 did not grow from %2").arg(after).arg(before)));
+    }
+
+    // Reports are built by the daemon, the hook, the status line, MCP and the
+    // window, each in a process (a connection) of its own, so a writer can
+    // hold a report older than what another stored.
+    void theStoreKeepsTheHigherSharesWhoeverWritesLast_data() {
+        QTest::addColumn<bool>("higherFirst");
+        QTest::newRow("higher first") << true;
+        QTest::newRow("lower first") << false;
+    }
+    void theStoreKeepsTheHigherSharesWhoeverWritesLast() {
+        QFETCH(bool, higherFirst);  // NOLINT(misc-const-correctness): QFETCH declares it
+        const QTemporaryDir dir;
+        SqliteStore one(dir.filePath("allot.db"));
+        SqliteStore two(dir.filePath("allot.db"));
+        QCOMPARE(one.loadShares("claude", "main", "weekly").start, qint64(0));
+        const auto written = [](double percent, double units) {
+            WindowShares shares;
+            shares.start = 1234;
+            shares.projects.insert("/p/a", {percent, {{"opus", units}}});
+            return shares;
+        };
+        if (higherFirst) {
+            one.saveShares("claude", "main", "weekly", written(12.5, 300));
+            two.saveShares("claude", "main", "weekly", written(9, 200));
+        } else {
+            two.saveShares("claude", "main", "weekly", written(9, 200));
+            one.saveShares("claude", "main", "weekly", written(12.5, 300));
+        }
+        for (const SqliteStore *store : {&one, &two}) {
+            const WindowShares loaded = store->loadShares("claude", "main", "weekly");
+            QCOMPARE(loaded.start, qint64(1234));
+            QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
+            QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
+            QVERIFY(store->loadShares("claude", "main", "day").projects.isEmpty());
+        }
+        // A later window starts over; an earlier one is a stale writer's and is dropped.
+        WindowShares next = written(1, 10);
+        next.start = 1234 + Week;
+        two.saveShares("claude", "main", "weekly", next);
+        one.saveShares("claude", "main", "weekly", written(50, 900));
+        const WindowShares now = one.loadShares("claude", "main", "weekly");
+        QCOMPARE(now.start, 1234 + Week);
+        QCOMPARE(now.projects.value("/p/a").percent, 1.0);
+    }
+
+    // Each project is held as it was before a merge, so merging, unmerging and
+    // merging again gives back the same shares: the merged project's is the
+    // sum, and nobody keeps the other's.
+    void mergingAndUnmergingKeepsEachProjectsShare() {
+        PlanWeek w;
+        w.step(1, "/p/a", 1, 5);
+        w.step(2, "/p/b", 2, 5);
+        const FakeClock clock(w.start + (4 * Hour) + (10 * Minute));
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const auto share = [&](const Report &r, const QString &path) {
+            return r.find(path)->usage("fake.week").percent;
+        };
+        Budgets budgets;
+        const Report split = reports.build(budgets);
+        const double a = share(split, "/p/a");
+        const double b = share(split, "/p/b");
+        QVERIFY(a > 0 && b > a);
+        QString error;
+        for (int round = 0; round < 2; ++round) {
+            QVERIFY(budgets.merge("/p/b", "/p/a", &error));
+            // Usage while merged is the merged project's.
+            const Report merged = reports.build(budgets);
+            QVERIFY(qAbs(share(merged, "/p/a") - (a + b)) < 1e-9);
+            budgets.unmerge("/p/b");
+            const Report again = reports.build(budgets);
+            QVERIFY(qAbs(share(again, "/p/a") - a) < 1e-9);
+            QVERIFY(qAbs(share(again, "/p/b") - b) < 1e-9);
+        }
+    }
+
+    // The plan's reading already holds what was used before it was taken:
+    // a level that is read again later is the total, with nothing added for
+    // the usage between its first and its latest reading.
+    void aWindowsTotalIsItsLatestReadingPlusOnlyWhatCameAfter() {
+        PlanWeek w;
+        for (int k = 1; k <= 8; ++k)
+            w.step(k, "/p/busy", 1, 5);
+        const qint64 reached = w.start + (16 * Hour);
+        FakeClock clock(reached);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        QCOMPARE(reports.build(Budgets(), {{}, true}).window("fake.week")->current, 40.0);
+
+        // The same 40% is read again half an hour later; a response in between is in it.
+        w.store.responses.append(PlanWeek::response(reached + (10 * Minute), "/p/busy", 0.2));
+        w.read(reached + (30 * Minute), 40);
+        clock.set(reached + (31 * Minute));
+        Report r = reports.build(Budgets(), {{}, true});
+        QCOMPARE(r.window("fake.week")->current, 40.0);
+        QCOMPARE(r.window("fake.week")->reading, 40.0);
+
+        // Usage after the reading is added at the fitted rate: 0.4 of a block
+        // is 2 points, off by no more than the fit says it is.
+        w.store.responses.append(PlanWeek::response(reached + (40 * Minute), "/p/busy", 0.4));
+        clock.set(reached + (45 * Minute));
+        r = reports.build(Budgets(), {{}, true});
+        QVERIFY(r.window("fake.week")->fit.calibrated);
+        QVERIFY(qAbs(r.window("fake.week")->current - 42.0) <= r.window("fake.week")->fit.rmse + 1e-6);
     }
 
     // A window with no share of its own follows the primary window's.

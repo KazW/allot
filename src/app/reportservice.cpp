@@ -4,12 +4,13 @@
 #include "domain/window.h"
 
 #include <QJsonDocument>
+#include <QSet>
 #include <algorithm>
 
 namespace {
 struct Row {
     qint64 ts;
-    QString project, family, model;
+    QString origin, project, family, model;  // origin: the project before any merge
     Tokens tokens;
     double units;
     QString session;
@@ -19,7 +20,7 @@ QVector<Row> loadRows(const UsageReader &reader, const QString &provider, qint64
                       const Attribution &attribution, const Budgets *budgets = nullptr) {
     QVector<Row> rows;
     for (const Message &m : reader.messages(provider, since)) {
-        Row r{m.ts, m.project, m.family, m.model, m.tokens, 0, m.session};
+        Row r{m.ts, m.project, m.project, m.family, m.model, m.tokens, 0, m.session};
         if (attribution.account(r.session, r.ts) != account)
             continue;
         if (budgets)
@@ -86,8 +87,16 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
         if (r.percent > last.percent + 1e-9 || (std::abs(r.percent - last.percent) < 1e-9 && r.ts < last.ts))
             last = r;
     }
+    // The level is as of the latest reading that agrees with it, not of when
+    // it was first reached: what was used since then is already in a reading
+    // that still shows it, so adding it again would count it twice. Sources
+    // round differently, so a reading within a point below the level agrees.
+    qint64 confirmedAt = last.ts;
+    for (const Reading &r : readings)
+        if (std::llabs(r.resetsAt - last.resetsAt) <= 2LL * 3600 * 1000 && r.percent >= last.percent - 1.0)
+            confirmedAt = std::max(confirmedAt, r.ts);
     w.reading = last.percent;
-    w.readingAt = last.ts;
+    w.readingAt = confirmedAt;
     w.resetsAt = last.resetsAt;
     if (last.resetsAt > 0 && now >= last.resetsAt
         && (w.spec.reset == WindowSpec::Reset::OnUse || now >= last.resetsAt + length)) {
@@ -111,6 +120,58 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
         w.start = last.resetsAt - length;
     }
     w.known = true;
+}
+
+// A project's tokens only grow within a window, so its share does too. What a
+// project had at the last report stays; what it used since is priced by the fit
+// and split of now. Pricing all of it again would move a stopped project's
+// share whenever the fit or the other projects did. Projects are held as they
+// were before any merge. A project seen for the first time gets what the whole window's usage works out to now. The
+// plan's reading is still the total: new usage only takes what is left of it, so shares don't add up to more than the
+// plan has used, but nobody's falls below what they had.
+WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QString, double> &computed,
+                        const QHash<QString, QHash<QString, double>> &units, const Fit &fit, const Prices &prices,
+                        double scale, double plan) {
+    WindowShares out;
+    // Reset times drift by up to two hours between sources, so a window that
+    // starts within that of the stored one is the same.
+    const bool same = std::llabs(before.start - start) <= 2LL * 3600 * 1000;
+    out.start = same ? before.start : start;
+    if (same)
+        out.projects = before.projects;
+    QSet<QString> keys(out.projects.keyBegin(), out.projects.keyEnd());
+    keys.unite(QSet<QString>(computed.keyBegin(), computed.keyEnd()));
+    QHash<QString, double> base;
+    QHash<QString, double> added;
+    double held = 0;    // what retained projects already have
+    double adding = 0;  // what new projects and new usage would add
+    for (const QString &key : std::as_const(keys)) {
+        if (!out.projects.contains(key)) {
+            base[key] = 0;
+            added[key] = computed.value(key);
+            adding += added.value(key);
+            continue;
+        }
+        base[key] = out.projects.value(key).percent;
+        held += base[key];
+        const auto used = units.value(key);
+        for (auto f = used.begin(); f != used.end(); ++f)
+            if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
+                added[key] += fit.percentFor(f.key(), more, prices) * scale;
+        adding += added.value(key);
+    }
+    double factor = 1;
+    // Nothing retained: the first report gets its normal allocation.
+    if (plan >= 0 && adding > 0 && !out.projects.isEmpty())
+        factor = std::min(1.0, std::max(0.0, plan - held) / adding);
+    for (const QString &key : std::as_const(keys)) {
+        ProjectShare &share = out.projects[key];
+        share.percent = base.value(key) + (added.value(key) * factor);
+        const auto used = units.value(key);
+        for (auto f = used.begin(); f != used.end(); ++f)
+            share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());
+    }
+    return out;
 }
 
 // A window that starts with the next response and has ended: the one running
@@ -227,13 +288,27 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         // Each project's cost in this window, in the fit's percentage points
         // (or prior price units until it's calibrated).
         QHash<QString, double> estimate;
+        QHash<QString, QHash<QString, double>> units;  // by project before merging, then family
+        QHash<QString, double> original;               // the cost of each of those
+        // Retained counts were made from the stored window's start; resets drift
+        // between sources, so count units from that same boundary.
+        const bool trackable = w->resetsAt > 0;
+        const WindowShares before =
+            trackable ? m_cache.loadShares(m_provider.info().id, account, w->spec.id) : WindowShares();
+        const qint64 unitsFrom =
+            before.start > 0 && std::llabs(before.start - w->start) <= 2LL * 3600 * 1000 ? before.start : w->start;
         double local = 0;
         double sinceReading = 0;
         for (const auto &r : rows) {
-            if (r.ts < w->start || r.ts > now || !w->spec.counts(r.family))
+            if (r.ts > now || !w->spec.counts(r.family))
+                continue;
+            if (r.ts >= unitsFrom)
+                units[r.origin][r.family] += r.units;
+            if (r.ts < w->start)
                 continue;
             const double pct = w->fit.percentFor(r.family, r.units, m_provider.info().prices);
             estimate[r.project] += pct;
+            original[r.origin] += pct;
             local += pct;
             if (r.ts > w->readingAt)
                 sinceReading += pct;
@@ -262,9 +337,31 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
             scale = -1;  // No reading at all: tokens only.
         }
 
+        // A share only grows within a window (see holdShares). A window with
+        // no fixed run, where nothing says when it resets, has nothing to hold
+        // shares against.
+        const bool tracked = scale >= 0 && w->resetsAt > 0;
+        WindowShares held;
+        if (tracked) {
+            QHash<QString, double> computed;
+            for (auto it = original.begin(); it != original.end(); ++it)
+                computed.insert(it.key(), it.value() * scale);
+            held = holdShares(before, w->start, computed, units, w->fit, m_provider.info().prices, scale,
+                              w->known ? w->current : -1);
+        }
+        double given = 0;
         for (auto it = projects.begin(); it != projects.end(); ++it) {
             WindowUsage &u = it->windows[w->spec.id];
             u.percent = scale < 0 ? -1 : estimate.value(it.key()) * scale;
+            if (tracked) {
+                // Shares are held by the project as it was before merges, so an
+                // unmerge gives each back its own; a merged one is their sum.
+                u.percent = 0;
+                for (auto h = held.projects.begin(); h != held.projects.end(); ++h)
+                    if (budgets.resolve(h.key()) == it.key())
+                        u.percent += h->percent;
+            }
+            given += std::max(0.0, u.percent);
             const Budget b = budgets.effective(it.key());
             u.budget = b.effective(w->spec.id, primaryId);
             if (b.follows(w->spec.id, primaryId)) {
@@ -274,6 +371,14 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
                 else
                     u.budget = -1;
             }
+        }
+        if (tracked) {
+            if (w->fit.calibrated) {
+                w->local = given;
+                w->elsewhere = std::max(0.0, w->current - w->local);
+            }
+            if (!(held == before))
+                m_cache.saveShares(m_provider.info().id, account, w->spec.id, held);
         }
     }
 
