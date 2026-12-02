@@ -5,16 +5,16 @@
 #include <cstdint>
 
 void SessionService::recordSession(const SessionEvent &event, const QString &account) {
-    if (event.session.isEmpty() || account.isEmpty())
+    if (event.session.empty() || account.isEmpty())
         return;
-    m_store.recordSession({toStd(event.session), toStd(account), m_clock.now(), m_provider.info().id});
+    m_store.recordSession({event.session, toStd(account), m_clock.now(), m_provider.info().id});
 }
 
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
     SessionView result;
     QStringList directories;
-    for (const QString &directory : event.directories)
-        directories << toQt(m_provider.projects().canonical(toStd(directory)));
+    for (const std::string &directory : event.directories)
+        directories << toQt(m_provider.projects().canonical(directory));
     // The transcript's folder names the project exactly; the working
     // directories are the fallback.
     const auto locate = [&] {
@@ -36,8 +36,8 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
 }
 
 SessionView SessionService::statusLine(const SessionEvent &event) {
-    if (!event.transcript.isEmpty())
-        m_sync.scanUnit(event.transcript);
+    if (!event.transcript.empty())
+        m_sync.scanUnit(toQt(event.transcript));
 
     // The status line runs in the session's environment, so this is
     // the account whose plan the numbers describe.
@@ -47,13 +47,13 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, toStd(event.session));
-    QVector<Reading> readings = event.readings;
+    const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
+    std::vector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
         reading.account = toStd(account);
     }
-    m_readings.record(std::vector<Reading>(readings.begin(), readings.end()));
+    m_readings.record(readings);
 
     Budgets budgets;
     m_budgets.load(budgets);
@@ -61,8 +61,8 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
 }
 
 std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &event) {
-    if (!event.transcript.isEmpty())
-        m_sync.scanUnit(event.transcript);
+    if (!event.transcript.empty())
+        m_sync.scanUnit(toQt(event.transcript));
     Budgets budgets;
     if (!m_budgets.load(budgets).ok())
         return std::nullopt;

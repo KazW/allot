@@ -764,7 +764,7 @@ int calibration(const QStringList &args) {
     if (args.contains("--json")) {
         QJsonObject fits;
         for (const WindowState &w : r.windows)
-            fits.insert(toQt(w.spec.id), w.fit.toJson());
+            fits.insert(toQt(w.spec.id), fitJson(w.fit));
         printJson(fits);
         return 0;
     }
@@ -773,11 +773,11 @@ int calibration(const QStringList &args) {
         out() << toQt(w->spec.label) << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", "
               << w->fit.intervals << " steps, " << w->fit.outliers << " from elsewhere, ±"
               << QString::number(w->fit.rmse, 'f', 2) << " pts\n";
-        for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {
+        for (const auto &[family, rate] : w->fit.perUnit) {
             if (w->fit.calibrated)
-                out() << "  " << it.key() << ": 1M output tokens ≈ " << pct(it.value() * 5e6) << " of the plan\n";
+                out() << "  " << toQt(family) << ": 1M output tokens ≈ " << pct(rate * 5e6) << " of the plan\n";
             else
-                out() << "  " << it.key() << ": price ratio " << it.value() << "\n";
+                out() << "  " << toQt(family) << ": price ratio " << rate << "\n";
         }
     }
     out() << Qt::flush;
@@ -786,8 +786,7 @@ int calibration(const QStringList &args) {
 
 int statusLine() {
     Runtime runtime;
-    const SessionEvent event =
-        runtime.provider().integration().sessionEvent(QJsonDocument::fromJson(readStdin()).object());
+    const SessionEvent event = runtime.provider().integration().sessionEvent(readStdin().toStdString());
     if (!runtime.open()) {
         out() << "allot: " << runtime.error() << Qt::endl;
         return 0;
@@ -844,8 +843,7 @@ int hook() {
     // Never stop someone's work because allot itself broke: any failure here
     // lets the prompt through.
     Runtime runtime;
-    const SessionEvent event =
-        runtime.provider().integration().sessionEvent(QJsonDocument::fromJson(readStdin()).object());
+    const SessionEvent event = runtime.provider().integration().sessionEvent(readStdin().toStdString());
     if (!runtime.open())
         return 0;
     const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
@@ -949,27 +947,31 @@ int providerCommand(const QString &providerId, const QStringList &args) {
     if (action == "status") {
         const SetupStatus s = integration.status();
         if (json) {
-            printJson(s.toJson());
+            printJson(setupStatusJson(s));
         } else {
             for (const SetupPart &part : s.parts)
-                out() << part.label.leftJustified(12) << " " << part.state << "\n";
+                out() << toQt(part.label).leftJustified(12) << " " << toQt(part.state) << "\n";
             out() << Qt::flush;
         }
         return s.connected() ? 0 : 1;
     }
     SetupResult result;
     if (action == "setup")
-        result = integration.connect({QCoreApplication::applicationFilePath(), args.contains("--replace-statusline")});
+        result = integration.connect(
+            {toStd(QCoreApplication::applicationFilePath()), args.contains("--replace-statusline")});
     else if (action == "remove")
         result = integration.disconnect();
     else
         return fail("Unknown " + providerId + " action " + action + "; use setup, remove, or status", json);
     if (!result.ok())
-        return fail(result.error, json);
+        return fail(toQt(result.error), json);
+    QStringList done;
+    for (const std::string &line : result.done)
+        done << toQt(line);
     if (json)
-        printJson({{"ok", true}, {"done", QJsonArray::fromStringList(result.done)}});
+        printJson({{"ok", true}, {"done", QJsonArray::fromStringList(done)}});
     else
-        out() << (result.done.isEmpty() ? QStringLiteral("Already done.") : result.done.join("\n")) << Qt::endl;
+        out() << (done.isEmpty() ? QStringLiteral("Already done.") : done.join("\n")) << Qt::endl;
     return 0;
 }
 }

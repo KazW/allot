@@ -228,7 +228,7 @@ QVariantMap Backend::provider() const {
 }
 
 void Backend::refreshIntegration() {
-    const QVariantMap integration = m_runtime.provider().integration().status().toJson().toVariantMap();
+    const QVariantMap integration = setupStatusJson(m_runtime.provider().integration().status()).toVariantMap();
     if (integration != m_integration) {
         m_integration = integration;
         emit integrationChanged();
@@ -353,9 +353,9 @@ void Backend::redo() {
 
 void Backend::connectAgent() {
     const SetupResult result =
-        m_runtime.provider().integration().connect({QCoreApplication::applicationFilePath(), false});
+        m_runtime.provider().integration().connect({toStd(QCoreApplication::applicationFilePath()), false});
     if (!result.ok())
-        setProblem(result.error);
+        setProblem(toQt(result.error));
     else
         emit message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
                          .arg(m_runtime.info().name));
