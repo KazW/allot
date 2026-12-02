@@ -1414,7 +1414,7 @@ class AllotTests : public QObject {
     void importedUsageStaysWithItsProjectsAsTheReadingRises() {
         PlanWeek w;
         const qint64 now = w.start + (20 * Hour);
-        FakeClock clock(now);
+        const FakeClock clock(now);
         const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
         const Budgets budgets;
         // Everything the projects sent is in the store before any report.
