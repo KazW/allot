@@ -6,5 +6,5 @@
 // project they belong to.
 class ClaudeProjects : public ProjectResolver {
   public:
-    [[nodiscard]] QString canonical(const QString &directory) const override;
+    [[nodiscard]] std::string canonical(const std::string &directory) const override;
 };

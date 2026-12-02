@@ -4,8 +4,10 @@
 #include "domain/plan_source.h"
 #include "domain/usage_store.h"
 
+#include <QString>
 #include <QVector>
 #include <utility>
+#include <vector>
 
 // Takes the plan's official readings into the store.
 class ReadingService {
@@ -16,7 +18,7 @@ class ReadingService {
     // Stores the readings that changed since the last one of their series (or
     // are five minutes newer), so an idle status line doesn't flood the
     // store. Returns how many were stored.
-    int record(const QVector<Reading> &readings);
+    int record(const std::vector<Reading> &readings);
     // Records whatever a source holds now.
     int import(const PlanSource &source, const QString &primary);
 

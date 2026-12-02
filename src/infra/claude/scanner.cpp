@@ -162,8 +162,8 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
                 o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
             const std::int64_t ts =
                 QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
-            for (const Reading &hit : Readings::fromLimitMessage(text, ts, o.value("sessionId").toString()))
-                batch.readings.push_back(hit);
+            const std::vector<Reading> hits = Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
+            batch.readings.insert(batch.readings.end(), hits.begin(), hits.end());
             continue;
         }
         Message m;

@@ -6,5 +6,5 @@
 // <name>/.bare, with every checkout beside it.
 class GitWorkspace : public WorkspaceProbe {
   public:
-    [[nodiscard]] bool holdsCheckouts(const QString &directory) const override;
+    [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override;
 };

@@ -1,6 +1,7 @@
 #include "infra/claude/accounts.h"
 
 #include "infra/claude/paths.h"
+#include "qtstd.h"
 
 #include <QDir>
 #include <QFile>
@@ -60,7 +61,7 @@ QString ClaudeAccounts::planName(const QJsonObject &account, const QString &fall
 }
 
 Accounts ClaudeAccounts::accounts() const {
-    QVector<Account> list;
+    std::vector<Account> list;
     QString active;
     QFile file(ClaudePaths::omarchyAccounts());
     if (file.open(QIODevice::ReadOnly)) {
@@ -68,66 +69,68 @@ Accounts ClaudeAccounts::accounts() const {
         active = registry.value("active").toString();
         for (const auto &value : registry.value("accounts").toArray()) {
             const QJsonObject o = value.toObject();
-            Account account{o.value("id").toString(), o.value("label").toString(), o.value("home").toString(),
-                            o.value("plan").toString(), o.value("primary").toBool()};
-            if (account.id.isEmpty())
+            Account account{toStd(o.value("id").toString()), toStd(o.value("label").toString()),
+                            toStd(o.value("home").toString()), toStd(o.value("plan").toString()),
+                            o.value("primary").toBool()};
+            if (account.id.empty())
                 continue;
             // The primary account keeps the login where the CLI put it.
-            const bool defaultHome = account.home.isEmpty();
+            const bool defaultHome = account.home.empty();
             if (defaultHome)
-                account.home = QDir::homePath() + "/.claude";
+                account.home = toStd(QDir::homePath() + "/.claude");
             // The registry's plan is from when the account was added, so it
             // misses upgrades; Claude Code keeps its profile current.
-            account.plan = planName(profile(account.home, defaultHome), account.plan);
-            list.append(account);
+            account.plan = toStd(planName(profile(toQt(account.home), defaultHome), toQt(account.plan)));
+            list.push_back(account);
         }
     }
-    if (list.isEmpty())
-        list.append({"main", "Main", ClaudePaths::dir(), planName(profile(ClaudePaths::dir(), true)), true});
-    return {list, active};
+    if (list.empty())
+        list.push_back(
+            {"main", "Main", toStd(ClaudePaths::dir()), toStd(planName(profile(ClaudePaths::dir(), true))), true});
+    return {list, toStd(active)};
 }
 
-QString ClaudeAccounts::forHome(const Accounts &accounts, const QString &home) {
+std::string ClaudeAccounts::forHome(const Accounts &accounts, const QString &home) {
     if (home.isEmpty())
         return accounts.primary();
     const QString wanted = canonical(home);
     for (const auto &account : accounts.all())
-        if (canonical(account.home) == wanted)
+        if (canonical(toQt(account.home)) == wanted)
             return account.id;
     return {};
 }
 
-QString ClaudeAccounts::currentAccount() const {
+std::string ClaudeAccounts::currentAccount() const {
     const Accounts known = accounts();
     for (const char *name : {"CLAUDE_CONFIG_DIR", "OMARCHY_AGENT_CLAUDE_HOME"}) {
         if (qEnvironmentVariableIsSet(name)) {
-            const QString id = forHome(known, qEnvironmentVariable(name));
-            if (!id.isEmpty())
+            const std::string id = forHome(known, qEnvironmentVariable(name));
+            if (!id.empty())
                 return id;
         }
     }
     return known.primary();
 }
 
-QString ClaudeAccounts::commandLineAccount() const {
+std::string ClaudeAccounts::commandLineAccount() const {
     if (qEnvironmentVariableIsSet("CLAUDE_CONFIG_DIR") || qEnvironmentVariableIsSet("OMARCHY_AGENT_CLAUDE_HOME"))
         return currentAccount();
     return accounts().active();
 }
 
-QHash<QString, QVector<SessionSpan>> ClaudeAccounts::sessionSpans() const {
-    QHash<QString, QVector<SessionSpan>> spans;
+std::map<std::string, std::vector<SessionSpan>> ClaudeAccounts::sessionSpans() const {
+    std::map<std::string, std::vector<SessionSpan>> spans;
     for (const auto &account : accounts().all()) {
-        const QDir dir(account.home + "/session-env");
+        const QDir dir(toQt(account.home) + "/session-env");
         for (const QFileInfo &entry : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             QDateTime born = entry.birthTime();
             if (!born.isValid())
                 born = entry.lastModified();
-            spans[entry.fileName()].append({born.toMSecsSinceEpoch(), account.id});
+            spans[toStd(entry.fileName())].push_back({born.toMSecsSinceEpoch(), account.id});
         }
     }
-    for (auto &list : spans)
-        std::sort(list.begin(), list.end(),
+    for (auto &entry : spans)
+        std::sort(entry.second.begin(), entry.second.end(),
                   [](const SessionSpan &a, const SessionSpan &b) { return a.since < b.since; });
     return spans;
 }

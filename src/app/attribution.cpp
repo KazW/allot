@@ -6,10 +6,13 @@
 
 Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
                          const AccountSource &accounts)
-    : m_primary(accounts.accounts().primary()), m_provider(provider.id), m_window(provider.primary().id),
-      m_length(provider.primary().length), m_spans(accounts.sessionSpans()) {
+    : m_primary(toQt(accounts.accounts().primary())), m_provider(provider.id), m_window(provider.primary().id),
+      m_length(provider.primary().length) {
+    for (const auto &[session, spans] : accounts.sessionSpans())
+        for (const SessionSpan &span : spans)
+            m_spans[toQt(session)].append({span.since, toQt(span.account)});
     for (const auto &account : accounts.accounts().all())
-        m_accounts.append(account.id);
+        m_accounts.append(toQt(account.id));
     for (const SessionAccount &s : reader.sessionAccounts(toStd(m_provider)))
         m_spans[toQt(s.session)].append({s.since, toQt(s.account)});
     learnSchedules(reader, source);
@@ -32,10 +35,9 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
         m_phase.insert(toQt(r.account), r.resetsAt);
     // The schedule stays right even when the source's numbers for an account
     // are stale (a lapsed token), so it's read from its record directly.
-    const QHash<QString, std::int64_t> resets = source.scheduleResets();
-    for (auto it = resets.begin(); it != resets.end(); ++it)
-        if (!m_phase.contains(it.key()))
-            m_phase.insert(it.key(), it.value());
+    for (const auto &[account, reset] : source.scheduleResets())
+        if (!m_phase.contains(toQt(account)))
+            m_phase.insert(toQt(account), reset);
 }
 
 void Attribution::learnBirths() {
@@ -60,8 +62,7 @@ void Attribution::learnLimitHits(const UsageReader &reader) {
         m_exhausted[account].append({hit.ts, hit.resetsAt});
     }
     for (auto &list : m_spans)
-        std::sort(list.begin(), list.end(),
-                  [](const SessionSpan &x, const SessionSpan &y) { return x.since < y.since; });
+        std::sort(list.begin(), list.end(), [](const Seen &x, const Seen &y) { return x.since < y.since; });
 }
 
 QString Attribution::owner(std::int64_t resetsAt) const {
@@ -87,7 +88,7 @@ bool Attribution::available(const QString &account, std::int64_t ts) const {
 }
 
 QString Attribution::account(const QString &session, std::int64_t ts) const {
-    const QVector<SessionSpan> spans = m_spans.value(session);
+    const QVector<Seen> spans = m_spans.value(session);
     // The latest account the session was seen running as, unless that
     // account had already hit its weekly limit: then the response came from
     // another one (the switcher moved the session, or it was resumed there).

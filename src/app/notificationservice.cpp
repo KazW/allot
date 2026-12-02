@@ -10,14 +10,14 @@ QString percent(double value) { return QString::number(value, 'f', 1) + "%"; }
 int NotificationService::notifyBudgets(const Budgets &budgets) {
     int sent = 0;
     for (const Account &account : m_provider.accounts().accounts().all()) {
-        const Report report = m_reports.build(budgets, {account.id, true});
+        const Report report = m_reports.build(budgets, {toQt(account.id), true});
         // The plan-wide reserve, once per window run and level, like a budget.
         for (const WindowState &window : report.windows) {
             const QString state = window.reserveState();
             if (state != "near" && state != "reached")
                 continue;
             const int level = state == "reached" ? 2 : 1;
-            if (!m_log.firstTime({toStd(account.id + ":reserve"), toStd(window.spec.id), window.resetsAt, level,
+            if (!m_log.firstTime({account.id + ":reserve", toStd(window.spec.id), window.resetsAt, level,
                                   toStd(m_provider.info().id)}))
                 continue;
             const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));
@@ -39,7 +39,7 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                 if (state != "near" && state != "over")
                     continue;
                 const int level = state == "over" ? 2 : 1;
-                if (!m_log.firstTime({toStd(account.id + ":" + p.path), toStd(window.spec.id), window.resetsAt, level,
+                if (!m_log.firstTime({account.id + ":" + toStd(p.path), toStd(window.spec.id), window.resetsAt, level,
                                       toStd(m_provider.info().id)}))
                     continue;
                 const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));

@@ -1,4 +1,5 @@
 #include "domain/report.h"
+#include "qtjson.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -240,7 +241,7 @@ QJsonObject Report::toJson() const {
         list.append(projectJson(p));
     QJsonObject o = windowsJson();
     o.insert("generatedAt", iso(now));
-    o.insert("account", account.toJson());
+    o.insert("account", accountJson(account));
     o.insert("projects", list);
     return o;
 }

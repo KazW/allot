@@ -38,12 +38,18 @@ class Attribution {
     void learnBirths();
     void learnLimitHits(const UsageReader &reader);
 
+    // A session seen running as an account from a moment on.
+    struct Seen {
+        std::int64_t since = 0;
+        QString account;
+    };
+
     QString m_primary;
     QString m_provider;
     QString m_window;  // the primary window's id
     std::int64_t m_length = 0;
     QHash<QString, std::int64_t> m_phase, m_born;
     QStringList m_accounts;
-    QHash<QString, QVector<SessionSpan>> m_spans;
+    QHash<QString, QVector<Seen>> m_spans;
     QHash<QString, QVector<QPair<std::int64_t, std::int64_t>>> m_exhausted;
 };

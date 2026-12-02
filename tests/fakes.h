@@ -264,9 +264,14 @@ class FakeAccounts : public AccountSource {
     QHash<QString, QVector<SessionSpan>> spans;
 
     [[nodiscard]] Accounts accounts() const override { return known; }
-    [[nodiscard]] QString currentAccount() const override { return current; }
-    [[nodiscard]] QString commandLineAccount() const override { return commandLine; }
-    [[nodiscard]] QHash<QString, QVector<SessionSpan>> sessionSpans() const override { return spans; }
+    [[nodiscard]] std::string currentAccount() const override { return toStd(current); }
+    [[nodiscard]] std::string commandLineAccount() const override { return toStd(commandLine); }
+    [[nodiscard]] std::map<std::string, std::vector<SessionSpan>> sessionSpans() const override {
+        std::map<std::string, std::vector<SessionSpan>> found;
+        for (auto it = spans.begin(); it != spans.end(); ++it)
+            found[toStd(it.key())].assign(it.value().begin(), it.value().end());
+        return found;
+    }
 };
 
 // A polled source with the readings, change time and schedule the test gives it.
@@ -277,12 +282,17 @@ class FakePlanSource : public PlanSource {
     QHash<QString, std::int64_t> resets;
     mutable QString askedFor;  // the primary account the last poll named
 
-    [[nodiscard]] QVector<Reading> readings(const QString &primary) const override {
-        askedFor = primary;
-        return held;
+    [[nodiscard]] std::vector<Reading> readings(const std::string &primary) const override {
+        askedFor = toQt(primary);
+        return {held.begin(), held.end()};
     }
     [[nodiscard]] std::int64_t changedAt() const override { return changed; }
-    [[nodiscard]] QHash<QString, std::int64_t> scheduleResets() const override { return resets; }
+    [[nodiscard]] std::map<std::string, std::int64_t> scheduleResets() const override {
+        std::map<std::string, std::int64_t> found;
+        for (auto it = resets.begin(); it != resets.end(); ++it)
+            found.emplace(toStd(it.key()), it.value());
+        return found;
+    }
 };
 
 // A usage source that counts the calls it gets and hands over the batches the
@@ -318,8 +328,8 @@ class FakeUsageSource : public UsageSource {
 class FakeProjects : public ProjectResolver {
   public:
     QHash<QString, QString> mapped;
-    [[nodiscard]] QString canonical(const QString &directory) const override {
-        return mapped.value(directory, directory);
+    [[nodiscard]] std::string canonical(const std::string &directory) const override {
+        return toStd(mapped.value(toQt(directory), toQt(directory)));
     }
 };
 
@@ -327,8 +337,8 @@ class FakeProjects : public ProjectResolver {
 class FakeWorkspaces : public WorkspaceProbe {
   public:
     QSet<QString> workspaces;
-    [[nodiscard]] bool holdsCheckouts(const QString &directory) const override {
-        return workspaces.contains(directory);
+    [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override {
+        return workspaces.contains(toQt(directory));
     }
 };
 
