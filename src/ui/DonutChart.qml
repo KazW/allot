@@ -63,7 +63,9 @@ Item {
             return false
         const dx = x - width / 2, dy = y - height / 2
         const distance = Math.sqrt(dx * dx + dy * dy)
-        if (distance > outer + pull || distance < inner)
+        // A focused Left is drawn pulled outward, so its hollow starts later.
+        const pulled = focused >= 0 && focused < slices.length && slices[focused].kind === "left" ? pull : 0
+        if (distance > outer + pull || distance < inner + pulled)
             return false
         const turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
         return turn >= reserveFrom
