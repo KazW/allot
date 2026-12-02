@@ -130,12 +130,15 @@ Item {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
             text: chart.centerText
             color: chart.centerColor
             font.family: chart.fontFamily
             font.bold: true
+            // Shrinks to the hole rather than truncating a long number.
             font.pixelSize: Math.max(14, Math.round(chart.inner * 0.34))
+            fontSizeMode: Text.Fit
+            minimumPixelSize: 8
+            height: font.pixelSize * 1.3
         }
         Text {
             width: parent.width
