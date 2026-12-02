@@ -73,6 +73,22 @@ ApplicationWindow {
         return rows
     }
     property int legendSelected: 0
+    // The selected row's identity, so a refresh that adds or drops projects
+    // keeps the selection on the same entry instead of the same index.
+    property string legendKey: ""
+    function rowKey(row) {
+        if (!row) return ""
+        const slice = donut.slices[row.slice]
+        if (!slice) return ""
+        const entry = row.child >= 0 ? slice.members[row.child] : slice
+        return windowKey + "|" + (row.child >= 0 ? "m:" : "") + (entry.kind === "project" ? entry.path : entry.kind)
+    }
+    onLegendSelectedChanged: legendKey = rowKey(legendRows[legendRow])
+    onLegendRowsChanged: {
+        const at = legendRows.findIndex(r => rowKey(r) === legendKey)
+        if (at >= 0 && at !== legendSelected) legendSelected = at
+        else if (at < 0) legendKey = rowKey(legendRows[legendRow])
+    }
     readonly property int legendRow: Math.min(legendSelected, legendRows.length - 1)
     readonly property int donutSelected: legendRow >= 0 ? legendRows[legendRow].slice : 0
     // The selected project inside "Other projects", if one is selected.
