@@ -52,6 +52,8 @@ unset QT_QPA_PLATFORMTHEME
 export QT_QPA_PLATFORM=offscreen
 
 export ALLOT_BIN="$out/app/allot"
+# tests/cli/daemon.sh preloads libc_malloc_debug, which ASan can't share a process with.
+export ALLOT_SANITIZE=1
 # ALLOT_SANITIZE_ONLY=soak runs just the soak (to work on it).
 only="${ALLOT_SANITIZE_ONLY:-}"
 

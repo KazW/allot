@@ -6,6 +6,14 @@ source "$(dirname "$0")/lib.bash"
 root=$(cd "$(dirname "$0")/../.." && pwd)
 unit="$root/pkgbuild/allot.service"
 
+# AddressSanitizer is its own heap checker and must be the first library in the
+# process, so it can't be combined with the unit's libc_malloc_debug preload.
+# test:sanitize runs the daemon soak instead.
+if [[ -n ${ALLOT_SANITIZE:-} ]]; then
+  echo "skip: the unit's heap check doesn't combine with AddressSanitizer"
+  exit 0
+fi
+
 # The unit's own values, so the test can't drift from what ships.
 env_args=()
 while IFS= read -r line; do env_args+=("${line#Environment=}"); done < <(grep '^Environment=' "$unit")
