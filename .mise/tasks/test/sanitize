@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+#MISE description="Run the unit tests, the shell tests and a daemon soak under AddressSanitizer and UBSan (build/sanitize-*)"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g -O1"
+# make doesn't notice a changed flag, so the directory is named for a hash of
+# what sets them (as in lint:cpp): a change there starts from scratch. The
+# directories for older flags are removed.
+key=$(cat "$root/core.pri" "$root/warnings.pri" "$root/allot.pro" "$root/tests/allot_tests.pro" <(echo "$flags") | sha256sum | cut -c1-12)
+out="$root/build/sanitize-$key"
+mkdir -p "$root/build"
+find "$root/build" -maxdepth 1 -name 'sanitize-*' ! -name "sanitize-$key" -exec find {} -delete \;
+mkdir -p "$out/app" "$out/tests"
+
+# allot.pro includes the build directory for version.h.
+[[ -f $out/app/version.h ]] || echo '#define ALLOT_VERSION "sanitize"' >"$out/app/version.h"
+
+for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
+  (
+    cd "$out/${target%%:*}"
+    qmake6 "QMAKE_CXXFLAGS+=$flags" "QMAKE_LFLAGS+=$flags" "$root/${target#*:}" >/dev/null
+    make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+  )
+done
+
+# Any report stops the process (and so fails the run). Leaks count, except the
+# ones in tests/sanitizer.supp.
+export ASAN_OPTIONS="halt_on_error=1:detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1"
+export LSAN_OPTIONS="suppressions=$root/tests/sanitizer.supp:print_suppressions=0"
+export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+# The desktop's GTK theme plugin would leak through GTK and fontconfig.
+unset QT_QPA_PLATFORMTHEME
+export QT_QPA_PLATFORM=offscreen
+
+export ALLOT_BIN="$out/app/allot"
+# ALLOT_SANITIZE_ONLY=soak runs just the soak (to work on it).
+only="${ALLOT_SANITIZE_ONLY:-}"
+
+if [[ -z $only ]]; then
+  # The Qt tests run in a sandbox too: a test that unsets an ALLOT_* variable
+  # must fall back to nothing, never to the user's real data.
+  echo "test:sanitize: Qt tests"
+  (
+    home="$(mktemp -d)"
+    trap 'find "$home" -delete' EXIT
+    # shellcheck source=tests/sandbox.bash
+    source "$root/tests/sandbox.bash"
+    sandbox_setup "$home"
+    "$out/tests/allot_tests"
+  )
+
+  echo "test:sanitize: shell tests"
+  failed=0
+  # shellcheck disable=SC2031 # sandbox.bash's own `root` is local to its functions.
+  for test in "$root"/tests/cli/*.sh; do
+    name="$(basename "$test" .sh)"
+    if bash "$test"; then
+      echo "ok   $name"
+    else
+      echo "FAIL $name"
+      failed=1
+    fi
+  done
+  [[ $failed -eq 0 ]] || exit 1
+fi
+
+echo "test:sanitize: daemon soak"
+# shellcheck disable=SC2031 # as above
+bash "$root/tests/soak/daemon.sh"
+echo "test:sanitize: no sanitizer reports"

@@ -16,7 +16,7 @@ public. Made-up names (`storefront`, `api`) work fine in examples.
 
 - Nothing is pushed to `master` directly. Work on a branch and open a pull
   request.
-- The `ci` check (`mise run ci`: lint and every test) has to pass.
+- The `ci` check (`mise run ci`: lint, every test, and the sanitizer run) has to pass.
 - A pull request needs one approving review. Pushing new commits to it
   dismisses earlier approvals, so it's reviewed as it will land.
 - `master` can't be force-pushed or deleted.
@@ -62,6 +62,7 @@ lint` needs. Tasks are scripts in `.mise/tasks/`:
 ```bash
 mise run build     # build/allot
 mise run test      # Qt unit tests and the CLI tests
+mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
 mise run sandbox -- status   # run build/allot on throwaway data (see AGENTS.md)

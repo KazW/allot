@@ -1,0 +1,5 @@
+# LeakSanitizer suppressions for `mise run test:sanitize`. Each entry names a
+# leak in a system library, not in allot, with the reason. Add one only after
+# the report's stack shows allot's code isn't to blame, and match the narrowest
+# function you can: a library-wide match would hide allot's own leaks that
+# allocate through that library.

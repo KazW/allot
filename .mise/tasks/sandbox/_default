@@ -14,7 +14,8 @@ set -euo pipefail
 #   --seed DIR   copy fixtures in first: DIR/projects/ (transcripts), and
 #                DIR/budgets.json, omarchy-claude.json, accounts.json
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
-bin="$root/build/allot" name="" seed=""
+# ALLOT_BIN (set by the shell tests) names the binary under test, e.g. a sanitized build.
+bin="${ALLOT_BIN:-$root/build/allot}" name="" seed=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --name) name="${2:?--name needs a value}"; shift 2 ;;
