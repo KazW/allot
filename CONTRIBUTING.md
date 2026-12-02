@@ -19,6 +19,9 @@ public. Made-up names (`storefront`, `api`) work fine in examples.
 - The `ci` check (`mise run ci`: lint, every test, and the sanitizer run) has to pass.
 - A pull request needs one approving review. Pushing new commits to it
   dismisses earlier approvals, so it's reviewed as it will land.
+- CodeRabbit reviews against `docs/code-standards.md`, configured in
+  `.coderabbit.yaml`. A pull request that turns on a standard rule also
+  updates that file so reviews enforce it.
 - `master` can't be force-pushed or deleted.
 - Pull requests land as merge commits. Squash and rebase merging are turned
   off, so every merged branch stays one merge on `master` (which keeps

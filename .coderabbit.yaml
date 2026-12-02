@@ -26,9 +26,62 @@ reviews:
         object, never hard-coded.
     - path: "src/**/*.{h,cpp}"
       instructions: >-
-        C++17 with Qt 6. Files are written atomically (QSaveFile). Comments
-        explain why, in full sentences. The hook and status line must fail
-        open: an allot error must never block the user's prompt.
+        Comments explain why, in full sentences. Files are written
+        atomically (QSaveFile). The hook and status line must fail open: an
+        allot error must never block the user's prompt. The coding standard
+        is docs/code-standards.md; the rules for the core and the edges are
+        in the instructions for those paths. Flag any new NOLINT or
+        cppcheck-suppress (and any other suppression) that does not name a
+        numbered deviation (D<n>) that already exists in section 6 of
+        docs/code-standards.md; a new deviation needs its own pull request.
+    - path: "src/{domain,app}/**"
+      instructions: >-
+        This is the core, held to docs/code-standards.md section 3. Enforced
+        today (lint:std-core, lint:layers, clang-tidy, review): C++17 and
+        the standard library only, no Qt header or Q-type (decision 1, C14).
+        Files listed in .mise/std-core-pending are mid-migration and may
+        keep Qt, but must not gain more Qt, and a new core file must not be
+        added to that list. Enforced by review for now (planned gates in
+        section 8): no exceptions, so no throw, try or catch, and errors are
+        values (C11); no I/O, clock, process, thread, random or logging,
+        the core asks a port (C14); a function is at most 60 lines, 5
+        parameters and nesting depth 4 (C4); every fallible function is
+        [[nodiscard]] and returns Outcome or an optional, and its result is
+        used (C7); no preprocessor beyond #include, #pragma once and
+        ALLOT_EXPECT (C8, D2); no new/delete/malloc or smart pointers, and
+        no allocation inside a per-sample loop, reserve up front (C3, D1);
+        no recursion or goto (C1); every while/do loop has a "loop bound:"
+        comment (C2); no RTTI or casts that remove safety (C9, C12).
+        ALLOT_EXPECT is only for program-state invariants, preconditions and
+        postconditions; data from outside the process (user input,
+        transcripts, files) returns Outcome and never reaches an assertion
+        (section 5.4). An assertion must be side-effect free and
+        meaningful: reject tautologies, a check the line above just made,
+        or a condition the type already guarantees. Output order must be
+        deterministic: std::map or std::set wherever order reaches output
+        (report, JSON, CLI text, tests), never an iteration-order
+        dependency on a hash. Nullable values are std::optional. Messages
+        for a person are not built here; Outcome carries a code and
+        arguments. Planned, not yet gated (do not demand, but welcome):
+        assertion density of at least 2 per non-trivial function,
+        -fno-exceptions and -fno-rtti on an allot-core library, cognitive
+        complexity 25, clazy and cppcheck.
+    - path: "{src/{infra,cli,mcp,ui}/**,src/runtime.*,src/main.cpp,src/qtstd.h}"
+      instructions: >-
+        These are the edges (docs/code-standards.md section 4). Qt types and
+        macros are allowed here (D3). Conversions between Qt and std types
+        happen at the edge, in src/qtstd.h, so nothing Qt-typed crosses into
+        the core; an explicit static_cast is needed where std::int64_t meets
+        QVariant or QJsonValue. Our code never throws. Qt and the standard
+        library can, so a try/catch belongs only at an adapter boundary and
+        converts to Outcome (D4); flag a catch (...) that swallows without
+        converting, and any callback handed to the core that can throw. Slots
+        never throw. Use the pointer-to-member connect form, QDirIterator or
+        a worklist instead of recursion, and a bound on every loop over
+        external input. Function limits (60 lines, 5 parameters, nesting 4,
+        cognitive complexity 25) and edge size limits are planned (section 8
+        step 5), not gated yet; flag a new function that is plainly over
+        them.
     - path: "tests/**"
       instructions: >-
         Tests must never touch the user's real ~/.claude or allot data (use
@@ -46,3 +99,4 @@ knowledge_base:
     filePatterns:
       - AGENTS.md
       - CONTRIBUTING.md
+      - docs/code-standards.md

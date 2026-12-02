@@ -386,7 +386,8 @@ and MISRA C++:2023 don't require a single exit), pointer-to-member `connect`.
 ## 8. Adoption plan
 
 In order; each step is its own pull request and turns its checks on when it
-lands.
+lands. Every pull request that turns on a standard rule also updates
+`.coderabbit.yaml`, so reviews enforce the rule too.
 
 1. Move the core to `std::` in slices, each its own always-green pull
    request with no behaviour change, with the conversion in each adapter.
