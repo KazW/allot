@@ -72,6 +72,8 @@ ApplicationWindow {
         return backend.projects.length > 0 ? backend.projects[Math.min(selected, backend.projects.length - 1)] : null
     }
 
+    readonly property string currentPath: current ? current.path : ""
+
     function sliceColor(index) {
         const slice = donut.slices[index]
         if (!slice) return theme.muted
@@ -664,7 +666,7 @@ ApplicationWindow {
                     ScrollBar.vertical: ScrollBar {}
                     Connections {
                         target: win
-                        function onCurrentChanged() { modelsView.contentY = 0 }
+                        function onCurrentPathChanged() { modelsView.contentY = 0 }
                     }
                     GridLayout {
                         id: models

@@ -24,7 +24,8 @@ source "$root/tests/sandbox.bash"
 name="demo-$(date +%Y%m%d-%H%M%S)"
 dir="$root/build/sandbox/$name"
 [[ $(realpath -m "$dir") == "$root/build/sandbox/$name" ]] || sandbox_die "$dir resolves outside build/sandbox"
-mkdir -p "$dir"
+mkdir -p "$root/build/sandbox"
+mkdir "$dir" || sandbox_die "$dir already exists; run again in a second"
 sandbox_setup "$dir"
 
 iso() { date -u -d "$1" +%Y-%m-%dT%H:%M:%S.000Z; }
