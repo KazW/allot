@@ -120,11 +120,12 @@ Item {
         }
     }
 
-    // The hollow center: nothing to see when the plan has no readings.
+    // The hollow center: nothing to see when the plan has no readings, or
+    // when the ring is too small for the text to read.
     Column {
         anchors.centerIn: parent
         width: chart.inner * 1.5
-        visible: chart.known
+        visible: chart.known && chart.inner >= 44
         spacing: 0
         Text {
             width: parent.width

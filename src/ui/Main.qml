@@ -596,14 +596,21 @@ ApplicationWindow {
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
             // ── Selected project ─────────────────────────────────────
+            // A fixed height: the donut above never moves with the number of
+            // models, and a project with more of them scrolls here. The donut
+            // view keeps the space even when the selection is no project.
             RowLayout {
                 Layout.fillWidth: true
-                visible: win.current !== null
+                Layout.preferredHeight: 104
+                Layout.minimumHeight: 104
+                Layout.maximumHeight: 104
+                visible: win.view === "donut" || win.current !== null
                 spacing: 28
                 ColumnLayout {
                     Layout.preferredWidth: 300
                     Layout.maximumWidth: 300
                     Layout.alignment: Qt.AlignTop
+                    visible: win.current !== null
                     spacing: 4
                     // Nothing below may be wider than the column: the model
                     // table sits right of it.
@@ -645,45 +652,61 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                 }
-                GridLayout {
+                Flickable {
+                    id: modelsView
                     Layout.fillWidth: true
-                    columns: 5
-                    columnSpacing: 18
-                    rowSpacing: 3
-                    Repeater {
-                        model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: index === 0
-                            horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
-                            text: modelData
-                            color: theme.dim
-                            font.family: theme.fontFamily
-                            font.pixelSize: 11
-                        }
+                    Layout.fillHeight: true
+                    visible: win.current !== null
+                    clip: true
+                    contentWidth: width
+                    contentHeight: models.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    Connections {
+                        target: win
+                        function onCurrentChanged() { modelsView.contentY = 0 }
                     }
-                    Repeater {
-                        model: {
-                            const rows = []
-                            if (!win.current) return rows
-                            const models = win.current.byModel
-                            for (const name of Object.keys(models).sort()) {
-                                const t = models[name]
-                                rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
-                                          backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                    GridLayout {
+                        id: models
+                        width: modelsView.width - 12
+                        columns: 5
+                        columnSpacing: 18
+                        rowSpacing: 3
+                        Repeater {
+                            model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: index === 0
+                                horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
+                                text: modelData
+                                color: theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
                             }
-                            return rows
                         }
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: index % 5 === 0
-                            horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
-                            text: modelData
-                            color: index % 5 === 1 ? theme.foreground : theme.soft
-                            font.family: theme.fontFamily
-                            font.pixelSize: 12
+                        Repeater {
+                            model: {
+                                const rows = []
+                                if (!win.current) return rows
+                                const models = win.current.byModel
+                                for (const name of Object.keys(models).sort()) {
+                                    const t = models[name]
+                                    rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
+                                              backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                                }
+                                return rows
+                            }
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: index % 5 === 0
+                                horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
+                                text: modelData
+                                color: index % 5 === 1 ? theme.foreground : theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 12
+                            }
                         }
                     }
                 }
