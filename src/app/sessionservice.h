@@ -16,10 +16,17 @@
 // account's plan), takes in what it learned, and answers from the report.
 class SessionService {
   public:
-    SessionService(const Provider &provider, SyncService &sync, ReadingService &readings, UsageStore &store,
-                   const ReportService &reports, BudgetService &budgets, const Clock &clock)
-        : m_provider(provider), m_sync(sync), m_readings(readings), m_store(store), m_reports(reports),
-          m_budgets(budgets), m_clock(clock) {}
+    // The services a session event calls on.
+    struct Services {
+        SyncService &sync;
+        ReadingService &readings;
+        const ReportService &reports;
+        BudgetService &budgets;
+    };
+
+    SessionService(const Provider &provider, const Services &services, UsageStore &store, const Clock &clock)
+        : m_provider(provider), m_sync(services.sync), m_readings(services.readings), m_store(store),
+          m_reports(services.reports), m_budgets(services.budgets), m_clock(clock) {}
 
     // The status line: records the session's readings, then the report. A
     // budgets file that can't be read leaves the report without budgets.

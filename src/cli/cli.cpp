@@ -691,7 +691,8 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
     QJsonArray windows;
     for (const WindowSpec &window : provider.windows) {
         const CalibrationData data = reports.calibrationData(account, window);
-        const auto checks = Calibration::crossValidate(window, provider.prices, data.readings, data.samples, 1.0, 1.0);
+        const auto checks =
+            Calibration::crossValidate(window, provider.prices, data.readings, data.samples, {1.0, 1.0});
         QJsonArray rows;
         if (!json && !checks.isEmpty())
             out() << window.label << "\n";

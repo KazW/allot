@@ -1254,7 +1254,7 @@ class AllotTests : public QObject {
         ReadingService readings(store, "fake");
         SyncService sync(provider, ledger, readings);
         BudgetService budgets(budgetStore);
-        SessionService sessions(provider, sync, readings, store, reports, budgets, clock);
+        SessionService sessions(provider, {sync, readings, reports, budgets}, store, clock);
         SessionEvent event;
         event.session = "s1";
         event.transcript = "/t/s1.jsonl";
@@ -2927,7 +2927,7 @@ class AllotTests : public QObject {
         ReadingService readings(store, "fake");
         SyncService sync(provider, ledger, readings);
         BudgetService budgets(budgetStore);
-        SessionService sessions(provider, sync, readings, store, reports, budgets, clock);
+        SessionService sessions(provider, {sync, readings, reports, budgets}, store, clock);
         SessionEvent event;
         event.session = "s1";
         event.directories = {"/p/new"};

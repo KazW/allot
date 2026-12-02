@@ -165,12 +165,12 @@ QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<do
 }
 
 QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
-                             const QVector<Sample> &samples, double minStep, double minimum) {
+                             const QVector<Sample> &samples, const StepLimits &limits) {
     const Usage usage(samples, prices);
-    const QVector<Step> all = steps(readings, minStep, window.length);
+    const QVector<Step> all = steps(readings, limits.minStep, window.length);
     QVector<Check> checks;
     for (int held = 0; held < all.size(); ++held) {
-        if (all[held].delta < minimum)
+        if (all[held].delta < limits.minimum)
             continue;
         QVector<QVector<double>> rows;
         QVector<double> deltas;
