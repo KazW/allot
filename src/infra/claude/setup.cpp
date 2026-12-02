@@ -3,6 +3,7 @@
 #include "infra/claude/accounts.h"
 #include "infra/claude/hookinput.h"
 #include "infra/claude/paths.h"
+#include "qtstd.h"
 
 #include <QDir>
 #include <QFile>
@@ -48,8 +49,8 @@ QString quoted(const QString &path) { return path.contains(' ') ? "'" + path + "
 
 // Each account keeps its own user-scope MCP servers in its .claude.json
 // (the primary one beside ~/.claude), so allot is registered once per account.
-QString stateFile(const Account &account, const QString &primary) {
-    return account.id == primary ? ClaudePaths::state() : account.home + "/.claude.json";
+QString stateFile(const Account &account, const std::string &primary) {
+    return account.id == primary ? ClaudePaths::state() : toQt(account.home) + "/.claude.json";
 }
 
 QStringList accountsWithoutMcp() {
@@ -57,7 +58,7 @@ QStringList accountsWithoutMcp() {
     QStringList missing;
     for (const auto &account : accounts.all())
         if (!readJson(stateFile(account, accounts.primary())).value("mcpServers").toObject().contains("allot"))
-            missing << account.id;
+            missing << toQt(account.id);
     return missing;
 }
 
@@ -146,11 +147,12 @@ bool setUp(const ClaudeSetup &claude, const QString &binary, bool replaceStatusL
     if (!partDone(before, "mcp")) {
         const Accounts accounts = ClaudeAccounts().accounts();
         for (const QString &id : accountsWithoutMcp()) {
-            const Account account = accounts.get(id);
+            const Account account = accounts.get(toStd(id));
             if (!runClaude({"mcp", "add", "--scope", "user", "allot", "--", binary, "mcp"}, error,
-                           id == accounts.primary() ? QString() : account.home))
+                           toStd(id) == accounts.primary() ? QString() : toQt(account.home)))
                 return false;
-            done->append(QStringLiteral("Registered the allot MCP server for every %1 session").arg(account.label));
+            done->append(
+                QStringLiteral("Registered the allot MCP server for every %1 session").arg(toQt(account.label)));
         }
     }
 
@@ -184,12 +186,12 @@ bool takeDown(const ClaudeSetup &claude, QString *error, QStringList *done) {
     const Accounts accounts = ClaudeAccounts().accounts();
     const QStringList missing = accountsWithoutMcp();
     for (const auto &account : accounts.all()) {
-        if (missing.contains(account.id))
+        if (missing.contains(toQt(account.id)))
             continue;
         if (!runClaude({"mcp", "remove", "--scope", "user", "allot"}, error,
-                       account.id == accounts.primary() ? QString() : account.home))
+                       account.id == accounts.primary() ? QString() : toQt(account.home)))
             return false;
-        done->append(QStringLiteral("Removed the allot MCP server from %1").arg(account.label));
+        done->append(QStringLiteral("Removed the allot MCP server from %1").arg(toQt(account.label)));
     }
     bool ok = true;
     QJsonObject settings = readJson(ClaudePaths::settings(), &ok, error);

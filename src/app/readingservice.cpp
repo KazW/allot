@@ -3,7 +3,7 @@
 
 #include <QtGlobal>
 
-int ReadingService::record(const QVector<Reading> &readings) {
+int ReadingService::record(const std::vector<Reading> &readings) {
     int written = 0;
     for (Reading r : readings) {
         r.provider = toStd(m_provider);
@@ -23,5 +23,5 @@ int ReadingService::record(const QVector<Reading> &readings) {
 }
 
 int ReadingService::import(const PlanSource &source, const QString &primary) {
-    return record(source.readings(primary));
+    return record(source.readings(toStd(primary)));
 }

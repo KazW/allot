@@ -35,7 +35,7 @@ void SyncService::scanUnit(const QString &unit) {
 }
 
 int SyncService::importReadings() {
-    return m_readings.import(m_provider.plan(), m_provider.accounts().accounts().primary());
+    return m_readings.import(m_provider.plan(), toQt(m_provider.accounts().accounts().primary()));
 }
 
 int SyncService::importReadingsChangedSince(std::int64_t &seen) {

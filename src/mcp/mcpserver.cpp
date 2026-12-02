@@ -158,17 +158,17 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         }
         if (!week->current()) {
             const WeekReport past =
-                runtime.weeks().build(budgets, {runtime.provider().accounts().currentAccount(), *week});
+                runtime.weeks().build(budgets, {toQt(runtime.provider().accounts().currentAccount()), *week});
             *isError = !past.ok();
             return past.ok() ? past.toJson() : QJsonObject{{"error", past.error}};
         }
     }
     ReportRequest request;
-    request.account = runtime.provider().accounts().currentAccount();
+    request.account = toQt(runtime.provider().accounts().currentAccount());
     // A folder with no usage yet is held to the default budget and the reserve.
     if (name == "budget_status" && (budgets.defaultBudget().isSet() || budgets.reserve().isSet()))
         request.directories = {
-            runtime.provider().projects().canonical(arguments.value("directory").toString(m_directory))};
+            toQt(runtime.provider().projects().canonical(toStd(arguments.value("directory").toString(m_directory))))};
     const Report report = runtime.reports().build(budgets, request);
 
     if (name == "budget_status") {

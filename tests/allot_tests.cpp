@@ -418,10 +418,10 @@ class AllotTests : public QObject {
                  QDateTime::fromString("2026-11-25T00:50:00Z", Qt::ISODate));
         QCOMPARE(Readings::fromLimitMessage("You've hit your Fable limit · resets Nov 26, 7am (America/Edmonton)",
                                             at - (6LL * 24 * Hour), "s")
-                     .value(1)
+                     .at(1)
                      .window,
                  QString("fable"));
-        QVERIFY(Readings::fromLimitMessage("You've hit your monthly spend limit · raise it", at, "s").isEmpty());
+        QVERIFY(Readings::fromLimitMessage("You've hit your monthly spend limit · raise it", at, "s").empty());
     }
 
     // Two accounts over the same transcripts: a hit message names its

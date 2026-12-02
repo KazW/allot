@@ -10,11 +10,11 @@
 // usage from claude.ai or another machine still moves the plan.
 class ClaudePlan : public PlanSource {
   public:
-    [[nodiscard]] QVector<Reading> readings(const QString &primary) const override;
+    [[nodiscard]] std::vector<Reading> readings(const std::string &primary) const override;
     [[nodiscard]] std::int64_t changedAt() const override;
-    [[nodiscard]] QHash<QString, std::int64_t> scheduleResets() const override;
+    [[nodiscard]] std::map<std::string, std::int64_t> scheduleResets() const override;
 
     // The readings in a record; one from before accounts lists a single
     // account at the top level, which is the primary one.
-    static QVector<Reading> fromRecord(const QJsonObject &record, const QString &primary = "main");
+    static std::vector<Reading> fromRecord(const QJsonObject &record, const std::string &primary = "main");
 };

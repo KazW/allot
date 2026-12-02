@@ -348,9 +348,9 @@ struct Tally {
 Report startReport(const BuildContext &ctx) {
     Report report;
     report.now = ctx.now;
-    report.account = ctx.provider.accounts().accounts().get(ctx.account);
-    if (report.account.id.isEmpty())
-        report.account = {ctx.account, ctx.account, {}, {}, false};
+    report.account = ctx.provider.accounts().accounts().get(toStd(ctx.account));
+    if (report.account.id.empty())
+        report.account = {toStd(ctx.account), toStd(ctx.account), {}, {}, false};
     // The primary window is decided once, with the provider's fallback to its
     // first window, and the report's windows say so: everything downstream
     // reads spec.primary and agrees with Report::primary().
@@ -620,7 +620,7 @@ void sortProjects(Report &report, const QString &primary) {
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
     const std::int64_t now = m_clock.now();
-    const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
+    const QString account = request.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).

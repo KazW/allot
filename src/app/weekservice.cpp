@@ -163,11 +163,11 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
         report.error = window.name() + " has no schedule of its own, so it has no weeks to step back through.";
         return report;
     }
-    const QString account = query.account.isEmpty() ? m_provider.accounts().currentAccount() : query.account;
+    const QString account = query.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : query.account;
     const Accounts accounts = m_provider.accounts().accounts();
-    report.account = accounts.get(account);
-    if (report.account.id.isEmpty())
-        report.account = {account, account, {}, {}, false};
+    report.account = accounts.get(toStd(account));
+    if (report.account.id.empty())
+        report.account = {toStd(account), toStd(account), {}, {}, false};
 
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t phase = attribution.phase(account) > 0 ? attribution.phase(account) : FirstMonday;

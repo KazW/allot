@@ -25,13 +25,13 @@ class ClaudeAccounts : public AccountSource {
     // Claude Code passes its CLAUDE_CONFIG_DIR to hooks and the status line,
     // and Omarchy's launcher pins OMARCHY_AGENT_CLAUDE_HOME (empty for the
     // primary account).
-    [[nodiscard]] QString currentAccount() const override;
-    [[nodiscard]] QString commandLineAccount() const override;
+    [[nodiscard]] std::string currentAccount() const override;
+    [[nodiscard]] std::string commandLineAccount() const override;
     // From every account's session-env/<session> folder, which Claude Code
     // creates the first time a session runs there.
-    [[nodiscard]] QHash<QString, QVector<SessionSpan>> sessionSpans() const override;
+    [[nodiscard]] std::map<std::string, std::vector<SessionSpan>> sessionSpans() const override;
 
   private:
     // The account a CLAUDE_CONFIG_DIR belongs to.
-    [[nodiscard]] static QString forHome(const Accounts &accounts, const QString &home);
+    [[nodiscard]] static std::string forHome(const Accounts &accounts, const QString &home);
 };
