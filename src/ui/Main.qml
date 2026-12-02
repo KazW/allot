@@ -63,6 +63,12 @@ ApplicationWindow {
             return shown
         return { known: shown.known, used: shown.used, slices: shown.slices.filter(s => s.kind !== "left") }
     }
+    // The percent held back in the window on show, or -1: none set, or a past week.
+    readonly property real donutReserve: {
+        if (past || byTokens) return -1
+        const w = backend.windows.find(x => x.id === windowKey)
+        return w && w.reserve !== null && w.reserve !== undefined ? w.reserve : -1
+    }
     // Bars share one scale per window (see scaleFor).
     readonly property var scales: {
         const result = {}
@@ -496,6 +502,7 @@ ApplicationWindow {
                     }
 
                     DonutChart {
+                        id: donutChart
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         slices: win.donut.slices
@@ -507,6 +514,8 @@ ApplicationWindow {
                         colorFor: win.sliceColor
                         paletteRevision: win.segmentColors.length + (theme.dark ? 100 : 0) + theme.background.length
                         over: theme.danger
+                        reserve: win.donutReserve
+                        reserveColor: theme.foreground
                         empty: theme.sunken
                         fontFamily: theme.fontFamily
                         centerColor: win.centerSlice && win.centerSlice.state === "over" && (win.donutHover >= 0 || win.selectedMember) ? theme.danger : theme.foreground
@@ -528,6 +537,7 @@ ApplicationWindow {
                         color: win.donutHover >= 0 && win.donutSlice && win.donutSlice.state === "over" ? theme.danger : theme.foreground
                         text: !win.donut.known ? qsTr("no readings yet")
                               : win.byTokens && !(win.donutHover >= 0 && win.donutSlice) ? qsTr("share of tokens")
+                              : donutChart.reserveHovered && win.donutReserve > 0 ? qsTr("Reserve · %1 held back").arg(win.pct(win.donutReserve, 0))
                               : win.donutHover >= 0 && win.donutSlice ? win.sliceName(win.donutSlice)
                               : qsTr("%1 used").arg(win.pct(win.donut.used))
                     }
