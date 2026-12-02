@@ -1,6 +1,7 @@
 #include "infra/omarchy/translator.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include <QDir>
 #include <QFile>
@@ -17,7 +18,7 @@ Translator::Translator(const QString &languageFile, QString catalogDirectory, QO
       m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
       m_catalogDirectory(std::move(catalogDirectory)) {
     m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
+    m_debounce.setInterval(std::chrono::milliseconds{80});
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Translator::reload);
@@ -132,15 +133,15 @@ void Translator::reload() {
         m_watcher.addPath(m_languageFile);
 
     // Catalogs are compiled in, so only a different language needs a reload.
-    const QString language = readLanguage(m_languageFile);
-    if (language == m_language)
+    const QString current = readLanguage(m_languageFile);
+    if (current == m_language)
         return;
 
     // English first (it carries the plural forms of counted strings), then
-    // the base language and the regional file over it (pt, then pt-BR), so a
+    // the base current and the regional file over it (pt, then pt-BR), so a
     // missing string falls back toward English one step at a time.
     QHash<QString, QJsonValue> strings;
-    QStringList codes{"en", language.section('-', 0, 0), language};
+    QStringList codes{"en", current.section('-', 0, 0), current};
     codes.removeDuplicates();
     for (const auto &code : codes) {
         QFile catalog(m_catalogDirectory + "/" + code + ".json");
@@ -152,14 +153,14 @@ void Translator::reload() {
                 strings.insert(it.key(), it.value());
     }
 
-    m_language = language;
+    m_language = current;
     m_strings = std::move(strings);
-    // Dates, numbers, and Qt's own day and month names follow the language
+    // Dates, numbers, and Qt's own day and month names follow the current
     // too, and right-to-left languages mirror the window.
-    const QLocale locale = formatLocale(language);
+    const QLocale locale = formatLocale(current);
     QLocale::setDefault(locale);
     // The CLI and daemon run without a GUI application; only a window mirrors.
     if (qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
         QGuiApplication::setLayoutDirection(locale.textDirection());
-    emit changed();
+    Q_EMIT changed();
 }

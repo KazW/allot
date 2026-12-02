@@ -12,6 +12,11 @@
 // declared in ProviderInfo; the readings of a session come with its events.)
 class PlanSource {
   public:
+    PlanSource() = default;
+    PlanSource(const PlanSource &) = delete;
+    PlanSource &operator=(const PlanSource &) = delete;
+    PlanSource(PlanSource &&) = delete;
+    PlanSource &operator=(PlanSource &&) = delete;
     virtual ~PlanSource() = default;
     // What the source holds now, for every account it lists; a record from
     // before accounts belongs to the primary one.

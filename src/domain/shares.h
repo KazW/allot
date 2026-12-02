@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QString>
 #include <cstdint>
+#include <numeric>
 
 // What one project had been given of a window the last time a report was
 // built, and the usage that share was worked out from. A window's tokens only
@@ -33,9 +34,8 @@ struct WindowShares {
 // left now. Nothing falls below its stored value. Returns the percentages to
 // merge in, by project.
 inline QHash<QString, double> roomedPercents(const WindowShares &stored, const WindowShares &incoming, double reading) {
-    double held = 0;
-    for (const ProjectShare &p : stored.projects)
-        held += p.percent;
+    const double held = std::accumulate(stored.projects.cbegin(), stored.projects.cend(), 0.0,
+                                        [](double sum, const ProjectShare &p) { return sum + p.percent; });
     double growth = 0;
     for (auto it = incoming.projects.begin(); it != incoming.projects.end(); ++it)
         growth += std::max(0.0, it->percent - stored.projects.value(it.key()).percent);

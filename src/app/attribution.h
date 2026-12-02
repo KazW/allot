@@ -25,12 +25,12 @@ class Attribution {
     [[nodiscard]] QString account(const QString &session, std::int64_t ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
     // hit its weekly limit.
-    [[nodiscard]] bool available(const QString &account, std::int64_t ts) const;
+    [[nodiscard]] bool available(const QString &id, std::int64_t ts) const;
     // The account whose weekly schedule a reset time matches.
     [[nodiscard]] QString owner(std::int64_t resetsAt) const;
     // A moment the account's primary window resets at (its schedule repeats
     // from there, both ways); 0 when none is known.
-    [[nodiscard]] std::int64_t phase(const QString &account) const { return m_phase.value(account, 0); }
+    [[nodiscard]] std::int64_t phase(const QString &id) const { return m_phase.value(id, 0); }
 
   private:
     // Construction steps, in order: each reads one kind of record.

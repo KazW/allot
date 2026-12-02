@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 
 namespace Calibration {
 QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y) {
@@ -167,15 +168,17 @@ QVector<double> robustFit(const QVector<QVector<double>> &rows, const QVector<do
 }
 
 QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
-                             const QVector<Sample> &samples, const StepLimits &limits) {
+                             const QVector<Sample> &samples, StepLimits limits) {
     const Usage usage(samples, prices);
     const QVector<Step> all = steps(readings, limits.minStep, window.length);
     QVector<Check> checks;
+    QVector<QVector<double>> rows;
+    QVector<double> deltas;
     for (int held = 0; held < all.size(); ++held) {
         if (all[held].delta < limits.minimum)
             continue;
-        QVector<QVector<double>> rows;
-        QVector<double> deltas;
+        rows.clear();
+        deltas.clear();
         for (int i = 0; i < all.size(); ++i) {
             // Only the same window, and never a step overlapping the held-out
             // span, or the check would peek at its own usage.
@@ -183,9 +186,7 @@ QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, con
                 || (all[i].from < all[held].to && all[i].to > all[held].from))
                 continue;
             const QVector<double> row = usage.row(all[i]);
-            double local = 0;
-            for (const double v : row)
-                local += v;
+            const double local = std::accumulate(row.cbegin(), row.cend(), 0.0);
             if (local > 0) {
                 rows.append(row);
                 deltas.append(all[i].delta);
@@ -213,10 +214,11 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
 
     // Only the latest window's steps: the allotment changes between weeks.
     QVector<Step> all;
-    std::int64_t latestReset = 0;
-    for (const Step &step : steps(readings, minStep, window.length))
-        latestReset = std::max(latestReset, step.resetsAt);
-    for (const Step &step : steps(readings, minStep, window.length))
+    const auto windowSteps = steps(readings, minStep, window.length);
+    const std::int64_t latestReset =
+        std::accumulate(windowSteps.cbegin(), windowSteps.cend(), std::int64_t{0},
+                        [](std::int64_t latest, const Step &step) { return std::max(latest, step.resetsAt); });
+    for (const Step &step : windowSteps)
         if (std::llabs(step.resetsAt - latestReset) <= 2LL * 3600 * 1000)
             all.append(step);
 
@@ -224,9 +226,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
     QVector<double> deltas;
     for (const auto &step : all) {
         const QVector<double> row = usage.row(step);
-        double local = 0;
-        for (const double v : row)
-            local += v;
+        const double local = std::accumulate(row.cbegin(), row.cend(), 0.0);
         if (local <= 0)
             continue;  // Nothing local to attribute; it was all elsewhere.
         rows.append(row);

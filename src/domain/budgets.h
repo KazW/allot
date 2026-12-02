@@ -63,7 +63,7 @@ struct Budget {
 // removed from "projects", so unmerging restores the earlier split exactly.
 class Budgets {
   public:
-    [[nodiscard]] QHash<QString, Budget> all() const { return m_budgets; }
+    [[nodiscard]] const QHash<QString, Budget> &all() const { return m_budgets; }
     [[nodiscard]] Budget get(const QString &project) const { return m_budgets.value(project); }
     void set(const QString &project, const Budget &budget);
     void clear(const QString &project);
@@ -87,16 +87,16 @@ class Budgets {
     [[nodiscard]] Applied applied(const QString &project) const;
 
     // The budget of every project that has none of its own; unset: they are not capped.
-    [[nodiscard]] Budget defaultBudget() const { return m_default; }
+    [[nodiscard]] const Budget &defaultBudget() const { return m_default; }
     void setDefaultBudget(const Budget &budget) { m_default = budget; }
 
     // The plan-wide reserve: the percent of each window held back, as a map
     // of window ids that follows the primary window like a budget does. Once
     // a window's usage reaches 100 minus it, only reserve users may go on.
-    [[nodiscard]] Budget reserve() const { return m_reserve; }
-    void setReserve(const Budget &reserve) { m_reserve = reserve; }
+    [[nodiscard]] const Budget &reserve() const { return m_reserve; }
+    void setReserve(const Budget &share) { m_reserve = share; }
     // The projects marked as reserve users, as set (merges aside).
-    [[nodiscard]] QStringList reserveUsers() const { return m_reserveUsers; }
+    [[nodiscard]] const QStringList &reserveUsers() const { return m_reserveUsers; }
     // A merged project is one when it, the project it ended up in, or any
     // project merged into that one is marked: the budget's rule, which also
     // lets a merged project's mark return when it is split out.
@@ -105,11 +105,11 @@ class Budgets {
 
     // The display name set for a project, or empty for its folder name.
     [[nodiscard]] QString name(const QString &project) const { return m_names.value(project); }
-    void setName(const QString &project, const QString &name);
-    [[nodiscard]] QHash<QString, QString> names() const { return m_names; }
+    void setName(const QString &project, const QString &display);
+    [[nodiscard]] const QHash<QString, QString> &names() const { return m_names; }
 
     // Merges: FROM's usage, history and budget count under INTO.
-    [[nodiscard]] QHash<QString, QString> merges() const { return m_merges; }
+    [[nodiscard]] const QHash<QString, QString> &merges() const { return m_merges; }
     // The project a path ends up in after following every merge.
     [[nodiscard]] QString resolve(const QString &project) const;
     // Every project merged into target, directly or through a chain, in the

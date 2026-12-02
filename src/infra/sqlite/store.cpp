@@ -11,10 +11,19 @@
 #include <cmath>
 #include <QSqlQuery>
 #include <QUuid>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
 namespace {
+// A statement that can't be prepared or run leaves its query inactive: the
+// exec() after a prepare() reports it where its result is read, and next()
+// finds no row where it isn't. A ROLLBACK after a failure has nothing left to
+// try. These are the calls that knowingly drop the result.
+void prepare(QSqlQuery &query, const QString &sql) { static_cast<void>(query.prepare(sql)); }
+void run(QSqlQuery &query) { static_cast<void>(query.exec()); }
+void run(QSqlQuery &query, const QString &sql) { static_cast<void>(query.exec(sql)); }
+
 // An optional text column: nullopt is NULL, and present text (empty included)
 // is bound as it is.
 QVariant optionalText(const std::optional<std::string> &text) { return text ? QVariant(toQt(*text)) : QVariant(); }
@@ -53,9 +62,9 @@ SqliteStore::~SqliteStore() {
 
 bool SqliteStore::migrate() {
     QSqlQuery q(m_db);
-    q.exec("PRAGMA journal_mode=WAL");
-    q.exec("PRAGMA synchronous=NORMAL");
-    q.exec("PRAGMA user_version");
+    run(q, "PRAGMA journal_mode=WAL");
+    run(q, "PRAGMA synchronous=NORMAL");
+    run(q, "PRAGMA user_version");
     const int version = q.next() ? q.value(0).toInt() : 0;
     // The shares reports gave the projects, by window. Plain tables that
     // nothing older reads, so they need no version of their own.
@@ -68,11 +77,12 @@ bool SqliteStore::migrate() {
         " project TEXT NOT NULL, family TEXT NOT NULL, units REAL NOT NULL,"
         " PRIMARY KEY(provider, account, window, project, family))",
     };
-    for (const char *statement : shareTables)
-        if (!q.exec(statement)) {
-            m_error = q.lastError().text();
-            return false;
-        }
+    const auto *const failedShareTables = std::find_if(shareTables.cbegin(), shareTables.cend(),
+                                                       [&q](const char *statement) { return !q.exec(statement); });
+    if (failedShareTables != shareTables.cend()) {
+        m_error = q.lastError().text();
+        return false;
+    }
     if (version >= 3)
         return true;
 
@@ -109,18 +119,22 @@ bool SqliteStore::migrate() {
         "DELETE FROM files",
         "PRAGMA user_version=2",
     };
-    if (version < 1)
-        for (const char *statement : schema)
-            if (!q.exec(statement)) {
-                m_error = q.lastError().text();
-                return false;
-            }
-    if (version < 2)
-        for (const char *statement : accounts)
-            if (!q.exec(statement)) {
-                m_error = q.lastError().text();
-                return false;
-            }
+    if (version < 1) {
+        const auto *const failedSchema =
+            std::find_if(schema.cbegin(), schema.cend(), [&q](const char *statement) { return !q.exec(statement); });
+        if (failedSchema != schema.cend()) {
+            m_error = q.lastError().text();
+            return false;
+        }
+    }
+    if (version < 2) {
+        const auto *const failedAccounts = std::find_if(accounts.cbegin(), accounts.cend(),
+                                                        [&q](const char *statement) { return !q.exec(statement); });
+        if (failedAccounts != accounts.cend()) {
+            m_error = q.lastError().text();
+            return false;
+        }
+    }
 
     // Version 3: usage, readings, sessions, alerts and the scan bookkeeping
     // belong to a provider. Everything recorded before was Claude Code's, so
@@ -171,12 +185,13 @@ bool SqliteStore::migrate() {
         m_error = q.lastError().text();
         return false;
     }
-    for (const char *statement : providers)
-        if (!q.exec(statement)) {
-            m_error = q.lastError().text();
-            q.exec("ROLLBACK");
-            return false;
-        }
+    const auto *const failedProviders =
+        std::find_if(providers.cbegin(), providers.cend(), [&q](const char *statement) { return !q.exec(statement); });
+    if (failedProviders != providers.cend()) {
+        m_error = q.lastError().text();
+        run(q, "ROLLBACK");
+        return false;
+    }
     if (!q.exec("COMMIT")) {
         m_error = q.lastError().text();
         return false;
@@ -186,27 +201,27 @@ bool SqliteStore::migrate() {
 
 QString SqliteStore::meta(const QString &key) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT value FROM meta WHERE key = ?");
+    prepare(q, "SELECT value FROM meta WHERE key = ?");
     q.addBindValue(key);
     return q.exec() && q.next() ? q.value(0).toString() : QString();
 }
 
 void SqliteStore::setMeta(const QString &key, const QString &value) {
     QSqlQuery q(m_db);
-    q.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
+    prepare(q, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
     q.addBindValue(key);
     q.addBindValue(value);
-    q.exec();
+    run(q);
 }
 
 std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since) const {
     std::vector<Message> rows;
     QSqlQuery q(m_db);
-    q.prepare("SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages"
-              " WHERE provider = ? AND ts >= ? ORDER BY ts");
+    prepare(q, "SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages"
+               " WHERE provider = ? AND ts >= ? ORDER BY ts");
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(since));
-    q.exec();
+    run(q);
     while (q.next()) {
         Message m;
         m.ts = q.value(0).toLongLong();
@@ -224,10 +239,10 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
 std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider) const {
     std::vector<ProjectTotal> totals;
     QSqlQuery q(m_db);
-    q.prepare("SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages"
-              " WHERE provider = ? GROUP BY project");
+    prepare(q, "SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages"
+               " WHERE provider = ? GROUP BY project");
     q.addBindValue(toQt(provider));
-    q.exec();
+    run(q);
     while (q.next())
         totals.push_back({toStd(q.value(0).toString()),
                           {q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong(),
@@ -238,7 +253,7 @@ std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider
 
 std::int64_t SqliteStore::lastMessageAt(const std::string &provider, const std::string &session) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT MAX(ts) FROM messages WHERE provider = ? AND session = ?");
+    prepare(q, "SELECT MAX(ts) FROM messages WHERE provider = ? AND session = ?");
     q.addBindValue(toQt(provider));
     q.addBindValue(toQt(session));
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
@@ -246,7 +261,7 @@ std::int64_t SqliteStore::lastMessageAt(const std::string &provider, const std::
 
 std::int64_t SqliteStore::firstMessageAt(const std::string &provider) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT MIN(ts) FROM messages WHERE provider = ?");
+    prepare(q, "SELECT MIN(ts) FROM messages WHERE provider = ?");
     q.addBindValue(toQt(provider));
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
 }
@@ -265,7 +280,7 @@ std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
         sql += " AND percent >= ?";
     sql += " ORDER BY ts";
     QSqlQuery q(m_db);
-    q.prepare(sql);
+    prepare(q, sql);
     q.addBindValue(toQt(query.provider));
     q.addBindValue(toQt(query.window));
     q.addBindValue(sqlInt(query.since));
@@ -284,8 +299,8 @@ std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
 
 std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT ts, percent, resets_at FROM readings WHERE provider = ? AND window = ? AND source = ?"
-              " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
+    prepare(q, "SELECT ts, percent, resets_at FROM readings WHERE provider = ? AND window = ? AND source = ?"
+               " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
     q.addBindValue(toQt(series.provider));
     q.addBindValue(toQt(series.window));
     q.addBindValue(toQt(series.source));
@@ -306,9 +321,9 @@ std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
 std::vector<SessionAccount> SqliteStore::sessionAccounts(const std::string &provider) const {
     std::vector<SessionAccount> rows;
     QSqlQuery q(m_db);
-    q.prepare("SELECT session, account, since FROM session_accounts WHERE provider = ?");
+    prepare(q, "SELECT session, account, since FROM session_accounts WHERE provider = ?");
     q.addBindValue(toQt(provider));
-    q.exec();
+    run(q);
     while (q.next())
         rows.push_back({toStd(q.value(0).toString()), toStd(q.value(1).toString()), q.value(2).toLongLong(), provider});
     return rows;
@@ -326,8 +341,8 @@ bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
         return false;
     }
     QSqlQuery q(m_db);
-    q.prepare("INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
-              " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING");
+    prepare(q, "INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
+               " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING");
     q.addBindValue(toQt(reading.provider));
     q.addBindValue(sqlInt(reading.ts));
     q.addBindValue(toQt(reading.source));
@@ -346,13 +361,13 @@ void SqliteStore::recordSession(const SessionAccount &session) {
     // A session's latest account wins from the moment it was first seen
     // running as it; a resumed session that switched gets a new row.
     QSqlQuery q(m_db);
-    q.prepare("INSERT INTO session_accounts(provider, session, account, since) VALUES(?, ?, ?, ?)"
-              " ON CONFLICT(provider, session, account) DO NOTHING");
+    prepare(q, "INSERT INTO session_accounts(provider, session, account, since) VALUES(?, ?, ?, ?)"
+               " ON CONFLICT(provider, session, account) DO NOTHING");
     q.addBindValue(toQt(session.provider));
     q.addBindValue(toQt(session.session));
     q.addBindValue(toQt(session.account));
     q.addBindValue(sqlInt(session.since));
-    q.exec();
+    run(q);
 }
 
 CachedFit SqliteStore::load(const QString &provider, const QString &account, const QString &window) const {
@@ -375,10 +390,10 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     const bool inTx = tx.exec("BEGIN");
     const auto end = qScopeGuard([&] {
         if (inTx)
-            tx.exec("COMMIT");
+            run(tx, "COMMIT");
     });
     QSqlQuery q(m_db);
-    q.prepare("SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
+    prepare(q, "SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
     q.addBindValue(account);
     q.addBindValue(window);
@@ -390,7 +405,7 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
         return shares;
     shares.start = q.value(0).toLongLong();
     q.finish();
-    q.prepare("SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
+    prepare(q, "SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
     q.addBindValue(account);
     q.addBindValue(window);
@@ -402,7 +417,7 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     // A fetch that failed part-way ends the loop like the end of the rows.
     shares.failed = shares.failed || q.lastError().isValid();
     q.finish();
-    q.prepare("SELECT project, family, units FROM share_units WHERE provider = ? AND account = ? AND window = ?");
+    prepare(q, "SELECT project, family, units FROM share_units WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
     q.addBindValue(account);
     q.addBindValue(window);
@@ -435,9 +450,9 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
         q.addBindValue(account);
         q.addBindValue(window);
     };
-    bool ok = true;
+    bool allWritten = true;
     QSqlQuery q(m_db);
-    q.prepare("SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
+    prepare(q, "SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
     bind(q);
     std::int64_t stored = 0;
     bool known = false;
@@ -448,30 +463,30 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     q.finish();
     const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
     if (known && !same && stored > shares.start) {
-        tx.exec("ROLLBACK");
+        run(tx, "ROLLBACK");
         return shares;
     }
     if (known && !same) {
         for (const char *table : {"shares", "share_units"}) {
-            q.prepare(QString("DELETE FROM %1 WHERE provider = ? AND account = ? AND window = ?").arg(table));
+            prepare(q, QString("DELETE FROM %1 WHERE provider = ? AND account = ? AND window = ?").arg(table));
             bind(q);
-            ok = q.exec() && ok;
+            allWritten = q.exec() && allWritten;
             q.finish();
         }
     }
     if (!same) {
-        q.prepare("INSERT INTO share_windows(provider, account, window, start) VALUES(?, ?, ?, ?)"
-                  " ON CONFLICT(provider, account, window) DO UPDATE SET start = excluded.start");
+        prepare(q, "INSERT INTO share_windows(provider, account, window, start) VALUES(?, ?, ?, ?)"
+                   " ON CONFLICT(provider, account, window) DO UPDATE SET start = excluded.start");
         bind(q);
         q.addBindValue(sqlInt(shares.start));
-        ok = q.exec() && ok;
+        allWritten = q.exec() && allWritten;
         q.finish();
     }
     // What is stored now (nothing, for a window that was just replaced), read
     // under the write lock: the room the reading leaves is what these shares
     // were not already spent against by another report.
     WindowShares current;
-    q.prepare("SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
+    prepare(q, "SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
     bind(q);
     if (q.exec())
         while (q.next())
@@ -481,29 +496,29 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     const bool read = q.lastError().type() == QSqlError::NoError;
     q.finish();
     if (!read) {
-        tx.exec("ROLLBACK");
+        run(tx, "ROLLBACK");
         return failed;
     }
     const QHash<QString, double> percents = roomedPercents(current, shares, reading);
     for (auto it = shares.projects.begin(); it != shares.projects.end(); ++it) {
-        q.prepare("INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
-                  " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
-                  " percent = max(percent, excluded.percent)");
+        prepare(q, "INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
+                   " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
+                   " percent = max(percent, excluded.percent)");
         bind(q);
         q.addBindValue(it.key());
         q.addBindValue(percents.value(it.key()));
-        ok = q.exec() && ok;
+        allWritten = q.exec() && allWritten;
         q.finish();
         for (auto f = it->counted.begin(); f != it->counted.end(); ++f) {
-            q.prepare("INSERT INTO share_units(provider, account, window, project, family, units)"
-                      " VALUES(?, ?, ?, ?, ?, ?)"
-                      " ON CONFLICT(provider, account, window, project, family) DO UPDATE SET"
-                      " units = max(units, excluded.units)");
+            prepare(q, "INSERT INTO share_units(provider, account, window, project, family, units)"
+                       " VALUES(?, ?, ?, ?, ?, ?)"
+                       " ON CONFLICT(provider, account, window, project, family) DO UPDATE SET"
+                       " units = max(units, excluded.units)");
             bind(q);
             q.addBindValue(it.key());
             q.addBindValue(f.key());
             q.addBindValue(f.value());
-            ok = q.exec() && ok;
+            allWritten = q.exec() && allWritten;
             q.finish();
         }
     }
@@ -512,13 +527,13 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     // (loadShares' own BEGIN is refused inside this transaction, and it reads
     // through it.)
     WindowShares saved;
-    if (ok)
+    if (allWritten)
         saved = loadShares(provider, account, window);
-    if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
-        tx.exec("ROLLBACK");
+    if (!tx.exec(allWritten ? "COMMIT" : "ROLLBACK")) {
+        run(tx, "ROLLBACK");
         return failed;
     }
-    return ok && !saved.failed ? saved : failed;
+    return allWritten && !saved.failed ? saved : failed;
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {
@@ -539,8 +554,8 @@ bool SqliteStore::firstTime(const Alert &alert) {
         return false;
     bool claimed = false;
     QSqlQuery seen(m_db);
-    seen.prepare("SELECT 1 FROM notified WHERE provider = ? AND project = ? AND window = ? AND level = ?"
-                 " AND ABS(resets_at - ?) <= ? LIMIT 1");
+    prepare(seen, "SELECT 1 FROM notified WHERE provider = ? AND project = ? AND window = ? AND level = ?"
+                  " AND ABS(resets_at - ?) <= ? LIMIT 1");
     seen.addBindValue(toQt(alert.provider));
     seen.addBindValue(toQt(alert.project));
     seen.addBindValue(toQt(alert.window));
@@ -550,8 +565,8 @@ bool SqliteStore::firstTime(const Alert &alert) {
     if (seen.exec() && !seen.next()) {
         seen.finish();
         QSqlQuery q(m_db);
-        q.prepare("INSERT INTO notified(provider, project, window, resets_at, level) VALUES(?, ?, ?, ?, ?)"
-                  " ON CONFLICT(provider, project, window, resets_at, level) DO NOTHING");
+        prepare(q, "INSERT INTO notified(provider, project, window, resets_at, level) VALUES(?, ?, ?, ?, ?)"
+                   " ON CONFLICT(provider, project, window, resets_at, level) DO NOTHING");
         q.addBindValue(toQt(alert.provider));
         q.addBindValue(toQt(alert.project));
         q.addBindValue(toQt(alert.window));
@@ -561,7 +576,7 @@ bool SqliteStore::firstTime(const Alert &alert) {
     }
     seen.finish();
     if (!tx.exec(claimed ? "COMMIT" : "ROLLBACK")) {
-        tx.exec("ROLLBACK");
+        run(tx, "ROLLBACK");
         claimed = false;
     }
     return claimed;
@@ -569,7 +584,7 @@ bool SqliteStore::firstTime(const Alert &alert) {
 
 std::int64_t SqliteStore::offset(const std::string &path) const {
     QSqlQuery q(m_db);
-    q.prepare("SELECT size, offset FROM files WHERE path = ?");
+    prepare(q, "SELECT size, offset FROM files WHERE path = ?");
     q.addBindValue(toQt(path));
     return q.exec() && q.next() ? q.value(1).toLongLong() : 0;
 }
@@ -577,7 +592,7 @@ std::int64_t SqliteStore::offset(const std::string &path) const {
 std::map<std::string, std::int64_t> SqliteStore::offsets() const {
     std::map<std::string, std::int64_t> offsets;
     QSqlQuery q(m_db);
-    q.exec("SELECT path, offset FROM files");
+    run(q, "SELECT path, offset FROM files");
     while (q.next())
         offsets.insert_or_assign(toStd(q.value(0).toString()), q.value(1).toLongLong());
     return offsets;
@@ -586,9 +601,9 @@ std::map<std::string, std::int64_t> SqliteStore::offsets() const {
 std::map<std::string, std::string> SqliteStore::projectFolders(const std::string &provider) const {
     std::map<std::string, std::string> projects;
     QSqlQuery q(m_db);
-    q.prepare("SELECT key, path FROM projects WHERE provider = ?");
+    prepare(q, "SELECT key, path FROM projects WHERE provider = ?");
     q.addBindValue(toQt(provider));
-    q.exec();
+    run(q);
     while (q.next())
         projects.insert_or_assign(toStd(q.value(0).toString()), toStd(q.value(1).toString()));
     return projects;
@@ -600,12 +615,12 @@ int SqliteStore::commit(const ScanBatch &batch) {
     // All or nothing: one failed write undoes the batch, including the file's
     // offset, so the next scan reads the same lines again instead of losing them.
     const auto abandon = [this] {
-        m_db.rollback();
+        static_cast<void>(m_db.rollback());  // nothing more to undo
         return -1;
     };
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);
-        q.prepare("INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
+        prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
         q.addBindValue(toQt(batch.provider));
         q.addBindValue(toQt(link.folder));
         q.addBindValue(toQt(link.path));
@@ -613,7 +628,7 @@ int SqliteStore::commit(const ScanBatch &batch) {
             return abandon();
         // Rows written before the folder's real path was known used the
         // provisional name; move them over.
-        q.prepare("UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
+        prepare(q, "UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
         q.addBindValue(toQt(link.path));
         q.addBindValue(toQt(batch.provider));
         q.addBindValue(toQt(link.provisional));
@@ -622,7 +637,8 @@ int SqliteStore::commit(const ScanBatch &batch) {
     }
     int stored = 0;
     QSqlQuery insert(m_db);
-    insert.prepare(
+    prepare(
+        insert,
         "INSERT OR REPLACE INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h,"
         " cr) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const Message &m : batch.messages) {
@@ -653,7 +669,7 @@ int SqliteStore::commit(const ScanBatch &batch) {
             return abandon();
     }
     QSqlQuery done(m_db);
-    done.prepare("INSERT OR REPLACE INTO files(provider, path, size, offset) VALUES(?, ?, ?, ?)");
+    prepare(done, "INSERT OR REPLACE INTO files(provider, path, size, offset) VALUES(?, ?, ?, ?)");
     done.addBindValue(toQt(batch.provider));
     done.addBindValue(toQt(batch.path));
     done.addBindValue(sqlInt(batch.size));

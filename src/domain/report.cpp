@@ -76,17 +76,15 @@ bool ProjectUsage::listsCompactly(const WindowState &window) const {
 }
 
 const WindowState *Report::window(const QString &id) const {
-    for (const WindowState &w : windows)
-        if (w.spec.id == id)
-            return &w;
-    return nullptr;
+    const auto found =
+        std::find_if(windows.cbegin(), windows.cend(), [&id](const WindowState &w) { return w.spec.id == id; });
+    return found != windows.cend() ? &*found : nullptr;
 }
 
 const WindowState &Report::primary() const {
-    for (const WindowState &w : windows)
-        if (w.spec.primary)
-            return w;
-    return windows.first();
+    const auto found =
+        std::find_if(windows.cbegin(), windows.cend(), [](const WindowState &w) { return w.spec.primary; });
+    return found != windows.cend() ? *found : windows.first();
 }
 
 bool Report::active(const ProjectUsage &p) const {
@@ -114,7 +112,8 @@ QString cleanPath(const QString &path) {
         return path;
     const bool absolute = path.startsWith('/');
     QStringList parts;
-    for (const QString &part : path.split('/', Qt::SkipEmptyParts)) {
+    const auto partList = path.split('/', Qt::SkipEmptyParts);
+    for (const QString &part : partList) {
         if (part == ".")
             continue;
         if (part == ".." && !parts.isEmpty() && parts.last() != "..")

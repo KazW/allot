@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdint>
+#include <utility>
+#include <numeric>
 
 namespace {
 // A store that can't save or read shares leaves the report as accurate as it
@@ -24,15 +26,16 @@ void reportShareFailure(bool saving) {
 }
 
 struct Row {
-    std::int64_t ts;
+    std::int64_t ts = 0;
     QString origin, project, family, model;  // origin: the project before any merge
     Tokens tokens;
-    double units;
+    double units = 0;
     QString session;
 };
 
 // Whose usage is wanted: one account's, of one provider.
 struct AccountScope {
+    AccountScope() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const QString &provider;
     const QString &account;
     const Attribution &attribution;
@@ -60,7 +63,9 @@ QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &sco
     query.provider = toStd(scope.provider);
     query.window = toStd(window);
     query.since = since;
-    for (const Reading &r : reader.readings(query)) {
+    const auto rList = reader.readings(query);
+    kept.reserve(static_cast<qsizetype>(rList.size()));
+    for (const Reading &r : rList) {
         // A limit message belongs to the account whose schedule its reset
         // matches, whoever the session was before.
         QString owner = toQt(r.account);
@@ -76,6 +81,7 @@ QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &sco
 
 // What a window's fit is made from.
 struct FitInputs {
+    FitInputs() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const QString &provider;
     const QString &account;
     const WindowSpec &window;
@@ -175,6 +181,7 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, std::int64_t n
 // (`computed`, before merges), its unit counts by family, the fit that prices
 // them, the scale, and the plan's reading (-1 when there is none).
 struct ShareBasis {
+    ShareBasis() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const QHash<QString, double> &computed;
     const QHash<QString, QHash<QString, double>> &units;
     const Fit &fit;
@@ -204,7 +211,7 @@ Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const Sh
             continue;
         }
         a.base[key] = out.projects.value(key).percent;
-        a.held += a.base[key];
+        a.held += a.base.value(key);
         const auto used = units.value(key);
         for (auto f = used.begin(); f != used.end(); ++f)
             if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
@@ -233,9 +240,9 @@ QHash<QString, double> liftToFresh(const QSet<QString> &keys, const Allocation &
             lifting += gap;
         }
     }
-    double total = 0;
-    for (const QString &key : keys)
-        total += a.base.value(key) + (a.added.value(key) * factor);
+    const double total = std::accumulate(keys.cbegin(), keys.cend(), 0.0, [&](double sum, const QString &key) {
+        return sum + (a.base.value(key) + (a.added.value(key) * factor));
+    });
     const double room = std::max(0.0, plan - total);
     const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
     for (auto it = lift.begin(); it != lift.end(); ++it)
@@ -328,10 +335,10 @@ struct BuildContext {
     const Budgets &budgets;
     const ReportRequest &request;
     const Attribution &attribution;
-    const QVector<Row> *rows;
+    const QVector<Row> *rows = nullptr;
     QString account;
     QString primaryId;
-    std::int64_t now;
+    std::int64_t now = 0;
 };
 
 // One window's rows, folded: each project's estimated cost, the unit counts
@@ -378,7 +385,7 @@ void addTotals(const BuildContext &ctx, Projects &projects) {
 void addKnownProjects(const Budgets &budgets, Projects &projects) {
     QStringList known = budgets.merges().values();
     known += budgets.names().keys();
-    const auto all = budgets.all();
+    const auto &all = budgets.all();
     for (auto it = all.begin(); it != all.end(); ++it)
         known.append(it.key());
     for (const QString &path : std::as_const(known)) {
@@ -556,8 +563,8 @@ double heldPercent(const Budgets &budgets, const WindowShares &held, const QStri
 // when it has no fixed run) and the scale.
 struct Division {
     const Tally &tally;
-    const WindowShares *held;
-    double scale;
+    const WindowShares *held = nullptr;
+    double scale = 0;
 };
 
 // Gives each project its percent, reserve and budget in the window; returns
@@ -634,12 +641,12 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     Projects projects = collectProjects(ctx);
     // Each merged path points straight at the project it ends up in, so a
     // chain resolves in one step.
-    const auto links = budgets.merges();
+    const auto &links = budgets.merges();
     for (auto it = links.begin(); it != links.end(); ++it)
         report.merges.insert(it.key(), budgets.resolve(it.key()));
     for (WindowState &window : report.windows)
         buildWindow(ctx, window, projects);
-    report.projects = projects.values().toVector();
+    report.projects = QVector<ProjectUsage>(projects.cbegin(), projects.cend());
     sortProjects(report, ctx.primaryId);
     return report;
 }

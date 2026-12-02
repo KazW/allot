@@ -18,6 +18,11 @@ struct CachedFit {
 // move when the fit does.
 class FitCache {
   public:
+    FitCache() = default;
+    FitCache(const FitCache &) = delete;
+    FitCache &operator=(const FitCache &) = delete;
+    FitCache(FitCache &&) = delete;
+    FitCache &operator=(FitCache &&) = delete;
     virtual ~FitCache() = default;
     [[nodiscard]] virtual CachedFit load(const QString &provider, const QString &account,
                                          const QString &window) const = 0;

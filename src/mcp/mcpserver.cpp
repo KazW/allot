@@ -37,6 +37,7 @@ const QStringList &versions() {
 // "weekly, daily and monthly": the provider's limits in a sentence.
 QString limitNames(const ProviderInfo &info) {
     QStringList names;
+    names.reserve(info.windows.size());
     for (const WindowSpec &w : info.windows)
         names << toQt(w.limitName);
     const QString last = names.takeLast();
@@ -46,6 +47,7 @@ QString limitNames(const ProviderInfo &info) {
 // "`weekly.percent` / `session.percent`": a field of every window.
 QString fields(const ProviderInfo &info, const QString &field) {
     QStringList each;
+    each.reserve(info.windows.size());
     for (const WindowSpec &w : info.windows)
         each << toQt(w.id) + "." + field;
     return each.join("` / `");
@@ -89,11 +91,11 @@ QJsonObject McpServer::capabilities() {
             {"extensions", QJsonObject{{"io.modelcontextprotocol/skills", QJsonObject{}}}}};
 }
 
-QJsonObject McpServer::result(const QJsonValue &id, const QJsonObject &result) const {
-    return {{"jsonrpc", "2.0"}, {"id", id}, {"result", result}};
+QJsonObject McpServer::result(const QJsonValue &id, const QJsonObject &payload) {
+    return {{"jsonrpc", "2.0"}, {"id", id}, {"result", payload}};
 }
 
-QJsonObject McpServer::error(const QJsonValue &id, int code, const QString &message) const {
+QJsonObject McpServer::error(const QJsonValue &id, int code, const QString &message) {
     return {{"jsonrpc", "2.0"}, {"id", id}, {"error", QJsonObject{{"code", code}, {"message", message}}}};
 }
 
@@ -192,7 +194,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         // own budget, the default budget, or the plan's reserve.
         QJsonArray rules;
         bool blocked = false;
-        for (const Ruling &r : BudgetRules::judge(m_info, report, *p)) {
+        const auto rList = BudgetRules::judge(m_info, report, *p);
+        for (const Ruling &r : rList) {
             blocked = blocked || r.blocked;
             rules.append(QJsonObject{{"rule", r.rule},
                                      {"window", r.window},
@@ -224,19 +227,19 @@ QJsonObject McpServer::handle(const QJsonObject &request) {
                                 .toString();
     const bool stateless = request.value("method").toString() == "server/discover" || version >= versions().first();
     if (stateless && response.contains("result")) {
-        QJsonObject result = response.value("result").toObject();
-        QJsonObject meta = result.value("_meta").toObject();
+        QJsonObject payload = response.value("result").toObject();
+        QJsonObject meta = payload.value("_meta").toObject();
         meta.insert("io.modelcontextprotocol/serverInfo",
                     QJsonObject{{"name", "allot"}, {"version", QCoreApplication::applicationVersion()}});
-        result.insert("_meta", meta);
-        result.remove("serverInfo");
-        if (!result.contains("resultType"))
-            result.insert("resultType", "complete");
-        if (!result.contains("ttlMs"))
-            result.insert("ttlMs", 0);
-        if (!result.contains("cacheScope"))
-            result.insert("cacheScope", "private");
-        response.insert("result", result);
+        payload.insert("_meta", meta);
+        payload.remove("serverInfo");
+        if (!payload.contains("resultType"))
+            payload.insert("resultType", "complete");
+        if (!payload.contains("ttlMs"))
+            payload.insert("ttlMs", 0);
+        if (!payload.contains("cacheScope"))
+            payload.insert("cacheScope", "private");
+        response.insert("result", payload);
     }
     return response;
 }

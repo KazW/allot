@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 
 namespace {
 QJsonObject readJson(const QString &path, bool *ok = nullptr, QString *error = nullptr) {
@@ -38,11 +39,13 @@ bool isAllot(const QString &command, const char *subcommand) {
 }
 
 bool hasHook(const QJsonObject &settings) {
-    for (const auto &group : settings.value("hooks").toObject().value("UserPromptSubmit").toArray())
-        for (const auto &hook : group.toObject().value("hooks").toArray())
-            if (isAllot(hook.toObject().value("command").toString(), " hook"))
-                return true;
-    return false;
+    const auto groupList = settings.value("hooks").toObject().value("UserPromptSubmit").toArray();
+    return std::any_of(groupList.begin(), groupList.end(), [](const QJsonValue &group) {
+        const auto hookList = group.toObject().value("hooks").toArray();
+        return std::any_of(hookList.begin(), hookList.end(), [](const QJsonValue &hook) {
+            return isAllot(hook.toObject().value("command").toString(), " hook");
+        });
+    });
 }
 
 QString quoted(const QString &path) { return path.contains(' ') ? "'" + path + "'" : path; }
@@ -56,7 +59,8 @@ QString stateFile(const Account &account, const std::string &primary) {
 QStringList accountsWithoutMcp() {
     const Accounts accounts = ClaudeAccounts().accounts();
     QStringList missing;
-    for (const auto &account : accounts.all())
+    const auto &accountList = accounts.all();
+    for (const auto &account : accountList)
         if (!readJson(stateFile(account, accounts.primary())).value("mcpServers").toObject().contains("allot"))
             missing << toQt(account.id);
     return missing;
@@ -146,7 +150,8 @@ bool setUp(const ClaudeSetup &claude, const QString &binary, bool replaceStatusL
 
     if (!partDone(before, "mcp")) {
         const Accounts accounts = ClaudeAccounts().accounts();
-        for (const QString &id : accountsWithoutMcp()) {
+        const auto withoutMcp = accountsWithoutMcp();
+        for (const QString &id : withoutMcp) {
             const Account account = accounts.get(toStd(id));
             if (!runClaude({"mcp", "add", "--scope", "user", "allot", "--", binary, "mcp"}, error,
                            toStd(id) == accounts.primary() ? QString() : toQt(account.home)))
@@ -201,9 +206,11 @@ bool takeDown(const ClaudeSetup &claude, QString *error, QStringList *done) {
     if (partDone(before, "hook")) {
         QJsonObject hooks = settings.value("hooks").toObject();
         QJsonArray kept;
-        for (const auto &group : hooks.value("UserPromptSubmit").toArray()) {
+        const auto groupList = hooks.value("UserPromptSubmit").toArray();
+        for (const auto &group : groupList) {
             QJsonArray inner;
-            for (const auto &hook : group.toObject().value("hooks").toArray())
+            const auto hookList = group.toObject().value("hooks").toArray();
+            for (const auto &hook : hookList)
                 if (!isAllot(hook.toObject().value("command").toString(), " hook"))
                     inner.append(hook);
             if (!inner.isEmpty()) {

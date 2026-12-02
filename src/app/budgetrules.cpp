@@ -8,6 +8,8 @@ QString est(double value) { return value < 0 ? QStringLiteral("–") : "~" + pct
 
 QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &report, const ProjectUsage &project) {
     QVector<Ruling> found;
+    // Each window can give a budget ruling and a reserve ruling.
+    found.reserve(provider.windows.size() * 2);
     for (const WindowSpec &w : provider.windows) {
         const WindowUsage u = project.usage(toQt(w.id));
         const WindowState *state = report.window(toQt(w.id));
@@ -58,9 +60,11 @@ QString BudgetRules::sentence(const ProjectUsage &project, const QVector<Ruling>
         {"reserve", "the plan's reserve is reached (%1) and %2 isn't a reserve user",
          "the plan is near its reserve (%1), which %2 can't use"}};
     QStringList parts;
+    QStringList measures;
+    QStringList advice;
     for (const Wording &wording : wordings) {
-        QStringList measures;
-        QStringList advice;
+        measures.clear();
+        advice.clear();
         for (const Ruling &r : rulings)
             if (r.rule == wording.rule && r.blocked == blocked) {
                 measures << r.measure;

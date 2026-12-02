@@ -54,5 +54,5 @@ struct StepLimits {
     double minimum;
 };
 QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
-                             const QVector<Sample> &samples, const StepLimits &limits);
+                             const QVector<Sample> &samples, StepLimits limits);
 }
