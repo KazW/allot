@@ -41,6 +41,7 @@
 #include "infra/claude/plan.h"
 #include "infra/sqlite/store.h"
 #include "infra/system/zone.h"
+#include "qtjson.h"
 #include "qtstd.h"
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
@@ -342,8 +343,8 @@ class AllotTests : public QObject {
         const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 1);
-        QVERIFY2(qAbs(fit.perUnit.value("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.value("opus"))));
-        QVERIFY(qAbs(fit.perUnit.value("sonnet") - 1.2e-6) < 2e-8);
+        QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
+        QVERIFY(qAbs(fit.perUnit.at("sonnet") - 1.2e-6) < 2e-8);
         QVERIFY(fit.percentFor("haiku", 1e6, Claude.prices) > 0);
     }
 
@@ -367,7 +368,7 @@ class AllotTests : public QObject {
         }
         const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
         QVERIFY(fit.calibrated);
-        QVERIFY2(qAbs(fit.perUnit.value("opus") - 2e-6) < 1e-8, qPrintable(QString::number(fit.perUnit.value("opus"))));
+        QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 1e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
     }
 
     // A session's status line repeats its own last header, which can be
@@ -480,7 +481,7 @@ class AllotTests : public QObject {
         const Fit fit =
             Calibration::fit(claudeWindow("weekly"), Claude.prices, {}, {{0, "opus", 10}, {1, "haiku", 10}}, 0.5);
         QVERIFY(!fit.calibrated);
-        QCOMPARE(fit.perUnit.value("opus") / fit.perUnit.value("haiku"), 5.0);
+        QCOMPARE(fit.perUnit.at("opus") / fit.perUnit.at("haiku"), 5.0);
     }
 
     void readsStatusLineAndOmarchyReadings() {
@@ -1587,7 +1588,7 @@ class AllotTests : public QObject {
         const auto written = [](double percent, double units) {
             WindowShares shares;
             shares.start = 1234;
-            shares.projects.insert("/p/a", {percent, {{"opus", units}}});
+            shares.projects["/p/a"] = {percent, {{"opus", units}}};
             return shares;
         };
         if (higherFirst) {
@@ -1600,9 +1601,9 @@ class AllotTests : public QObject {
         for (const SqliteStore *store : {&one, &two}) {
             const WindowShares loaded = store->loadShares("claude", "main", "weekly");
             QCOMPARE(loaded.start, std::int64_t(1234));
-            QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
-            QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
-            QVERIFY(store->loadShares("claude", "main", "day").projects.isEmpty());
+            QCOMPARE(loaded.projects.at("/p/a").percent, 12.5);
+            QCOMPARE(loaded.projects.at("/p/a").counted.at("opus"), 300.0);
+            QVERIFY(store->loadShares("claude", "main", "day").projects.empty());
         }
         // A later window starts over; an earlier one is a stale writer's and is dropped.
         WindowShares next = written(1, 10);
@@ -1611,7 +1612,7 @@ class AllotTests : public QObject {
         QVERIFY(!one.saveShares("claude", "main", "weekly", written(50, 900)).failed);
         const WindowShares now = one.loadShares("claude", "main", "weekly");
         QCOMPARE(now.start, 1234 + Week);
-        QCOMPARE(now.projects.value("/p/a").percent, 1.0);
+        QCOMPARE(now.projects.at("/p/a").percent, 1.0);
         // A stale writer is told its own shares, not the newer window's.
         QCOMPARE(one.saveShares("claude", "main", "weekly", written(50, 900)).start, std::int64_t(1234));
     }
@@ -1627,14 +1628,14 @@ class AllotTests : public QObject {
         const auto shares = [](double a, double b) {
             WindowShares s;
             s.start = 1234;
-            s.projects.insert("/p/a", {a, {}});
-            s.projects.insert("/p/b", {b, {}});
+            s.projects["/p/a"] = {a, {}};
+            s.projects["/p/b"] = {b, {}};
             return s;
         };
         const auto total = [](const WindowShares &s) {
             double sum = 0;
-            for (const ProjectShare &p : s.projects)
-                sum += p.percent;
+            for (const auto &entry : s.projects)
+                sum += entry.second.percent;
             return sum;
         };
         for (FitCache *cache : std::initializer_list<FitCache *>{&one, &fake}) {
@@ -1645,9 +1646,9 @@ class AllotTests : public QObject {
             const WindowShares returned = other.saveShares("claude", "main", "weekly", shares(15, 25), 40);
             const WindowShares loaded = other.loadShares("claude", "main", "weekly");
             QVERIFY2(total(loaded) <= 40 + 1e-9, qPrintable(QString("%1 is more than the reading").arg(total(loaded))));
-            QCOMPARE(returned, loaded);                            // the writer is told what was stored
-            QVERIFY(loaded.projects.value("/p/a").percent >= 30);  // nobody's fell
-            QVERIFY(loaded.projects.value("/p/b").percent >= 10);
+            QCOMPARE(returned, loaded);                         // the writer is told what was stored
+            QVERIFY(loaded.projects.at("/p/a").percent >= 30);  // nobody's fell
+            QVERIFY(loaded.projects.at("/p/b").percent >= 10);
             // A reading that has not changed leaves a full set as it is.
             cache->saveShares("claude", "main", "weekly", loaded, 40);
             QCOMPARE(other.loadShares("claude", "main", "weekly"), loaded);
@@ -3313,10 +3314,10 @@ class AllotTests : public QObject {
 
     void aSetupStatusSpeaksInParts() {
         SetupStatus status;
-        status.parts.append({"tools", "Tools", "on", true, false, {}});
-        status.parts.append({"bar", "Bar", "another: x", false, true, "x"});
+        status.parts.push_back({"tools", "Tools", "on", true, false, {}});
+        status.parts.push_back({"bar", "Bar", "another: x", false, true, "x"});
         QVERIFY(!status.connected());
-        const QJsonObject json = status.toJson();
+        const QJsonObject json = setupStatusJson(status);
         QCOMPARE(json.value("tools").toBool(), true);
         QCOMPARE(json.value("otherBar").toString(), QString("x"));
         QVERIFY(!json.contains("otherTools"));

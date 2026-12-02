@@ -2,6 +2,7 @@
 
 #include "infra/paths.h"
 #include "qtstd.h"
+#include "qtjson.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -355,19 +356,23 @@ void SqliteStore::recordSession(const SessionAccount &session) {
     q.exec();
 }
 
-CachedFit SqliteStore::load(const QString &provider, const QString &account, const QString &window) const {
-    const QString key = "fit." + provider + "." + account + "." + window;
-    return {Fit::fromJson(QJsonDocument::fromJson(meta(key).toUtf8()).object()), meta(key + ".at").toLongLong()};
+CachedFit SqliteStore::load(const std::string &provider, const std::string &account, const std::string &window) const {
+    const QString key = "fit." + toQt(provider) + "." + toQt(account) + "." + toQt(window);
+    return {fitFromJson(QJsonDocument::fromJson(meta(key).toUtf8()).object()), meta(key + ".at").toLongLong()};
 }
 
-void SqliteStore::save(const QString &provider, const QString &account, const QString &window,
+void SqliteStore::save(const std::string &provider, const std::string &account, const std::string &window,
                        const CachedFit &cached) {
-    const QString key = "fit." + provider + "." + account + "." + window;
-    setMeta(key, QString::fromUtf8(QJsonDocument(cached.fit.toJson()).toJson(QJsonDocument::Compact)));
+    const QString key = "fit." + toQt(provider) + "." + toQt(account) + "." + toQt(window);
+    setMeta(key, QString::fromUtf8(QJsonDocument(fitJson(cached.fit)).toJson(QJsonDocument::Compact)));
     setMeta(key + ".at", QString::number(cached.at));
 }
 
-WindowShares SqliteStore::loadShares(const QString &provider, const QString &account, const QString &window) const {
+WindowShares SqliteStore::loadShares(const std::string &providerId, const std::string &accountId,
+                                     const std::string &windowId) const {
+    const QString provider = toQt(providerId);
+    const QString account = toQt(accountId);
+    const QString window = toQt(windowId);
     WindowShares shares;
     // One read transaction, so the start, percentages and counted units all
     // come from the same saved state even when another process saves between.
@@ -396,7 +401,7 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     q.addBindValue(window);
     if (q.exec())
         while (q.next())
-            shares.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+            shares.projects[toStd(q.value(0).toString())].percent = q.value(1).toDouble();
     else
         shares.failed = true;
     // A fetch that failed part-way ends the loop like the end of the rows.
@@ -408,15 +413,18 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     q.addBindValue(window);
     if (q.exec())
         while (q.next())
-            shares.projects[q.value(0).toString()].counted[q.value(1).toString()] = q.value(2).toDouble();
+            shares.projects[toStd(q.value(0).toString())].counted[toStd(q.value(1).toString())] = q.value(2).toDouble();
     else
         shares.failed = true;
     shares.failed = shares.failed || q.lastError().isValid();
     return shares;
 }
 
-WindowShares SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
-                                     const WindowShares &shares, double reading) {
+WindowShares SqliteStore::saveShares(const std::string &providerId, const std::string &accountId,
+                                     const std::string &windowId, const WindowShares &shares, double reading) {
+    const QString provider = toQt(providerId);
+    const QString account = toQt(accountId);
+    const QString window = toQt(windowId);
     // The daemon, the hook, the status line, MCP and the window all report in
     // processes of their own, so a writer can be working from a report that
     // is older than what is stored. Every value is written as the larger of
@@ -475,7 +483,7 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     bind(q);
     if (q.exec())
         while (q.next())
-            current.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+            current.projects[toStd(q.value(0).toString())].percent = q.value(1).toDouble();
     // Without all of what is stored the room can't be worked out: store
     // nothing rather than something over the reading.
     const bool read = q.lastError().type() == QSqlError::NoError;
@@ -484,25 +492,25 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
         tx.exec("ROLLBACK");
         return failed;
     }
-    const QHash<QString, double> percents = roomedPercents(current, shares, reading);
-    for (auto it = shares.projects.begin(); it != shares.projects.end(); ++it) {
+    const std::map<std::string, double> percents = roomedPercents(current, shares, reading);
+    for (const auto &[project, share] : shares.projects) {
         q.prepare("INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
                   " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
                   " percent = max(percent, excluded.percent)");
         bind(q);
-        q.addBindValue(it.key());
-        q.addBindValue(percents.value(it.key()));
+        q.addBindValue(toQt(project));
+        q.addBindValue(percents.at(project));
         ok = q.exec() && ok;
         q.finish();
-        for (auto f = it->counted.begin(); f != it->counted.end(); ++f) {
+        for (const auto &[family, units] : share.counted) {
             q.prepare("INSERT INTO share_units(provider, account, window, project, family, units)"
                       " VALUES(?, ?, ?, ?, ?, ?)"
                       " ON CONFLICT(provider, account, window, project, family) DO UPDATE SET"
                       " units = max(units, excluded.units)");
             bind(q);
-            q.addBindValue(it.key());
-            q.addBindValue(f.key());
-            q.addBindValue(f.value());
+            q.addBindValue(toQt(project));
+            q.addBindValue(toQt(family));
+            q.addBindValue(units);
             ok = q.exec() && ok;
             q.finish();
         }
@@ -513,7 +521,7 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     // through it.)
     WindowShares saved;
     if (ok)
-        saved = loadShares(provider, account, window);
+        saved = loadShares(providerId, accountId, windowId);
     if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
         tx.exec("ROLLBACK");
         return failed;

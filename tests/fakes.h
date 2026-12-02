@@ -152,22 +152,26 @@ class FakeFitCache : public FitCache {
     int saves = 0;
     bool failShares = false;  // makes shares unreadable and unsavable, like a broken store
 
-    [[nodiscard]] CachedFit load(const QString &provider, const QString &account,
-                                 const QString &window) const override {
-        return fits.value(provider + "." + account + "." + window);
+    static QString keyOf(const std::string &provider, const std::string &account, const std::string &window) {
+        return toQt(provider) + "." + toQt(account) + "." + toQt(window);
     }
-    void save(const QString &provider, const QString &account, const QString &window,
+
+    [[nodiscard]] CachedFit load(const std::string &provider, const std::string &account,
+                                 const std::string &window) const override {
+        return fits.value(keyOf(provider, account, window));
+    }
+    void save(const std::string &provider, const std::string &account, const std::string &window,
               const CachedFit &cached) override {
-        fits.insert(provider + "." + account + "." + window, cached);
+        fits.insert(keyOf(provider, account, window), cached);
         ++saves;
     }
-    [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
-                                          const QString &window) const override {
-        WindowShares found = shares.value(provider + "." + account + "." + window);
+    [[nodiscard]] WindowShares loadShares(const std::string &provider, const std::string &account,
+                                          const std::string &window) const override {
+        WindowShares found = shares.value(keyOf(provider, account, window));
         found.failed = failShares;
         return found;
     }
-    WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+    WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                             const WindowShares &held, double reading = -1) override {
         if (failShares) {
             WindowShares failed = held;
@@ -176,18 +180,20 @@ class FakeFitCache : public FitCache {
         }
         // The SQLite store's rule: a value only grows, and a window that
         // starts earlier than the stored one is a stale writer's.
-        WindowShares &stored = shares[provider + "." + account + "." + window];
+        WindowShares &stored = shares[keyOf(provider, account, window)];
         const bool same = stored.start != 0 && std::llabs(stored.start - held.start) <= 2LL * 3600 * 1000;
         if (stored.start > held.start && !same)
             return held;
         if (!same)
             stored = {held.start, {}, false};
-        const QHash<QString, double> percents = roomedPercents(stored, held, reading);
-        for (auto it = held.projects.begin(); it != held.projects.end(); ++it) {
-            ProjectShare &share = stored.projects[it.key()];
-            share.percent = std::max(share.percent, percents.value(it.key()));
-            for (auto f = it->counted.begin(); f != it->counted.end(); ++f)
-                share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());
+        const std::map<std::string, double> percents = roomedPercents(stored, held, reading);
+        for (const auto &[project, heldShare] : held.projects) {
+            ProjectShare &share = stored.projects[project];
+            share.percent = std::max(share.percent, percents.at(project));
+            for (const auto &[family, units] : heldShare.counted) {
+                double &counted = share.counted[family];
+                counted = std::max(counted, units);
+            }
         }
         return stored;
     }
@@ -352,9 +358,9 @@ class FakeIntegration : public Integration {
 
     [[nodiscard]] SetupStatus status() const override { return current; }
     SetupResult connect(const SetupRequest &request) override {
-        calls << "connect " + request.binary + (request.replaceExisting ? " replace" : "");
+        calls << "connect " + toQt(request.binary) + (request.replaceExisting ? " replace" : "");
         if (!failure.isEmpty())
-            return {failure, {}};
+            return {toStd(failure), {}};
         current = connected();
         return {{}, {"connected"}};
     }
@@ -363,7 +369,7 @@ class FakeIntegration : public Integration {
         current = {};
         return {{}, {"disconnected"}};
     }
-    [[nodiscard]] SessionEvent sessionEvent(const QJsonObject & /*payload*/) const override { return event; }
+    [[nodiscard]] SessionEvent sessionEvent(const std::string & /*payload*/) const override { return event; }
 
     static SetupStatus connected() { return {{{"tools", "Tools", "on", true, false, {}}}}; }
 };

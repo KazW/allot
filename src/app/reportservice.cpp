@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <map>
+#include <set>
+#include <string>
 
 namespace {
 // A store that can't save or read shares leaves the report as accurate as it
@@ -88,16 +91,16 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
     const QString &account = in.account;
     const WindowSpec &window = in.window;
     const QVector<Row> &rows = in.rows;
-    const CachedFit cached = cache.load(provider, account, toQt(window.id));
-    if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.isEmpty())
+    const CachedFit cached = cache.load(toStd(provider), toStd(account), window.id);
+    if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty())
         return cached.fit;
     QVector<Sample> samples;
     samples.reserve(rows.size());
     for (const auto &r : rows)
         if (window.counts(toStd(r.family)))
-            samples.append({r.ts, r.family, r.units});
+            samples.append({r.ts, toStd(r.family), r.units});
     const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
-    cache.save(provider, account, toQt(window.id), {fit, now});
+    cache.save(toStd(provider), toStd(account), window.id, {fit, now});
     return fit;
 }
 
@@ -174,8 +177,8 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, std::int64_t n
 // (`computed`, before merges), its unit counts by family, the fit that prices
 // them, the scale, and the plan's reading (-1 when there is none).
 struct ShareBasis {
-    const QHash<QString, double> &computed;
-    const QHash<QString, QHash<QString, double>> &units;
+    const std::map<std::string, double> &computed;
+    const std::map<std::string, std::map<std::string, double>> &units;
     const Fit &fit;
     const Prices &prices;
     double scale;
@@ -185,30 +188,38 @@ struct ShareBasis {
 // What each project is given on top of its held share (`base`), before the
 // plan's reading limits it.
 struct Allocation {
-    QHash<QString, double> base;
-    QHash<QString, double> added;
+    std::map<std::string, double> base;
+    std::map<std::string, double> added;
     double held = 0;    // what retained projects already have
     double adding = 0;  // what new projects and new usage would add
 };
 
-Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const ShareBasis &basis) {
+// The value under a key, 0 when there is none.
+template <typename Map> double valueOf(const Map &map, const std::string &key) {
+    const auto found = map.find(key);
+    return found != map.end() ? found->second : 0.0;
+}
+
+Allocation allocate(const std::set<std::string> &keys, const WindowShares &out, const ShareBasis &basis) {
     const auto &computed = basis.computed;
     const auto &units = basis.units;
     Allocation a;
-    for (const QString &key : keys) {
-        if (!out.projects.contains(key)) {
+    for (const std::string &key : keys) {
+        const auto held = out.projects.find(key);
+        if (held == out.projects.end()) {
             a.base[key] = 0;
-            a.added[key] = computed.value(key);
-            a.adding += a.added.value(key);
+            a.added[key] = valueOf(computed, key);
+            a.adding += a.added[key];
             continue;
         }
-        a.base[key] = out.projects.value(key).percent;
+        a.base[key] = held->second.percent;
         a.held += a.base[key];
-        const auto used = units.value(key);
-        for (auto f = used.begin(); f != used.end(); ++f)
-            if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
-                a.added[key] += basis.fit.percentFor(f.key(), more, basis.prices) * basis.scale;
-        a.adding += a.added.value(key);
+        const auto used = units.find(key);
+        if (used != units.end())
+            for (const auto &[family, counted] : used->second)
+                if (const double more = counted - valueOf(held->second.counted, family); more > 0)
+                    a.added[key] += basis.fit.percentFor(family, more, basis.prices) * basis.scale;
+        a.adding += valueOf(a.added, key);
     }
     return a;
 }
@@ -219,26 +230,26 @@ Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const Sh
 // allot can see is not "elsewhere", so a share is lifted toward its fresh
 // value with whatever the plan's reading still leaves. It is a floor,
 // never a cut: nobody's falls, and the total stays within the reading.
-QHash<QString, double> liftToFresh(const QSet<QString> &keys, const Allocation &a, double factor,
-                                   const QHash<QString, double> &computed, double plan) {
-    QHash<QString, double> lift;
+std::map<std::string, double> liftToFresh(const std::set<std::string> &keys, const Allocation &a, double factor,
+                                          const std::map<std::string, double> &computed, double plan) {
+    std::map<std::string, double> lift;
     if (plan < 0)
         return lift;
     double lifting = 0;
-    for (const QString &key : keys) {
-        const double have = a.base.value(key) + (a.added.value(key) * factor);
-        if (const double gap = computed.value(key) - have; gap > 1e-9) {
+    for (const std::string &key : keys) {
+        const double have = valueOf(a.base, key) + (valueOf(a.added, key) * factor);
+        if (const double gap = valueOf(computed, key) - have; gap > 1e-9) {
             lift[key] = gap;
             lifting += gap;
         }
     }
     double total = 0;
-    for (const QString &key : keys)
-        total += a.base.value(key) + (a.added.value(key) * factor);
+    for (const std::string &key : keys)
+        total += valueOf(a.base, key) + (valueOf(a.added, key) * factor);
     const double room = std::max(0.0, plan - total);
     const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
-    for (auto it = lift.begin(); it != lift.end(); ++it)
-        it.value() *= take;
+    for (auto &entry : lift)
+        entry.second *= take;
     return lift;
 }
 
@@ -260,20 +271,24 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
     out.start = same ? before.start : start;
     if (same)
         out.projects = before.projects;
-    QSet<QString> keys(out.projects.keyBegin(), out.projects.keyEnd());
-    keys.unite(QSet<QString>(computed.keyBegin(), computed.keyEnd()));
+    std::set<std::string> keys;
+    for (const auto &entry : out.projects)
+        keys.insert(entry.first);
+    for (const auto &entry : computed)
+        keys.insert(entry.first);
     const Allocation a = allocate(keys, out, basis);
     double factor = 1;
     // Nothing retained: the first report gets its normal allocation.
-    if (plan >= 0 && a.adding > 0 && !out.projects.isEmpty())
+    if (plan >= 0 && a.adding > 0 && !out.projects.empty())
         factor = std::min(1.0, std::max(0.0, plan - a.held) / a.adding);
-    const QHash<QString, double> lift = liftToFresh(keys, a, factor, computed, plan);
-    for (const QString &key : std::as_const(keys)) {
+    const std::map<std::string, double> lift = liftToFresh(keys, a, factor, computed, plan);
+    for (const std::string &key : keys) {
         ProjectShare &share = out.projects[key];
-        share.percent = a.base.value(key) + (a.added.value(key) * factor) + lift.value(key);
-        const auto used = units.value(key);
-        for (auto f = used.begin(); f != used.end(); ++f)
-            share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());
+        share.percent = valueOf(a.base, key) + (valueOf(a.added, key) * factor) + valueOf(lift, key);
+        const auto used = units.find(key);
+        if (used != units.end())
+            for (const auto &[family, counted] : used->second)
+                share.counted[family] = std::max(valueOf(share.counted, family), counted);
     }
     return out;
 }
@@ -310,7 +325,7 @@ CalibrationData ReportService::calibrationData(const QString &account, const Win
     data.readings = loadReadings(m_reader, scope, toQt(window.id), since);
     for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
         if (window.counts(toStd(r.family)))
-            data.samples.append({r.ts, r.family, r.units});
+            data.samples.append({r.ts, toStd(r.family), r.units});
     return data;
 }
 
@@ -336,9 +351,9 @@ struct BuildContext {
 // One window's rows, folded: each project's estimated cost, the unit counts
 // the held shares are made from, and the totals the scale is worked out from.
 struct Tally {
-    QHash<QString, double> estimate;
-    QHash<QString, QHash<QString, double>> units;  // by project before merging, then family
-    QHash<QString, double> original;               // the cost of each of those
+    std::map<std::string, double> estimate;
+    std::map<std::string, std::map<std::string, double>> units;  // by project before merging, then family
+    std::map<std::string, double> original;                      // the cost of each of those
     WindowShares before;
     double local = 0;
     double sinceReading = 0;
@@ -442,7 +457,7 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
     // between sources, so count units from that same boundary.
     const bool trackable = w.resetsAt > 0;
     if (trackable)
-        t.before = ctx.cache.loadShares(toQt(ctx.provider.info().id), ctx.account, toQt(w.spec.id));
+        t.before = ctx.cache.loadShares(ctx.provider.info().id, toStd(ctx.account), w.spec.id);
     if (t.before.failed)
         reportShareFailure(false);
     const std::int64_t unitsFrom =
@@ -451,12 +466,12 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         if (r.ts > ctx.now || !w.spec.counts(toStd(r.family)))
             continue;
         if (r.ts >= unitsFrom)
-            t.units[r.origin][r.family] += r.units;
+            t.units[toStd(r.origin)][toStd(r.family)] += r.units;
         if (r.ts < w.start)
             continue;
-        const double pct = w.fit.percentFor(r.family, r.units, ctx.provider.info().prices);
-        t.estimate[r.project] += pct;
-        t.original[r.origin] += pct;
+        const double pct = w.fit.percentFor(toStd(r.family), r.units, ctx.provider.info().prices);
+        t.estimate[toStd(r.project)] += pct;
+        t.original[toStd(r.origin)] += pct;
         t.local += pct;
         if (r.ts > w.readingAt)
             t.sinceReading += pct;
@@ -494,17 +509,17 @@ double scaleWindow(WindowState &w, const Tally &t) {
 
 // A share only grows within a window (see holdShares).
 WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, const Tally &t, double scale) {
-    QHash<QString, double> computed;
-    for (auto it = t.original.begin(); it != t.original.end(); ++it)
-        computed.insert(it.key(), it.value() * scale);
+    std::map<std::string, double> computed;
+    for (const auto &[origin, cost] : t.original)
+        computed.insert_or_assign(origin, cost * scale);
     WindowShares held = holdShares(
         t.before, w.start, {computed, t.units, w.fit, ctx.provider.info().prices, scale, w.known ? w.current : -1});
     // Report what was stored: another report may have spent the room
     // the reading leaves first, and what is saved is what later reports
     // will see.
     if (!(held == t.before)) {
-        const WindowShares saved = ctx.cache.saveShares(toQt(ctx.provider.info().id), ctx.account, toQt(w.spec.id),
-                                                        held, w.known ? w.current : -1);
+        const WindowShares saved =
+            ctx.cache.saveShares(ctx.provider.info().id, toStd(ctx.account), w.spec.id, held, w.known ? w.current : -1);
         if (saved.failed)
             reportShareFailure(true);
         else
@@ -545,9 +560,9 @@ void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &p
 // each back its own; a merged one is their sum.
 double heldPercent(const Budgets &budgets, const WindowShares &held, const QString &path) {
     double percent = 0;
-    for (auto h = held.projects.begin(); h != held.projects.end(); ++h)
-        if (budgets.resolve(h.key()) == path)
-            percent += h->percent;
+    for (const auto &[project, share] : held.projects)
+        if (budgets.resolve(toQt(project)) == path)
+            percent += share.percent;
     return percent;
 }
 
@@ -569,8 +584,8 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     double given = 0;
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         WindowUsage &u = it->windows[toQt(w.spec.id)];
-        u.percent =
-            held ? heldPercent(ctx.budgets, *held, it.key()) : (scale < 0 ? -1 : t.estimate.value(it.key()) * scale);
+        u.percent = held ? heldPercent(ctx.budgets, *held, it.key())
+                         : (scale < 0 ? -1 : valueOf(t.estimate, toStd(it.key())) * scale);
         if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
             u.reserve = reserveState == "ok" ? QString() : reserveState;
             u.reserveRoom = std::max(0.0, w.reserveLine() - w.current);
