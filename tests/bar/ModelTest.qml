@@ -27,6 +27,18 @@ Item {
     check("use not assigned to a project shows as elsewhere", near(pie.slices[3].share, 60 - 30 - 20 - 2.9))
     check("left is the rest of the plan", near(pie.slices[4].share, 40))
 
+    var other = pie.slices[2]
+    check("the folded projects are listed, biggest first, and add up to the segment",
+          other.members.length === 2 && other.members[0].name === "thin" && other.members[1].name === "small"
+          && near(other.members[0].percent + other.members[1].percent, other.percent)
+          && near(other.members[0].share + other.members[1].share, other.share))
+    check("a folded project keeps its path, budget and state", other.members[0].path === "/w/thin"
+          && other.members[0].kind === "project" && other.members[0].state === "ok")
+    var tight = { weekly: { known: true, percent: 4 }, projects: [project("x", 2.5), project("y", 2.5)] }
+    var tightOther = Model.slices(tight, "weekly").slices[0]
+    check("scaled estimates keep the members adding up to the segment",
+          near(tightOther.share, 4) && near(tightOther.members[0].share + tightOther.members[1].share, 4))
+
     var over = { weekly: { known: true, percent: 50 }, projects: [project("a", 40), project("b", 20)] }
     var scaled = Model.slices(over, "weekly")
     check("estimates past the reading scale into it",

@@ -13,6 +13,7 @@ Rectangle {
         ["← →  H L", qsTr("Donut of another window")],
         ["V", qsTr("Switch between the donut and the bars")],
         ["Space  Enter", qsTr("Set the selected project's budget")],
+        ["Space  Enter", qsTr("On \"Other projects\": fold or unfold the projects inside it")],
         ["Delete", qsTr("Remove its budget")],
         ["N", qsTr("Name the selected project (empty: the folder's name)")],
         ["M", qsTr("Merge it into another project, e.g. after its folder moved")],
