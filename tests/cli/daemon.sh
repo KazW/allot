@@ -18,6 +18,8 @@ env "${env_args[@]}" "$ALLOT_BIN" daemon >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 sleep 4
 kill -0 "$pid" 2>/dev/null || { wait "$pid" && status=0 || status=$?; fail "the daemon exited early with $status: $(cat "$sandbox/err")"; }
+# The tunable only works with libc_malloc_debug loaded: prove the check is active, not just set.
+grep -q 'libc_malloc_debug\.so' "/proc/$pid/maps" || fail "libc_malloc_debug is not loaded in the daemon"
 kill -TERM "$pid"
 wait "$pid" && status=0 || status=$?
 # Killed by SIGTERM (143) or a clean exit: anything else is a crash (139) or an abort (134).
