@@ -197,7 +197,7 @@ void Backend::applyPast(const QJsonObject &past) {
         {"primary", true},
         {"listed", true},
         {"known", true},
-        {"percent", known ? past.value("percent") : QJsonValue(100)},
+        {"percent", known ? past.value("percent") : QJsonValue(projects.isEmpty() ? 0 : 100)},
         {"elsewhere", past.value("elsewhere")},
         {"resetsAt", QJsonValue()},
         {"calibration", QJsonObject{{"calibrated", past.value("calibrated")}, {"steps", 0}, {"error", 0}}}};

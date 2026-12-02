@@ -330,11 +330,10 @@ ApplicationWindow {
                     color: theme.soft
                     font.family: theme.fontFamily
                     font.pixelSize: 12
-                    text: win.past
-                          ? qsTr("Week %1 to %2").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
-                            + " · " + qsTr("usage only, budgets have no history")
-                            + (win.byTokens ? "\n" + qsTr("The plan's percentage isn't known for this week (no readings of it), so each project shows its share of the week's tokens.") : "")
-                          : ""
+                    text: !win.past ? ""
+                          : win.byTokens
+                            ? qsTr("Week %1 to %2 · usage only, budgets have no history\nThe plan's percentage isn't known for this week (no readings of it), so each project shows its share of the week's tokens.").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
+                            : qsTr("Week %1 to %2 · usage only, budgets have no history").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
                 }
             }
 
