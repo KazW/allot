@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QSqlError>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <cmath>
 #include <QSqlQuery>
 #include <QUuid>
@@ -336,6 +337,14 @@ void SqliteStore::save(const QString &provider, const QString &account, const QS
 
 WindowShares SqliteStore::loadShares(const QString &provider, const QString &account, const QString &window) const {
     WindowShares shares;
+    // One read transaction, so the start, percentages and counted units all
+    // come from the same saved state even when another process saves between.
+    QSqlQuery tx(m_db);
+    const bool inTx = tx.exec("BEGIN");
+    const auto end = qScopeGuard([&] {
+        if (inTx)
+            tx.exec("COMMIT");
+    });
     QSqlQuery q(m_db);
     q.prepare("SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
