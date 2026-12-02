@@ -18,9 +18,9 @@ struct Budget {
         return {QMap<QString, double>(shares)};
     }
     // Whether a number is a share of the plan one can budget: above 0, at most 100.
-    static bool validShare(double percent) { return percent > 0 && percent <= 100; }
+    [[nodiscard]] static bool validShare(double percent) { return percent > 0 && percent <= 100; }
     // Whether a number is a reserve one can hold back: above 0, below 100.
-    static bool validReserve(double percent) { return percent > 0 && percent < 100; }
+    [[nodiscard]] static bool validReserve(double percent) { return percent > 0 && percent < 100; }
     // The share for a window, or a negative number when it has none.
     [[nodiscard]] double share(const QString &window) const { return shares.value(window, -1); }
     // The share that applies in a window: its own when set, else the primary
@@ -117,7 +117,7 @@ class Budgets {
     [[nodiscard]] QStringList mergedInto(const QString &target) const;
     // Refuses merging a project into itself and merges that would loop. An
     // error leaves everything unchanged.
-    bool merge(const QString &from, const QString &into, QString *error = nullptr);
+    [[nodiscard]] bool merge(const QString &from, const QString &into, QString *error = nullptr);
     void unmerge(const QString &from) {
         m_merges.remove(from);
         m_order.removeAll(from);

@@ -7,22 +7,24 @@
 #include <string_view>
 
 namespace {
-constexpr bool isDigit(char c) { return c >= '0' && c <= '9'; }
+[[nodiscard]] constexpr bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
-constexpr bool isSpace(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+[[nodiscard]] constexpr bool isSpace(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
 
 // The ASCII characters Unicode counts as punctuation (not symbols such as
 // '+' or '='), which may separate the parts of a date.
-constexpr bool isSeparator(char c) {
+[[nodiscard]] constexpr bool isSeparator(char c) {
     constexpr std::string_view punctuation = "!\"#%&'()*,-./:;?@[\\]_{}";
     return punctuation.find(c) != std::string_view::npos;
 }
 
 // A whole number of at most `int` range, with an optional sign and spaces
 // around it; nothing else.
-std::optional<int> parseSteps(std::string_view text) {
+[[nodiscard]] std::optional<int> parseSteps(std::string_view text) {
+    // loop bound: each pass drops one character of `text`.
     while (!text.empty() && isSpace(text.front()))
         text.remove_prefix(1);
+    // loop bound: each pass drops one character of `text`.
     while (!text.empty() && isSpace(text.back()))
         text.remove_suffix(1);
     const bool negative = !text.empty() && text.front() == '-';
@@ -45,7 +47,7 @@ std::optional<int> parseSteps(std::string_view text) {
 }
 
 // `count` digits at `from`, as a number; nothing when any is not a digit.
-std::optional<int> digits(std::string_view text, std::size_t from, std::size_t count) {
+[[nodiscard]] std::optional<int> digits(std::string_view text, std::size_t from, std::size_t count) {
     int value = 0;
     for (std::size_t i = from; i < from + count; ++i) {  // bounded by count
         if (!isDigit(text[i]))
@@ -55,7 +57,7 @@ std::optional<int> digits(std::string_view text, std::size_t from, std::size_t c
     return value;
 }
 
-bool isLeap(int year) { return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0; }
+[[nodiscard]] bool isLeap(int year) { return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0; }
 
 int monthLength(int year, int month) {
     switch (month) {
@@ -71,7 +73,7 @@ int monthLength(int year, int month) {
     }
 }
 
-bool isValid(const CivilDate &d) {
+[[nodiscard]] bool isValid(const CivilDate &d) {
     if (d.year < 1 || d.year > 9999 || d.month < 1 || d.month > 12 || d.day < 1)
         return false;
     return d.day <= monthLength(d.year, d.month);
@@ -79,7 +81,7 @@ bool isValid(const CivilDate &d) {
 
 // "yyyy-MM-dd", the dashes being any punctuation, and anything after it that
 // doesn't continue the day's digits ("2026-11-24T10:00" names its date).
-std::optional<CivilDate> parseDate(std::string_view text) {
+[[nodiscard]] std::optional<CivilDate> parseDate(std::string_view text) {
     constexpr std::size_t width = 10;
     if (text.size() < width || !isSeparator(text[4]) || !isSeparator(text[7])
         || (text.size() > width && isDigit(text[width])))
@@ -109,7 +111,7 @@ Span shifted(const Span &span, std::int64_t length, int weeks) {
     return {span.start + shift, span.end + shift};
 }
 
-std::optional<WeekRequest> parse(std::string_view text, const Zone &zone) {
+[[nodiscard]] std::optional<WeekRequest> parse(std::string_view text, const Zone &zone) {
     if (const std::optional<int> steps = parseSteps(text)) {
         if (*steps > 0)
             return std::nullopt;

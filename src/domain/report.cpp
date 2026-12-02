@@ -56,7 +56,7 @@ namespace {
 // when the window is available (a followed budget on a window the plan hasn't
 // reported, or reports at 0% on a plan that dropped it, would only add a
 // column of dashes).
-bool budgeted(const WindowUsage &u, const WindowState &window) {
+[[nodiscard]] bool budgeted(const WindowUsage &u, const WindowState &window) {
     return u.budget >= 0 && (u.budgetFollows.isEmpty() || window.available());
 }
 }

@@ -59,7 +59,7 @@ class UsageWriter {
   public:
     virtual ~UsageWriter() = default;
     // True when the reading was new.
-    virtual bool insertReading(const Reading &reading) = 0;
+    [[nodiscard]] virtual bool insertReading(const Reading &reading) = 0;
     virtual void recordSession(const SessionAccount &session) = 0;
 };
 

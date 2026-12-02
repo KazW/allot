@@ -83,6 +83,7 @@ mise run install   # build the Arch package and install it with pacman
 | `lint:actions` | actionlint over `.github/workflows/` |
 | `lint:shell`, `lint:packaging` | shellcheck, and the two packages agreeing |
 | `lint:layers` | `src/domain` includes no infrastructure (files, processes, SQL, network, QML) and `src/app` includes nothing from `src/infra` |
+| `lint:core` | the core rules that need no judgment, from the token stream and the AST: no `throw`/`try`/`catch`, RTTI, `new`/`delete`, I/O or clock headers and calls, preprocessor beyond `#include`, `#pragma once` and `ALLOT_EXPECT`; a `while`/`do` has a `// loop bound:` comment; a function returning a status is `[[nodiscard]]` (`mise run test-lint-core` proves each fires; the list is in `docs/code-standards.md` 5.6) |
 | `lint:std-core` | files in `src/domain` and `src/app` that have been moved to the standard library stay free of Qt (the ratchet list is `.mise/std-core-pending`) |
 
 A check that misfires on a Qt idiom gets a `NOLINT(check): D<n>, reason` on

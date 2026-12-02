@@ -47,5 +47,5 @@ Span shifted(const Span &span, std::int64_t length, int weeks);
 // "0", "-1", "-2" (steps back) or "2026-11-24" (the week holding that date,
 // in the zone); empty when the text is neither. Steps forward are refused:
 // there is no usage in a week that hasn't happened.
-std::optional<WeekRequest> parse(std::string_view text, const Zone &zone);
+[[nodiscard]] std::optional<WeekRequest> parse(std::string_view text, const Zone &zone);
 }

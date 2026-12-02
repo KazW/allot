@@ -137,6 +137,7 @@ QString Budgets::resolve(const QString &project) const {
 QStringList Budgets::mergedInto(const QString &target) const {
     QStringList found;
     QStringList level{target};
+    // loop bound: each level holds only projects not yet in `found`, so at most one level per merge entry.
     while (!level.isEmpty()) {
         QStringList next;
         for (const QString &parent : level)

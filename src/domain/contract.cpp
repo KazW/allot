@@ -6,6 +6,8 @@
 #include <cstdlib>
 
 namespace allot {
+void diagnose(const char *message) { static_cast<void>(std::fputs(message, stderr)); }
+
 // Writes the diagnostic in pieces: building one string could allocate, and an
 // allocation failure here would abort without the condition and location.
 void contractViolated(const char *condition, const char *file, int line) {

@@ -10,6 +10,10 @@ namespace allot {
 // Prints "allot: assertion failed: <condition> (<file>:<line>)" to stderr and
 // calls std::abort().
 [[noreturn]] void contractViolated(const char *condition, const char *file, int line);
+// Writes one line to stderr. The core has no logging of its own (lint:core bans
+// stdio there); this and contractViolated are the only two places that write,
+// both in contract.cpp, which lint:core exempts from the I/O rule.
+void diagnose(const char *message);
 }  // namespace allot
 
 // Aborts with the condition, file and line when it doesn't hold, in every build.
