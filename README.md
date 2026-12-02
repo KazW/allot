@@ -220,7 +220,7 @@ it off.
 | Delete | Remove its budget |
 | A | Add a project with no usage yet (type its folder, or Ctrl+O to pick it) and budget it |
 | D | Default budget, reserve and reserve users |
-| E | Let the selected project use the plan's reserve, or stop it |
+| E | Let the selected project (also one listed inside "Other projects") use the plan's reserve, or stop it |
 | N | Name the selected project (empty: the folder's name) |
 | M | Merge it into another project |
 | U | Split a merged project back out |
