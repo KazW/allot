@@ -1583,9 +1583,10 @@ class AllotTests : public QObject {
             cache->saveShares("claude", "main", "weekly", shares(15, 5), 20);
             // The reading has risen to 40. One report lifts a, another has imported usage for b.
             cache->saveShares("claude", "main", "weekly", shares(30, 10), 40);
-            other.saveShares("claude", "main", "weekly", shares(15, 25), 40);
+            const WindowShares returned = other.saveShares("claude", "main", "weekly", shares(15, 25), 40);
             const WindowShares loaded = other.loadShares("claude", "main", "weekly");
             QVERIFY2(total(loaded) <= 40 + 1e-9, qPrintable(QString("%1 is more than the reading").arg(total(loaded))));
+            QCOMPARE(returned, loaded);                            // the writer is told what was stored
             QVERIFY(loaded.projects.value("/p/a").percent >= 30);  // nobody's fell
             QVERIFY(loaded.projects.value("/p/b").percent >= 10);
             // A reading that has not changed leaves a full set as it is.

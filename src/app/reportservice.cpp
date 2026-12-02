@@ -384,6 +384,11 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
                 computed.insert(it.key(), it.value() * scale);
             held = holdShares(before, w->start, computed, units, w->fit, m_provider.info().prices, scale,
                               w->known ? w->current : -1);
+            // Report what was stored: another report may have spent the room
+            // the reading leaves first, and what is saved is what later reports
+            // will see.
+            if (!(held == before))
+                held = m_cache.saveShares(m_provider.info().id, account, w->spec.id, held, w->known ? w->current : -1);
         }
         // The plan-wide reserve in this window; a followed one holds only
         // where the account has the window, like a followed share.
@@ -426,13 +431,9 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
                     u.budget = -1;
             }
         }
-        if (tracked) {
-            if (w->fit.calibrated) {
-                w->local = given;
-                w->elsewhere = std::max(0.0, w->current - w->local);
-            }
-            if (!(held == before))
-                m_cache.saveShares(m_provider.info().id, account, w->spec.id, held, w->known ? w->current : -1);
+        if (tracked && w->fit.calibrated) {
+            w->local = given;
+            w->elsewhere = std::max(0.0, w->current - w->local);
         }
     }
 

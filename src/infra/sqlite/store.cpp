@@ -379,8 +379,8 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     return shares;
 }
 
-void SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
-                             const WindowShares &shares, double reading) {
+WindowShares SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
+                                     const WindowShares &shares, double reading) {
     // The daemon, the hook, the status line, MCP and the window all report in
     // processes of their own, so a writer can be working from a report that
     // is older than what is stored. Every value is written as the larger of
@@ -391,7 +391,7 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
     // hours between sources, so starts that close are the same window.
     QSqlQuery tx(m_db);
     if (!tx.exec("BEGIN IMMEDIATE"))
-        return;
+        return shares;
     const auto bind = [&](QSqlQuery &q) {
         q.addBindValue(provider);
         q.addBindValue(account);
@@ -411,7 +411,7 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
     const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
     if (known && !same && stored > shares.start) {
         tx.exec("ROLLBACK");
-        return;
+        return loadShares(provider, account, window);
     }
     if (known && !same) {
         for (const char *table : {"shares", "share_units"}) {
@@ -462,8 +462,11 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
             q.finish();
         }
     }
-    if (!tx.exec(ok ? "COMMIT" : "ROLLBACK"))
+    if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
         tx.exec("ROLLBACK");
+        return shares;
+    }
+    return ok ? loadShares(provider, account, window) : shares;
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {

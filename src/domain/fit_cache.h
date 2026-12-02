@@ -30,7 +30,8 @@ class FitCache {
     // worked out against (-1 for none); what they would add to the stored
     // shares is cut back to the room the reading leaves, so reports built
     // from the same state that grow different projects can't together
-    // exceed it.
-    virtual void saveShares(const QString &provider, const QString &account, const QString &window,
-                            const WindowShares &shares, double reading = -1) = 0;
+    // exceed it. Returns the shares as stored afterwards, which the caller
+    // should report instead of its own; `shares` when nothing could be stored.
+    virtual WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+                                    const WindowShares &shares, double reading = -1) = 0;
 };
