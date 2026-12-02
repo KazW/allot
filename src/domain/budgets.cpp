@@ -1,226 +1,219 @@
 #include "domain/budgets.h"
 
-#include <QJsonArray>
 #include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
+template <typename T> bool contains(const std::vector<T> &list, const T &value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+}
 
-// The shares in `object` that are numbers `valid` accepts.
-Budget readShares(const QJsonObject &object, bool (*valid)(double)) {
+template <typename T> void removeAll(std::vector<T> &list, const T &value) {
+    list.erase(std::remove(list.begin(), list.end(), value), list.end());
+}
+
+// The position in the list, -1 when it isn't there.
+int indexOf(const std::vector<std::string> &list, const std::string &value) {
+    const auto found = std::find(list.begin(), list.end(), value);
+    return found == list.end() ? -1 : static_cast<int>(found - list.begin());
+}
+
+std::string trimmed(const std::string &text) {
+    const auto blank = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
+    const auto first = std::find_if_not(text.begin(), text.end(), blank);
+    const auto last = std::find_if_not(text.rbegin(), std::string::const_reverse_iterator(first), blank).base();
+    return {first, last};
+}
+
+// The shares of `from` that `valid` accepts.
+Budget validShares(const Budget &from, bool (*valid)(double)) {
     Budget budget;
-    for (auto share = object.begin(); share != object.end(); ++share)
-        if (share.value().isDouble() && valid(share.value().toDouble()))
-            budget.setShare(share.key(), share.value().toDouble());
+    for (const auto &[window, percent] : from.shares)
+        if (valid(percent))
+            budget.setShare(window, percent);
     return budget;
 }
-
-QStringList readReserveUsers(const QJsonArray &array) {
-    QStringList users;
-    for (const auto &v : array)
-        if (!v.toString().isEmpty() && !users.contains(v.toString()))
-            users.append(v.toString());
-    return users;
-}
-
-QHash<QString, QString> readNames(const QJsonObject &names) {
-    QHash<QString, QString> out;
-    for (auto it = names.begin(); it != names.end(); ++it)
-        if (!it.value().toString().trimmed().isEmpty())
-            out.insert(it.key(), it.value().toString().trimmed());
-    return out;
-}
-
-QHash<QString, Budget> readProjects(const QJsonObject &projects) {
-    QHash<QString, Budget> out;
-    for (auto it = projects.begin(); it != projects.end(); ++it) {
-        const Budget budget = readShares(it.value().toObject(), [](double v) { return v >= 0; });
-        if (budget.isSet())
-            out.insert(it.key(), budget);
-    }
-    return out;
-}
-
-QJsonObject sharesJson(const Budget &budget) {
-    QJsonObject b;
-    for (auto share = budget.shares.begin(); share != budget.shares.end(); ++share)
-        b.insert(share.key(), share.value());
-    return b;
-}
-
-QJsonObject stringMapJson(const QHash<QString, QString> &map) {
-    QJsonObject o;
-    for (auto it = map.begin(); it != map.end(); ++it)
-        o.insert(it.key(), it.value());
-    return o;
-}
-
 }  // namespace
 
-void Budgets::fromJson(const QJsonObject &o) {
+void Budgets::load(const BudgetsData &data) {
     m_budgets.clear();
     m_names.clear();
     m_merges.clear();
     m_order.clear();
-    m_default = readShares(o.value("default").toObject(), [](double v) { return v > 0 && v <= 100; });
-    m_reserve = readShares(o.value("reserve").toObject(), Budget::validReserve);
-    m_reserveUsers = readReserveUsers(o.value("reserveUsers").toArray());
-    m_names = readNames(o.value("names").toObject());
+    m_reserveUsers.clear();
+    m_default = validShares(data.defaultBudget, Budget::validShare);
+    m_reserve = validShares(data.reserve, Budget::validReserve);
+    for (const std::string &user : data.reserveUsers)
+        if (!user.empty() && !contains(m_reserveUsers, user))
+            m_reserveUsers.push_back(user);
+    for (const auto &[project, name] : data.names)
+        if (!trimmed(name).empty())
+            m_names.insert_or_assign(project, trimmed(name));
     // A hand-edited file could hold a loop; drop the link that closes it so
     // resolve() always ends.
-    const QJsonObject merges = o.value("merges").toObject();
-    for (auto it = merges.begin(); it != merges.end(); ++it) {
-        const QString into = it.value().toString();
-        if (!into.isEmpty() && it.key() != into && resolve(into) != it.key())
-            m_merges.insert(it.key(), into);
-    }
+    for (const auto &[from, into] : data.merges)
+        if (!into.empty() && from != into && resolve(into) != from)
+            m_merges.insert_or_assign(from, into);
     // Files from before the order was kept list merges alphabetically.
-    for (const auto &v : o.value("mergeOrder").toArray())
-        if (m_merges.contains(v.toString()) && !m_order.contains(v.toString()))
-            m_order.append(v.toString());
-    QStringList rest = m_merges.keys();
-    rest.sort();
-    for (const QString &from : std::as_const(rest))
-        if (!m_order.contains(from))
-            m_order.append(from);
-    m_budgets = readProjects(o.value("projects").toObject());
+    for (const std::string &from : data.mergeOrder)
+        if (m_merges.count(from) > 0 && !contains(m_order, from))
+            m_order.push_back(from);
+    for (const auto &entry : m_merges)  // the map is ordered: alphabetical
+        if (!contains(m_order, entry.first))
+            m_order.push_back(entry.first);
+    for (const auto &[project, budget] : data.projects) {
+        const Budget kept = validShares(budget, [](double v) { return v >= 0; });
+        if (kept.isSet())
+            m_budgets.insert_or_assign(project, kept);
+    }
 }
 
-QJsonObject Budgets::toJson() const {
-    QJsonObject projects;
-    for (auto it = m_budgets.begin(); it != m_budgets.end(); ++it)
-        projects.insert(it.key(), sharesJson(it.value()));
-    const QJsonObject names = stringMapJson(m_names);
-    const QJsonObject merges = stringMapJson(m_merges);
-    QJsonObject o{{"projects", projects}};
-    if (m_default.isSet())
-        o.insert("default", sharesJson(m_default));
-    if (m_reserve.isSet())
-        o.insert("reserve", sharesJson(m_reserve));
-    if (!m_reserveUsers.isEmpty()) {
-        QStringList users = m_reserveUsers;
-        users.sort();
-        o.insert("reserveUsers", QJsonArray::fromStringList(users));
-    }
-    if (!names.isEmpty())
-        o.insert("names", names);
-    if (!merges.isEmpty()) {
-        o.insert("merges", merges);
-        o.insert("mergeOrder", QJsonArray::fromStringList(m_order));
-    }
-    return o;
+BudgetsData Budgets::data() const {
+    BudgetsData data{m_budgets, m_default, m_reserve, m_reserveUsers, m_names, m_merges, m_order};
+    std::sort(data.reserveUsers.begin(), data.reserveUsers.end());
+    return data;
 }
 
-void Budgets::set(const QString &project, const Budget &budget) {
+bool Budgets::operator==(const Budgets &other) const {
+    return m_budgets == other.m_budgets && m_default == other.m_default && m_reserve == other.m_reserve
+           && m_reserveUsers == other.m_reserveUsers && m_names == other.m_names && m_merges == other.m_merges
+           && m_order == other.m_order;
+}
+
+Budget Budgets::get(const std::string &project) const {
+    const auto found = m_budgets.find(project);
+    return found != m_budgets.end() ? found->second : Budget{};
+}
+
+void Budgets::set(const std::string &project, const Budget &budget) {
     if (budget.isSet())
-        m_budgets.insert(project, budget);
+        m_budgets.insert_or_assign(project, budget);
     else
-        m_budgets.remove(project);
+        m_budgets.erase(project);
 }
 
-void Budgets::clear(const QString &project) { m_budgets.remove(project); }
+void Budgets::clear(const std::string &project) { m_budgets.erase(project); }
 
-void Budgets::setName(const QString &project, const QString &name) {
-    if (name.trimmed().isEmpty())
-        m_names.remove(project);
-    else
-        m_names.insert(project, name.trimmed());
+std::string Budgets::name(const std::string &project) const {
+    const auto found = m_names.find(project);
+    return found != m_names.end() ? found->second : std::string();
 }
 
-QString Budgets::resolve(const QString &project) const {
-    QString at = project;
+void Budgets::setName(const std::string &project, const std::string &name) {
+    if (trimmed(name).empty())
+        m_names.erase(project);
+    else
+        m_names.insert_or_assign(project, trimmed(name));
+}
+
+void Budgets::unmerge(const std::string &from) {
+    m_merges.erase(from);
+    removeAll(m_order, from);
+}
+
+std::string Budgets::resolve(const std::string &project) const {
+    std::string at = project;
     // Bounded by the number of links, as a guard against a loop slipping in.
-    for (int i = 0; i <= m_merges.size() && m_merges.contains(at); ++i)
-        at = m_merges.value(at);
+    for (std::size_t i = 0; i <= m_merges.size(); ++i) {
+        const auto next = m_merges.find(at);
+        if (next == m_merges.end())
+            break;
+        at = next->second;
+    }
     return at;
 }
 
-QStringList Budgets::mergedInto(const QString &target) const {
-    QStringList found;
-    QStringList level{target};
-    while (!level.isEmpty()) {
-        QStringList next;
-        for (const QString &parent : level)
-            for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
-                if (it.value() == parent && !found.contains(it.key()) && !next.contains(it.key()))
-                    next.append(it.key());
-        found += next;
+std::vector<std::string> Budgets::mergedInto(const std::string &target) const {
+    std::vector<std::string> found;
+    std::vector<std::string> level{target};
+    while (!level.empty()) {
+        std::vector<std::string> next;
+        for (const std::string &parent : level)
+            for (const auto &[from, into] : m_merges)
+                if (into == parent && !contains(found, from) && !contains(next, from))
+                    next.push_back(from);
+        found.insert(found.end(), next.begin(), next.end());
         level = next;
     }
     // A project joined the target when the last link of its chain was made.
-    QHash<QString, QPair<int, int>> rank;
-    for (const QString &member : std::as_const(found)) {
+    std::map<std::string, std::pair<int, int>> rank;
+    for (const std::string &member : found) {
         int joined = -1;
-        for (QString at = member; at != target; at = m_merges.value(at))
-            joined = std::max(joined, static_cast<int>(m_order.indexOf(at)));
-        rank.insert(member, {joined, static_cast<int>(m_order.indexOf(member))});
+        for (std::string at = member; at != target; at = m_merges.at(at))
+            joined = std::max(joined, indexOf(m_order, at));
+        rank.insert_or_assign(member, std::pair{joined, indexOf(m_order, member)});
     }
     std::sort(found.begin(), found.end(),
-              [&](const QString &x, const QString &y) { return rank.value(x) < rank.value(y); });
+              [&](const std::string &x, const std::string &y) { return rank.at(x) < rank.at(y); });
     return found;
 }
 
-QString Budgets::governing(const QString &project) const {
-    QString root = resolve(project);
-    if (m_budgets.value(root).isSet())
+std::string Budgets::governing(const std::string &project) const {
+    std::string root = resolve(project);
+    if (get(root).isSet())
         return root;
-    for (const QString &member : mergedInto(root))
-        if (m_budgets.value(member).isSet())
+    for (const std::string &member : mergedInto(root))
+        if (get(member).isSet())
             return member;
     return {};
 }
 
-Budget Budgets::effective(const QString &project) const {
-    const QString from = governing(project);
-    return from.isEmpty() ? Budget{} : m_budgets.value(from);
+Budget Budgets::effective(const std::string &project) const {
+    const std::string from = governing(project);
+    return from.empty() ? Budget{} : get(from);
 }
 
-bool Budgets::merge(const QString &from, const QString &into, QString *error) {
-    const auto refuse = [&](const QString &why) {
-        if (error)
-            *error = why;
+bool Budgets::merge(const std::string &from, const std::string &into, MergeRefusal *why) {
+    const auto refuse = [&](MergeRefusal reason) {
+        if (why)
+            *why = reason;
         return false;
     };
     if (from == into)
-        return refuse(QStringLiteral("%1 can't be merged into itself").arg(from));
+        return refuse(MergeRefusal::Itself);
     // Walk INTO's chain: reaching FROM anywhere along it would close a loop.
     bool loops = false;
-    for (QString at = into; m_merges.contains(at) && !loops; at = m_merges.value(at))
-        loops = m_merges.value(at) == from;
+    for (auto at = m_merges.find(into); at != m_merges.end() && !loops; at = m_merges.find(at->second))
+        loops = at->second == from;
     if (loops)
-        return refuse(QStringLiteral("%1 is already merged into %2 (directly or through other merges), so merging "
-                                     "it the other way would make a loop")
-                          .arg(into, from));
-    m_merges.insert(from, into);
-    m_order.removeAll(from);
-    m_order.append(from);
+        return refuse(MergeRefusal::Loop);
+    m_merges.insert_or_assign(from, into);
+    removeAll(m_order, from);
+    m_order.push_back(from);
     return true;
 }
 
-Budgets::Applied Budgets::applied(const QString &project) const {
+Budgets::Applied Budgets::applied(const std::string &project) const {
     const Budget own = effective(project);
     if (own.isSet())
         return {own, false};
     return {m_default, m_default.isSet()};
 }
 
-bool Budgets::isReserveUser(const QString &project) const {
-    const QString root = resolve(project);
-    if (m_reserveUsers.contains(root))
+bool Budgets::isReserveUser(const std::string &project) const {
+    const std::string root = resolve(project);
+    if (contains(m_reserveUsers, root))
         return true;
-    const QStringList members = mergedInto(root);
-    return std::any_of(members.begin(), members.end(), [&](const QString &m) { return m_reserveUsers.contains(m); });
+    const std::vector<std::string> members = mergedInto(root);
+    return std::any_of(members.begin(), members.end(),
+                       [&](const std::string &m) { return contains(m_reserveUsers, m); });
 }
 
-void Budgets::setReserveUser(const QString &project, bool allowed) {
+void Budgets::setReserveUser(const std::string &project, bool allowed) {
     if (allowed) {
-        if (!m_reserveUsers.contains(project))
-            m_reserveUsers.append(project);
+        if (!contains(m_reserveUsers, project))
+            m_reserveUsers.push_back(project);
         return;
     }
     // Not a reserve user means none of the merged group is: the marks that
     // would still make it one are dropped with it.
-    const QString root = resolve(project);
-    m_reserveUsers.removeAll(root);
-    for (const QString &member : mergedInto(root))
-        m_reserveUsers.removeAll(member);
+    const std::string root = resolve(project);
+    removeAll(m_reserveUsers, root);
+    for (const std::string &member : mergedInto(root))
+        removeAll(m_reserveUsers, member);
 }

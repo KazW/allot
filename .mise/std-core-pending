@@ -1,11 +1,7 @@
 src/app/attribution.cpp
 src/app/attribution.h
-src/app/budgethistory.cpp
-src/app/budgethistory.h
 src/app/budgetrules.cpp
 src/app/budgetrules.h
-src/app/budgetservice.cpp
-src/app/budgetservice.h
 src/app/calibration.cpp
 src/app/calibration.h
 src/app/notificationservice.cpp
@@ -21,5 +17,3 @@ src/app/syncservice.cpp
 src/app/syncservice.h
 src/app/weekservice.cpp
 src/app/weekservice.h
-src/domain/budgets.cpp
-src/domain/budgets.h

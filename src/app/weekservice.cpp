@@ -47,7 +47,7 @@ QVector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, cons
         if (m.ts >= span.end || scope.attribution.account(toQt(m.session), m.ts) != scope.account)
             continue;
         rows.append(
-            {budgets.resolve(toQt(m.project)), toQt(m.family), toQt(m.model), m.tokens, m.tokens.units(), m.ts});
+            {toQt(budgets.resolve(m.project)), toQt(m.family), toQt(m.model), m.tokens, m.tokens.units(), m.ts});
     }
     return rows;
 }
@@ -132,12 +132,11 @@ double splitPercent(WeekReport &report, double local) {
 void nameAndScale(WeekTally &tally, const Budgets &budgets, const ProjectNames &names, double scale,
                   std::int64_t totalTokens) {
     for (auto it = tally.projects.begin(); it != tally.projects.end(); ++it) {
-        QString name = budgets.name(it.key());
-        if (name.isEmpty())
-            name = names.displayName(it.key());
-        it->name = toStd(name);
-        for (const QString &merged : budgets.mergedInto(it.key()))
-            it->merged.push_back(toStd(merged));
+        std::string name = budgets.name(toStd(it.key()));
+        if (name.empty())
+            name = toStd(names.displayName(it.key()));
+        it->name = name;
+        it->merged = budgets.mergedInto(toStd(it.key()));
         it->percent = scale < 0 ? -1 : tally.estimate.value(it.key()) * scale;
         it->tokenShare =
             totalTokens > 0 ? 100.0 * static_cast<double>(it->tokens.total()) / static_cast<double>(totalTokens) : 0;

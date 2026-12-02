@@ -50,7 +50,7 @@ QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std:
         if (scope.attribution.account(r.session, r.ts) != scope.account)
             continue;
         if (budgets)
-            r.project = budgets->resolve(r.project);
+            r.project = toQt(budgets->resolve(toStd(r.project)));
         r.units = r.tokens.units();
         rows.append(r);
     }
@@ -382,7 +382,7 @@ Report startReport(const BuildContext &ctx) {
 void addTotals(const BuildContext &ctx, Projects &projects) {
     for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
         // A merged project's history counts under the project it was merged into.
-        const QString path = ctx.budgets.resolve(toQt(t.project));
+        const QString path = toQt(ctx.budgets.resolve(t.project));
         ProjectUsage &p = projects[path];
         p.path = toStd(path);
         p.total += t.tokens;
@@ -392,13 +392,15 @@ void addTotals(const BuildContext &ctx, Projects &projects) {
 
 // A budget can name a project that hasn't run yet; so can a merge or a name.
 void addKnownProjects(const Budgets &budgets, Projects &projects) {
-    QStringList known = budgets.merges().values();
-    known += budgets.names().keys();
-    const auto all = budgets.all();
-    for (auto it = all.begin(); it != all.end(); ++it)
-        known.append(it.key());
-    for (const QString &path : std::as_const(known)) {
-        const QString root = budgets.resolve(path);
+    std::vector<std::string> known;
+    for (const auto &[from, into] : budgets.merges())
+        known.push_back(into);
+    for (const auto &[project, name] : budgets.names())
+        known.push_back(project);
+    for (const auto &[project, budget] : budgets.all())
+        known.push_back(project);
+    for (const std::string &path : known) {
+        const QString root = toQt(budgets.resolve(path));
         if (!projects.contains(root))
             projects[root].path = toStd(root);
     }
@@ -409,7 +411,9 @@ void addKnownProjects(const Budgets &budgets, Projects &projects) {
 void addDirectories(const BuildContext &ctx, Projects &projects) {
     for (const QString &directory : ctx.request.directories) {
         const auto covers = [&](const QString &path) { return directory == path || directory.startsWith(path + "/"); };
-        const QStringList merged = ctx.budgets.merges().keys();
+        QStringList merged;
+        for (const auto &[from, into] : ctx.budgets.merges())
+            merged << toQt(from);
         const bool inside =
             std::any_of(projects.begin(), projects.end(), [&](const ProjectUsage &p) { return covers(toQt(p.path)); })
             || std::any_of(merged.begin(), merged.end(), covers);
@@ -424,11 +428,11 @@ Projects collectProjects(const BuildContext &ctx) {
     addKnownProjects(ctx.budgets, projects);
     addDirectories(ctx, projects);
     for (auto it = projects.begin(); it != projects.end(); ++it) {
-        it->reserveUser = ctx.budgets.isReserveUser(it.key());
-        it->renamed = !ctx.budgets.name(it.key()).isEmpty();
-        it->name = toStd(it->renamed ? ctx.budgets.name(it.key()) : ctx.names.displayName(it.key()));
-        for (const QString &merged : ctx.budgets.mergedInto(it.key()))
-            it->merged.push_back(toStd(merged));
+        const std::string path = toStd(it.key());
+        it->reserveUser = ctx.budgets.isReserveUser(path);
+        it->renamed = !ctx.budgets.name(path).empty();
+        it->name = it->renamed ? ctx.budgets.name(path) : toStd(ctx.names.displayName(it.key()));
+        it->merged = ctx.budgets.mergedInto(path);
     }
     return projects;
 }
@@ -535,8 +539,9 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
 // account has the window, like a followed share.
 void applyReserve(const BuildContext &ctx, WindowState &w) {
     const Budget reserve = ctx.budgets.reserve();
-    w.reserve = reserve.effective(toQt(w.spec.id), ctx.primaryId);
-    if (reserve.follows(toQt(w.spec.id), ctx.primaryId)) {
+    const std::string primary = toStd(ctx.primaryId);
+    w.reserve = reserve.effective(w.spec.id, primary);
+    if (reserve.follows(w.spec.id, primary)) {
         if (w.available())
             w.reserveFollows = toStd(ctx.primaryId);
         else
@@ -546,11 +551,12 @@ void applyReserve(const BuildContext &ctx, WindowState &w) {
 
 // Each project's budget in the window.
 void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &path, WindowUsage &u) {
-    const Budgets::Applied applied = ctx.budgets.applied(path);
+    const Budgets::Applied applied = ctx.budgets.applied(toStd(path));
     u.budgetDefault = applied.byDefault;
     const Budget b = applied.budget;
-    u.budget = b.effective(toQt(w.spec.id), ctx.primaryId);
-    if (b.follows(toQt(w.spec.id), ctx.primaryId)) {
+    const std::string primary = toStd(ctx.primaryId);
+    u.budget = b.effective(w.spec.id, primary);
+    if (b.follows(w.spec.id, primary)) {
         // A followed share holds only where the account has the window.
         if (w.available())
             u.budgetFollows = toStd(ctx.primaryId);
@@ -561,10 +567,10 @@ void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &p
 
 // Shares are held by the project as it was before merges, so an unmerge gives
 // each back its own; a merged one is their sum.
-double heldPercent(const Budgets &budgets, const WindowShares &held, const QString &path) {
+double heldPercent(const Budgets &budgets, const WindowShares &held, const std::string &path) {
     double percent = 0;
     for (const auto &[project, share] : held.projects)
-        if (budgets.resolve(toQt(project)) == path)
+        if (budgets.resolve(project) == path)
             percent += share.percent;
     return percent;
 }
@@ -587,7 +593,7 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     double given = 0;
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         WindowUsage &u = it->windows[w.spec.id];
-        u.percent = held ? heldPercent(ctx.budgets, *held, it.key())
+        u.percent = held ? heldPercent(ctx.budgets, *held, toStd(it.key()))
                          : (scale < 0 ? -1 : valueOf(t.estimate, toStd(it.key())) * scale);
         if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
             u.reserve = reserveState == "ok" ? std::string() : std::string(reserveState);
@@ -653,9 +659,8 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     Projects projects = collectProjects(ctx);
     // Each merged path points straight at the project it ends up in, so a
     // chain resolves in one step.
-    const auto links = budgets.merges();
-    for (auto it = links.begin(); it != links.end(); ++it)
-        report.merges.insert_or_assign(toStd(it.key()), toStd(budgets.resolve(it.key())));
+    for (const auto &[from, into] : budgets.merges())
+        report.merges.insert_or_assign(from, budgets.resolve(from));
     for (WindowState &window : report.windows)
         buildWindow(ctx, window, projects);
     for (const ProjectUsage &project : std::as_const(projects))
