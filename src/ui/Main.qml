@@ -511,8 +511,8 @@ ApplicationWindow {
                         fontFamily: theme.fontFamily
                         centerColor: win.centerSlice && win.centerSlice.state === "over" && (win.donutHover >= 0 || win.selectedMember) ? theme.danger : theme.foreground
                         labelColor: theme.dim
-                        centerText: win.centerSlice ? (win.centerSlice.kind === "left" ? "" : "~") + win.pct(win.centerSlice.percent) : win.pct(win.donut.used)
-                        centerLabel: win.centerSlice ? win.sliceName(win.centerSlice) : qsTr("used")
+                        centerText: win.centerSlice ? (win.centerSlice.kind === "left" || win.byTokens ? "" : "~") + win.pct(win.centerSlice.percent) : win.byTokens ? "–" : win.pct(win.donut.used)
+                        centerLabel: win.centerSlice ? win.sliceName(win.centerSlice) : win.byTokens ? qsTr("share of tokens") : qsTr("used")
                         onHoveredSlice: index => win.donutHover = index
                         onClickedSlice: index => win.selectSlice(index)
                     }
