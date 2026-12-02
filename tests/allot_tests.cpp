@@ -2633,6 +2633,7 @@ class AllotTests : public QObject {
     // The child runs this binary again with the variable set; see below.
     void anOutOfRangeAccessAborts() {
         if (qEnvironmentVariableIsSet("ALLOT_TEST_OVERRUN")) {
+            forbidCore();  // the abort below is expected: no core dump
             QList<int> list{1, 2, 3};
             // volatile: the compiler may not fold the access away.
             const volatile qsizetype at = list.size() + 8;
