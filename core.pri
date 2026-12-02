@@ -49,6 +49,7 @@ HEADERS += \
     $$PWD/src/domain/plan_source.h \
     $$PWD/src/domain/usage_store.h \
     $$PWD/src/domain/fit_cache.h \
+    $$PWD/src/domain/shares.h \
     $$PWD/src/domain/notification_log.h \
     $$PWD/src/domain/scan_ledger.h \
     $$PWD/src/infra/time.h \
@@ -74,6 +75,7 @@ SOURCES += \
     $$PWD/src/infra/sqlite/store.cpp \
     $$PWD/src/domain/usage.cpp \
     $$PWD/src/domain/fit.cpp \
+    $$PWD/src/domain/shares.cpp \
     $$PWD/src/domain/account.cpp \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/domain/report.cpp \

@@ -127,10 +127,11 @@ class FakeUsageStore : public UsageStore {
     }
 };
 
-// Fits kept in memory; saves counts how often a report fitted again.
+// Fits and shares kept in memory; saves counts how often a report fitted again.
 class FakeFitCache : public FitCache {
   public:
     QHash<QString, CachedFit> fits;
+    QHash<QString, WindowShares> shares;
     int saves = 0;
 
     [[nodiscard]] CachedFit load(const QString &provider, const QString &account,
@@ -141,6 +142,14 @@ class FakeFitCache : public FitCache {
               const CachedFit &cached) override {
         fits.insert(provider + "." + account + "." + window, cached);
         ++saves;
+    }
+    [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
+                                          const QString &window) const override {
+        return shares.value(provider + "." + account + "." + window);
+    }
+    void saveShares(const QString &provider, const QString &account, const QString &window,
+                    const WindowShares &held) override {
+        shares.insert(provider + "." + account + "." + window, held);
     }
 };
 

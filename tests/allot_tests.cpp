@@ -1314,6 +1314,65 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(budgets), 0);
     }
 
+    // Within a window a project's tokens only grow, so its share must not
+    // move when it stops: not when the calibration refits (the fitted rate
+    // applied to everything already sent), and not while there is no fit and
+    // the plan's reading is split by what each project used.
+    void aStoppedProjectsShareHoldsWhileOthersWork_data() {
+        QTest::addColumn<int>("steps");
+        QTest::addColumn<int>("rateFalls");  // after this step
+        QTest::newRow("calibrated") << 16 << 8;
+        QTest::newRow("uncalibrated") << 5 << 2;
+    }
+    void aStoppedProjectsShareHoldsWhileOthersWork() {
+        QFETCH(int, steps);      // NOLINT(misc-const-correctness): QFETCH declares it
+        QFETCH(int, rateFalls);  // NOLINT(misc-const-correctness): QFETCH declares it
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        Budgets budgets;
+        budgets.set("/p/stopped", Budget::of({{"fake.week", 8}}));
+        double held = -1;
+        double busy = 0;
+        for (int k = 1; k <= steps; ++k) {
+            // The rate the plan charges falls part of the way through, so a
+            // fit or a split that starts from the first part is wrong about the rest.
+            const double rate = k <= rateFalls ? 5 : 2.5;
+            w.step(k, "/p/busy", 1, rate);
+            if (k == 2)
+                w.step(k, "/p/stopped", 2, rate);
+            if (k < 2)
+                continue;
+            clock.set(w.start + (2 * Hour * k) + (10 * Minute));
+            const Report r = reports.build(budgets, {{}, true});
+            const WindowUsage stopped = r.find("/p/stopped")->usage("fake.week");
+            const WindowUsage worker = r.find("/p/busy")->usage("fake.week");
+            if (held < 0)
+                held = stopped.percent;
+            QVERIFY2(qAbs(stopped.percent - held) < 1e-9,
+                     qPrintable(QString("step %1: %2 became %3").arg(k).arg(held).arg(stopped.percent)));
+            QCOMPARE(stopped.state(), QString("over"));
+            QVERIFY2(worker.percent >= busy - 1e-9, qPrintable(QString("step %1: busy fell").arg(k)));
+            busy = worker.percent;
+        }
+        QVERIFY(held > 8);
+    }
+
+    void theStoreKeepsEachWindowsShares() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        QCOMPARE(store.loadShares("claude", "main", "weekly").start, qint64(0));
+        WindowShares shares;
+        shares.start = 1234;
+        shares.projects.insert("/p/a", {12.5, {{"opus", 300.0}}});
+        store.saveShares("claude", "main", "weekly", shares);
+        const WindowShares loaded = store.loadShares("claude", "main", "weekly");
+        QCOMPARE(loaded.start, qint64(1234));
+        QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
+        QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
+        QVERIFY(store.loadShares("claude", "main", "session").projects.isEmpty());
+    }
+
     // The plan's reading already holds what was used before it was taken:
     // a level that is read again later is the total, with nothing added for
     // the usage between its first and its latest reading.

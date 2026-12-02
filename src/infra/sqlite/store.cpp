@@ -317,6 +317,17 @@ void SqliteStore::save(const QString &provider, const QString &account, const QS
     setMeta(key + ".at", QString::number(cached.at));
 }
 
+WindowShares SqliteStore::loadShares(const QString &provider, const QString &account, const QString &window) const {
+    return WindowShares::fromJson(
+        QJsonDocument::fromJson(meta("shares." + provider + "." + account + "." + window).toUtf8()).object());
+}
+
+void SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
+                             const WindowShares &shares) {
+    setMeta("shares." + provider + "." + account + "." + window,
+            QString::fromUtf8(QJsonDocument(shares.toJson()).toJson(QJsonDocument::Compact)));
+}
+
 bool SqliteStore::firstTime(const Alert &alert) {
     // A window's reset time is read from the plan, and successive readings
     // (statusline, Omarchy, a limit message) disagree on it by seconds.
