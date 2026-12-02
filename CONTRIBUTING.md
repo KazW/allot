@@ -39,8 +39,14 @@ and they aren't just style: every merge to `master` is versioned from them.
 | --- | --- |
 | `fix: ...` | patch (0.1.0 → 0.1.1) |
 | `feat: ...` | minor (0.1.0 → 0.2.0) |
-| `feat!: ...` or a `BREAKING CHANGE:` footer | major |
+| `feat!: ...` or a `BREAKING CHANGE:` footer | major (minor while the version is 0.x) |
 | `docs:`, `test:`, `ci:`, `chore:`, `refactor:`, ... | no release |
+
+Until 1.0, a breaking change bumps the minor (0.3.0 → 0.4.0), not the major.
+1.0.0, and any later explicit version, is cut on purpose: merge a commit (an
+empty `chore: release 1.0.0` works) with a `Release-As: 1.0.0` footer. It must
+be a version greater than the current one, and the release fails if two
+different ones are pending. After 1.0, breaking changes bump the major.
 
 A release is tagged `vX.Y.Z`, gets a GitHub release with the changelog, and
 is published to the AUR. Write the subject as you'd want it in that

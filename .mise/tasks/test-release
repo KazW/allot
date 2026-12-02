@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Test how the release workflow decides a version (.github/scripts/release-decision.sh)"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+bash "$root/tests/release-decision.sh"
