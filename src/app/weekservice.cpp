@@ -60,7 +60,7 @@ QVector<Reading> weekReadings(const UsageReader &reader, const AccountScope &sco
     QVector<Reading> readings;
     ReadingQuery wanted;
     wanted.provider = toStd(scope.provider);
-    wanted.window = toStd(window.id);
+    wanted.window = window.id;
     wanted.since = span.start;
     for (const Reading &r : reader.readings(wanted)) {
         if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
@@ -80,7 +80,7 @@ QVector<Reading> weekReadings(const UsageReader &reader, const AccountScope &sco
 QVector<Sample> countedSamples(const QVector<Row> &rows, const WindowSpec &window) {
     QVector<Sample> samples;
     for (const Row &r : rows)
-        if (window.counts(r.family))
+        if (window.counts(toStd(r.family)))
             samples.append({r.ts, r.family, r.units});
     return samples;
 }
@@ -101,7 +101,7 @@ WeekTally tallyRows(WeekReport &report, const QVector<Row> &rows, const WindowSp
         p.tokens += r.tokens;
         p.byModel[r.model] += r.tokens;
         report.tokens += r.tokens;
-        if (!window.counts(r.family))
+        if (!window.counts(toStd(r.family)))
             continue;
         const double pct = fit.percentFor(r.family, r.units, prices);
         t.estimate[r.project] += pct;
@@ -160,7 +160,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     report.window = window;
     report.window.primary = true;
     if (window.reset != WindowSpec::Reset::Scheduled) {
-        report.error = window.name() + " has no schedule of its own, so it has no weeks to step back through.";
+        report.error = toQt(window.name()) + " has no schedule of its own, so it has no weeks to step back through.";
         return report;
     }
     const QString account = query.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : query.account;
@@ -180,11 +180,10 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     report.start = span.start;
     report.end = span.end;
     report.offset = static_cast<int>((span.end - thisWeek.end) / window.length);
-    const QString providerId = m_provider.info().id;
-    const std::int64_t first = m_reader.firstMessageAt(toStd(providerId));
+    const std::int64_t first = m_reader.firstMessageAt(m_provider.info().id);
     report.hasEarlier = first > 0 && first < span.start;
 
-    const AccountScope scope{providerId, account, attribution};
+    const AccountScope scope{toQt(m_provider.info().id), account, attribution};
     const QVector<Row> rows = weekRows(m_reader, scope, span, budgets);
     const QVector<Reading> readings = weekReadings(m_reader, scope, window, span);
     report.known = !readings.isEmpty();

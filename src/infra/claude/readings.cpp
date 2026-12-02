@@ -70,7 +70,7 @@ std::vector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, cons
     if (reset <= ts)
         return {};
     static const ProviderInfo claude = ClaudeProvider::describe();
-    const WindowSpec *spec = claude.window(window);
+    const WindowSpec *spec = claude.window(toStd(window));
     const std::string stdWindow = toStd(window);
     const std::string stdSession = toStd(session);
     return {

@@ -6,7 +6,7 @@
 int ReadingService::record(const std::vector<Reading> &readings) {
     int written = 0;
     for (Reading r : readings) {
-        r.provider = toStd(m_provider);
+        r.provider = m_provider;
         // Polled sources repeat themselves; only a change (or five minutes)
         // is worth a row. A limit message is a fact, and always counts.
         if (r.source != Sources::LimitHit) {

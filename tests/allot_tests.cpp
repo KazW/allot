@@ -85,7 +85,7 @@ const WindowSpec &claudeWindow(const QString &id) {
     for (const WindowSpec &w : Claude.windows)
         if (w.id == id)
             return w;
-    return Claude.windows.first();
+    return Claude.windows.front();
 }
 
 // A reading without a session or account, so each test names only what it checks.

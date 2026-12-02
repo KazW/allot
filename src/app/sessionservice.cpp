@@ -7,7 +7,7 @@
 void SessionService::recordSession(const SessionEvent &event, const QString &account) {
     if (event.session.isEmpty() || account.isEmpty())
         return;
-    m_store.recordSession({toStd(event.session), toStd(account), m_clock.now(), toStd(m_provider.info().id)});
+    m_store.recordSession({toStd(event.session), toStd(account), m_clock.now(), m_provider.info().id});
 }
 
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
@@ -47,7 +47,7 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    const std::int64_t spoke = m_store.lastMessageAt(toStd(m_provider.info().id), toStd(event.session));
+    const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, toStd(event.session));
     QVector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;

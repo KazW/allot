@@ -224,7 +224,7 @@ void Backend::setProblem(const QString &problem) {
 
 QVariantMap Backend::provider() const {
     const ProviderInfo &info = m_runtime.info();
-    return {{"id", info.id}, {"name", info.name}, {"planName", info.planName}};
+    return {{"id", toQt(info.id)}, {"name", toQt(info.name)}, {"planName", toQt(info.planName)}};
 }
 
 void Backend::refreshIntegration() {

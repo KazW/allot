@@ -6,8 +6,8 @@
 
 Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
                          const AccountSource &accounts)
-    : m_primary(toQt(accounts.accounts().primary())), m_provider(provider.id), m_window(provider.primary().id),
-      m_length(provider.primary().length) {
+    : m_primary(toQt(accounts.accounts().primary())), m_provider(toQt(provider.id)),
+      m_window(toQt(provider.primary().id)), m_length(provider.primary().length) {
     for (const auto &[session, spans] : accounts.sessionSpans())
         for (const SessionSpan &span : spans)
             m_spans[toQt(session)].append({span.since, toQt(span.account)});
