@@ -36,6 +36,10 @@ Death runForDeath(const Fn &fn) {
         _exit(0);
     }
     close(fds.at(1));
+    if (pid < 0) {  // no child ran: report failure, and wait for nothing
+        close(fds.at(0));
+        return death;
+    }
     std::array<char, 512> buffer{};
     for (ssize_t n = read(fds.at(0), buffer.data(), buffer.size()); n > 0;
          n = read(fds.at(0), buffer.data(), buffer.size()))

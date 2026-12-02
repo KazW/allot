@@ -382,7 +382,7 @@ lands.
    two PRs) until the average reaches 2.0, then make the script fail CI. The
    infrastructure is in; `lint:assertions` reports only, and the gate turns on
    (`ALLOT_ASSERTIONS_GATE=1` in the task, the task in `lint`) once the core
-   reaches the target. Today's density is 0.00 over 103 functions.
+   reaches the target. Today's density is 0.00 over 88 functions.
 4. Add `lint:clazy` and `lint:cppcheck` to `mise run lint`, the CI image and
    CONTRIBUTING.md; fix or document what they find.
 5. Turn the function-size and complexity limits on for the edges; split the

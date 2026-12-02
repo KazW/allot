@@ -23,12 +23,12 @@ dump="${ALLOT_ASSERTIONS_DUMP:-$(mktemp)}"
 clang-query -p build/compdb "${sources[@]}" \
   -c 'set output dump' \
   -c 'match functionDecl(isDefinition(), unless(isImplicit()), isExpansionInFileMatching("src/(domain|app)/"))' \
-  >"$dump" 2>/dev/null || true
+  >"$dump" || { echo "lint:assertions: clang-query failed; the count would be partial" >&2; exit 1; }
 grep -q '^Match #' "$dump" || { echo "lint:assertions: clang-query found no function definitions" >&2; exit 1; }
 
 report="$(awk -v root="$root" -v target="$target" '
   # Source lines b..e that are code: not blank, not only braces, not comment.
-  function codeLines(file, b, e,    i, n, line, inBlock) {
+  function codeLines(file, b, e, col,    i, n, line, inBlock) {
     if (!(file in loaded)) {
       count = 0
       while ((getline line < file) > 0) lines[file, ++count] = line
@@ -38,6 +38,7 @@ report="$(awk -v root="$root" -v target="$target" '
     n = 0; inBlock = 0
     for (i = b; i <= e; i++) {
       line = lines[file, i]
+      if (i == b && col > 1) line = substr(line, col)
       sub(/^[ \t]+/, "", line)
       if (inBlock) { if (line ~ /\*\//) inBlock = 0; continue }
       if (line ~ /^\/\*/) { if (line !~ /\*\//) inBlock = 1; continue }
@@ -61,7 +62,7 @@ report="$(awk -v root="$root" -v target="$target" '
     nIntervals[file]++
     from[file, nIntervals[file]] = startLine
     to[file, nIntervals[file]] = bodyEnd
-    if (codeLines(path, bodyBegin, bodyEnd) <= 5) return
+    if (codeLines(path, bodyBegin, bodyEnd, bodyCol) <= 5) return
     perFile[file, "n"]++
     perFile[file, "x"] += uses
     files[file] = 1
@@ -70,12 +71,13 @@ report="$(awk -v root="$root" -v target="$target" '
   }
   # Walk the loc tokens of a dump line, keeping the running line number.
   function scan(text, which,    rest, tok, got, first) {
-    rest = text; first = ""
+    rest = text; first = ""; firstCol = 0
     while (match(rest, /(line|col|[^ <>,:]+):[0-9]+(:[0-9]+)?/)) {
       tok = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
-      if (tok ~ /^col:/) { if (first == "") first = cur; continue }
-      if (tok ~ /^line:/) { split(tok, p, ":"); cur = p[2]; if (first == "") first = cur; continue }
-      split(tok, p, ":"); curFile = p[1]; cur = p[2]; if (first == "") first = cur
+      split(tok, p, ":")
+      if (tok ~ /^col:/) { if (first == "") { first = cur; firstCol = p[2] } continue }
+      if (tok ~ /^line:/) { cur = p[2]; if (first == "") { first = cur; firstCol = p[3] } continue }
+      curFile = p[1]; cur = p[2]; if (first == "") { first = cur; firstCol = p[3] }
     }
     return first
   }
@@ -104,13 +106,14 @@ report="$(awk -v root="$root" -v target="$target" '
       if (match(line, /<[^>]*>/)) {
         r = substr(line, RSTART + 1, RLENGTH - 2)
         savedCur = cur; b = scan(r); e = cur
-        bodyBegin = b; bodyEnd = e
+        bodyBegin = b; bodyEnd = e; bodyCol = firstCol
       }
       next
     }
     if (match(line, /<[^>]*>/)) scan(substr(line, RSTART + 1, RLENGTH - 2))
-    n = gsub(/contractViolated/, "&", line)
-    if (line ~ /Function 0x[0-9a-f]+ .contractViolated. /) uses++
+    # A lambda body is dumped under its call operator and its LambdaExpr: the
+    # same node twice, so each node address counts once.
+    if (line ~ /Function 0x[0-9a-f]+ .contractViolated. / && !(($2) in counted)) { counted[$2] = 1; uses++ }
     next
   }
   END {
@@ -131,7 +134,7 @@ echo "functions without an ALLOT_EXPECT:"
 printf '%s\n' "$report" | awk -F'\t' '$1 == "NONE" { printf "  %s  %s\n", $2, $3 }' | sort
 echo
 echo "density: $density ALLOT_EXPECT per non-trivial function ($expects over $total), target $target"
-if awk -v d="$density" -v t="$target" 'BEGIN { exit !(d < t) }'; then
+if awk -v n="$total" -v x="$expects" -v t="$target" 'BEGIN { exit !((n ? x / n : 0) < t) }'; then
   if [[ ${ALLOT_ASSERTIONS_GATE:-0} == 1 ]]; then
     echo "lint:assertions: below the target" >&2
     exit 1
