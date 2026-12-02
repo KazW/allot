@@ -2165,9 +2165,12 @@ class AllotTests : public QObject {
             env.insert("ALLOT_TEST_OVERRUN", "1");
             return env;
         }());
+        child.setProcessChannelMode(QProcess::MergedChannels);
         child.start(QCoreApplication::applicationFilePath(), {"anOutOfRangeAccessAborts"});
         QVERIFY(child.waitForFinished(30000));
         QCOMPARE(child.exitStatus(), QProcess::CrashExit);
+        // Qt prints "ASSERT: ..." before it aborts: an unrelated crash doesn't.
+        QVERIFY2(child.readAll().contains("ASSERT"), "the child crashed without a Qt assertion");
     }
 
     void aSetupStatusSpeaksInParts() {
