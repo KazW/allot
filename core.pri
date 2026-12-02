@@ -61,6 +61,7 @@ HEADERS += \
     $$PWD/src/domain/scan_ledger.h \
     $$PWD/src/infra/time.h \
     $$PWD/src/infra/system/clock.h \
+    $$PWD/src/infra/system/zone.h \
     $$PWD/src/domain/integration.h \
     $$PWD/src/domain/project_resolver.h \
     $$PWD/src/domain/workspace_probe.h \
@@ -106,6 +107,7 @@ SOURCES += \
     $$PWD/src/infra/notify/notifysend.cpp \
     $$PWD/src/infra/time.cpp \
     $$PWD/src/infra/system/clock.cpp \
+    $$PWD/src/infra/system/zone.cpp \
     $$PWD/src/infra/workspace/gitworkspace.cpp \
     $$PWD/src/infra/claude/projects.cpp \
     $$PWD/src/infra/claude/plan.cpp \

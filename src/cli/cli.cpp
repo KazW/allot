@@ -6,6 +6,7 @@
 #include "domain/budgets.h"
 #include "domain/week.h"
 #include "infra/paths.h"
+#include "infra/system/zone.h"
 #include "mcp/mcpserver.h"
 #include "runtime.h"
 
@@ -311,7 +312,7 @@ int status(const QStringList &args) {
     std::optional<WeekRequest> week;
     for (int i = 0; i < args.size(); ++i) {
         if (args[i] == "--week") {
-            week = Weeks::parse(args.value(i + 1), QTimeZone::systemTimeZone());
+            week = Weeks::parse(args.value(i + 1).toStdString(), SystemZone());
             if (!week)
                 return fail("--week takes 0 for this week, -1 for last week, -2 for the one before, or a date like "
                             "2026-11-24 for the week holding it",
