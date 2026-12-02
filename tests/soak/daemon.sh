@@ -25,11 +25,13 @@ jq -n --arg home "$sandbox/work-home" \
 
 # One plan record: both accounts' weekly, session and Fable readings at step
 # <i>. The percent climbs for 25 steps, then a new window (a different reset)
-# starts.
+# starts: three hours on, as a reset more than two hours off is a new window,
+# and the window stays under way (a week on would start in the future, with
+# nothing to count), so the alerts start again however far the daemon has got.
 reading() {
   local i="$1" epoch=$(($1 / 25)) step=$(($1 % 25))
   local reset
-  reset="$(date -u -d "+$((3 + epoch * 7)) days" +%Y-%m-%dT%H:%M:%SZ)"
+  reset="$(date -u -d "+3 days +$((epoch * 3)) hours" +%Y-%m-%dT%H:%M:%SZ)"
   jq -n --argjson at "$(($(date +%s) * 1000))" --arg reset "$reset" \
     --argjson w "$((step * 3 + 2))" --argjson s "$((step * 3 + 1))" --argjson f "$((step * 2 + 3))" \
     'def limits($k): [{label:"Weekly (7-day)", percent:(($w*$k)/100), resetsAt:$reset},
