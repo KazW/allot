@@ -11,15 +11,15 @@ void Budgets::fromJson(const QJsonObject &o) {
     m_default = {};
     m_reserve = {};
     m_reserveUsers.clear();
-    const auto shares = [](const QJsonObject &object, double max) {
+    const auto shares = [](const QJsonObject &object, bool (*valid)(double)) {
         Budget budget;
         for (auto share = object.begin(); share != object.end(); ++share)
-            if (share.value().isDouble() && share.value().toDouble() > 0 && share.value().toDouble() <= max)
+            if (share.value().isDouble() && valid(share.value().toDouble()))
                 budget.setShare(share.key(), share.value().toDouble());
         return budget;
     };
-    m_default = shares(o.value("default").toObject(), 100);
-    m_reserve = shares(o.value("reserve").toObject(), 99.99);
+    m_default = shares(o.value("default").toObject(), [](double v) { return v > 0 && v <= 100; });
+    m_reserve = shares(o.value("reserve").toObject(), Budget::validReserve);
     for (const auto &v : o.value("reserveUsers").toArray())
         if (!v.toString().isEmpty() && !m_reserveUsers.contains(v.toString()))
             m_reserveUsers.append(v.toString());

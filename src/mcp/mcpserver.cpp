@@ -46,8 +46,9 @@ QString fields(const ProviderInfo &info, const QString &field) {
 
 QString instructions(const ProviderInfo &info) {
     return "allot tracks this machine's " + info.name + " usage per project folder and the budget (share of the "
-           + info.planName + ") the user gave each. Check budget_status before large work; stop when a project is "
-           + "over its budget or the plan's reserve is reached.";
+           + info.planName + ") the user gave each. Check budget_status before large work; stop when the project is "
+           + "blocked (budget_status.blocked): over its budget, or the plan's reserve is reached and it is not a "
+           + "reserve user.";
 }
 
 // The skill is a template over the provider's declaration: no window is named in it.
@@ -93,13 +94,14 @@ QJsonObject McpServer::skillEntry() const {
     return {
         {"uri", SkillUri},
         {"frontmatter",
-         QJsonObject{{"name", "budget"},
-                     {"description",
-                      "Check this project's share of the " + m_info.planName
-                          + " before starting large work, and stop when allot says the project is over its "
-                            "budget or the plan's reserve is reached. Use at the start of any multi-step task, before "
-                            "spawning subagents, and whenever the user asks how much "
-                            "usage is left."}}},
+         QJsonObject{
+             {"name", "budget"},
+             {"description",
+              "Check this project's share of the " + m_info.planName
+                  + " before starting large work, and stop when allot says the project is blocked "
+                    "(over its budget, or the plan's reserve is reached and it is not a reserve user). Use at the start of any multi-step task, before "
+                    "spawning subagents, and whenever the user asks how much "
+                    "usage is left."}}},
         {"resources", QJsonArray{QJsonObject{{"uri", SkillUri}, {"digest", digest}, {"size", m_skill.size()}}}}};
 }
 

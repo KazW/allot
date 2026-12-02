@@ -18,9 +18,9 @@ echo '{"projects":{"'"$project"'":{"weekly":30},"'"$sandbox"'/work/planned":{"we
 for open in "" limits add budget; do
   status=0
   QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 QT_MESSAGE_PATTERN='QTMSG[%{type}] %{message}' \
-    ALLOT_SCREENSHOT_OPEN="$open" ALLOT_SCREENSHOT="$sandbox/shot.png" timeout -k 2 30 "$ALLOT_BIN" open 2>"$sandbox/stderr" || status=$?
+    ALLOT_SCREENSHOT_OPEN="$open" ALLOT_SCREENSHOT="$sandbox/shot-${open:-main}.png" timeout -k 2 30 "$ALLOT_BIN" open 2>"$sandbox/stderr" || status=$?
   ((status == 0)) || fail "the window ${open:+with $open }exited $status: $(head -c 400 "$sandbox/stderr")"
-  [[ -s $sandbox/shot.png ]] || fail "the window ${open:+with $open }saved no screenshot"
+  [[ -s $sandbox/shot-${open:-main}.png ]] || fail "the window ${open:+with $open }saved no screenshot"
   problems="$(sandbox_qt_problems <"$sandbox/stderr")"
   [[ -z $problems ]] || fail "the window ${open:+with $open }warned: $problems"
 done

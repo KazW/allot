@@ -851,7 +851,8 @@ ApplicationWindow {
                 if (purpose === "reserve")
                     backend.setReserveUser(path, true)
                 else
-                    editor.open({ path: path, name: path.split("/").pop() })
+                    // A folder that already has a budget opens with it, so saving unedited keeps it.
+                    editor.open(backend.projects.find(p => p.path === path) || { path: path, name: path.split("/").pop() })
             }
         }
         // `mise run sandbox:window --open NAME` shows a panel in the screenshot.

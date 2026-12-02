@@ -107,7 +107,7 @@
   "↑↓ segment   ←→ window   space budget   a add   d defaults   n name   m merge   v bars   ? help   q quit": "↑↓ segment   ←→ vindue   mellemrum budget   a tilføj   d standard   n navn   m sammenlæg   v søjler   ? hjælp   q afslut",
   "↑↓ select   space budget   a add   d defaults   n name   m merge   v pie   r refresh   ? help   q quit": "↑↓ vælg   mellemrum budget   a tilføj   d standard   n navn   m sammenlæg   v cirkel   r opdater   ? hjælp   q afslut",
   "Default budget and reserve": "Standardbudget og reserve",
-  "The default budget caps every project that has none of its own, a new folder from its first prompt. The reserve is held back from every project: once the plan reaches 100% minus it, only reserve users can go on. Leave a field empty for none.": "Standardbudgettet begrænser alle projekter uden eget budget, en ny mappe fra dens første prompt. Reserven holdes tilbage fra alle projekter: når planen når 100 % minus den, kan kun reservebrugere fortsætte. Lad et felt stå tomt for ingen.",
+  "The default budget caps every project that has none of its own, a new folder from its first prompt. The reserve is held back from every project: once the plan reaches 100% minus it, only reserve users can go on. An empty secondary field follows the primary window. An empty primary field turns the rule off.": "Standardbudgettet begrænser alle projekter uden eget budget, en ny mappe fra dens første prompt. Reserven holdes tilbage fra alle projekter: når planen når 100 % minus den, kan kun reservebrugere fortsætte. Et tomt sekundært felt følger det primære vindue. Et tomt primært felt slår reglen fra.",
   "DEFAULT BUDGET": "STANDARDBUDGET",
   "RESERVE": "RESERVE",
   "RESERVE USERS": "RESERVEBRUGERE",
@@ -125,6 +125,6 @@
   "Add": "Tilføj",
   "Add a reserve user": "Tilføj en reservebruger",
   "A folder that may keep working once the plan reaches its reserve, e.g. one for system work.": "En mappe, der må arbejde videre, når planen når sin reserve, fx til systemarbejde.",
-  "Press Add… (or select a project and press E) to let one use the reserve.": "Tryk Tilføj… (eller vælg et projekt og tryk E) for at lade en bruge reserven.",
+  "None. Press Add… (or select a project and press E) to let one use the reserve.": "Ingen. Tryk Tilføj… (eller vælg et projekt og tryk E) for at lade en bruge reserven.",
   "On \"Other projects\": fold or unfold the projects inside it": "På \"Andre projekter\": fold projekterne i det sammen eller ud"
 }

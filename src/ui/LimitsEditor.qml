@@ -79,8 +79,8 @@ Rectangle {
             defaults[windowList[i].id] = parse(defaultField(i).text)
             reserves[windowList[i].id] = parse(reserveField(i).text)
         }
-        backend.setLimits(defaults, reserves)
-        close()
+        if (backend.setLimits(defaults, reserves))
+            close()
     }
 
     Keys.onEscapePressed: close()
@@ -111,7 +111,7 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                text: qsTr("The default budget caps every project that has none of its own, a new folder from its first prompt. The reserve is held back from every project: once the plan reaches 100% minus it, only reserve users can go on. Leave a field empty for none.")
+                text: qsTr("The default budget caps every project that has none of its own, a new folder from its first prompt. The reserve is held back from every project: once the plan reaches 100% minus it, only reserve users can go on. An empty secondary field follows the primary window. An empty primary field turns the rule off.")
                 color: theme.dim
                 font.family: theme.fontFamily
                 font.pixelSize: 11

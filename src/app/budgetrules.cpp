@@ -7,7 +7,6 @@ QString est(double value) { return value < 0 ? QStringLiteral("–") : "~" + pct
 
 QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &report, const ProjectUsage &project) {
     QVector<Ruling> found;
-    const QString primary = provider.primary().id;
     for (const WindowSpec &w : provider.windows) {
         const WindowUsage u = project.usage(w.id);
         const WindowState *state = report.window(w.id);
@@ -19,14 +18,17 @@ QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &r
             r.blocked = budgetState == "over";
             r.measure = QStringLiteral("%1 of the plan's %2 limit used, %3 budget %4")
                             .arg(est(u.percent), w.limitName, u.budgetDefault ? "default" : "own", pct(u.budget));
+            // The flag names the window whose number is the budget: the
+            // primary one when this window follows it.
+            const QString flag = u.budgetFollows.isEmpty() ? w.id : u.budgetFollows;
             r.advice = u.budgetDefault
                            ? QStringLiteral("That is the default budget of every project without its own: give this "
                                             "one its own in the allot app or with `allot budget set %1 --%2 N`, or "
                                             "change the default with `allot budget default --%2 N` (`allot budget "
                                             "default clear` removes it).")
-                                 .arg(project.path, primary)
+                                 .arg(project.path, flag)
                            : QStringLiteral("Raise it in the allot app or with `allot budget set %1 --%2 N`.")
-                                 .arg(project.path, primary);
+                                 .arg(project.path, flag);
             found.append(r);
         }
         if (state && (u.reserve == "reached" || u.reserve == "near")) {
@@ -38,7 +40,7 @@ QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &r
                             .arg(w.limitName, pct(state->current), pct(state->reserve));
             r.advice = QStringLiteral("Let this project use the reserve with `allot reserve allow %1`, or lower the "
                                       "reserve with `allot reserve set --%2 N` (`allot reserve clear` removes it).")
-                           .arg(project.path, primary);
+                           .arg(project.path, state->reserveFollows.isEmpty() ? w.id : state->reserveFollows);
             found.append(r);
         }
     }
@@ -57,16 +59,17 @@ QString BudgetRules::sentence(const ProjectUsage &project, const QVector<Ruling>
     QStringList parts;
     for (const Wording &wording : wordings) {
         QStringList measures;
-        QString advice;
+        QStringList advice;
         for (const Ruling &r : rulings)
             if (r.rule == wording.rule && r.blocked == blocked) {
                 measures << r.measure;
-                advice = r.advice;
+                if (!advice.contains(r.advice))
+                    advice << r.advice;
             }
         if (measures.isEmpty())
             continue;
         parts << (blocked ? wording.blockedText : wording.nearText).arg(measures.join("; "), project.name)
-                     + (blocked ? ". " + advice : QString());
+                     + (blocked ? ". " + advice.join(" ") : QString());
     }
     return parts.join(blocked ? " " : "; ");
 }

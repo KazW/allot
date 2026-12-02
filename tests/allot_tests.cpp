@@ -2709,6 +2709,11 @@ class AllotTests : public QObject {
         QVERIFY(!b.defaultBudget().isSet());
         QCOMPARE(b.reserve().shares.size(), 1);
         QCOMPARE(b.reserve().share("session"), 12.0);
+        // Whatever a reserve edit accepts survives a reload; 100 doesn't.
+        write(path, R"({"reserve":{"weekly":99.999,"session":100}})");
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.reserve().share("weekly"), 99.999);
+        QVERIFY(!b.reserve().shares.contains("session"));
     }
 
     void theReserveAlertsOncePerWindowAndLevel() {
@@ -2740,6 +2745,17 @@ class AllotTests : public QObject {
         capped.setDefaultBudget(Budget::of({{"fake.week", 12}}));
         QVERIFY(service.notifyBudgets(capped) > 0);
         QVERIFY(notifier.sent.last().title.contains("default"));
+    }
+
+    void adviceNamesTheWindowThatBlocks() {
+        const PlanWorld w(40);  // /p/a is at 30 points of the week and of the day
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 90}, {"fake.day", 5}}));
+        const Report r = w.reports.build(budgets);
+        const ProjectUsage *a = r.find("/p/a");
+        const QString text = BudgetRules::sentence(*a, BudgetRules::judge(w.provider.info(), r, *a), true);
+        QVERIFY(text.contains("allot budget set /p/a --fake.day N"));
+        QVERIFY(!text.contains("--fake.week N"));
     }
 
     void rulingsNameTheRuleAndHowToChangeIt() {
