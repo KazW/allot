@@ -7,7 +7,7 @@
         <file alias="NameEditor.qml">ui/NameEditor.qml</file>
         <file alias="ProjectPicker.qml">ui/ProjectPicker.qml</file>
         <file alias="HelpOverlay.qml">ui/HelpOverlay.qml</file>
-        <file alias="PieChart.qml">ui/PieChart.qml</file>
+        <file alias="DonutChart.qml">ui/DonutChart.qml</file>
         <file alias="Model.js">../omarchy-plugin/Model.js</file>
         <file alias="skill/budget/SKILL.md">mcp/skill/SKILL.md</file>
         <file alias="i18n/en.json">i18n/en.json</file>

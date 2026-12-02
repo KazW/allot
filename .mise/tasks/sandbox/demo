@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#MISE description="Build a calibrated, connected demo sandbox of made-up projects (build/sandbox/demo-TIME) and show its window: mise run sandbox:demo -- [--shot FILE]"
+#MISE depends=["build"]
+set -euo pipefail
+
+# The README screenshot's data, made reproducible: seven made-up projects
+# whose week was read eight times (8% apart, 12 hours apart, 65% now), so the
+# fit is calibrated, with allot's hook, status line and MCP entry written
+# into the sandbox's own home so the window reads as connected. Each run
+# builds a new sandbox (readings from an earlier run would mix with these);
+# build/ is disposable, so old ones can simply be deleted.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+bin="$root/build/allot" shot=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
+    --) shift ;;
+    *) echo "sandbox:demo: unknown argument $1" >&2; exit 1 ;;
+  esac
+done
+
+# shellcheck source=tests/sandbox.bash
+source "$root/tests/sandbox.bash"
+name="demo-$(date +%Y%m%d-%H%M%S)"
+dir="$root/build/sandbox/$name"
+[[ $(realpath -m "$dir") == "$root/build/sandbox/$name" ]] || sandbox_die "$dir resolves outside build/sandbox"
+mkdir -p "$root/build/sandbox"
+mkdir "$dir" || sandbox_die "$dir already exists; run again in a second"
+sandbox_setup "$dir"
+
+iso() { date -u -d "$1" +%Y-%m-%dT%H:%M:%S.000Z; }
+start="$(date -u -d '-4 days' +%s)"
+reset="$(iso '+3 days')"
+
+# 64 messages, 8 in each 12-hour step, spread over the projects by weight.
+mapfile -t slots < <(
+  for entry in storefront:20 api:14 mobile-app:9 docs-site:8 inkwell:6 infra:4 scripts:3; do
+    for ((n = 0; n < ${entry#*:}; n++)); do echo "${entry%%:*}"; done
+  done | shuf --random-source=<(yes)
+)
+storefront_models=(claude-sonnet-5-5 claude-opus-5-5 claude-haiku-5 claude-sonnet-5-5)
+declare -A seen=()
+for ((j = 0; j < 64; j++)); do
+  project="${slots[j]}"
+  seen[$project]=$((${seen[$project]:-0} + 1))
+  model=claude-sonnet-5-5
+  [[ $project != storefront ]] || model="${storefront_models[seen[$project] % 4]}"
+  folder="$ALLOT_CLAUDE_DIR/projects/-home-demo-$project"
+  sandbox_mkdir "$folder"
+  sandbox_dest "$folder/s.jsonl"
+  jq -nc --arg id "m$j" --arg ts "$(iso "@$((start + (j / 8) * 43200 + (j % 8) * 5400 + 2700))")" --arg cwd "/home/demo/$project" \
+    --arg model "$model" \
+    '{type:"assistant", timestamp:$ts, sessionId:"s", cwd:$cwd,
+      message:{id:$id, model:$model,
+               usage:{input_tokens:1500, output_tokens:20000, cache_read_input_tokens:100000, cache_creation_input_tokens:10000}}}' \
+    >>"$folder/s.jsonl"
+done
+
+# The plan record as Omarchy writes it, read once per step, each recorded by
+# a refresh (status).
+for k in 1 2 3 4 5 6 7 8; do
+  percent="$(awk -v k="$k" 'BEGIN { printf "%.2f", k == 8 ? 0.65 : 0.08 * k }')"
+  jq -nc --argjson at "$(((start + k * 43200) * 1000))" --argjson p "$percent" --arg reset "$reset" \
+    '{limitsFetchedAt:$at, limitsStale:false, limits:[{label:"Weekly", percent:$p, resetsAt:$reset}]}' |
+    sandbox_emit "$ALLOT_OMARCHY_USAGE" 644
+  "$bin" status --all >/dev/null
+done
+# The fit is cached for five minutes: compute it from all eight readings.
+"$bin" calibration >/dev/null
+
+sandbox_mkdir "$ALLOT_CONFIG_DIR"
+sandbox_emit "$ALLOT_CONFIG_DIR/budgets.json" 644 <<'J'
+{"projects": {"/home/demo/storefront": {"weekly": 40.0}, "/home/demo/api": {"weekly": 13.0}, "/home/demo/docs-site": {"weekly": 12.0}}}
+J
+sandbox_emit "$ALLOT_CLAUDE_DIR/settings.json" 644 <<'J'
+{"statusLine": {"type": "command", "command": "allot statusline", "padding": 0},
+ "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "allot hook"}]}]}}
+J
+sandbox_emit "$ALLOT_CLAUDE_DIR/.claude.json" 644 <<'J'
+{"mcpServers": {"allot": {"type": "stdio", "command": "allot", "args": ["mcp"]}}}
+J
+"$bin" claude status >/dev/null || { echo "sandbox:demo: the demo isn't connected" >&2; exit 1; }
+
+args=(--name "$name")
+[[ -z $shot ]] || args+=(--shot "$shot")
+exec bash "$root/.mise/tasks/sandbox/window" "${args[@]}"

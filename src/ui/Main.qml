@@ -27,12 +27,14 @@ ApplicationWindow {
     property string toast: ""
     readonly property bool editing: editor.visible || nameEditor.visible || picker.visible
     readonly property bool overlay: helpVisible || editing
-    // "pie" or "bars"; V switches, and the choice is remembered.
-    property string view: "pie"
+    // "donut" or "bars"; V switches, and the choice is remembered.
+    property string view: "donut"
     Settings {
         location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/allot.conf"
         property alias view: win.view
     }
+    // Settings saved before the donut name the view "pie".
+    Component.onCompleted: if (view === "pie") view = "donut"
     // The windows the provider declares that are worth showing: the primary
     // one, and the others once there is something to show (see WindowState::shown).
     readonly property var listedWindows: backend.windows.filter(w => w.listed)
@@ -40,14 +42,14 @@ ApplicationWindow {
     property int windowIndex: 0
     readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)] || ""
     readonly property var primaryWindow: backend.windows.find(w => w.primary) || ({})
-    // The report as the pie wants it: each window under its id, and the projects.
+    // The report as the donut wants it: each window under its id, and the projects.
     readonly property var planReport: {
         const report = { projects: backend.projects }
         for (const w of backend.windows)
             report[w.id] = w
         return report
     }
-    readonly property var pie: Model.slices(planReport, windowKey)
+    readonly property var donut: Model.slices(planReport, windowKey)
     // Bars share one scale per window (see scaleFor).
     readonly property var scales: {
         const result = {}
@@ -56,22 +58,24 @@ ApplicationWindow {
         return result
     }
     readonly property var segmentColors: Model.palette(theme.colors)
-    property int pieSelected: 0
-    property int pieHover: -1
-    readonly property int pieFocus: pieHover >= 0 ? pieHover : (pieSelected < pie.slices.length ? pieSelected : -1)
-    readonly property var pieSlice: pieFocus >= 0 ? pie.slices[pieFocus] : null
+    property int donutSelected: 0
+    property int donutHover: -1
+    readonly property int donutFocus: donutHover >= 0 ? donutHover : (donutSelected < donut.slices.length ? donutSelected : -1)
+    readonly property var donutSlice: donutFocus >= 0 ? donut.slices[donutFocus] : null
 
     readonly property var current: {
-        if (view === "pie") {
-            const slice = pie.slices[pieSelected]
+        if (view === "donut") {
+            const slice = donut.slices[donutSelected]
             if (!slice || slice.kind !== "project") return null
             return backend.projects.find(p => p.path === slice.path) || null
         }
         return backend.projects.length > 0 ? backend.projects[Math.min(selected, backend.projects.length - 1)] : null
     }
 
+    readonly property string currentPath: current ? current.path : ""
+
     function sliceColor(index) {
-        const slice = pie.slices[index]
+        const slice = donut.slices[index]
         if (!slice) return theme.muted
         if (slice.kind === "left") return theme.selection
         if (slice.kind === "elsewhere") return theme.muted
@@ -91,8 +95,8 @@ ApplicationWindow {
         return w ? qsTr(w.label) : key
     }
     function stepSlice(step) {
-        if (pie.slices.length > 0)
-            pieSelected = Math.max(0, Math.min(pie.slices.length - 1, pieSelected + step))
+        if (donut.slices.length > 0)
+            donutSelected = Math.max(0, Math.min(donut.slices.length - 1, donutSelected + step))
     }
 
     function pct(v, digits) {
@@ -115,7 +119,7 @@ ApplicationWindow {
         return Math.min(100, top * 1.15)
     }
     function move(step) {
-        if (view === "pie")
+        if (view === "donut")
             stepSlice(step)
         else if (backend.projects.length > 0)
             selected = Math.max(0, Math.min(backend.projects.length - 1, selected + step))
@@ -154,11 +158,11 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
-    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "pie" ? "bars" : "pie" }
-    Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
-               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.pieSelected = 0 } }
-    Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "pie"
-               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.pieSelected = 0 } }
+    Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "donut" ? "bars" : "donut" }
+    Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
+               onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.donutSelected = 0 } }
+    Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
+               onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.donutSelected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectAgent() }
 
@@ -331,9 +335,9 @@ ApplicationWindow {
 
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
-            // ── Pie ──────────────────────────────────────────────────
+            // ── Donut ──────────────────────────────────────────────────
             RowLayout {
-                visible: win.view === "pie"
+                visible: win.view === "donut"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 32
@@ -363,28 +367,32 @@ ApplicationWindow {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: { win.windowIndex = index; win.pieSelected = 0 }
+                                    onClicked: { win.windowIndex = index; win.donutSelected = 0 }
                                 }
                             }
                         }
                     }
 
-                    PieChart {
+                    DonutChart {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        slices: win.pie.slices
-                        known: win.pie.known
-                        focused: win.pieFocus
+                        slices: win.donut.slices
+                        known: win.donut.known
+                        focused: win.donutFocus
                         // The selection is always there, so it is pulled out
                         // without fading the rest; pointing at one fades them.
-                        dimOthers: win.pieHover >= 0
+                        dimOthers: win.donutHover >= 0
                         colorFor: win.sliceColor
                         paletteRevision: win.segmentColors.length + (theme.dark ? 100 : 0) + theme.background.length
-                        gap: theme.background
                         over: theme.danger
                         empty: theme.sunken
-                        onHoveredSlice: index => win.pieHover = index
-                        onClickedSlice: index => win.pieSelected = index
+                        fontFamily: theme.fontFamily
+                        centerColor: win.donutHover >= 0 && win.donutSlice && win.donutSlice.state === "over" ? theme.danger : theme.foreground
+                        labelColor: theme.dim
+                        centerText: win.donutSlice ? (win.donutSlice.kind === "left" ? "" : "~") + win.pct(win.donutSlice.percent) : win.pct(win.donut.used)
+                        centerLabel: win.donutSlice ? win.sliceName(win.donutSlice) : qsTr("used")
+                        onHoveredSlice: index => win.donutHover = index
+                        onClickedSlice: index => win.donutSelected = index
                     }
 
                     // What the pointer or cursor is on, or the whole window.
@@ -395,10 +403,10 @@ ApplicationWindow {
                         font.family: theme.fontFamily
                         font.pixelSize: 14
                         font.bold: true
-                        color: win.pieHover >= 0 && win.pieSlice && win.pieSlice.state === "over" ? theme.danger : theme.foreground
-                        text: !win.pie.known ? qsTr("no readings yet")
-                              : win.pieHover >= 0 && win.pieSlice ? win.sliceName(win.pieSlice)
-                              : qsTr("%1 used").arg(win.pct(win.pie.used))
+                        color: win.donutHover >= 0 && win.donutSlice && win.donutSlice.state === "over" ? theme.danger : theme.foreground
+                        text: !win.donut.known ? qsTr("no readings yet")
+                              : win.donutHover >= 0 && win.donutSlice ? win.sliceName(win.donutSlice)
+                              : qsTr("%1 used").arg(win.pct(win.donut.used))
                     }
                     Text {
                         Layout.fillWidth: true
@@ -408,21 +416,21 @@ ApplicationWindow {
                         font.pixelSize: 12
                         color: theme.dim
                         text: {
-                            if (!win.pie.known) return ""
-                            const slice = win.pieHover >= 0 ? win.pieSlice : null
+                            if (!win.donut.known) return ""
+                            const slice = win.donutHover >= 0 ? win.donutSlice : null
                             if (slice) {
                                 let line = (slice.kind === "left" ? "" : "~") + win.pct(slice.percent)
                                 if (slice.kind === "other") line += " · " + qsTr("%n projects", "", slice.count)
                                 if (slice.budget !== null) line += " / " + win.budgetText(slice.budget)
                                 return line
                             }
-                            return qsTr("%1 left").arg(win.pct(100 - win.pie.used)) + " · "
+                            return qsTr("%1 left").arg(win.pct(100 - win.donut.used)) + " · "
                                    + qsTr("resets %1").arg(win.when(win.windowKey === "" ? 0 : (backend.windows.find(w => w.id === win.windowKey) || {}).resetsAt))
                         }
                     }
                 }
 
-                // Every segment, in the pie's order, with its color.
+                // Every segment, in the donut's order, with its color.
                 ListView {
                     id: legend
                     Layout.fillWidth: true
@@ -430,8 +438,8 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     clip: true
                     spacing: 2
-                    model: win.pie.slices
-                    currentIndex: win.pieSelected
+                    model: win.donut.slices
+                    currentIndex: win.donutSelected
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
                     delegate: Rectangle {
@@ -440,8 +448,8 @@ ApplicationWindow {
                         width: legend.width
                         height: 34
                         radius: Math.min(4, theme.radius)
-                        color: index === win.pieSelected ? theme.selection
-                               : index === win.pieHover ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
+                        color: index === win.donutSelected ? theme.selection
+                               : index === win.donutHover ? Qt.rgba(1, 1, 1, 0.03) : "transparent"
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 12
@@ -484,10 +492,10 @@ ApplicationWindow {
                         MouseArea {
                             anchors.fill: parent
                             hoverEnabled: true
-                            onEntered: win.pieHover = index
-                            onExited: if (win.pieHover === index) win.pieHover = -1
-                            onClicked: win.pieSelected = index
-                            onDoubleClicked: { win.pieSelected = index; if (win.current) editor.open(win.current) }
+                            onEntered: win.donutHover = index
+                            onExited: if (win.donutHover === index) win.donutHover = -1
+                            onClicked: win.donutSelected = index
+                            onDoubleClicked: { win.donutSelected = index; if (win.current) editor.open(win.current) }
                         }
                     }
                 }
@@ -590,14 +598,21 @@ ApplicationWindow {
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.muted }
 
             // ── Selected project ─────────────────────────────────────
+            // A fixed height: the donut above never moves with the number of
+            // models, and a project with more of them scrolls here. The donut
+            // view keeps the space even when the selection is no project.
             RowLayout {
                 Layout.fillWidth: true
-                visible: win.current !== null
+                Layout.preferredHeight: 104
+                Layout.minimumHeight: 104
+                Layout.maximumHeight: 104
+                visible: win.view === "donut" || win.current !== null
                 spacing: 28
                 ColumnLayout {
                     Layout.preferredWidth: 300
                     Layout.maximumWidth: 300
                     Layout.alignment: Qt.AlignTop
+                    visible: win.current !== null
                     spacing: 4
                     // Nothing below may be wider than the column: the model
                     // table sits right of it.
@@ -639,45 +654,61 @@ ApplicationWindow {
                         font.pixelSize: 11
                     }
                 }
-                GridLayout {
+                Flickable {
+                    id: modelsView
                     Layout.fillWidth: true
-                    columns: 5
-                    columnSpacing: 18
-                    rowSpacing: 3
-                    Repeater {
-                        model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: index === 0
-                            horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
-                            text: modelData
-                            color: theme.dim
-                            font.family: theme.fontFamily
-                            font.pixelSize: 11
-                        }
+                    Layout.fillHeight: true
+                    visible: win.current !== null
+                    clip: true
+                    contentWidth: width
+                    contentHeight: models.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    Connections {
+                        target: win
+                        function onCurrentPathChanged() { modelsView.contentY = 0 }
                     }
-                    Repeater {
-                        model: {
-                            const rows = []
-                            if (!win.current) return rows
-                            const models = win.current.byModel
-                            for (const name of Object.keys(models).sort()) {
-                                const t = models[name]
-                                rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
-                                          backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                    GridLayout {
+                        id: models
+                        width: modelsView.width - 12
+                        columns: 5
+                        columnSpacing: 18
+                        rowSpacing: 3
+                        Repeater {
+                            model: [qsTr("model"), qsTr("output"), qsTr("input"), qsTr("cache write"), qsTr("cache read")]
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: index === 0
+                                horizontalAlignment: index === 0 ? Text.AlignLeft : Text.AlignRight
+                                text: modelData
+                                color: theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
                             }
-                            return rows
                         }
-                        delegate: Text {
-                            required property var modelData
-                            required property int index
-                            Layout.fillWidth: index % 5 === 0
-                            horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
-                            text: modelData
-                            color: index % 5 === 1 ? theme.foreground : theme.soft
-                            font.family: theme.fontFamily
-                            font.pixelSize: 12
+                        Repeater {
+                            model: {
+                                const rows = []
+                                if (!win.current) return rows
+                                const models = win.current.byModel
+                                for (const name of Object.keys(models).sort()) {
+                                    const t = models[name]
+                                    rows.push(name, backend.tokens(t.output), backend.tokens(t.input),
+                                              backend.tokens(t.cacheWrite5m + t.cacheWrite1h), backend.tokens(t.cacheRead))
+                                }
+                                return rows
+                            }
+                            delegate: Text {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: index % 5 === 0
+                                horizontalAlignment: index % 5 === 0 ? Text.AlignLeft : Text.AlignRight
+                                text: modelData
+                                color: index % 5 === 1 ? theme.foreground : theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 12
+                            }
                         }
                     }
                 }
@@ -691,9 +722,9 @@ ApplicationWindow {
                     id: hints
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
-                        : win.view === "pie"
+                        : win.view === "donut"
                           ? qsTr("↑↓ segment   ←→ window   space budget   n name   m merge   v bars   ? help   q quit")
-                          : qsTr("↑↓ select   space budget   n name   m merge   v pie   r refresh   ? help   q quit")
+                          : qsTr("↑↓ select   space budget   n name   m merge   v donut   r refresh   ? help   q quit")
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11
