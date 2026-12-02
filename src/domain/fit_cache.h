@@ -25,6 +25,12 @@ class FitCache {
     // The shares last given in a window; empty (start 0) when there are none.
     [[nodiscard]] virtual WindowShares loadShares(const QString &provider, const QString &account,
                                                   const QString &window) const = 0;
+    // Saves shares, merged with what is stored when the window is the same: a
+    // share never falls. `reading` is the plan's reading the shares were
+    // worked out against (-1 for none); what they would add to the stored
+    // shares is cut back to the room the reading leaves, so reports built
+    // from the same state that grow different projects can't together
+    // exceed it.
     virtual void saveShares(const QString &provider, const QString &account, const QString &window,
-                            const WindowShares &shares) = 0;
+                            const WindowShares &shares, double reading = -1) = 0;
 };

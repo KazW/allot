@@ -432,7 +432,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
                 w->elsewhere = std::max(0.0, w->current - w->local);
             }
             if (!(held == before))
-                m_cache.saveShares(m_provider.info().id, account, w->spec.id, held);
+                m_cache.saveShares(m_provider.info().id, account, w->spec.id, held, w->known ? w->current : -1);
         }
     }
 

@@ -380,7 +380,7 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
 }
 
 void SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
-                             const WindowShares &shares) {
+                             const WindowShares &shares, double reading) {
     // The daemon, the hook, the status line, MCP and the window all report in
     // processes of their own, so a writer can be working from a report that
     // is older than what is stored. Every value is written as the larger of
@@ -429,13 +429,24 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
         ok = q.exec() && ok;
         q.finish();
     }
+    // What is stored now (nothing, for a window that was just replaced), read
+    // under the write lock: the room the reading leaves is what these shares
+    // were not already spent against by another report.
+    WindowShares current;
+    q.prepare("SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
+    bind(q);
+    if (q.exec())
+        while (q.next())
+            current.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+    q.finish();
+    const QHash<QString, double> percents = roomedPercents(current, shares, reading);
     for (auto it = shares.projects.begin(); it != shares.projects.end(); ++it) {
         q.prepare("INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
                   " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
                   " percent = max(percent, excluded.percent)");
         bind(q);
         q.addBindValue(it.key());
-        q.addBindValue(it->percent);
+        q.addBindValue(percents.value(it.key()));
         ok = q.exec() && ok;
         q.finish();
         for (auto f = it->counted.begin(); f != it->counted.end(); ++f) {

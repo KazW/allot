@@ -1557,6 +1557,43 @@ class AllotTests : public QObject {
         QCOMPARE(now.projects.value("/p/a").percent, 1.0);
     }
 
+    // Two reports built from the same stored shares can each spend the room
+    // the reading leaves on a different project. Merged by a per-project
+    // maximum the shares would add up to more than the reading.
+    void sharesSavedFromTheSameStateNeverExceedTheReading() {
+        const QTemporaryDir dir;
+        SqliteStore one(dir.filePath("allot.db"));
+        SqliteStore two(dir.filePath("allot.db"));
+        FakeFitCache fake;
+        const auto shares = [](double a, double b) {
+            WindowShares s;
+            s.start = 1234;
+            s.projects.insert("/p/a", {a, {}});
+            s.projects.insert("/p/b", {b, {}});
+            return s;
+        };
+        const auto total = [](const WindowShares &s) {
+            double sum = 0;
+            for (const ProjectShare &p : s.projects)
+                sum += p.percent;
+            return sum;
+        };
+        for (FitCache *cache : std::initializer_list<FitCache *>{&one, &fake}) {
+            FitCache &other = cache == &one ? static_cast<FitCache &>(two) : *cache;
+            cache->saveShares("claude", "main", "weekly", shares(15, 5), 20);
+            // The reading has risen to 40. One report lifts a, another has imported usage for b.
+            cache->saveShares("claude", "main", "weekly", shares(30, 10), 40);
+            other.saveShares("claude", "main", "weekly", shares(15, 25), 40);
+            const WindowShares loaded = other.loadShares("claude", "main", "weekly");
+            QVERIFY2(total(loaded) <= 40 + 1e-9, qPrintable(QString("%1 is more than the reading").arg(total(loaded))));
+            QVERIFY(loaded.projects.value("/p/a").percent >= 30);  // nobody's fell
+            QVERIFY(loaded.projects.value("/p/b").percent >= 10);
+            // A reading that has not changed leaves a full set as it is.
+            cache->saveShares("claude", "main", "weekly", loaded, 40);
+            QCOMPARE(other.loadShares("claude", "main", "weekly"), loaded);
+        }
+    }
+
     // Each project is held as it was before a merge, so merging, unmerging and
     // merging again gives back the same shares: the merged project's is the
     // sum, and nobody keeps the other's.
