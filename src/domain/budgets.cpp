@@ -3,30 +3,68 @@
 #include <QJsonArray>
 #include <algorithm>
 
+namespace {
+
+// The shares in `object` that are numbers `valid` accepts.
+Budget readShares(const QJsonObject &object, bool (*valid)(double)) {
+    Budget budget;
+    for (auto share = object.begin(); share != object.end(); ++share)
+        if (share.value().isDouble() && valid(share.value().toDouble()))
+            budget.setShare(share.key(), share.value().toDouble());
+    return budget;
+}
+
+QStringList readReserveUsers(const QJsonArray &array) {
+    QStringList users;
+    for (const auto &v : array)
+        if (!v.toString().isEmpty() && !users.contains(v.toString()))
+            users.append(v.toString());
+    return users;
+}
+
+QHash<QString, QString> readNames(const QJsonObject &names) {
+    QHash<QString, QString> out;
+    for (auto it = names.begin(); it != names.end(); ++it)
+        if (!it.value().toString().trimmed().isEmpty())
+            out.insert(it.key(), it.value().toString().trimmed());
+    return out;
+}
+
+QHash<QString, Budget> readProjects(const QJsonObject &projects) {
+    QHash<QString, Budget> out;
+    for (auto it = projects.begin(); it != projects.end(); ++it) {
+        const Budget budget = readShares(it.value().toObject(), [](double v) { return v >= 0; });
+        if (budget.isSet())
+            out.insert(it.key(), budget);
+    }
+    return out;
+}
+
+QJsonObject sharesJson(const Budget &budget) {
+    QJsonObject b;
+    for (auto share = budget.shares.begin(); share != budget.shares.end(); ++share)
+        b.insert(share.key(), share.value());
+    return b;
+}
+
+QJsonObject stringMapJson(const QHash<QString, QString> &map) {
+    QJsonObject o;
+    for (auto it = map.begin(); it != map.end(); ++it)
+        o.insert(it.key(), it.value());
+    return o;
+}
+
+}  // namespace
+
 void Budgets::fromJson(const QJsonObject &o) {
     m_budgets.clear();
     m_names.clear();
     m_merges.clear();
     m_order.clear();
-    m_default = {};
-    m_reserve = {};
-    m_reserveUsers.clear();
-    const auto shares = [](const QJsonObject &object, bool (*valid)(double)) {
-        Budget budget;
-        for (auto share = object.begin(); share != object.end(); ++share)
-            if (share.value().isDouble() && valid(share.value().toDouble()))
-                budget.setShare(share.key(), share.value().toDouble());
-        return budget;
-    };
-    m_default = shares(o.value("default").toObject(), [](double v) { return v > 0 && v <= 100; });
-    m_reserve = shares(o.value("reserve").toObject(), Budget::validReserve);
-    for (const auto &v : o.value("reserveUsers").toArray())
-        if (!v.toString().isEmpty() && !m_reserveUsers.contains(v.toString()))
-            m_reserveUsers.append(v.toString());
-    const QJsonObject names = o.value("names").toObject();
-    for (auto it = names.begin(); it != names.end(); ++it)
-        if (!it.value().toString().trimmed().isEmpty())
-            m_names.insert(it.key(), it.value().toString().trimmed());
+    m_default = readShares(o.value("default").toObject(), [](double v) { return v > 0 && v <= 100; });
+    m_reserve = readShares(o.value("reserve").toObject(), Budget::validReserve);
+    m_reserveUsers = readReserveUsers(o.value("reserveUsers").toArray());
+    m_names = readNames(o.value("names").toObject());
     // A hand-edited file could hold a loop; drop the link that closes it so
     // resolve() always ends.
     const QJsonObject merges = o.value("merges").toObject();
@@ -44,39 +82,16 @@ void Budgets::fromJson(const QJsonObject &o) {
     for (const QString &from : std::as_const(rest))
         if (!m_order.contains(from))
             m_order.append(from);
-    const QJsonObject projects = o.value("projects").toObject();
-    for (auto it = projects.begin(); it != projects.end(); ++it) {
-        const QJsonObject b = it.value().toObject();
-        Budget budget;
-        for (auto share = b.begin(); share != b.end(); ++share)
-            if (share.value().isDouble() && share.value().toDouble() >= 0)
-                budget.setShare(share.key(), share.value().toDouble());
-        if (budget.isSet())
-            m_budgets.insert(it.key(), budget);
-    }
+    m_budgets = readProjects(o.value("projects").toObject());
 }
 
 QJsonObject Budgets::toJson() const {
     QJsonObject projects;
-    for (auto it = m_budgets.begin(); it != m_budgets.end(); ++it) {
-        QJsonObject b;
-        for (auto share = it->shares.begin(); share != it->shares.end(); ++share)
-            b.insert(share.key(), share.value());
-        projects.insert(it.key(), b);
-    }
-    QJsonObject names;
-    QJsonObject merges;
-    for (auto it = m_names.begin(); it != m_names.end(); ++it)
-        names.insert(it.key(), it.value());
-    for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
-        merges.insert(it.key(), it.value());
+    for (auto it = m_budgets.begin(); it != m_budgets.end(); ++it)
+        projects.insert(it.key(), sharesJson(it.value()));
+    const QJsonObject names = stringMapJson(m_names);
+    const QJsonObject merges = stringMapJson(m_merges);
     QJsonObject o{{"projects", projects}};
-    const auto sharesJson = [](const Budget &budget) {
-        QJsonObject b;
-        for (auto share = budget.shares.begin(); share != budget.shares.end(); ++share)
-            b.insert(share.key(), share.value());
-        return b;
-    };
     if (m_default.isSet())
         o.insert("default", sharesJson(m_default));
     if (m_reserve.isSet())
