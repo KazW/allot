@@ -59,22 +59,28 @@ mapfile -t lexed < <(grep -oE '^(FunctionDecl|CXX[A-Za-z]+Decl) 0x[0-9a-f]+ [^<]
 for f in "${lexed[@]}"; do
   clang -fsyntax-only -Xclang -dump-raw-tokens "$root/$f" 2>&1 |
     awk -v file="$f" '
-      !/Loc=<[^>]*>/ { next }
+      # A token record ends with its location (and flags), whatever the text
+      # before it holds: newer clang prints the spelling unescaped, so a raw
+      # string spreads over several lines of dump. Collect until that end.
+      { rec = (rec == "" ? $0 : rec "\n" $0) }
+      $0 !~ /Loc=<[^>]*>[ \t]*(\[[A-Za-z ]*\][ \t]*)*$/ { next }
       {
-        kind = $1
-        if (kind == "comment" || kind == "l_brace" || kind == "r_brace" || kind == "semi") next
-        text = $0; sub(/^[^ ]+ +\x27/, "", text); sub(/\x27 +Loc=<.*$/, "", text)
-        if (kind == "unknown" && text ~ /^(\\[nrtfv]| )+$/) next
+        kind = rec; sub(/[ \t].*$/, "", kind)
+        text = rec; sub(/^[^ \t]+[ \t]+\x27/, "", text)
+        tail = $0; match(tail, /\x27[ \t]+Loc=<[^>]*>.*$/)
+        text = substr(text, 1, length(text) - RLENGTH)
         loc = $0; sub(/^.*Loc=</, "", loc); sub(/>.*$/, "", loc)
-        n = split(loc, p, ":"); line = p[n - 1]; col = p[n]
+        n = split(loc, p, ":"); line = p[n - 1] + 0; col = p[n] + 0
+        rec = ""
+        # The token before ended where this one starts: a multi-line token
+        # (a raw string) covers the lines in between, which no other token
+        # can be on. This needs nothing from the text.
+        if (pending) for (l = pLine + 1; l <= line; l++) print file "\t" l "\t" 1
+        pending = 0
+        if (kind == "comment" || kind == "l_brace" || kind == "r_brace" || kind == "semi") next
+        if (kind == "unknown" && text ~ /^([ \t\n]|\\[nrtfv])*$/) next
         print file "\t" line "\t" col
-        # Escapes in the printed text: a backslash pair is one backslash and
-        # \n is a newline inside the token (a raw string, a spliced line).
-        rest = text
-        while (match(rest, /\\[\\n]/)) {
-          if (substr(rest, RSTART, 2) == "\\n") print file "\t" ++line "\t" 1
-          rest = substr(rest, RSTART + 2)
-        }
+        pending = 1; pLine = line
       }'
 done >"$tokens"
 [[ -s $tokens ]] || { echo "lint:assertions: clang produced no tokens" >&2; exit 1; }
