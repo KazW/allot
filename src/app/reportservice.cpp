@@ -246,42 +246,67 @@ CalibrationData ReportService::calibrationData(const QString &account, const Win
     return data;
 }
 
-Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
-    const qint64 now = m_clock.now();
-    const Accounts accounts = m_provider.accounts().accounts();
-    const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
-    const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
+namespace {
+using Projects = QHash<QString, ProjectUsage>;
+
+// What one build reads from, so the steps below share it without long
+// parameter lists.
+struct BuildContext {
+    const Provider &provider;
+    const UsageReader &reader;
+    FitCache &cache;
+    const ProjectNames &names;
+    const Budgets &budgets;
+    const ReportRequest &request;
+    const Attribution &attribution;
+    const QVector<Row> *rows;
+    QString account;
+    QString primaryId;
+    qint64 now;
+};
+
+// One window's rows, folded: each project's estimated cost, the unit counts
+// the held shares are made from, and the totals the scale is worked out from.
+struct Tally {
+    QHash<QString, double> estimate;
+    QHash<QString, QHash<QString, double>> units;  // by project before merging, then family
+    QHash<QString, double> original;               // the cost of each of those
+    WindowShares before;
+    double local = 0;
+    double sinceReading = 0;
+};
+
+Report startReport(const BuildContext &ctx) {
     Report report;
-    report.now = now;
-    report.account = accounts.get(account);
+    report.now = ctx.now;
+    report.account = ctx.provider.accounts().accounts().get(ctx.account);
     if (report.account.id.isEmpty())
-        report.account = {account, account, {}, {}, false};
+        report.account = {ctx.account, ctx.account, {}, {}, false};
     // The primary window is decided once, with the provider's fallback to its
     // first window, and the report's windows say so: everything downstream
     // reads spec.primary and agrees with Report::primary().
-    const QString primaryId = m_provider.info().primary().id;
-    for (const WindowSpec &spec : m_provider.info().windows) {
+    for (const WindowSpec &spec : ctx.provider.info().windows) {
         WindowState state;
         state.spec = spec;
-        state.spec.primary = spec.id == primaryId;
+        state.spec.primary = spec.id == ctx.primaryId;
         report.windows.append(state);
     }
+    return report;
+}
 
-    // A month of this account's responses covers the current windows and
-    // the history the calibration learns from (limit hits included).
-    const QVector<Row> rows =
-        loadRows(m_reader, m_provider.info().id, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
-
-    QHash<QString, ProjectUsage> projects;
-    for (const ProjectTotal &t : m_reader.projectTotals(m_provider.info().id)) {
+void addTotals(const BuildContext &ctx, Projects &projects) {
+    for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
         // A merged project's history counts under the project it was merged into.
-        const QString path = budgets.resolve(t.project);
+        const QString path = ctx.budgets.resolve(t.project);
         ProjectUsage &p = projects[path];
         p.path = path;
         p.total += t.tokens;
         p.lastActive = std::max(p.lastActive, t.lastActive);
     }
-    // A budget can name a project that hasn't run yet; so can a merge or a name.
+}
+
+// A budget can name a project that hasn't run yet; so can a merge or a name.
+void addKnownProjects(const Budgets &budgets, Projects &projects) {
     QStringList known = budgets.merges().values();
     known += budgets.names().keys();
     const auto all = budgets.all();
@@ -292,174 +317,212 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         if (!projects.contains(root))
             projects[root].path = root;
     }
-    // A folder allot has no project for yet is one of its own, as long as no
-    // known project (or merged path) contains it.
-    for (const QString &directory : request.directories) {
+}
+
+// A folder allot has no project for yet is one of its own, as long as no
+// known project (or merged path) contains it.
+void addDirectories(const BuildContext &ctx, Projects &projects) {
+    for (const QString &directory : ctx.request.directories) {
         const auto covers = [&](const QString &path) { return directory == path || directory.startsWith(path + "/"); };
-        const QStringList merged = budgets.merges().keys();
+        const QStringList merged = ctx.budgets.merges().keys();
         const bool inside =
             std::any_of(projects.begin(), projects.end(), [&](const ProjectUsage &p) { return covers(p.path); })
             || std::any_of(merged.begin(), merged.end(), covers);
         if (!inside)
             projects[directory].path = directory;
     }
+}
+
+Projects collectProjects(const BuildContext &ctx) {
+    Projects projects;
+    addTotals(ctx, projects);
+    addKnownProjects(ctx.budgets, projects);
+    addDirectories(ctx, projects);
     for (auto it = projects.begin(); it != projects.end(); ++it) {
-        it->reserveUser = budgets.isReserveUser(it.key());
-        it->renamed = !budgets.name(it.key()).isEmpty();
-        it->name = it->renamed ? budgets.name(it.key()) : m_names.displayName(it.key());
-        it->merged = budgets.mergedInto(it.key());
+        it->reserveUser = ctx.budgets.isReserveUser(it.key());
+        it->renamed = !ctx.budgets.name(it.key()).isEmpty();
+        it->name = it->renamed ? ctx.budgets.name(it.key()) : ctx.names.displayName(it.key());
+        it->merged = ctx.budgets.mergedInto(it.key());
     }
-    // Each merged path points straight at the project it ends up in, so a
-    // chain resolves in one step.
-    const auto links = budgets.merges();
-    for (auto it = links.begin(); it != links.end(); ++it)
-        report.merges.insert(it.key(), budgets.resolve(it.key()));
+    return projects;
+}
 
-    for (WindowState &window : report.windows) {
-        WindowState *w = &window;
-        const QVector<Reading> readings = loadReadings(m_reader, m_provider.info().id, w->spec.id,
-                                                       now - (30LL * 24 * 3600 * 1000), account, attribution);
-        w->fit = cachedFit(m_cache, m_provider.info().id, account, w->spec, m_provider.info().prices, readings, rows,
-                           now, request.refit);
-        fillWindow(*w, readings, now);
-        if (!w->known && w->spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty())
-            w->start = startOfUseWindow(rows, w->spec, w->start, now);
-        // A window worked out from its first response still resets a length
-        // later; alerts are told apart by that time, so each one gets its own.
-        // It stays unknown: no reading says so.
-        if (!w->known && w->spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty() && w->start <= now) {
-            w->resetsAt = w->start + w->spec.length;
-            // Running now, on an account that read the window lately: one
-            // that dropped it has only old readings, and no window runs.
-            w->inferredActive = now - w->lastSeenAt <= 2 * w->spec.length;
-        }
-
-        // Each project's cost in this window, in the fit's percentage points
-        // (or prior price units until it's calibrated).
-        QHash<QString, double> estimate;
-        QHash<QString, QHash<QString, double>> units;  // by project before merging, then family
-        QHash<QString, double> original;               // the cost of each of those
-        // Retained counts were made from the stored window's start; resets drift
-        // between sources, so count units from that same boundary.
-        const bool trackable = w->resetsAt > 0;
-        const WindowShares before =
-            trackable ? m_cache.loadShares(m_provider.info().id, account, w->spec.id) : WindowShares();
-        if (before.failed)
-            reportShareFailure(false);
-        const qint64 unitsFrom =
-            before.start > 0 && std::llabs(before.start - w->start) <= 2LL * 3600 * 1000 ? before.start : w->start;
-        double local = 0;
-        double sinceReading = 0;
-        for (const auto &r : rows) {
-            if (r.ts > now || !w->spec.counts(r.family))
-                continue;
-            if (r.ts >= unitsFrom)
-                units[r.origin][r.family] += r.units;
-            if (r.ts < w->start)
-                continue;
-            const double pct = w->fit.percentFor(r.family, r.units, m_provider.info().prices);
-            estimate[r.project] += pct;
-            original[r.origin] += pct;
-            local += pct;
-            if (r.ts > w->readingAt)
-                sinceReading += pct;
-            ProjectUsage &p = projects[r.project];
-            p.windows[w->spec.id].tokens += r.tokens;
-            if (w->spec.primary)
-                p.primaryByModel[r.model] += r.tokens;
-        }
-
-        double scale = 1;
-        if (w->fit.calibrated) {
-            // Usage after the last reading isn't in it yet; add what the fit
-            // says it cost.
-            w->current = w->known ? w->reading + sinceReading : local;
-            if (local > w->current && local > 0)
-                scale = w->current / local;
-            w->local = local * scale;
-            w->elsewhere = std::max(0.0, w->current - w->local);
-        } else if (w->known) {
-            // Uncalibrated: everything on the plan is split among local
-            // projects by price ratio, and nothing is called elsewhere.
-            w->current = w->reading;
-            scale = local > 0 ? w->current / local : 0;
-            w->local = w->current;
-        } else {
-            scale = -1;  // No reading at all: tokens only.
-        }
-
-        // A share only grows within a window (see holdShares). A window with
-        // no fixed run, where nothing says when it resets, has nothing to hold
-        // shares against.
-        const bool tracked = scale >= 0 && w->resetsAt > 0;
-        WindowShares held;
-        if (tracked) {
-            QHash<QString, double> computed;
-            for (auto it = original.begin(); it != original.end(); ++it)
-                computed.insert(it.key(), it.value() * scale);
-            held = holdShares(before, w->start, computed, units, w->fit, m_provider.info().prices, scale,
-                              w->known ? w->current : -1);
-            // Report what was stored: another report may have spent the room
-            // the reading leaves first, and what is saved is what later reports
-            // will see.
-            if (!(held == before)) {
-                const WindowShares saved =
-                    m_cache.saveShares(m_provider.info().id, account, w->spec.id, held, w->known ? w->current : -1);
-                if (saved.failed)
-                    reportShareFailure(true);
-                else
-                    held = saved;
-            }
-        }
-        // The plan-wide reserve in this window; a followed one holds only
-        // where the account has the window, like a followed share.
-        const Budget reserve = budgets.reserve();
-        w->reserve = reserve.effective(w->spec.id, primaryId);
-        if (reserve.follows(w->spec.id, primaryId)) {
-            if (w->available())
-                w->reserveFollows = primaryId;
-            else
-                w->reserve = -1;
-        }
-        const QString reserveState = w->reserveState();
-
-        double given = 0;
-        for (auto it = projects.begin(); it != projects.end(); ++it) {
-            WindowUsage &u = it->windows[w->spec.id];
-            u.percent = scale < 0 ? -1 : estimate.value(it.key()) * scale;
-            if (tracked) {
-                // Shares are held by the project as it was before merges, so an
-                // unmerge gives each back its own; a merged one is their sum.
-                u.percent = 0;
-                for (auto h = held.projects.begin(); h != held.projects.end(); ++h)
-                    if (budgets.resolve(h.key()) == it.key())
-                        u.percent += h->percent;
-            }
-            if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
-                u.reserve = reserveState == "ok" ? QString() : reserveState;
-                u.reserveRoom = std::max(0.0, w->reserveLine() - w->current);
-            }
-            given += std::max(0.0, u.percent);
-            const Budgets::Applied applied = budgets.applied(it.key());
-            u.budgetDefault = applied.byDefault;
-            const Budget b = applied.budget;
-            u.budget = b.effective(w->spec.id, primaryId);
-            if (b.follows(w->spec.id, primaryId)) {
-                // A followed share holds only where the account has the window.
-                if (w->available())
-                    u.budgetFollows = primaryId;
-                else
-                    u.budget = -1;
-            }
-        }
-        if (tracked && w->fit.calibrated) {
-            w->local = given;
-            w->elsewhere = std::max(0.0, w->current - w->local);
-        }
+// Fits the window and reads its state off the readings.
+void readWindow(const BuildContext &ctx, WindowState &w, const QVector<Reading> &readings) {
+    w.fit = cachedFit(ctx.cache, ctx.provider.info().id, ctx.account, w.spec, ctx.provider.info().prices, readings,
+                      *ctx.rows, ctx.now, ctx.request.refit);
+    fillWindow(w, readings, ctx.now);
+    if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty())
+        w.start = startOfUseWindow(*ctx.rows, w.spec, w.start, ctx.now);
+    // A window worked out from its first response still resets a length
+    // later; alerts are told apart by that time, so each one gets its own.
+    // It stays unknown: no reading says so.
+    if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty() && w.start <= ctx.now) {
+        w.resetsAt = w.start + w.spec.length;
+        // Running now, on an account that read the window lately: one
+        // that dropped it has only old readings, and no window runs.
+        w.inferredActive = ctx.now - w.lastSeenAt <= 2 * w.spec.length;
     }
+}
 
-    report.projects = projects.values().toVector();
-    const QString primary = m_provider.info().primary().id;
+// Each project's cost in this window, in the fit's percentage points (or
+// prior price units until it's calibrated).
+Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &projects) {
+    Tally t;
+    // Retained counts were made from the stored window's start; resets drift
+    // between sources, so count units from that same boundary.
+    const bool trackable = w.resetsAt > 0;
+    if (trackable)
+        t.before = ctx.cache.loadShares(ctx.provider.info().id, ctx.account, w.spec.id);
+    if (t.before.failed)
+        reportShareFailure(false);
+    const qint64 unitsFrom =
+        t.before.start > 0 && std::llabs(t.before.start - w.start) <= 2LL * 3600 * 1000 ? t.before.start : w.start;
+    for (const auto &r : *ctx.rows) {
+        if (r.ts > ctx.now || !w.spec.counts(r.family))
+            continue;
+        if (r.ts >= unitsFrom)
+            t.units[r.origin][r.family] += r.units;
+        if (r.ts < w.start)
+            continue;
+        const double pct = w.fit.percentFor(r.family, r.units, ctx.provider.info().prices);
+        t.estimate[r.project] += pct;
+        t.original[r.origin] += pct;
+        t.local += pct;
+        if (r.ts > w.readingAt)
+            t.sinceReading += pct;
+        ProjectUsage &p = projects[r.project];
+        p.windows[w.spec.id].tokens += r.tokens;
+        if (w.spec.primary)
+            p.primaryByModel[r.model] += r.tokens;
+    }
+    return t;
+}
+
+// Sets the window's current and local totals; returns the factor the
+// estimates are scaled by (-1: no reading at all, tokens only).
+double scaleWindow(WindowState &w, const Tally &t) {
+    double scale = 1;
+    if (w.fit.calibrated) {
+        // Usage after the last reading isn't in it yet; add what the fit
+        // says it cost.
+        w.current = w.known ? w.reading + t.sinceReading : t.local;
+        if (t.local > w.current && t.local > 0)
+            scale = w.current / t.local;
+        w.local = t.local * scale;
+        w.elsewhere = std::max(0.0, w.current - w.local);
+    } else if (w.known) {
+        // Uncalibrated: everything on the plan is split among local
+        // projects by price ratio, and nothing is called elsewhere.
+        w.current = w.reading;
+        scale = t.local > 0 ? w.current / t.local : 0;
+        w.local = w.current;
+    } else {
+        scale = -1;  // No reading at all: tokens only.
+    }
+    return scale;
+}
+
+// A share only grows within a window (see holdShares).
+WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, const Tally &t, double scale) {
+    QHash<QString, double> computed;
+    for (auto it = t.original.begin(); it != t.original.end(); ++it)
+        computed.insert(it.key(), it.value() * scale);
+    WindowShares held = holdShares(t.before, w.start, computed, t.units, w.fit, ctx.provider.info().prices, scale,
+                                   w.known ? w.current : -1);
+    // Report what was stored: another report may have spent the room
+    // the reading leaves first, and what is saved is what later reports
+    // will see.
+    if (!(held == t.before)) {
+        const WindowShares saved =
+            ctx.cache.saveShares(ctx.provider.info().id, ctx.account, w.spec.id, held, w.known ? w.current : -1);
+        if (saved.failed)
+            reportShareFailure(true);
+        else
+            held = saved;
+    }
+    return held;
+}
+
+// The plan-wide reserve in this window; a followed one holds only where the
+// account has the window, like a followed share.
+void applyReserve(const BuildContext &ctx, WindowState &w) {
+    const Budget reserve = ctx.budgets.reserve();
+    w.reserve = reserve.effective(w.spec.id, ctx.primaryId);
+    if (reserve.follows(w.spec.id, ctx.primaryId)) {
+        if (w.available())
+            w.reserveFollows = ctx.primaryId;
+        else
+            w.reserve = -1;
+    }
+}
+
+// Each project's budget in the window.
+void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &path, WindowUsage &u) {
+    const Budgets::Applied applied = ctx.budgets.applied(path);
+    u.budgetDefault = applied.byDefault;
+    const Budget b = applied.budget;
+    u.budget = b.effective(w.spec.id, ctx.primaryId);
+    if (b.follows(w.spec.id, ctx.primaryId)) {
+        // A followed share holds only where the account has the window.
+        if (w.available())
+            u.budgetFollows = ctx.primaryId;
+        else
+            u.budget = -1;
+    }
+}
+
+// Shares are held by the project as it was before merges, so an unmerge gives
+// each back its own; a merged one is their sum.
+double heldPercent(const Budgets &budgets, const WindowShares &held, const QString &path) {
+    double percent = 0;
+    for (auto h = held.projects.begin(); h != held.projects.end(); ++h)
+        if (budgets.resolve(h.key()) == path)
+            percent += h->percent;
+    return percent;
+}
+
+// Gives each project its percent, reserve and budget in the window; returns
+// the total given out.
+double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &projects, const Tally &t,
+                   const WindowShares *held, double scale) {
+    const QString reserveState = w.reserveState();
+    double given = 0;
+    for (auto it = projects.begin(); it != projects.end(); ++it) {
+        WindowUsage &u = it->windows[w.spec.id];
+        u.percent =
+            held ? heldPercent(ctx.budgets, *held, it.key()) : (scale < 0 ? -1 : t.estimate.value(it.key()) * scale);
+        if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
+            u.reserve = reserveState == "ok" ? QString() : reserveState;
+            u.reserveRoom = std::max(0.0, w.reserveLine() - w.current);
+        }
+        given += std::max(0.0, u.percent);
+        applyBudget(ctx, w, it.key(), u);
+    }
+    return given;
+}
+
+void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
+    const QVector<Reading> readings = loadReadings(ctx.reader, ctx.provider.info().id, w.spec.id,
+                                                   ctx.now - (30LL * 24 * 3600 * 1000), ctx.account, ctx.attribution);
+    readWindow(ctx, w, readings);
+    const Tally tally = tallyWindow(ctx, w, projects);
+    const double scale = scaleWindow(w, tally);
+    // A window with no fixed run, where nothing says when it resets, has
+    // nothing to hold shares against.
+    const bool tracked = scale >= 0 && w.resetsAt > 0;
+    WindowShares held;
+    if (tracked)
+        held = holdWindowShares(ctx, w, tally, scale);
+    applyReserve(ctx, w);
+    const double given = assignUsage(ctx, w, projects, tally, tracked ? &held : nullptr, scale);
+    if (tracked && w.fit.calibrated) {
+        w.local = given;
+        w.elsewhere = std::max(0.0, w.current - w.local);
+    }
+}
+
+void sortProjects(Report &report, const QString &primary) {
     std::sort(report.projects.begin(), report.projects.end(), [&](const ProjectUsage &a, const ProjectUsage &b) {
         // Share of the plan first (it weighs models by price); raw cost when
         // there is no reading to share out yet.
@@ -471,5 +534,30 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
             return x.tokens.units() > y.tokens.units();
         return a.lastActive > b.lastActive;
     });
+}
+}
+
+Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
+    const qint64 now = m_clock.now();
+    const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
+    const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
+    // A month of this account's responses covers the current windows and
+    // the history the calibration learns from (limit hits included).
+    const QVector<Row> rows =
+        loadRows(m_reader, m_provider.info().id, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
+    const BuildContext ctx{m_provider, m_reader,    m_cache, m_names, budgets,
+                           request,    attribution, &rows,   account, m_provider.info().primary().id,
+                           now};
+    Report report = startReport(ctx);
+    Projects projects = collectProjects(ctx);
+    // Each merged path points straight at the project it ends up in, so a
+    // chain resolves in one step.
+    const auto links = budgets.merges();
+    for (auto it = links.begin(); it != links.end(); ++it)
+        report.merges.insert(it.key(), budgets.resolve(it.key()));
+    for (WindowState &window : report.windows)
+        buildWindow(ctx, window, projects);
+    report.projects = projects.values().toVector();
+    sortProjects(report, ctx.primaryId);
     return report;
 }
