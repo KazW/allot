@@ -6,3 +6,4 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 find .mise/tasks -type f -print0 | xargs -0 shellcheck -x
 shellcheck -x tests/sandbox.bash tests/cli/*.sh tests/cli/lib.bash
+shellcheck -x .github/scripts/*.sh tests/release-decision.sh
