@@ -81,33 +81,48 @@ Fit cachedFit(FitCache &cache, const QString &provider, const QString &account, 
     return fit;
 }
 
-void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
-    const qint64 length = w.spec.length;
-    w.start = now - length;
-    if (readings.isEmpty())
-        return;
-    // The current level is the highest reading of the latest window, from
-    // when it was first reached: a session's status line can repeat an
-    // older, lower header.
+// The newest reading, whatever level the current one is taken from.
+Reading newestReading(const QVector<Reading> &readings) {
     Reading last = readings.first();
     for (const Reading &r : readings)
         if (r.ts >= last.ts)
             last = r;
-    w.lastSeenAt = last.ts;  // the newest reading, whatever level the current one is taken from
+    return last;
+}
+
+// The current level is the highest reading of the latest window, from when it
+// was first reached: a session's status line can repeat an older, lower header.
+Reading currentLevel(const QVector<Reading> &readings, Reading last) {
     for (const Reading &r : readings) {
         if (std::llabs(r.resetsAt - last.resetsAt) > 2LL * 3600 * 1000)
             continue;
         if (r.percent > last.percent + 1e-9 || (std::abs(r.percent - last.percent) < 1e-9 && r.ts < last.ts))
             last = r;
     }
-    // The level is as of the latest reading that agrees with it, not of when
-    // it was first reached: what was used since then is already in a reading
-    // that still shows it, so adding it again would count it twice. Sources
-    // round differently, so a reading within a point below the level agrees.
+    return last;
+}
+
+// The level is as of the latest reading that agrees with it, not of when it
+// was first reached: what was used since then is already in a reading that
+// still shows it, so adding it again would count it twice. Sources round
+// differently, so a reading within a point below the level agrees.
+qint64 confirmedTime(const QVector<Reading> &readings, const Reading &last) {
     qint64 confirmedAt = last.ts;
     for (const Reading &r : readings)
         if (std::llabs(r.resetsAt - last.resetsAt) <= 2LL * 3600 * 1000 && r.percent >= last.percent - 1.0)
             confirmedAt = std::max(confirmedAt, r.ts);
+    return confirmedAt;
+}
+
+void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
+    const qint64 length = w.spec.length;
+    w.start = now - length;
+    if (readings.isEmpty())
+        return;
+    const Reading newest = newestReading(readings);
+    w.lastSeenAt = newest.ts;
+    const Reading last = currentLevel(readings, newest);
+    const qint64 confirmedAt = confirmedTime(readings, last);
     w.reading = last.percent;
     w.readingAt = confirmedAt;
     w.resetsAt = last.resetsAt;
@@ -135,6 +150,66 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
     w.known = true;
 }
 
+// What each project is given on top of its held share (`base`), before the
+// plan's reading limits it.
+struct Allocation {
+    QHash<QString, double> base;
+    QHash<QString, double> added;
+    double held = 0;    // what retained projects already have
+    double adding = 0;  // what new projects and new usage would add
+};
+
+Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const QHash<QString, double> &computed,
+                    const QHash<QString, QHash<QString, double>> &units, const Fit &fit, const Prices &prices,
+                    double scale) {
+    Allocation a;
+    for (const QString &key : keys) {
+        if (!out.projects.contains(key)) {
+            a.base[key] = 0;
+            a.added[key] = computed.value(key);
+            a.adding += a.added.value(key);
+            continue;
+        }
+        a.base[key] = out.projects.value(key).percent;
+        a.held += a.base[key];
+        const auto used = units.value(key);
+        for (auto f = used.begin(); f != used.end(); ++f)
+            if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
+                a.added[key] += fit.percentFor(f.key(), more, prices) * scale;
+        a.adding += a.added.value(key);
+    }
+    return a;
+}
+
+// A held share can sit below what the fit now says the project used: the
+// earlier reports ran on less of the reading or less imported usage (a
+// first install reading weeks of history, the daemon catching up). Usage
+// allot can see is not "elsewhere", so a share is lifted toward its fresh
+// value with whatever the plan's reading still leaves. It is a floor,
+// never a cut: nobody's falls, and the total stays within the reading.
+QHash<QString, double> liftToFresh(const QSet<QString> &keys, const Allocation &a, double factor,
+                                   const QHash<QString, double> &computed, double plan) {
+    QHash<QString, double> lift;
+    if (plan < 0)
+        return lift;
+    double lifting = 0;
+    for (const QString &key : keys) {
+        const double have = a.base.value(key) + (a.added.value(key) * factor);
+        if (const double gap = computed.value(key) - have; gap > 1e-9) {
+            lift[key] = gap;
+            lifting += gap;
+        }
+    }
+    double total = 0;
+    for (const QString &key : keys)
+        total += a.base.value(key) + (a.added.value(key) * factor);
+    const double room = std::max(0.0, plan - total);
+    const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
+    for (auto it = lift.begin(); it != lift.end(); ++it)
+        it.value() *= take;
+    return lift;
+}
+
 // A project's tokens only grow within a window, so its share does too. What a
 // project had at the last report stays; what it used since is priced by the fit
 // and split of now. Pricing all of it again would move a stopped project's
@@ -154,56 +229,15 @@ WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QS
         out.projects = before.projects;
     QSet<QString> keys(out.projects.keyBegin(), out.projects.keyEnd());
     keys.unite(QSet<QString>(computed.keyBegin(), computed.keyEnd()));
-    QHash<QString, double> base;
-    QHash<QString, double> added;
-    double held = 0;    // what retained projects already have
-    double adding = 0;  // what new projects and new usage would add
-    for (const QString &key : std::as_const(keys)) {
-        if (!out.projects.contains(key)) {
-            base[key] = 0;
-            added[key] = computed.value(key);
-            adding += added.value(key);
-            continue;
-        }
-        base[key] = out.projects.value(key).percent;
-        held += base[key];
-        const auto used = units.value(key);
-        for (auto f = used.begin(); f != used.end(); ++f)
-            if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
-                added[key] += fit.percentFor(f.key(), more, prices) * scale;
-        adding += added.value(key);
-    }
+    const Allocation a = allocate(keys, out, computed, units, fit, prices, scale);
     double factor = 1;
     // Nothing retained: the first report gets its normal allocation.
-    if (plan >= 0 && adding > 0 && !out.projects.isEmpty())
-        factor = std::min(1.0, std::max(0.0, plan - held) / adding);
-    // A held share can sit below what the fit now says the project used: the
-    // earlier reports ran on less of the reading or less imported usage (a
-    // first install reading weeks of history, the daemon catching up). Usage
-    // allot can see is not "elsewhere", so a share is lifted toward its fresh
-    // value with whatever the plan's reading still leaves. It is a floor,
-    // never a cut: nobody's falls, and the total stays within the reading.
-    QHash<QString, double> lift;
-    double lifting = 0;
-    if (plan >= 0) {
-        for (const QString &key : std::as_const(keys)) {
-            const double have = base.value(key) + (added.value(key) * factor);
-            if (const double gap = computed.value(key) - have; gap > 1e-9) {
-                lift[key] = gap;
-                lifting += gap;
-            }
-        }
-        double total = 0;
-        for (const QString &key : std::as_const(keys))
-            total += base.value(key) + (added.value(key) * factor);
-        const double room = std::max(0.0, plan - total);
-        const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
-        for (auto it = lift.begin(); it != lift.end(); ++it)
-            it.value() *= take;
-    }
+    if (plan >= 0 && a.adding > 0 && !out.projects.isEmpty())
+        factor = std::min(1.0, std::max(0.0, plan - a.held) / a.adding);
+    const QHash<QString, double> lift = liftToFresh(keys, a, factor, computed, plan);
     for (const QString &key : std::as_const(keys)) {
         ProjectShare &share = out.projects[key];
-        share.percent = base.value(key) + (added.value(key) * factor) + lift.value(key);
+        share.percent = a.base.value(key) + (a.added.value(key) * factor) + lift.value(key);
         const auto used = units.value(key);
         for (auto f = used.begin(); f != used.end(); ++f)
             share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());
