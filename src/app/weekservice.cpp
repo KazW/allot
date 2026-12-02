@@ -119,7 +119,9 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
             report.elsewhere = std::max(0.0, report.percent - report.local);
         } else {
             scale = local > 0 ? report.percent / local : 0;
-            report.local = report.percent;
+            // Usage no message here accounts for is elsewhere, not local.
+            report.local = local > 0 ? report.percent : 0;
+            report.elsewhere = local > 0 ? 0 : report.percent;
         }
     }
     for (auto it = projects.begin(); it != projects.end(); ++it) {

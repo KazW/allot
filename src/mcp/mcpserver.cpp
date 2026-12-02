@@ -15,8 +15,11 @@
 #include <QJsonDocument>
 #include <QTextStream>
 #include <QTimeZone>
+#include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -137,9 +140,14 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     // The agent starts the server in the session's environment, which names the account.
     if (name == "usage_report" && arguments.contains("week")) {
         const QJsonValue value = arguments.value("week");
-        const auto week = Weeks::parse(value.isString() ? value.toString() : QString::number(value.toInt()),
-                                       QTimeZone::systemTimeZone());
-        if (!week || (!value.isString() && !value.isDouble())) {
+        const double number = value.toDouble();
+        const bool whole = value.isDouble() && number == std::floor(number)
+                           && number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max();
+        const auto week = value.isString() || whole
+                              ? Weeks::parse(value.isString() ? value.toString() : QString::number(static_cast<int>(number)),
+                                             QTimeZone::systemTimeZone())
+                              : std::nullopt;
+        if (!week) {
             *isError = true;
             return {{"error", "week is 0 for this week, -1 for last week, -2 for the one before, or a date "
                               "like 2026-11-24 for the week holding it"}};

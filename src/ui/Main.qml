@@ -54,7 +54,8 @@ ApplicationWindow {
     }
     // A week gone by is usage only: no budgets to edit, and when the plan
     // read nothing in it, the projects show their share of the week's tokens.
-    readonly property bool past: backend.week !== 0
+    // Also true while a past report is still on show after stepping forward, until the current one arrives.
+    readonly property bool past: backend.week !== 0 || Object.keys(backend.weekInfo).length > 0
     readonly property bool byTokens: past && backend.weekInfo.known === false
     readonly property var donut: {
         const shown = Model.slices(planReport, windowKey)

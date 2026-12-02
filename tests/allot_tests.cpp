@@ -2949,6 +2949,14 @@ class AllotTests : public QObject {
                      .toInteger(),
                  qint64(700));
 
+        // A reading with no local usage in its week is all elsewhere.
+        store.responses = {};
+        const WeekReport away = weeks.build(Budgets(), {"main", {-1, 0}});
+        QVERIFY(away.ok() && away.known && away.projects.isEmpty());
+        QCOMPARE(away.local, 0.0);
+        QCOMPARE(away.elsewhere, 40.0);
+        store.responses = {response(end - Week, "/p/a", 700), response(end - Hour, "/p/b", 300)};
+
         // The week named by a moment in it is the same one; a moment on its closing reset is the next.
         QCOMPARE(weeks.build(Budgets(), {"main", {0, end - Hour}}).start, end - Week);
         QCOMPARE(weeks.build(Budgets(), {"main", {0, end}}).start, end);
