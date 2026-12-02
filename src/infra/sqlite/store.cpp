@@ -357,7 +357,11 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     q.addBindValue(provider);
     q.addBindValue(account);
     q.addBindValue(window);
-    if (!q.exec() || !q.next())
+    if (!q.exec()) {
+        shares.failed = true;
+        return shares;
+    }
+    if (!q.next())
         return shares;
     shares.start = q.value(0).toLongLong();
     q.finish();
@@ -368,6 +372,10 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     if (q.exec())
         while (q.next())
             shares.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+    else
+        shares.failed = true;
+    // A fetch that failed part-way ends the loop like the end of the rows.
+    shares.failed = shares.failed || q.lastError().isValid();
     q.finish();
     q.prepare("SELECT project, family, units FROM share_units WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
@@ -376,10 +384,13 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     if (q.exec())
         while (q.next())
             shares.projects[q.value(0).toString()].counted[q.value(1).toString()] = q.value(2).toDouble();
+    else
+        shares.failed = true;
+    shares.failed = shares.failed || q.lastError().isValid();
     return shares;
 }
 
-void SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
+bool SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
                              const WindowShares &shares) {
     // The daemon, the hook, the status line, MCP and the window all report in
     // processes of their own, so a writer can be working from a report that
@@ -391,7 +402,7 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
     // hours between sources, so starts that close are the same window.
     QSqlQuery tx(m_db);
     if (!tx.exec("BEGIN IMMEDIATE"))
-        return;
+        return false;
     const auto bind = [&](QSqlQuery &q) {
         q.addBindValue(provider);
         q.addBindValue(account);
@@ -411,7 +422,7 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
     const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
     if (known && !same && stored > shares.start) {
         tx.exec("ROLLBACK");
-        return;
+        return true;
     }
     if (known && !same) {
         for (const char *table : {"shares", "share_units"}) {
@@ -451,8 +462,11 @@ void SqliteStore::saveShares(const QString &provider, const QString &account, co
             q.finish();
         }
     }
-    if (!tx.exec(ok ? "COMMIT" : "ROLLBACK"))
+    if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
         tx.exec("ROLLBACK");
+        return false;
+    }
+    return ok;
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {
