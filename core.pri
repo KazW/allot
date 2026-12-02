@@ -75,7 +75,6 @@ SOURCES += \
     $$PWD/src/infra/sqlite/store.cpp \
     $$PWD/src/domain/usage.cpp \
     $$PWD/src/domain/fit.cpp \
-    $$PWD/src/domain/shares.cpp \
     $$PWD/src/domain/account.cpp \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/domain/report.cpp \

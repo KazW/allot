@@ -365,7 +365,7 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
                 w->local = given;
                 w->elsewhere = std::max(0.0, w->current - w->local);
             }
-            if (held.toJson() != before.toJson())
+            if (!(held == before))
                 m_cache.saveShares(m_provider.info().id, account, w->spec.id, held);
         }
     }

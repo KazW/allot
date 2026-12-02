@@ -1358,19 +1358,78 @@ class AllotTests : public QObject {
         QVERIFY(held > 8);
     }
 
-    void theStoreKeepsEachWindowsShares() {
+    // Reports are built by the daemon, the hook, the status line, MCP and the
+    // window, each in a process (a connection) of its own, so a writer can
+    // hold a report older than what another stored.
+    void theStoreKeepsTheHigherSharesWhoeverWritesLast_data() {
+        QTest::addColumn<bool>("higherFirst");
+        QTest::newRow("higher first") << true;
+        QTest::newRow("lower first") << false;
+    }
+    void theStoreKeepsTheHigherSharesWhoeverWritesLast() {
+        QFETCH(bool, higherFirst);  // NOLINT(misc-const-correctness): QFETCH declares it
         const QTemporaryDir dir;
-        SqliteStore store(dir.filePath("allot.db"));
-        QCOMPARE(store.loadShares("claude", "main", "weekly").start, qint64(0));
-        WindowShares shares;
-        shares.start = 1234;
-        shares.projects.insert("/p/a", {12.5, {{"opus", 300.0}}});
-        store.saveShares("claude", "main", "weekly", shares);
-        const WindowShares loaded = store.loadShares("claude", "main", "weekly");
-        QCOMPARE(loaded.start, qint64(1234));
-        QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
-        QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
-        QVERIFY(store.loadShares("claude", "main", "session").projects.isEmpty());
+        SqliteStore one(dir.filePath("allot.db"));
+        SqliteStore two(dir.filePath("allot.db"));
+        QCOMPARE(one.loadShares("claude", "main", "weekly").start, qint64(0));
+        const auto written = [](double percent, double units) {
+            WindowShares shares;
+            shares.start = 1234;
+            shares.projects.insert("/p/a", {percent, {{"opus", units}}});
+            return shares;
+        };
+        if (higherFirst) {
+            one.saveShares("claude", "main", "weekly", written(12.5, 300));
+            two.saveShares("claude", "main", "weekly", written(9, 200));
+        } else {
+            two.saveShares("claude", "main", "weekly", written(9, 200));
+            one.saveShares("claude", "main", "weekly", written(12.5, 300));
+        }
+        for (const SqliteStore *store : {&one, &two}) {
+            const WindowShares loaded = store->loadShares("claude", "main", "weekly");
+            QCOMPARE(loaded.start, qint64(1234));
+            QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
+            QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
+            QVERIFY(store->loadShares("claude", "main", "day").projects.isEmpty());
+        }
+        // A later window starts over; an earlier one is a stale writer's and is dropped.
+        WindowShares next = written(1, 10);
+        next.start = 1234 + Week;
+        two.saveShares("claude", "main", "weekly", next);
+        one.saveShares("claude", "main", "weekly", written(50, 900));
+        const WindowShares now = one.loadShares("claude", "main", "weekly");
+        QCOMPARE(now.start, 1234 + Week);
+        QCOMPARE(now.projects.value("/p/a").percent, 1.0);
+    }
+
+    // Each project is held as it was before a merge, so merging, unmerging and
+    // merging again gives back the same shares: the merged project's is the
+    // sum, and nobody keeps the other's.
+    void mergingAndUnmergingKeepsEachProjectsShare() {
+        PlanWeek w;
+        w.step(1, "/p/a", 1, 5);
+        w.step(2, "/p/b", 2, 5);
+        const FakeClock clock(w.start + (4 * Hour) + (10 * Minute));
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const auto share = [&](const Report &r, const QString &path) {
+            return r.find(path)->usage("fake.week").percent;
+        };
+        Budgets budgets;
+        const Report split = reports.build(budgets);
+        const double a = share(split, "/p/a");
+        const double b = share(split, "/p/b");
+        QVERIFY(a > 0 && b > a);
+        QString error;
+        for (int round = 0; round < 2; ++round) {
+            QVERIFY(budgets.merge("/p/b", "/p/a", &error));
+            // Usage while merged is the merged project's.
+            const Report merged = reports.build(budgets);
+            QVERIFY(qAbs(share(merged, "/p/a") - (a + b)) < 1e-9);
+            budgets.unmerge("/p/b");
+            const Report again = reports.build(budgets);
+            QVERIFY(qAbs(share(again, "/p/a") - a) < 1e-9);
+            QVERIFY(qAbs(share(again, "/p/b") - b) < 1e-9);
+        }
     }
 
     // The plan's reading already holds what was used before it was taken:

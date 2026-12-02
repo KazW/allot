@@ -149,7 +149,20 @@ class FakeFitCache : public FitCache {
     }
     void saveShares(const QString &provider, const QString &account, const QString &window,
                     const WindowShares &held) override {
-        shares.insert(provider + "." + account + "." + window, held);
+        // The SQLite store's rule: a value only grows, and a window that
+        // starts earlier than the stored one is a stale writer's.
+        WindowShares &stored = shares[provider + "." + account + "." + window];
+        const bool same = stored.start != 0 && std::llabs(stored.start - held.start) <= 2LL * 3600 * 1000;
+        if (stored.start > held.start && !same)
+            return;
+        if (!same)
+            stored = {held.start, {}};
+        for (auto it = held.projects.begin(); it != held.projects.end(); ++it) {
+            ProjectShare &share = stored.projects[it.key()];
+            share.percent = std::max(share.percent, it->percent);
+            for (auto f = it->counted.begin(); f != it->counted.end(); ++f)
+                share.counted[f.key()] = std::max(share.counted.value(f.key()), f.value());
+        }
     }
 };
 
