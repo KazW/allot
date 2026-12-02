@@ -1584,11 +1584,11 @@ class AllotTests : public QObject {
             return shares;
         };
         if (higherFirst) {
-            QVERIFY(one.saveShares("claude", "main", "weekly", written(12.5, 300)));
-            QVERIFY(two.saveShares("claude", "main", "weekly", written(9, 200)));
+            QVERIFY(!one.saveShares("claude", "main", "weekly", written(12.5, 300)).failed);
+            QVERIFY(!two.saveShares("claude", "main", "weekly", written(9, 200)).failed);
         } else {
-            QVERIFY(two.saveShares("claude", "main", "weekly", written(9, 200)));
-            QVERIFY(one.saveShares("claude", "main", "weekly", written(12.5, 300)));
+            QVERIFY(!two.saveShares("claude", "main", "weekly", written(9, 200)).failed);
+            QVERIFY(!one.saveShares("claude", "main", "weekly", written(12.5, 300)).failed);
         }
         for (const SqliteStore *store : {&one, &two}) {
             const WindowShares loaded = store->loadShares("claude", "main", "weekly");
@@ -1600,11 +1600,51 @@ class AllotTests : public QObject {
         // A later window starts over; an earlier one is a stale writer's and is dropped.
         WindowShares next = written(1, 10);
         next.start = 1234 + Week;
-        QVERIFY(two.saveShares("claude", "main", "weekly", next));
-        QVERIFY(one.saveShares("claude", "main", "weekly", written(50, 900)));
+        QVERIFY(!two.saveShares("claude", "main", "weekly", next).failed);
+        QVERIFY(!one.saveShares("claude", "main", "weekly", written(50, 900)).failed);
         const WindowShares now = one.loadShares("claude", "main", "weekly");
         QCOMPARE(now.start, 1234 + Week);
         QCOMPARE(now.projects.value("/p/a").percent, 1.0);
+        // A stale writer is told its own shares, not the newer window's.
+        QCOMPARE(one.saveShares("claude", "main", "weekly", written(50, 900)).start, qint64(1234));
+    }
+
+    // Two reports built from the same stored shares can each spend the room
+    // the reading leaves on a different project. Merged by a per-project
+    // maximum the shares would add up to more than the reading.
+    void sharesSavedFromTheSameStateNeverExceedTheReading() {
+        const QTemporaryDir dir;
+        SqliteStore one(dir.filePath("allot.db"));
+        SqliteStore two(dir.filePath("allot.db"));
+        FakeFitCache fake;
+        const auto shares = [](double a, double b) {
+            WindowShares s;
+            s.start = 1234;
+            s.projects.insert("/p/a", {a, {}});
+            s.projects.insert("/p/b", {b, {}});
+            return s;
+        };
+        const auto total = [](const WindowShares &s) {
+            double sum = 0;
+            for (const ProjectShare &p : s.projects)
+                sum += p.percent;
+            return sum;
+        };
+        for (FitCache *cache : std::initializer_list<FitCache *>{&one, &fake}) {
+            FitCache &other = cache == &one ? static_cast<FitCache &>(two) : *cache;
+            cache->saveShares("claude", "main", "weekly", shares(15, 5), 20);
+            // The reading has risen to 40. One report lifts a, another has imported usage for b.
+            cache->saveShares("claude", "main", "weekly", shares(30, 10), 40);
+            const WindowShares returned = other.saveShares("claude", "main", "weekly", shares(15, 25), 40);
+            const WindowShares loaded = other.loadShares("claude", "main", "weekly");
+            QVERIFY2(total(loaded) <= 40 + 1e-9, qPrintable(QString("%1 is more than the reading").arg(total(loaded))));
+            QCOMPARE(returned, loaded);                            // the writer is told what was stored
+            QVERIFY(loaded.projects.value("/p/a").percent >= 30);  // nobody's fell
+            QVERIFY(loaded.projects.value("/p/b").percent >= 10);
+            // A reading that has not changed leaves a full set as it is.
+            cache->saveShares("claude", "main", "weekly", loaded, 40);
+            QCOMPARE(other.loadShares("claude", "main", "weekly"), loaded);
+        }
     }
 
     // Each project is held as it was before a merge, so merging, unmerging and

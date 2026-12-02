@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <QHash>
 #include <QString>
 
@@ -21,3 +23,26 @@ struct WindowShares {
     bool failed = false;
     bool operator==(const WindowShares &other) const { return start == other.start && projects == other.projects; }
 };
+
+// What `incoming` shares may add to the `stored` ones of the same window
+// within `reading`, the plan's reading (-1 for none). Reports built from the
+// same stored state can each spend the room the reading leaves on different
+// projects; merging them by the larger of each share would add up to more than
+// the reading. So only the growth is cut back, evenly, to the room that is
+// left now. Nothing falls below its stored value. Returns the percentages to
+// merge in, by project.
+inline QHash<QString, double> roomedPercents(const WindowShares &stored, const WindowShares &incoming, double reading) {
+    double held = 0;
+    for (const ProjectShare &p : stored.projects)
+        held += p.percent;
+    double growth = 0;
+    for (auto it = incoming.projects.begin(); it != incoming.projects.end(); ++it)
+        growth += std::max(0.0, it->percent - stored.projects.value(it.key()).percent);
+    const double factor = reading < 0 || growth <= 0 ? 1.0 : std::min(1.0, std::max(0.0, reading - held) / growth);
+    QHash<QString, double> out;
+    for (auto it = incoming.projects.begin(); it != incoming.projects.end(); ++it) {
+        const double have = stored.projects.value(it.key()).percent;
+        out.insert(it.key(), have + (std::max(0.0, it->percent - have) * factor));
+    }
+    return out;
+}

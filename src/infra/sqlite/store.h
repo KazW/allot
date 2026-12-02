@@ -41,8 +41,8 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     void save(const QString &provider, const QString &account, const QString &window, const CachedFit &cached) override;
     [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
                                           const QString &window) const override;
-    [[nodiscard]] bool saveShares(const QString &provider, const QString &account, const QString &window,
-                                  const WindowShares &shares) override;
+    WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+                            const WindowShares &shares, double reading = -1) override;
 
     bool firstTime(const Alert &alert) override;
 

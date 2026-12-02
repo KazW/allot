@@ -390,8 +390,8 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     return shares;
 }
 
-bool SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
-                             const WindowShares &shares) {
+WindowShares SqliteStore::saveShares(const QString &provider, const QString &account, const QString &window,
+                                     const WindowShares &shares, double reading) {
     // The daemon, the hook, the status line, MCP and the window all report in
     // processes of their own, so a writer can be working from a report that
     // is older than what is stored. Every value is written as the larger of
@@ -401,8 +401,10 @@ bool SqliteStore::saveShares(const QString &provider, const QString &account, co
     // earlier is a stale writer's, and is dropped. Resets drift by up to two
     // hours between sources, so starts that close are the same window.
     QSqlQuery tx(m_db);
+    WindowShares failed = shares;
+    failed.failed = true;
     if (!tx.exec("BEGIN IMMEDIATE"))
-        return false;
+        return failed;
     const auto bind = [&](QSqlQuery &q) {
         q.addBindValue(provider);
         q.addBindValue(account);
@@ -422,7 +424,7 @@ bool SqliteStore::saveShares(const QString &provider, const QString &account, co
     const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
     if (known && !same && stored > shares.start) {
         tx.exec("ROLLBACK");
-        return true;
+        return shares;
     }
     if (known && !same) {
         for (const char *table : {"shares", "share_units"}) {
@@ -440,13 +442,31 @@ bool SqliteStore::saveShares(const QString &provider, const QString &account, co
         ok = q.exec() && ok;
         q.finish();
     }
+    // What is stored now (nothing, for a window that was just replaced), read
+    // under the write lock: the room the reading leaves is what these shares
+    // were not already spent against by another report.
+    WindowShares current;
+    q.prepare("SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
+    bind(q);
+    if (q.exec())
+        while (q.next())
+            current.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+    // Without all of what is stored the room can't be worked out: store
+    // nothing rather than something over the reading.
+    const bool read = q.lastError().type() == QSqlError::NoError;
+    q.finish();
+    if (!read) {
+        tx.exec("ROLLBACK");
+        return failed;
+    }
+    const QHash<QString, double> percents = roomedPercents(current, shares, reading);
     for (auto it = shares.projects.begin(); it != shares.projects.end(); ++it) {
         q.prepare("INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
                   " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
                   " percent = max(percent, excluded.percent)");
         bind(q);
         q.addBindValue(it.key());
-        q.addBindValue(it->percent);
+        q.addBindValue(percents.value(it.key()));
         ok = q.exec() && ok;
         q.finish();
         for (auto f = it->counted.begin(); f != it->counted.end(); ++f) {
@@ -462,11 +482,18 @@ bool SqliteStore::saveShares(const QString &provider, const QString &account, co
             q.finish();
         }
     }
+    // Read back what is stored while the write lock still holds, so another
+    // process replacing the window after the commit can't be returned as ours.
+    // (loadShares' own BEGIN is refused inside this transaction, and it reads
+    // through it.)
+    WindowShares saved;
+    if (ok)
+        saved = loadShares(provider, account, window);
     if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
         tx.exec("ROLLBACK");
-        return false;
+        return failed;
     }
-    return ok;
+    return ok && !saved.failed ? saved : failed;
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {
