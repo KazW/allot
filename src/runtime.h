@@ -6,6 +6,7 @@
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
+#include "app/weekservice.h"
 #include "app/syncservice.h"
 #include "domain/provider.h"
 #include "infra/claude/provider.h"
@@ -48,6 +49,7 @@ class Runtime {
     // Everything below needs open() to have succeeded.
     SyncService &sync() { return *m_sync; }
     ReportService &reports() { return *m_reports; }
+    WeekService &weeks() { return *m_weeks; }
     ReadingService &readings() { return *m_readings; }
     SessionService &sessions() { return *m_sessions; }
     Clock &clock() { return m_clock; }
@@ -67,6 +69,7 @@ class Runtime {
     QString m_error;
     std::unique_ptr<SqliteStore> m_store;
     std::unique_ptr<ReportService> m_reports;
+    std::unique_ptr<WeekService> m_weeks;
     std::unique_ptr<ReadingService> m_readings;
     std::unique_ptr<SyncService> m_sync;
     std::unique_ptr<NotificationService> m_alerts;

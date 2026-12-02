@@ -17,7 +17,8 @@ PRs, and read-only inspection (reading and searching files) are fine.
 To try something by hand, use `mise run sandbox -- <allot args>` (`--name N`
 keeps the data between runs, `--seed DIR` copies fixtures in, `--bin PATH`
 runs another build, e.g. a baseline, in the same sandbox);
-`mise run sandbox:window -- --shot FILE` shows the window;
+`mise run sandbox:window -- --shot FILE` shows the window (`ALLOT_SCREENSHOT_WEEK=N` in
+front of it steps back N weeks first);
 `mise run sandbox:demo -- --shot FILE` does the same on made-up, calibrated,
 connected data (how the README screenshot is made). They run inside
 `tests/sandbox.bash`, which refuses to start if anything points at your real

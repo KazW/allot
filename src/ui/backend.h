@@ -26,6 +26,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString account READ account WRITE setAccount NOTIFY accountChanged)
     Q_PROPERTY(QVariantMap limits READ limits NOTIFY limitsChanged)
     Q_PROPERTY(QString screenshotOpen READ screenshotOpen CONSTANT)
+    Q_PROPERTY(int week READ week NOTIFY weekChanged)
+    Q_PROPERTY(QVariantMap weekInfo READ weekInfo NOTIFY reportChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
@@ -47,6 +49,14 @@ class Backend : public QObject {
     void setAccount(const QString &account);
     // Tab: the next account's report.
     Q_INVOKABLE void nextAccount();
+    // Which week the window shows: 0 is the current one, -1 last week, and so on.
+    int week() const { return m_week; }
+    // A past week's span and whether it has readings; empty for the current one.
+    QVariantMap weekInfo() const { return m_weekInfo; }
+    // [ and ]: a week back, a week forward (never past the current one, or
+    // before the first recorded usage).
+    Q_INVOKABLE void earlierWeek();
+    Q_INVOKABLE void laterWeek();
     bool canUndo() const { return m_history.canUndo(); }
     bool canRedo() const { return m_history.canRedo(); }
 
@@ -86,10 +96,15 @@ class Backend : public QObject {
     void historyChanged();
     void limitsChanged();
     void accountChanged();
+    void weekChanged();
     void message(const QString &text);
 
   private:
     void apply(const QJsonObject &report);
+    // A past week, in the shape of the current report: one window (the
+    // week's, with no reset to come) and the projects with their usage in it,
+    // so the pie and bars draw it unchanged.
+    void applyPast(const QJsonObject &past);
     // Takes a change to the budgets into the undo history and reloads; false when it was refused.
     bool finish(const BudgetEdit &edit);
     void setProblem(const QString &problem);
@@ -100,6 +115,8 @@ class Backend : public QObject {
     QVariantList m_windows;
     QVariantMap m_integration;
     QVariantMap m_limits;
+    QVariantMap m_weekInfo;
+    int m_week = 0;
     bool m_loaded = false, m_busy = false, m_again = false;
     double m_progress = 0;
     QString m_problem;

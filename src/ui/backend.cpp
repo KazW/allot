@@ -64,6 +64,22 @@ void Backend::nextAccount() {
         setAccount(all.first().id);
 }
 
+void Backend::earlierWeek() {
+    if (m_week < 0 && !m_weekInfo.value("hasEarlier").toBool())
+        return;
+    --m_week;
+    emit weekChanged();
+    refresh();
+}
+
+void Backend::laterWeek() {
+    if (m_week >= 0)
+        return;
+    ++m_week;
+    emit weekChanged();
+    refresh();
+}
+
 void Backend::refresh() {
     if (m_busy) {
         m_again = true;
@@ -74,10 +90,11 @@ void Backend::refresh() {
     emit busyChanged();
     const QPointer<Backend> self(this);
     const QString account = m_account;
+    const int week = m_week;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
     // reports progress back.
-    m_watcher.setFuture(QtConcurrent::run([self, account]() -> QJsonObject {
+    m_watcher.setFuture(QtConcurrent::run([self, account, week]() -> QJsonObject {
         Runtime runtime;
         if (!runtime.open())
             return {{"error", runtime.error()}};
@@ -96,6 +113,10 @@ void Backend::refresh() {
         Budgets budgets;
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
             return {{"error", loaded.error}};
+        if (week < 0) {
+            const WeekReport past = runtime.weeks().build(budgets, {account, {week, 0}});
+            return past.ok() ? QJsonObject{{"past", past.toJson()}} : QJsonObject{{"error", past.error}};
+        }
         return runtime.reports().build(budgets, {account}).toJson();
     }));
     refreshIntegration();
@@ -107,6 +128,13 @@ void Backend::apply(const QJsonObject &report) {
         return;
     }
     setProblem({});
+    if (report.contains("past")) {
+        applyPast(report.value("past").toObject());
+        return;
+    }
+    if (!m_weekInfo.isEmpty()) {
+        m_weekInfo.clear();
+    }
     QVariantList projects;
     // Projects that did nothing this week and have no budget stay out of the
     // list; they'd only push the active ones down.
@@ -137,6 +165,49 @@ void Backend::apply(const QJsonObject &report) {
     }
     m_windows = windows;
     loadLimits();
+    m_loaded = true;
+    emit reportChanged();
+}
+
+void Backend::applyPast(const QJsonObject &past) {
+    const QString id = past.value("window").toString();
+    const bool known = past.value("known").toBool();
+    QVariantList projects;
+    for (const auto &value : past.value("projects").toArray()) {
+        const QJsonObject p = value.toObject();
+        // A week without readings has no share of the plan: each project shows
+        // its share of the week's tokens instead, drawn as the whole window.
+        const QJsonValue share = known ? p.value("percent") : p.value("tokenShare");
+        const QJsonObject usage{{"percent", share},
+                                {"budget", QJsonValue()},
+                                {"budgetFollows", QJsonValue()},
+                                {"state", "none"},
+                                {"tokens", p.value("tokens")}};
+        projects.append(QJsonObject{
+            {"path", p.value("path")},
+            {"name", p.value("name")},
+            {"merged", p.value("merged")},
+            {"byModel", p.value("byModel")},
+            {id, usage}}.toVariantMap());
+    }
+    m_projects = projects;
+    const QJsonObject window{
+        {"id", id},
+        {"label", past.value("label")},
+        {"primary", true},
+        {"listed", true},
+        {"known", true},
+        {"percent", known ? past.value("percent") : QJsonValue(100)},
+        {"elsewhere", past.value("elsewhere")},
+        {"resetsAt", QJsonValue()},
+        {"calibration", QJsonObject{{"calibrated", past.value("calibrated")}, {"steps", 0}, {"error", 0}}}};
+    m_windows = QVariantList{window.toVariantMap()};
+    m_weekInfo = {{"offset", past.value("offset").toInt()},
+                  {"start", past.value("start").toString()},
+                  {"end", past.value("end").toString()},
+                  {"hasEarlier", past.value("hasEarlier").toBool()},
+                  {"known", known},
+                  {"calibrated", past.value("calibrated").toBool()}};
     m_loaded = true;
     emit reportChanged();
 }
