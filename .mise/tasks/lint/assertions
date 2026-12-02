@@ -28,7 +28,7 @@ grep -q '^Match #' "$dump" || { echo "lint:assertions: clang-query found no func
 
 report="$(awk -v root="$root" -v target="$target" '
   # Source lines b..e that are code: not blank, not only braces, not comment.
-  function codeLines(file, b, e, col,    i, n, line, inBlock) {
+  function codeLines(file, b, e, col,    i, n, line, code, inBlock) {
     if (!(file in loaded)) {
       count = 0
       while ((getline line < file) > 0) lines[file, ++count] = line
@@ -39,10 +39,20 @@ report="$(awk -v root="$root" -v target="$target" '
     for (i = b; i <= e; i++) {
       line = lines[file, i]
       if (i == b && col > 1) line = substr(line, col)
-      sub(/^[ \t]+/, "", line)
-      if (inBlock) { if (line ~ /\*\//) inBlock = 0; continue }
-      if (line ~ /^\/\*/) { if (line !~ /\*\//) inBlock = 1; continue }
-      if (line == "" || line ~ /^\/\// || line ~ /^[{};]+$/) continue
+      # Drop comment text, keeping any code around a block comment.
+      code = ""
+      while (line != "") {
+        if (inBlock) {
+          if (!match(line, /\*\//)) break
+          line = substr(line, RSTART + 2); inBlock = 0
+        } else if (match(line, /\/\*|\/\//)) {
+          code = code substr(line, 1, RSTART - 1)
+          if (substr(line, RSTART, 2) == "//") break
+          line = substr(line, RSTART + 2); inBlock = 1
+        } else { code = code line; break }
+      }
+      sub(/^[ \t]+/, "", code); sub(/[ \t]+$/, "", code)
+      if (code == "" || code ~ /^[{};]+$/) continue
       n++
     }
     return n
@@ -83,7 +93,7 @@ report="$(awk -v root="$root" -v target="$target" '
   }
   /^(FunctionDecl|CXXMethodDecl|CXXConstructorDecl|CXXDestructorDecl|CXXConversionDecl) / {
     finish()
-    pending = 1; uses = 0; bodyBegin = 0; bodyEnd = 0; cur = 0; curFile = ""
+    pending = 1; uses = 0; delete counted; bodyBegin = 0; bodyEnd = 0; cur = 0; curFile = ""
     head = $0
     inner = substr(head, index(head, "<") + 1); inner = substr(inner, 1, index(inner, ">") - 1)
     split(inner, parts, ":"); file = parts[1]
@@ -113,7 +123,10 @@ report="$(awk -v root="$root" -v target="$target" '
     if (match(line, /<[^>]*>/)) scan(substr(line, RSTART + 1, RLENGTH - 2))
     # A lambda body is dumped under its call operator and its LambdaExpr: the
     # same node twice, so each node address counts once.
-    if (line ~ /Function 0x[0-9a-f]+ .contractViolated. / && !(($2) in counted)) { counted[$2] = 1; uses++ }
+    if (line ~ /Function 0x[0-9a-f]+ .contractViolated. / && match(line, /DeclRefExpr 0x[0-9a-f]+/)) {
+      node = substr(line, RSTART + 12, RLENGTH - 12)
+      if (!(node in counted)) { counted[node] = 1; uses++ }
+    }
     next
   }
   END {
