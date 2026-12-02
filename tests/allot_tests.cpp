@@ -1407,6 +1407,37 @@ class AllotTests : public QObject {
         QVERIFY(held > 8);
     }
 
+    // Usage that is already imported while the plan's readings are still
+    // coming in (a fresh install reading weeks of history, the daemon catching
+    // up) must stay with its projects as the reading rises: shares held from an
+    // earlier, lower reading must not push the rest to "elsewhere".
+    void importedUsageStaysWithItsProjectsAsTheReadingRises() {
+        PlanWeek w;
+        const qint64 now = w.start + (20 * Hour);
+        FakeClock clock(now);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        // Everything the projects sent is in the store before any report.
+        for (int k = 0; k < 8; ++k) {
+            w.store.responses.append(PlanWeek::response(w.start + (2 * Hour * k) + Hour, "/p/a", 3));
+            w.store.responses.append(PlanWeek::response(w.start + (2 * Hour * k) + Hour + (10 * Minute), "/p/b", 1));
+        }
+        // The readings come in one at a time, a report after each.
+        Report last;
+        for (int k = 1; k <= 8; ++k) {
+            w.read(w.start + (2 * Hour * k) + (30 * Minute), k == 8 ? 65.0 : 8.0 * k);
+            last = reports.build(budgets);
+        }
+        const WindowState *week = last.window("fake.week");
+        QVERIFY(week);
+        QCOMPARE(week->current, 65.0);
+        const double a = last.find("/p/a")->usage("fake.week").percent;
+        const double b = last.find("/p/b")->usage("fake.week").percent;
+        QVERIFY2(week->elsewhere < 1.0, qPrintable(QString("elsewhere is %1 of 65").arg(week->elsewhere)));
+        QVERIFY2(qAbs((a + b) - 65.0) < 1.0, qPrintable(QString("%1 + %2 is not the plan's 65").arg(a).arg(b)));
+        QVERIFY2(qAbs(a - (3 * b)) < 1.0, qPrintable(QString("a %1 should be 3 times b %2").arg(a).arg(b)));
+    }
+
     // A project first seen after others hold shares only gets what is left of
     // the plan's reading: together they never add up to more than it.
     void aNewProjectOnlyGetsWhatTheHeldSharesLeave() {
