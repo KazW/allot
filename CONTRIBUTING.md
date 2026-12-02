@@ -98,5 +98,6 @@ and never touch your real `~/.claude` or allot data.
 - The bar widget in `omarchy-plugin/` runs inside Omarchy's shell: every
   `Text` with data in it uses `textFormat: Text.PlainText`, and its strings
   live in `omarchy-plugin/i18n/`.
-- Screenshots in issues, pull requests, or the README use made-up data.
+- Screenshots in issues, pull requests, or the README use made-up data:
+  `mise run sandbox:demo -- --shot FILE` builds it and takes the shot.
 - Comments explain why, in full sentences.
