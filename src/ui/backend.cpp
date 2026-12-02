@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "qtstd.h"
 #include "qtjson.h"
+#include "reportjson.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -118,9 +119,9 @@ void Backend::refresh() {
             return {{"error", toQt(loaded.error)}};
         if (week < 0) {
             const WeekReport past = runtime.weeks().build(budgets, {account, {week, 0}});
-            return past.ok() ? QJsonObject{{"past", past.toJson()}} : QJsonObject{{"error", past.error}};
+            return past.ok() ? QJsonObject{{"past", weekReportJson(past)}} : QJsonObject{{"error", toQt(past.error)}};
         }
-        return runtime.reports().build(budgets, {account}).toJson();
+        return reportJson(runtime.reports().build(budgets, {account}));
     }));
     refreshIntegration();
 }

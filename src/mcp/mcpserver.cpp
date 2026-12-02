@@ -8,6 +8,7 @@
 #include "infra/system/zone.h"
 #include "runtime.h"
 #include "qtstd.h"
+#include "reportjson.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -161,7 +162,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
             const WeekReport past =
                 runtime.weeks().build(budgets, {toQt(runtime.provider().accounts().currentAccount()), *week});
             *isError = !past.ok();
-            return past.ok() ? past.toJson() : QJsonObject{{"error", past.error}};
+            return past.ok() ? weekReportJson(past) : QJsonObject{{"error", toQt(past.error)}};
         }
     }
     ReportRequest request;
@@ -174,8 +175,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);
-        const ProjectUsage *p = report.find(directory);
-        QJsonObject plan = report.windowsJson();
+        const ProjectUsage *p = report.find(toStd(directory));
+        QJsonObject plan = windowsJson(report);
         QJsonObject out{{"directory", directory}, {"plan", plan}};
         if (!p) {
             out.insert("project", QJsonValue());
@@ -184,8 +185,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
                        "No " + toQt(m_info.name) + " usage recorded for this directory yet, and no budget set.");
             return out;
         }
-        out.insert("project", report.projectJson(*p));
-        out.insert("state", p->state());
+        out.insert("project", projectJson(report, *p));
+        out.insert("state", toQt(p->state()));
         const double remaining = p->remaining();
         out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
         // Which rule holds the project where it is near or over a limit: its
@@ -205,7 +206,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return out;
     }
     if (name == "usage_report")
-        return report.toJson();
+        return reportJson(report);
     *isError = true;
     return {{"error", "Unknown tool " + name}};
 }
