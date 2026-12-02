@@ -14,6 +14,11 @@ on:
 permissions:
   contents: write
 
+# Runs queue rather than overlap, so each plans against the tags the last left.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -62,6 +67,8 @@ jobs:
           PREVIOUS_VERSION: ${{ steps.plan.outputs.previous_version }}
           RELEASE_TYPE: ${{ steps.plan.outputs.release_type }}
         run: |
+          # So a rejected Release-As fails the step instead of passing as tee's 0.
+          set -o pipefail
           # With no tag yet, every commit counts.
           if git rev-parse --verify --quiet "refs/tags/${PREVIOUS_TAG}" >/dev/null; then
             range="${PREVIOUS_TAG}..HEAD"

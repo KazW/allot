@@ -34,4 +34,13 @@ check "conflicting Release-As fails" FAIL 0.9.0 "" $'chore: a\n\nRelease-As: 1.0
 check "no release" "action=none" 0.3.0 "" "docs: x"
 check "a Release-As in prose is not a footer" "action=none" 0.3.0 "" "docs: explain Release-As: 1.0.0"
 
+# The workflow pipes the script into tee, so it must fail on the script's exit.
+workflow="$(dirname "$script")/../workflows/release.yml"
+if sed -n '/name: Decide how to tag/,/name: Bump version/p' "$workflow" | grep -q 'set -o pipefail'; then
+  echo "ok   the decide step fails when the script does"
+else
+  echo "FAIL the decide step lacks pipefail: a rejected Release-As would pass"
+  failed=1
+fi
+
 exit "$failed"
