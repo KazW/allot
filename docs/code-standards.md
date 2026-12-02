@@ -1,125 +1,118 @@
-# Code standard for allot: a strict core, relaxed edges
+# Code standard for allot
 
-Status: proposal, nothing here is enforced yet. Written 2026-12-01 against
-`master` at c777134 and the toolchain on the dev machine (clang 23.1.3).
+Status: decided 2026-12-02, adopted step by step (section 8). Until a step
+lands, the check it names is not enforced. Written against `master` after
+PR #34 and the toolchain on the dev machine (clang 23.1.3).
 
-The goal is a high-reliability, high-performance standard for the hexagon's
-inside (`src/domain`, `src/app`) in the spirit of NASA/JPL's Power of Ten,
-with the rules that fight the outside world (Qt, SQLite, D-Bus, files,
-processes) confined to the adapters (`src/infra`, `src/cli`, `src/mcp`,
-`src/ui`, `src/runtime.*`, `main.cpp`).
+The direction, in the maintainer's words: make the rules with as few
+deviations as possible, move the core to `std::`, and go with the stricter
+options.
 
-## 1. The candidates
+The aim is an auditable standard, in the spirit of NASA/JPL's Power of Ten and
+aligned with MISRA C++:2023 as far as free tools can check it. The strict part
+is the hexagon's inside (`src/domain`, `src/app`, "the core"). The edges
+(`src/infra`, `src/cli`, `src/mcp`, `src/ui`, `src/runtime.*`, `main.cpp`) get
+the same size and complexity limits and the same review; their only deviations
+are the ones Qt forces.
 
-| Standard | Maintainer, status | Cost and licence | Language | Fit for a Qt app | Free machine checking |
-| --- | --- | --- | --- | --- | --- |
-| [Power of Ten](https://web.eecs.umich.edu/~imarkov/10rules.pdf) (Holzmann, IEEE Computer, 2006) | JPL Laboratory for Reliable Software; frozen paper, 10 rules | Free to read | C | Ideas carry over; wording is C (`malloc`, `setjmp`, ellipsis macros) | Partly: compiler warnings, clang-tidy, clang analyzer. No C++ edition exists. |
-| [JPL Institutional Coding Standard for C](https://yurichev.com/mirrors/C/JPL_Coding_Standard_C.pdf) (D-60411) | JPL; v1.0, March 2009; the public copy omits LOC-5/6 (MISRA text) | Free (external-distribution version) | C only; four levels LOC-1..4, then MISRA-C:2004 | Same as above; I found no JPL C++ edition | Rules cite their MISRA and Power of Ten parents, so the mapping is easy |
-| [JSF AV C++](https://www.stroustrup.com/JSF-AV-rules.pdf) (Lockheed Martin, doc 2RDU00001 Rev C) | Lockheed Martin; December 2005, not updated since; Stroustrup calls it a good rule set for safety- and performance-critical code ([ISO C++ FAQ](https://isocpp.org/wiki/faq/coding-standards)) | Free, distribution A (public) | C++03 (pre-C++11) | Bans exceptions (AV 208), heap after init (AV 206), recursion (AV 119); the library bans (stdio, time.h, abort, getenv) don't fit Qt, which is why it applies to the core only | No tool targets it by name; many rules map to clang-tidy and warnings |
-| [MISRA C++:2023](https://misra.org.uk/product/misra-cpp2023/) | MISRA; published October 2023, TC1 in 2026; the current edition | Paid; single-user licence for a named person, on-screen use only. Free: nothing of the rule text | C++17 (ISO 14882:2017) | Written for embedded; exceptions and dynamic memory are allowed with rules, not banned. Qt's types and moc need deviations | None free. [Cppcheck's manual](https://cppcheck.sourceforge.io/manual.html) says the open-source MISRA addon covers MISRA only partially and needs rule texts you licence; a third-party comparison lists MISRA C++:2023 under Cppcheck Premium only. Commercial: Axivion, Polyspace, Helix QAC, Parasoft, Klocwork, SonarQube Enterprise |
-| AUTOSAR C++14 guidelines | AUTOSAR; for C++14. [MathWorks](https://www.mathworks.com/help/bugfinder/misra-cpp-2023-rules-and-directives.html) and [Perforce](https://www.perforce.com/blog/qac/misra-cpp-2023-intro) describe MISRA C++:2023 as the update of MISRA C++:2008 that incorporates the AUTOSAR rules; I found no primary MISRA statement on the merger | I believe the PDF is free, not re-checked | C++14 | Automotive; adds design, toolchain and documentation rules beyond code | Same tool vendors; clang-tidy covers a slice |
-| High Integrity C++ 4.0 | Programming Research, now Perforce; v4.0, October 2013, 155 rules ([history](https://sdtimes.com/major-update-to-high-integrity-c-coding-standard-hic/)); dormant | Free to read | C++11 | Reasonable, but see status | `hicpp-*` in clang-tidy is deprecated in LLVM 22 and removed for 23 ("due to license issues"; [LLVM note](https://lists.llvm.org/pipermail/llvm-branch-commits/2026-April/091750.html)). `hicpp-signed-bitwise` and `hicpp-exception-baseclass` moved to `bugprone-signed-bitwise` and `bugprone-std-exception-baseclass`. Our `.clang-tidy` never enabled `hicpp-*`, so nothing breaks |
-| [SEI CERT C++](https://cmu-sei.github.io/secure-coding-standards/sei-cert-cpp-coding-standard/) | CMU SEI; the 2016 edition is the last full one, the site is being rebuilt on GitHub (work in progress); rules only, no recommendations published | Free | C++14 era | Security and undefined behaviour; exceptions are assumed to exist (ERR rules) | Best of the lot: clang-tidy `cert-*` (aliases of `bugprone-*`, `misc-*`, `modernize-*`), already on |
-| [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) | Stroustrup and Sutter; living document, MIT-style licence | Free | C++17 and C++20 mainly | Good; `cppcoreguidelines-owning-memory` can't see Qt's parent-child ownership (why it is off) | clang-tidy `cppcoreguidelines-*`, already on. Profiles (type, bounds, lifetime) are the model for a strict subset |
-| Qt-specific: [clazy](https://github.com/KDE/clazy) | KDE; Clang plugin, 50+ Qt checks, levels 0 to 2 | Free | any | Built for Qt | Detaching containers, `qstring-allocations`, `old-style-connect`. Useful for the performance half |
+## 1. Decisions
 
-Nothing I found bases a C++ standard explicitly on Power of Ten. SciTools
-CodeCheck and Klocwork ship Power of Ten checkers (commercial), and the
-[ISO C++ FAQ](https://isocpp.org/wiki/faq/coding-standards) advises against
-C standards "slightly modified for C++". JSF AV is the closest thing to "JPL
-for C++": its AV 119, 206 and 208 are Power of Ten rules 1, 3 and the
-exception ban, and JPL's C standard cites MISRA the same way JSF does.
+1. The core uses only the C++17 standard library: no Qt type, no Qt header.
+   Conversions happen in the adapters at the ports.
+2. No exceptions in the core: banned by lint, and the core is compiled with
+   `-fno-exceptions` as its own static library. Edges may catch only at the
+   adapter boundary and convert to `Outcome`.
+3. Assertion density is measured: at least 2 `ALLOT_EXPECT` per non-trivial
+   core function on average, enforced by a CI script.
+4. `ALLOT_EXPECT` aborts in every build, release included. systemd restarts
+   the daemon; `coredumpctl` keeps the evidence.
+5. MISRA C++:2023 alignment, as auditable as free tooling allows. A certified
+   compliance claim is not made (section 7).
+6. Edges get the core's function limits: 60 lines, 5 parameters, nesting 4,
+   cognitive complexity 25.
+7. clang-tidy, clazy and cppcheck all run in `mise run lint` and CI, and any
+   finding fails.
+8. `ReportService::build` is split (PR #34), so the 60-line limit can go on.
+9. Every deviation is a numbered entry in section 6. It exists only once the
+   maintainer has merged it.
 
-## 2. Recommendation
+## 2. Sources and how they are used
 
-Adopt a short house standard, "allot core profile", instead of a whole
-published one:
+| Standard | Used for |
+| --- | --- |
+| [Power of Ten](https://web.eecs.umich.edu/~imarkov/10rules.pdf) (Holzmann, 2006) | The skeleton: ten rules, restated for C++17 in section 3. The "P10" column below |
+| [JSF AV C++](https://www.stroustrup.com/JSF-AV-rules.pdf) (Lockheed Martin, 2005; free) | The extra C++ rules: no exceptions (AV 208), no recursion (AV 119), heap after init (AV 206), RTTI (AV 178 to 182), templates (AV 101 to 106). Where it is C++03-era (single exit AV 113, arrays AV 97) the Power of Ten or MISRA position wins |
+| [MISRA C++:2023](https://misra.org.uk/product/misra-cpp2023/) | The target for alignment. Paid, single-user licence; rule text can't be copied into the repo. Section 5.6 maps topics, not rule text |
+| [SEI CERT C++](https://cmu-sei.github.io/secure-coding-standards/sei-cert-cpp-coding-standard/) | Free. Machine-checked by clang-tidy `cert-*` (aliases of `bugprone-*`, `misc-*`) |
+| [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) | Free. `cppcoreguidelines-*` in clang-tidy; the profiles (type, bounds, lifetime) are the model for the subset |
+| [clazy](https://github.com/KDE/clazy) | Qt-specific checks (detaching containers, old-style connect), mostly for the edges |
 
-- Skeleton: the ten Power of Ten rules, restated for C++17 (section 3).
-  Short enough to remember and to review against.
-- Source of the extra rules: JSF AV C++ (free, public, C++, written for
-  performance-critical code as well as safe code) and the free CERT C++ and
-  Core Guidelines rules that clang-tidy already enforces. Where JSF is
-  C++03-era (single exit AV 113, arrays AV 97, library bans AV 22 to 25), take
-  the Power of Ten or Core Guidelines position instead.
-- Use MISRA C++:2023 only as an optional reference, if the user buys a copy.
-  It can't be enforced without a paid tool, and its text can't be copied into
-  the repo. Don't build the profile on it.
-- Don't build on HIC++: dormant, and clang-tidy dropped its module.
-- Enforce it with what is free: compiler warnings, clang-tidy with a stricter
-  per-directory config, a grep-style lint like `lint:layers`, sanitizers, and
-  optionally cppcheck and clazy.
-- Apply the strict profile to `src/domain` and `src/app` only. The edges follow
-  the baseline in section 4.
-- Deviations are written down (section 3, "Deviations"), with a reason, in
-  this file. A `NOLINT(check): reason` on one line is the per-site form, as
-  CONTRIBUTING.md already says. JSF's approval ladder (AV 4 to 6: should, will,
-  shall rules, with a deviation comment) is the model: here the reviewer is the
-  approval.
+Not used: AUTOSAR C++14 (superseded by MISRA C++:2023, which absorbed its
+rules), High Integrity C++ (dormant; clang-tidy dropped `hicpp-*`).
 
-## 3. The core profile (`src/domain`, `src/app`)
+## 3. The core (`src/domain`, `src/app`)
 
-Numbers are what the checks will use; they are starting points.
+Core code is C++17 and the standard library, nothing else, and it builds
+without exceptions. A violation is a defect unless it carries a deviation
+reference (section 6).
 
-| # | Rule | Power of Ten / JSF origin | C++17 form |
+| # | Rule | Origin | Check |
 | --- | --- | --- | --- |
-| C1 | No `goto`, `setjmp`, `longjmp`, and no recursion, direct or indirect | P10 R1; JSF AV 119, AV 20 | As stated. A graph or tree walk uses a worklist with a bound |
-| C2 | Every loop has a bound a reader can see: a range-for over a container, or a counted `for`. `while`/`do` need a `// loop bound: ...` comment naming the bound | P10 R2 | The tool can't prove bounds; the convention makes them reviewable. Existing example: `Budgets::resolve` already bounds its merge-chain walk and says why |
-| C3 | No owning raw pointers: no `new`, `delete`, `malloc`, and no smart pointers in the core (ports are references, built and owned by `runtime.*`). Reserve capacity up front (`reserve`) and don't allocate inside per-sample loops | P10 R3; JSF AV 206 | See deviation D1: Qt value types allocate, so "none after init" can't hold literally |
-| C4 | A function is at most 60 lines, 5 parameters, nesting depth 4, cognitive complexity 25 | P10 R4; JSF AV 1 (200 SLOC) and AV 3 (cyclomatic 20), tightened to the P10 figure | Existing exception to remove: `ReportService::build` (144 lines) |
-| C5 | Assertions on preconditions and invariants, side-effect free, with an explicit recovery action (section 5.4) | P10 R5 | One `ALLOT_EXPECT` macro, the only macro in the core. Density target: see open question 3 |
-| C6 | Smallest scope: declare at first use, `const` by default, no non-const globals, no mutable statics | P10 R6 | Already checked by `misc-const-correctness` and `cppcoreguidelines-avoid-non-const-global-variables` (both in the existing families) |
-| C7 | Every returned status is used: every fallible function is `[[nodiscard]]`; callers test it; a deliberate ignore is `static_cast<void>(...)` with a comment. Parameters are validated at the top of a function that can be misused | P10 R7; JSF AV 115 | 90 `[[nodiscard]]` already in the core. `Outcome` and `QString *error` out-parameters exist; prefer `Outcome` |
-| C8 | No preprocessor beyond `#include`, header guards (`#pragma once`) and `ALLOT_EXPECT`; no conditional compilation in the core | P10 R8 | `cppcoreguidelines-macro-usage` |
-| C9 | No raw pointer arithmetic, no `reinterpret_cast`, no `const_cast`, no C-style casts, no `void *`, no varargs, no unions. A non-owning `const T *` returned from a lookup ("may be null") is allowed; nothing deeper than one level | P10 R9; JSF AV 97 (arrays) | `cppcoreguidelines-pro-type-*`, `-Wold-style-cast` |
-| C10 | Warnings on from day one and at their strictest, zero tolerated; static analysis on every build | P10 R10 | Already so: `-Werror` plus tidy as errors |
-| C11 | No exceptions: no `throw`, `try`, `catch`. Errors are values (`Outcome`, optionals, empty results). Functions in the core that can't fail are `noexcept` where it costs nothing | JSF AV 208 | The code has none today (0 `throw`/`catch`/`try` in `src`). Qt only throws `std::bad_alloc` ([Qt doc](https://doc.qt.io/qt-6/exceptionsafety.html)); we don't handle it |
-| C12 | No RTTI use: no `dynamic_cast`, `typeid`; no `static_cast` downcast. Polymorphism is through the ports (virtual interfaces), single level, no multiple inheritance of implementation | JSF AV 178 to 182 | `misc-multiple-inheritance`, `cppcoreguidelines-pro-type-static-cast-downcast` |
-| C13 | No custom templates, no `std::function` in a hot path, no lambdas that capture by reference and outlive the call. Standard algorithms and Qt containers are fine | JSF AV 101 to 106 (templates need review) | Review. The core has no `template` today; `std::function` appears three times (`BatchSink`, `ScanProgress`, `BudgetService::edit`) |
-| C14 | The core includes no I/O, time, process, thread, random or logging facilities: it asks a port (`Clock`, etc.) | JSF AV 22, 24, 25 in spirit | `lint:layers` already blocks the Qt I/O headers; extend it to `<chrono>` clocks, `<random>`, `<thread>`, `<iostream>`, `<cstdio>`, `qDebug` |
-| C15 | Switches cover every enumerator or have a default; no fallthrough; no implicit conversions between enum and int | JSF; Core Guidelines | `-Wimplicit-fallthrough` (on), `bugprone-switch-missing-default-case`, `-Wswitch` |
+| C1 | No `goto`, `setjmp`, `longjmp`; no recursion, direct or indirect. A tree walk uses a worklist with a bound | P10 R1; JSF AV 119 | `misc-no-recursion`, `cppcoreguidelines-avoid-goto`, `lint:core` |
+| C2 | Every loop has a bound a reader can see: a range-for, a counted `for`, or an iterator loop that ends at `end()`. A `while`/`do` carries a `// loop bound: ...` comment naming the bound | P10 R2 | `bugprone-infinite-loop`, `lint:core`, review |
+| C3 | No `new`, `delete`, `malloc`; no smart pointers; ports are references owned by `runtime.*`. Containers `reserve` up front and don't allocate inside per-sample loops (deviation D1) | P10 R3; JSF AV 206 | `cppcoreguidelines-no-malloc`, `-owning-memory`, `lint:core`, ASan |
+| C4 | A function is at most 60 lines, 5 parameters, nesting depth 4, cognitive complexity 25 | P10 R4; JSF AV 1, 3 | `readability-function-size`, `readability-function-cognitive-complexity` |
+| C5 | Assertions on preconditions and invariants, side-effect free, at the measured density of section 5.4 | P10 R5 | `bugprone-assert-side-effect`, `lint:assertions` |
+| C6 | Smallest scope: declare at first use, `const` by default, no non-const globals, no mutable statics | P10 R6 | `misc-const-correctness`, `cppcoreguidelines-avoid-non-const-global-variables` |
+| C7 | Every returned status is used. Fallible functions are `[[nodiscard]]` and return `Outcome` or an optional, never an `error` out-parameter. A deliberate ignore is `static_cast<void>(...)` with a comment | P10 R7; JSF AV 115 | `-Wunused-result`, `bugprone-unused-return-value`, `modernize-use-nodiscard` |
+| C8 | No preprocessor beyond `#include`, `#pragma once` and `ALLOT_EXPECT` (D2). No conditional compilation | P10 R8 | `cppcoreguidelines-macro-usage`, `lint:core` |
+| C9 | No pointer arithmetic, `reinterpret_cast`, `const_cast`, C-style cast, `void *`, varargs, union. A non-owning `const T *` returned from a lookup ("may be null") is allowed; no deeper than one level | P10 R9 | `cppcoreguidelines-pro-type-*`, `-Wold-style-cast -Wcast-qual` |
+| C10 | Warnings at their strictest, zero tolerated; static analysis on every build | P10 R10 | `-Werror`, tidy as errors, cppcheck, clazy |
+| C11 | No exceptions: no `throw`, `try`, `catch`. Errors are values. The library is built with `-fno-exceptions` | JSF AV 208 | `lint:core`, the compiler |
+| C12 | No RTTI: no `dynamic_cast`, `typeid`, downcasting `static_cast`. Polymorphism only through port interfaces, one level, no multiple inheritance of implementation | JSF AV 178 to 182 | `-fno-rtti` on the core library, `misc-multiple-inheritance`, `cppcoreguidelines-pro-type-static-cast-downcast` |
+| C13 | No custom templates (review trigger: allowed only with a marker comment naming the reason). No `std::function` in a hot path; no lambda that captures by reference and outlives the call | JSF AV 101 to 106 | `lint:core`, review |
+| C14 | No I/O, clock, process, thread, random or logging facilities: the core asks a port (`Clock`, ...). Allowed from `<chrono>`: the duration and time-point types, never `now()` | JSF AV 22, 24, 25 | `lint:core`, and the core library compiles with no Qt include path |
+| C15 | `switch` covers every enumerator or has a default; no fallthrough; no implicit enum/int conversion | JSF; Core Guidelines | `-Wswitch`, `-Wimplicit-fallthrough`, `bugprone-switch-missing-default-case` |
 
-### Deviations from the published rules (stated, not hidden)
+Consequences of "std only":
 
-- D1, Qt value types in the core. `QString`, `QVector`, `QHash` allocate, so
-  P10 R3 and JSF AV 206 can't hold. The core keeps them: swapping them for `std`
-  types or fixed arrays is a rewrite for little gain in a program that isn't
-  hard real time. The rule becomes C3 above: no ownership by hand, reserve
-  once, don't allocate per sample. Revisit if open question 1 goes the other way.
-- D2, multiple exit points. JSF AV 113 wants one; Power of Ten says early return
-  is fine. Early return is fine here (guard clauses).
-- D3, exceptions are not banned at the edges (Qt, SQLite wrappers may throw
-  `std::bad_alloc`), only unused. Nothing in the repo throws, so this is a
-  statement of fact, not a relaxation.
-- D4, the library bans of JSF AV 22 to 25 (stdio, time, abort, getenv) apply to
-  the core only.
-- D5, 200-line SLOC and cyclomatic 20 (JSF) are replaced by the stricter 60-line
-  Power of Ten figure plus cognitive complexity.
+- Text in the core is `std::string` (UTF-8) and `std::string_view`; time is
+  `std::chrono` types; collections are `std::vector`, `std::map`,
+  `std::unordered_map`, `std::array`, `std::optional`. C++17 has no calendar
+  or time-zone support, so week and day boundaries come from the `Clock` port
+  or a small civil-date function in the core.
+- Messages shown to a person are not built in the core. `Outcome` carries a
+  code and arguments; the edge translates it (`tr()`).
+- Callbacks the edges hand to the core (`BatchSink`, `ScanProgress`) must not
+  throw. The core library can't unwind, so the edge's callback catches at its
+  own boundary (D4). Allocation failure in the core aborts (the library calls
+  `std::terminate`), which agrees with decision 4.
 
 ## 4. The edges (`src/infra`, `src/cli`, `src/mcp`, `src/ui`, `src/runtime.*`, `main.cpp`)
 
-Relaxed, because the libraries need it:
+The edges follow C1, C2 and C4 to C15, with the function limits of C4, and the
+same review. They differ only where Qt forces it:
 
-- Allowed: `new` with a QObject parent (Qt owns it), `QObject`, signals and
-  slots, `qobject_cast`, Qt and SQLite and D-Bus types, `QString` I/O, files,
-  processes, threads, timers, lambdas in `connect`, `std::unique_ptr` for
-  non-QObject resources, `std::function`, templates from libraries.
-- Still required: no recursion (use `QDirIterator` or a worklist), no `goto`, no
-  throw in our code, `[[nodiscard]]` and checked results (a failed SQLite step, a
-  failed `QProcess`, a short write are errors, not ignorable), warnings clean,
-  the baseline `.clang-tidy` clean, one level of pointer indirection in our own
-  types, no C-style casts, no `reinterpret_cast` unless a library API demands it
-  (with `NOLINT` and a reason).
-- Loops over external input need a bound that doesn't depend on the input being
-  well formed: a maximum line length and file size for transcripts, a maximum
-  entries count for a directory listing, a timeout on a process. The scanner
-  reads gigabytes by design, so the bound is "per line" and "per batch", not "per
-  file".
-- Signals and slots: a slot never throws ([Qt doc](https://doc.qt.io/qt-6/exceptionsafety.html):
-  undefined behaviour); use the pointer-to-member `connect` form (clazy's
-  `old-style-connect`).
-- The one place `catch` is acceptable is around `app.exec()` if we ever want to
-  report `bad_alloc` and exit, as Qt documents. Not planned.
+- Qt types and headers are allowed (D3), including `Q_OBJECT`, `Q_PROPERTY`,
+  `Q_INVOKABLE`, signals and slots, and `new QObject(parent)` where Qt owns the
+  child. `qobject_cast` is allowed on `QObject`s. `std::unique_ptr` is for
+  non-QObject resources.
+- Qt and the standard library can throw (`std::bad_alloc`, and whatever the
+  libraries behind SQLite, JSON or process wrappers raise). Our code never
+  throws. The only `try`/`catch` is at an adapter boundary, converting to
+  `Outcome` (D4). A slot never throws
+  ([Qt doc](https://doc.qt.io/qt-6/exceptionsafety.html)).
+- Loops over external input need a bound that doesn't depend on the input
+  being well formed: a maximum line length and batch size for transcripts, a
+  maximum entry count for a directory listing, a timeout on a process. The
+  scanner reads gigabytes by design, so its bound is per line and per batch,
+  not per file.
+- Use the pointer-to-member `connect` form (clazy `old-style-connect`). Scanning
+  and listing code uses `QDirIterator` or a worklist, never recursion.
+- Moc output is generated code and is excluded from the checks.
+
+Tests under `tests/` are held to the baseline `.clang-tidy` and the compiler
+flags, not to the function limits; a test case is a straight sequence.
 
 ## 5. Enforcement
 
@@ -128,8 +121,8 @@ Relaxed, because the libraries need it:
 `warnings.pri` already has `-Wall -Wextra -Wpedantic -Wshadow -Wconversion
 -Wsign-conversion -Wold-style-cast -Wnon-virtual-dtor -Woverloaded-virtual
 -Wcast-align -Wnull-dereference -Wdouble-promotion -Wformat=2
--Wimplicit-fallthrough`. Candidates to add (GCC and Clang accept these, but
-try each on the dev compiler first and drop any that is noisy on Qt):
+-Wimplicit-fallthrough`. Add, after trying each on the dev compiler and
+dropping any that is noisy on Qt headers:
 
 ```
 -Wcast-qual -Wuseless-cast -Wduplicated-cond -Wduplicated-branches -Wlogical-op
@@ -138,29 +131,35 @@ try each on the dev compiler first and drop any that is noisy on Qt):
 -Wstack-usage=<bytes> -Wframe-larger-than=<bytes>
 ```
 
-`-Wstack-usage` is the closest cheap check for Power of Ten's "bounded stack"
-argument; set the limit from a first run and ratchet it down. Core-only flags
-can't be set per directory in qmake without more plumbing, so the first step is
-a global set, and the stricter ones go into the `lint:core` task below.
+Set the stack limits from a first run and ratchet them down. The core library
+adds `-fno-exceptions -fno-rtti`, and the test and sanitizer builds add
+`-D_GLIBCXX_ASSERTIONS`.
 
-`-fanalyzer` is out: [GCC's own doc](https://gcc.gnu.org/onlinedocs/gcc/Static-Analyzer-Options.html)
-says the analyzer is for C code in that release. The Clang analyzer
-(`clang-analyzer-*`) runs inside clang-tidy and is already on.
+### 5.2 The core as a separate build unit
 
-### 5.2 clang-tidy: a stricter config in the core
+`src/domain` and `src/app` build into a static library (`allot-core`) with its
+own qmake project: `CONFIG -= qt`, `-fno-exceptions -fno-rtti`, and no Qt
+include path, so a stray Qt include fails to compile instead of failing a grep.
+The application and the tests link it. `lint:layers` keeps its other rules
+(nothing outside `runtime.*` includes `infra/claude/`, and so on).
 
-clang-tidy takes the `.clang-tidy` in the closest parent directory of the file
-and, with `InheritParentConfig: true`, applies it on top of the parent
-([docs](https://clang.llvm.org/extra/clang-tidy/index.html)). So add
-`src/domain/.clang-tidy` and `src/app/.clang-tidy` (or one shared file via
-symlink) that inherit the root and add:
+### 5.3 clang-tidy, clazy, cppcheck
+
+All three run inside `mise run lint` (as `lint:tidy`, `lint:clazy`,
+`lint:cppcheck`) and in CI. Any finding is an error.
+
+clang-tidy keeps the root `.clang-tidy`. It gains, for the whole of `src/`:
+`readability-function-size` (60 lines, 5 parameters, nesting 4, 50 statements,
+15 branches), `readability-function-cognitive-complexity` (25) and
+`readability-avoid-nested-conditional-operator`, which the root switches off
+today. `src/domain/.clang-tidy` and `src/app/.clang-tidy` inherit the root
+(`InheritParentConfig: true`) and add the core-only checks:
 
 ```yaml
 InheritParentConfig: true
 Checks: >
   misc-no-recursion,
   cppcoreguidelines-avoid-goto,
-  cppcoreguidelines-avoid-do-while,
   cppcoreguidelines-no-malloc,
   cppcoreguidelines-owning-memory,
   cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
@@ -169,191 +168,213 @@ Checks: >
   bugprone-unchecked-optional-access,
   bugprone-assert-side-effect,
   bugprone-switch-missing-default-case,
-  bugprone-signed-bitwise,
-  bugprone-std-exception-baseclass,
-  misc-multiple-inheritance,
-  readability-function-size,
-  readability-function-cognitive-complexity,
-  readability-avoid-nested-conditional-operator,
-  readability-convert-member-functions-to-static
+  misc-multiple-inheritance
 CheckOptions:
-  readability-function-size.LineThreshold: 60
-  readability-function-size.StatementThreshold: 50
-  readability-function-size.BranchThreshold: 15
-  readability-function-size.ParameterThreshold: 5
-  readability-function-size.NestingThreshold: 4
-  readability-function-cognitive-complexity.Threshold: 25
   bugprone-assert-side-effect.AssertMacros: ALLOT_EXPECT
-  bugprone-unused-return-value.CheckedFunctions: <list, see below>
 ```
 
-Notes:
+Confirm each name exists in the pinned clang, and the merged set with
+`clang-tidy --list-checks` on a core file, before relying on it. A child can't
+un-disable a parent's `-check` except by listing the check again after it.
+`cppcoreguidelines-owning-memory` works in the core because no Qt parent-child
+`new` happens there. `lint:tidy` already requires a reason comment for every
+`-name` in the root `Checks:`; extend that to every `.clang-tidy` under `src/`.
 
-- Names marked above as moved or new (`bugprone-signed-bitwise`,
-  `bugprone-std-exception-baseclass`) are the post-hicpp names; confirm each
-  check exists in the clang the project pins before relying on it (the local
-  clang is 23.1.3). The same goes for `cppcoreguidelines-avoid-do-while` and
-  `bugprone-multiway-paths-covered`. The full list is on the
-  [clang-tidy checks page](https://clang.llvm.org/extra/clang-tidy/checks/list.html).
-- Several of these are already on through the family globs; the point of the
-  child config is the ones the root switches off and that are right in the
-  core: `cppcoreguidelines-owning-memory`,
-  `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`,
-  `readability-function-cognitive-complexity`,
-  `readability-avoid-nested-conditional-operator`. In YAML, a child can't
-  un-disable a parent's `-check` except by listing the check again after it;
-  verify the merged result with `clang-tidy --list-checks` on a core file
-  once, by hand or in a task.
-- `cppcoreguidelines-owning-memory` works in the core because no Qt
-  parent-child `new` happens there.
-- `bugprone-unused-return-value` only knows the functions in its option plus
-  `[[nodiscard]]`-style standard ones. Rely on `[[nodiscard]]` (compiler
-  enforced, already pervasive) and add `-Wunused-result`-style discipline: new
-  fallible functions in ports must carry it. `modernize-use-nodiscard`
-  (already on) flags const members that return values.
-- `lint:tidy` today checks that every `-name` in the root `Checks:` has a reason
-  comment. Extend it to every `.clang-tidy` under `src/`.
-- Cert checks (`cert-*`) and `bugprone-*` stay on everywhere. They are the
-  machine-checkable part of SEI CERT C++, since the `cert-*` checks are
-  aliases of those families.
+clazy runs as `clazy-standalone` over the compilation database, at level 1 plus
+the level 2 checks that are quiet on this code (settle the list on the first
+run, write each exclusion down with its reason). cppcheck runs as
+`cppcheck --std=c++17 --enable=warning,style,performance,portability
+--inline-suppr --error-exitcode=1 --library=qt` over `src/`. Both need a
+package in the Arch CI image and in the contributor setup (CONTRIBUTING.md).
 
-### 5.3 A `lint:core` task for what clang-tidy can't say
+### 5.4 Assertions
 
-A mise task in `.mise/tasks/lint/core`, in the style of `lint:layers`, that
-greps `src/domain` and `src/app` and fails on:
+One macro in `src/domain/contract.h`, the only macro in the core (D2):
+
+```cpp
+// Aborts with the condition, file and line when it doesn't hold, in every build.
+#define ALLOT_EXPECT(cond) \
+    (static_cast<bool>(cond) ? void() : allot::contractViolated(#cond, __FILE__, __LINE__))
+```
+
+`contractViolated` is `[[noreturn]]`, prints one line to stderr and calls
+`std::abort()`. There is no release variant and no switch: a violated
+assertion means the program's own state is wrong, and continuing risks
+corrupting the user's budget data. systemd restarts the daemon and
+`coredumpctl` keeps the core file.
+
+What an assertion is for, and what it is not:
+
+- For: preconditions a caller must meet (a port reference that is valid, an
+  index in range, input already sorted), invariants after a step (totals add
+  up, a window id is known), and postconditions that catch a wrong
+  implementation.
+- Not for: validating data from outside the process (a percent typed by a
+  user, a line in a transcript, a file's contents). That returns `Outcome`. The
+  edges never reach an assertion by passing bad external data.
+- Side-effect free (`bugprone-assert-side-effect`), and meaningful. A reviewer
+  rejects a tautology (`x == x`, `size() >= 0` on an unsigned, a check the
+  line above just made, a condition the type already guarantees).
+- Each assertion gets a test that violates it, run in a child process because
+  it aborts.
+
+Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
+
+- Scope: function and member-function definitions in `src/domain` and
+  `src/app`, headers and sources, excluding generated code and anything under
+  `tests/`.
+- A function is non-trivial when its body has more than 5 lines after
+  dropping braces, blank lines and comments. Accessors, forwarding calls and
+  constructors that only initialise members fall below that.
+- The measure is the count of `ALLOT_EXPECT` uses in non-trivial functions
+  divided by the number of non-trivial functions. The script fails below 2.0
+  and prints per-file figures and the functions with none, for review.
+- The script reads function extents from the compiler's AST (`clang -Xclang
+  -ast-dump=json -fsyntax-only`), not a regex, so the count follows the
+  definitions.
+
+The target is an average, as in Power of Ten; it does not excuse a function
+whose preconditions are plainly unstated.
+
+### 5.5 Dynamic checking
+
+`mise run test:sanitize` runs the tests and a daemon soak under ASan and UBSan
+and is part of CI. TSan for the daemon's threads is a later step. These cover
+the part of CERT and Power of Ten (bounds, lifetime, overflow) that no static
+check proves.
+
+### 5.6 `lint:core`
+
+A grep task in the style of `lint:layers`, over `src/domain` and `src/app`,
+failing on:
 
 - `\bnew\b|\bdelete\b|malloc|calloc|make_unique|make_shared|unique_ptr|shared_ptr`
 - `\bthrow\b|\bcatch\b|\btry\b`
 - `dynamic_cast|typeid|reinterpret_cast|const_cast|qobject_cast`
 - `\bgoto\b|setjmp|longjmp`
 - `#define` other than `ALLOT_EXPECT`, and `#if`/`#ifdef`
-- `<chrono>|<random>|<thread>|<iostream>|<cstdio>|qDebug|qWarning|std::rand`
+- `\bnow\b\(\)|<random>|<thread>|<iostream>|<cstdio>|std::rand`
 - `\bwhile\b|\bdo\b` on a line with no `loop bound:` comment
-- `template\s*<` (review trigger, not a hard ban: allow with a `NOLINT`-style
-  marker comment naming the reason)
+- `template\s*<` with no marker comment naming the reason
 
-A grep is crude (comments and strings can trip it, like the "claude" check in
-`lint:layers`), but it is consistent with how the project already enforces the
-layer rule, and false positives are fixed by rewording.
+It also fails on any `NOLINT` or `cppcheck-suppress` in `src/` that names a
+`D<n>` not present in section 6 of this file on `master`.
 
-### 5.4 Assertion convention
+A grep is crude (comments and strings can trip it); false positives are fixed
+by rewording.
 
-One macro in `src/domain/contract.h`, the only macro in the core:
+### 5.7 MISRA C++:2023 alignment
 
-```cpp
-// True when the condition holds. When it doesn't, a test or debug build aborts
-// with the file and line; a release build returns false and the caller takes
-// its recovery action (an Outcome::failure, an empty result).
-#define ALLOT_EXPECT(cond) ((cond) ? true : allot::contractViolated(#cond, __FILE__, __LINE__))
-```
+No free tool checks MISRA C++:2023 by name: clang-tidy has no `misra-*`
+module, and cppcheck's MISRA addon is for C and needs rule texts you licence
+(cppcheck Premium covers C++:2023). The alignment is by topic, using the free
+checks that cover it, so a reviewer holding the document can audit each row.
 
-```cpp
-Outcome BudgetService::set(const QString &id, int percent) {
-    if (!ALLOT_EXPECT(percent >= 0 && percent <= 100))
-        return Outcome::failure(tr("Percent out of range"));
-    ...
-}
-```
+| MISRA C++:2023 topic | Covered by |
+| --- | --- |
+| Language version (C++17), no undefined or critical unspecified behaviour | `-std=c++17 -Wpedantic`, UBSan/ASan, `clang-analyzer-*`, cppcheck |
+| Unused return values | C7 |
+| Casts: C-style, `reinterpret_cast`, removing `const` | C9, `-Wold-style-cast -Wcast-qual` |
+| Recursion; `goto` | C1 |
+| Dynamic memory, manual management | C3 (D1) |
+| Exceptions | C11 (D4) |
+| Preprocessor, function-like macros | C8 (D2) |
+| Pointers, arrays, bounds | C9, `cppcoreguidelines-pro-bounds-*`, `_GLIBCXX_ASSERTIONS` |
+| `switch` structure, fallthrough | C15 |
+| Unreachable code, invariant conditions, dead stores | `-Wunreachable-code`, `bugprone-*`, `misc-redundant-expression`, cppcheck |
+| Initialisation and scope | C6, `cppcoreguidelines-init-variables` |
+| Inheritance, virtual functions, RTTI | C12, `-Wsuggest-override` |
+| Standard library use (`<cstdio>`, `abort`, `getenv`, ...) | C14 |
 
-This matches Power of Ten R5 ("explicit recovery action", side-effect free,
-boolean) and keeps a long-running daemon from aborting on its user's data in
-release. `contractViolated` lives in `domain/contract.cpp`; whether it aborts
-is a compile definition set by the unit-test and sanitizer builds
-(`ALLOT_STRICT`), not an `#ifdef` in the core. `bugprone-assert-side-effect`
-checks that the expression has no side effects.
+The rule-number column is filled in once the maintainer holds the document
+(section 7). Topics no free check reaches are listed there as open.
 
-### 5.5 Dynamic checking and other analysers
+### 5.8 Where each Power of Ten rule is checked
 
-- Sanitizers: the `ci-sanitizers` worktree already has a commit (46198e3) that runs
-  the tests and a daemon soak under ASan and UBSan. Land that, then consider
-  TSan for the daemon's threads. They cover the part of CERT and Power of Ten
-  (bounds, lifetime, overflow) that no static check proves.
-- Library hardening for the test and sanitizer builds: `-D_GLIBCXX_ASSERTIONS`
-  (libstdc++ checks `operator[]`, `front`, `back`). Not verified here; try it.
-- cppcheck, optional: `cppcheck --std=c++17 --enable=warning,performance,portability
-  --inline-suppr --error-exitcode=1 --library=qt src/domain src/app`. It finds
-  some things clang-tidy doesn't (and `unusedFunction` needs whole-program mode).
-  The free MISRA addon is C only in practice; don't add it for C++.
-- clazy, optional, edges especially: `clazy-standalone -checks=level1 -p
-  build/compdb`. Its `detaching-temporary` and `range-loop-detach` serve the
-  "high performance" half (Qt's implicit sharing makes accidental copies
-  expensive); `old-style-connect` serves the signals and slots rule.
-  Needs `clazy` installed next to clang, like clang-tidy now.
+| P10 | Compiler | clang-tidy / clazy / cppcheck | Scripts and other |
+| --- | --- | --- | --- |
+| R1 control flow | | `misc-no-recursion`, `cppcoreguidelines-avoid-goto` | `lint:core` |
+| R2 loop bounds | | `bugprone-infinite-loop` | `lint:core` (`loop bound:`), review |
+| R3 heap after init | `-Walloca -Wvla` | `cppcoreguidelines-no-malloc`, `-owning-memory`, `performance-*`, clazy | `lint:core`, ASan, review of D1 |
+| R4 function size | `-Wframe-larger-than` | `readability-function-size`, cognitive complexity | |
+| R5 assertions | | `bugprone-assert-side-effect` | `lint:assertions`, review for tautologies |
+| R6 scope | `-Wshadow` | `misc-const-correctness`, `cppcoreguidelines-avoid-non-const-global-variables` | |
+| R7 return values | `-Wunused-result` via `[[nodiscard]]` | `bugprone-unused-return-value`, `modernize-use-nodiscard` | |
+| R8 preprocessor | `-Wundef` | `cppcoreguidelines-macro-usage` | `lint:core` |
+| R9 pointers | `-Wold-style-cast -Wcast-align -Wcast-qual` | `cppcoreguidelines-pro-type-*`, `-pro-bounds-*` | `lint:core` |
+| R10 warnings | `-Wall -Wextra -Werror` | `WarningsAsErrors: '*'`, cppcheck, clazy | sanitizers |
 
-### 5.6 Per-file mapping, in short
+## 6. Deviations
 
-| Power of Ten | Compiler | clang-tidy | lint:core | Other |
-| --- | --- | --- | --- | --- |
-| R1 control flow | | `misc-no-recursion`, `cppcoreguidelines-avoid-goto` | goto, setjmp | |
-| R2 loop bounds | | `bugprone-infinite-loop` | `while`/`do` needs `loop bound:` | review |
-| R3 no heap after init | `-Walloca -Wvla` | `cppcoreguidelines-no-malloc`, `-owning-memory`, `performance-*` | `new`, smart pointers | ASan, review |
-| R4 function size | `-Wframe-larger-than` | `readability-function-size`, cognitive complexity | | |
-| R5 assertions | | `bugprone-assert-side-effect` | | density by review or a script that counts `ALLOT_EXPECT` per function |
-| R6 scope | `-Wshadow` | `misc-const-correctness`, `cppcoreguidelines-avoid-non-const-global-variables` | | |
-| R7 return values | `-Wunused-result` via `[[nodiscard]]` | `bugprone-unused-return-value`, `modernize-use-nodiscard` | | |
-| R8 preprocessor | `-Wundef` | `cppcoreguidelines-macro-usage` | `#define`, `#if` | |
-| R9 pointers | `-Wold-style-cast -Wcast-align -Wcast-qual` | `cppcoreguidelines-pro-type-*`, `-pro-bounds-*` | casts | |
-| R10 warnings | `-Wall -Wextra -Werror`... | `WarningsAsErrors: '*'` | | sanitizers, cppcheck |
+A deviation is a numbered entry here with its rule, scope, reason and risk
+control. A `NOLINT(check): D<n>, reason` (or `cppcheck-suppress id // D<n>`)
+on one line refers to it. An entry exists only once the maintainer has merged
+it; a new one arrives in its own pull request, and `lint:core` fails on a
+suppression that names a number `master` doesn't have. Keep the list short:
+a deviation that stops being needed is deleted.
 
-## 6. What the current code needs
+**D1. Dynamic allocation after initialisation.**
+Rule: Power of Ten R3, JSF AV 206, MISRA's dynamic-memory rules. Scope: core.
+Reason: a desktop daemon reads logs of unbounded size, so its containers can't
+be sized at start-up. Risk control: no `new`/`delete`/smart pointers; owning
+containers are standard containers that `reserve` up front; no allocation
+inside a per-sample loop; ASan and the daemon soak watch for growth.
 
-A read-only skim of `src/domain` and `src/app` (about 2,600 lines, 31 files; no build or run):
+**D2. The `ALLOT_EXPECT` macro.**
+Rule: P10 R8, MISRA's function-like-macro rule. Scope: `src/domain/contract.h`
+and its uses. Reason: C++17 has no `std::source_location`, so the macro is the
+one way to report the condition text, file and line. Risk control: it is the
+only macro in the core; its argument is evaluated once and must be side-effect
+free (`bugprone-assert-side-effect`).
 
-| Rule | State today | Work |
-| --- | --- | --- |
-| C1 recursion, goto | None seen | Turn the check on; probably zero findings |
-| C2 loops | 98 loops; 59 range-for, about 39 iterator loops over a Qt container (bounded by the container), 1 `while` in `Budgets::mergedInto` (a breadth-first walk bounded by the merge map but not obviously so) | Small: add a `loop bound:` comment, or a counted bound like `Budgets::resolve` has. The iterator loops are fine under C2 (they end at `end()`), but `modernize-loop-convert` style rewrites are cheap |
-| C3 allocation, ownership | No `new`, `delete` or smart pointers in the core (the grep hits are the word "new" in comments). Ports are references. Qt value types allocate (D1). 3 `std::function` | Nothing to change, apart from D1 and the `std::function` question |
-| C4 function size | Only two functions over 40 lines: `fillWindow` (45) and `ReportService::build` (144) | One real refactor: split `build` into steps. Cognitive complexity may flag a few more once it is on (it is off today) |
-| C5 assertions | Zero in all of `src` (no `assert`, `Q_ASSERT`, nothing) | The largest item: add `ALLOT_EXPECT` to the preconditions of the roughly 100 to 150 non-trivial core functions; mechanical, but each needs thought about the recovery action. Pair with tests that violate each |
-| C6 scope, const | Already enforced by `misc-const-correctness` (readability and cppcoreguidelines families) | None |
-| C7 return values | 90 `[[nodiscard]]` in the core; `Outcome` carries errors; `Budgets::merge(..., QString *error)` is an out-parameter returning bool | Small: `merge` to `Outcome`; confirm every fallible port method is `[[nodiscard]]` |
-| C8 macros | None (`#define` count is 0) | Add `ALLOT_EXPECT` only |
-| C9 pointers, casts | 6 non-owning `const T *` lookup returns (`Report::window`, `Report::find`, `Integration::part`, `ProviderInfo::window`...) and one `QString *error` | Fine as is under C9; optionally return `std::optional`/reference-wrapper to be stricter |
-| C10 warnings | Already `-Werror` plus tidy as errors | Add the extra flags in 5.1; expect a handful of fixes |
-| C11 exceptions | None anywhere in `src` | Add the grep check only |
-| C12 RTTI | `qobject_cast`/`dynamic_cast` only in `main.cpp` and `infra/omarchy/translator.cpp` (edges) | None in the core |
-| C13 templates | None | None |
-| C14 no I/O | `lint:layers` already blocks the Qt I/O headers | Add `<chrono>`, `<random>`, `<thread>`, `<iostream>`, `qDebug` to the pattern list |
+**D3. Qt types and Qt's macros at the edges.**
+Rule: the std-only rule (C14) and, for `new QObject(parent)`, C3 and
+`cppcoreguidelines-owning-memory`. Scope: `src/infra`, `src/cli`, `src/mcp`,
+`src/ui`, `src/runtime.*`, `main.cpp`. Reason: the libraries the adapters wrap
+are Qt's; `Q_OBJECT`, `Q_PROPERTY`, `Q_INVOKABLE` and signal/slot syntax are
+macros moc needs, and Qt owns a child created with a parent. Risk control:
+ownership by parent only, one conversion layer per port, nothing Qt-typed
+crosses into the core, moc output excluded from checks.
 
-Rough size: tooling (child `.clang-tidy`, `lint:core`, flags, `lint:tidy`
-extension) is one small PR; the `ReportService::build` split is one
-refactor; the assertion pass is the bulk, perhaps 100 to 150 edits plus
-tests, in one or two PRs by area. Edges: the edges aren't audited here beyond
-confirming there are no `throw`, `catch` or `try` anywhere in `src`; the
-sanitizer CI is already in flight on its own branch.
+**D4. Exceptions at the adapter boundary.**
+Rule: C11, MISRA's exception rules. Scope: the edges. Reason: Qt and the
+standard library can throw (`bad_alloc`, library errors) and the core can't
+unwind. Risk control: our code never throws; a `try`/`catch` exists only at an
+adapter boundary and converts to `Outcome`; callbacks into the core don't
+throw; no `catch (...)` that swallows without converting.
 
-## 7. Open questions
+Not deviations, because the standards allow them: early return (Power of Ten
+and MISRA C++:2023 don't require a single exit), pointer-to-member `connect`.
 
-1. Qt value types in the core (D1). Keep `QString`/`QVector`/`QHash` in the
-   domain and live with "no allocation per sample", or move the domain to
-   `std::string`/`std::vector`/`std::array` so the core could one day build with
-   no Qt at all? The first is days of work; the second is a rewrite of every
-   port signature and its tests.
-2. Exceptions: lint-only ban (cheap, enough today), or also compile with
-   `-fno-exceptions`? Qt's own doc says out-of-memory is then undefined
-   behaviour, and the Arch Qt package is built with exceptions, so this is a
-   risk to weigh, not a free win. Recommendation: lint-only.
-3. Assertion density: Power of Ten says two per function on average, written
-   for C functions of up to 60 lines. Many core functions are three-line
-   accessors. Target "every non-trivial function states its preconditions", or
-   a measured average across functions over 5 statements?
-4. Release behaviour of `ALLOT_EXPECT`: return false and recover (proposed), or
-   abort in all builds like a hardware watchdog? A daemon that holds a user's
-   budget data argues for recovery.
-5. Is the aim a defensible claim ("follows JPL Power of Ten adapted to C++17,
-   with documented deviations") or an auditable one (MISRA C++:2023
-   compliance)? The second needs the paid standard and a paid checker, and the
-   Qt types and moc code need a formal deviation record. I'd say the first.
-6. Edge strictness: should the cli, mcp and infra layers also get cognitive
-   complexity and function-size limits (the CLI command handlers and test
-   cases are the stated reason they are off today)? Proposal: no, but cap new
-   functions at 100 lines.
-7. Extra analysers: add cppcheck and clazy, or keep the toolchain to what the
-   `clang` package already provides? Each adds an install step to the Arch CI
-   image and the contributor setup.
-8. Should `ReportService::build` be refactored first as the proof that C4 is
-   achievable, before turning the check on?
-9. The JSF `will`/`shall` ladder with approval by lead and product manager
-   (AV 4 to 6) is overkill for a small project. Is "a written deviation in
-   this file, approved in review" enough?
+## 7. Pending for the maintainer
+
+- A copy of MISRA C++:2023 (single-user licence). With it: fill the rule
+  numbers in 5.7, and list the topics no free check reaches.
+- A qualified checker, if a compliance claim is wanted. Commercial options that
+  cover MISRA C++:2023: Cppcheck Premium, Axivion, Polyspace, Helix QAC,
+  Parasoft, Klocwork, SonarQube Enterprise. Until then the project claims
+  "aligned with MISRA C++:2023 by topic, checked by clang-tidy, clazy and
+  cppcheck", never "compliant".
+
+## 8. Adoption plan
+
+In order; each step is its own pull request and turns its checks on when it
+lands.
+
+1. Move the core to `std::`, port by port (`Clock`, the stores and ledgers,
+   `UsageReader`/`UsageWriter`, `Provider` and its sources, then the value
+   types and services), with the conversion in each adapter. `lint:layers`
+   keeps the Qt ban until step 2 makes it structural.
+2. Build `src/domain` and `src/app` as the `allot-core` static library with
+   `-fno-exceptions -fno-rtti` and no Qt include path; add `lint:core` and the
+   core `.clang-tidy` files; turn the 60-line, parameter, nesting and
+   complexity limits on for the core.
+3. Add `ALLOT_EXPECT`, `contract.h`, the death-test helper, and
+   `lint:assertions`; add assertions function by function (by area, one or
+   two PRs) until the average reaches 2.0, then make the script fail CI.
+4. Add `lint:clazy` and `lint:cppcheck` to `mise run lint`, the CI image and
+   CONTRIBUTING.md; fix or document what they find.
+5. Turn the function-size and complexity limits on for the edges; split the
+   functions over them. Add the extra compiler flags (5.1) alongside.
+6. MISRA checker and rule-number mapping: pending the maintainer's purchase
+   (section 7).
