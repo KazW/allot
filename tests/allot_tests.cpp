@@ -1425,6 +1425,41 @@ class AllotTests : public QObject {
         QVERIFY2(a + b <= 50.0 + 1e-9, qPrintable(QString("%1 + %2 is over the plan's 50").arg(a).arg(b)));
     }
 
+    // Held shares, the default budget and the reserve work on the same report:
+    // a project's held share still counts toward its budget, and the reserve
+    // line comes from the window total, not from any one project.
+    void heldSharesAndTheReserveCompose() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        Budgets budgets;
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 30}}));
+        budgets.setReserve(Budget::of({{"fake.week", 20}}));
+        budgets.setReserveUser("/p/a", true);
+        w.step(1, "/p/a", 1, 40);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        QCOMPARE(reports.build(budgets).find("/p/a")->usage("fake.week").percent, 40.0);
+        w.step(2, "/p/b", 1, 10);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const Report r = reports.build(budgets);
+        const WindowState *week = r.window("fake.week");
+        QVERIFY(week);
+        // The line is 100 - 20 of the window total; the plan is at 50.
+        QCOMPARE(week->reserve, 20.0);
+        QCOMPARE(week->reserveLine(), 80.0);
+        QCOMPARE(week->reserveState(), QString("ok"));
+        const WindowUsage a = r.find("/p/a")->usage("fake.week");
+        const WindowUsage b = r.find("/p/b")->usage("fake.week");
+        // A's held share is still over its default budget.
+        QVERIFY(a.percent >= 40.0 - 1e-9);
+        QVERIFY(a.budgetDefault);
+        QCOMPARE(a.state(), QString("over"));
+        QCOMPARE(b.budget, 30.0);
+        QCOMPARE(b.reserveRoom, 80.0 - week->current);
+        // A reserve user is held back by its own budget alone.
+        QCOMPARE(a.reserveRoom, -1.0);
+    }
+
     // Resets drift between sources: a window that starts later than before is
     // still the same one, and what a project sent in the part that dropped out
     // must not hide the usage that comes next.
