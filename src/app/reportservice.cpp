@@ -89,16 +89,16 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
     const QString &account = in.account;
     const WindowSpec &window = in.window;
     const QVector<Row> &rows = in.rows;
-    const CachedFit cached = cache.load(provider, account, window.id);
+    const CachedFit cached = cache.load(provider, account, toQt(window.id));
     if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.isEmpty())
         return cached.fit;
     QVector<Sample> samples;
     samples.reserve(rows.size());
     for (const auto &r : rows)
-        if (window.counts(r.family))
+        if (window.counts(toStd(r.family)))
             samples.append({r.ts, r.family, r.units});
     const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
-    cache.save(provider, account, window.id, {fit, now});
+    cache.save(provider, account, toQt(window.id), {fit, now});
     return fit;
 }
 
@@ -286,7 +286,7 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
 std::int64_t startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, std::int64_t since, std::int64_t now) {
     QVector<std::int64_t> times;
     for (const auto &r : rows)
-        if (r.ts >= since && r.ts <= now && spec.counts(r.family))
+        if (r.ts >= since && r.ts <= now && spec.counts(toStd(r.family)))
             times.append(r.ts);
     std::sort(times.begin(), times.end());
     std::int64_t start = since;
@@ -306,11 +306,11 @@ CalibrationData ReportService::calibrationData(const QString &account, const Win
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
-    const QString provider = m_provider.info().id;
+    const QString provider = toQt(m_provider.info().id);
     const AccountScope scope{provider, account, attribution};
-    data.readings = loadReadings(m_reader, scope, window.id, since);
+    data.readings = loadReadings(m_reader, scope, toQt(window.id), since);
     for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
-        if (window.counts(r.family))
+        if (window.counts(toStd(r.family)))
             data.samples.append({r.ts, r.family, r.units});
     return data;
 }
@@ -364,7 +364,7 @@ Report startReport(const BuildContext &ctx) {
 }
 
 void addTotals(const BuildContext &ctx, Projects &projects) {
-    for (const ProjectTotal &t : ctx.reader.projectTotals(toStd(ctx.provider.info().id))) {
+    for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
         // A merged project's history counts under the project it was merged into.
         const QString path = ctx.budgets.resolve(toQt(t.project));
         ProjectUsage &p = projects[path];
@@ -418,7 +418,7 @@ Projects collectProjects(const BuildContext &ctx) {
 
 // Fits the window and reads its state off the readings.
 void readWindow(const BuildContext &ctx, WindowState &w, const QVector<Reading> &readings) {
-    const QString provider = ctx.provider.info().id;
+    const QString provider = toQt(ctx.provider.info().id);
     w.fit = cachedFit(ctx.cache, {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows},
                       ctx.now, ctx.request.refit);
     fillWindow(w, readings, ctx.now);
@@ -443,13 +443,13 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
     // between sources, so count units from that same boundary.
     const bool trackable = w.resetsAt > 0;
     if (trackable)
-        t.before = ctx.cache.loadShares(ctx.provider.info().id, ctx.account, w.spec.id);
+        t.before = ctx.cache.loadShares(toQt(ctx.provider.info().id), ctx.account, toQt(w.spec.id));
     if (t.before.failed)
         reportShareFailure(false);
     const std::int64_t unitsFrom =
         t.before.start > 0 && std::llabs(t.before.start - w.start) <= 2LL * 3600 * 1000 ? t.before.start : w.start;
     for (const auto &r : *ctx.rows) {
-        if (r.ts > ctx.now || !w.spec.counts(r.family))
+        if (r.ts > ctx.now || !w.spec.counts(toStd(r.family)))
             continue;
         if (r.ts >= unitsFrom)
             t.units[r.origin][r.family] += r.units;
@@ -462,7 +462,7 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         if (r.ts > w.readingAt)
             t.sinceReading += pct;
         ProjectUsage &p = projects[r.project];
-        p.windows[w.spec.id].tokens += r.tokens;
+        p.windows[toQt(w.spec.id)].tokens += r.tokens;
         if (w.spec.primary)
             p.primaryByModel[r.model] += r.tokens;
     }
@@ -504,8 +504,8 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
     // the reading leaves first, and what is saved is what later reports
     // will see.
     if (!(held == t.before)) {
-        const WindowShares saved =
-            ctx.cache.saveShares(ctx.provider.info().id, ctx.account, w.spec.id, held, w.known ? w.current : -1);
+        const WindowShares saved = ctx.cache.saveShares(toQt(ctx.provider.info().id), ctx.account, toQt(w.spec.id),
+                                                        held, w.known ? w.current : -1);
         if (saved.failed)
             reportShareFailure(true);
         else
@@ -518,8 +518,8 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
 // account has the window, like a followed share.
 void applyReserve(const BuildContext &ctx, WindowState &w) {
     const Budget reserve = ctx.budgets.reserve();
-    w.reserve = reserve.effective(w.spec.id, ctx.primaryId);
-    if (reserve.follows(w.spec.id, ctx.primaryId)) {
+    w.reserve = reserve.effective(toQt(w.spec.id), ctx.primaryId);
+    if (reserve.follows(toQt(w.spec.id), ctx.primaryId)) {
         if (w.available())
             w.reserveFollows = ctx.primaryId;
         else
@@ -532,8 +532,8 @@ void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &p
     const Budgets::Applied applied = ctx.budgets.applied(path);
     u.budgetDefault = applied.byDefault;
     const Budget b = applied.budget;
-    u.budget = b.effective(w.spec.id, ctx.primaryId);
-    if (b.follows(w.spec.id, ctx.primaryId)) {
+    u.budget = b.effective(toQt(w.spec.id), ctx.primaryId);
+    if (b.follows(toQt(w.spec.id), ctx.primaryId)) {
         // A followed share holds only where the account has the window.
         if (w.available())
             u.budgetFollows = ctx.primaryId;
@@ -569,7 +569,7 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     const QString reserveState = w.reserveState();
     double given = 0;
     for (auto it = projects.begin(); it != projects.end(); ++it) {
-        WindowUsage &u = it->windows[w.spec.id];
+        WindowUsage &u = it->windows[toQt(w.spec.id)];
         u.percent =
             held ? heldPercent(ctx.budgets, *held, it.key()) : (scale < 0 ? -1 : t.estimate.value(it.key()) * scale);
         if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
@@ -583,9 +583,9 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
 }
 
 void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
-    const QString provider = ctx.provider.info().id;
-    const QVector<Reading> readings = loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec.id,
-                                                   ctx.now - (30LL * 24 * 3600 * 1000));
+    const QString provider = toQt(ctx.provider.info().id);
+    const QVector<Reading> readings = loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution},
+                                                   toQt(w.spec.id), ctx.now - (30LL * 24 * 3600 * 1000));
     readWindow(ctx, w, readings);
     const Tally tally = tallyWindow(ctx, w, projects);
     const double scale = scaleWindow(w, tally);
@@ -624,11 +624,11 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
-    const QString provider = m_provider.info().id;
+    const QString provider = toQt(m_provider.info().id);
     const QVector<Row> rows =
         loadRows(m_reader, {provider, account, attribution}, now - (31LL * 24 * 3600 * 1000), &budgets);
     const BuildContext ctx{m_provider, m_reader,    m_cache, m_names, budgets,
-                           request,    attribution, &rows,   account, m_provider.info().primary().id,
+                           request,    attribution, &rows,   account, toQt(m_provider.info().primary().id),
                            now};
     Report report = startReport(ctx);
     Projects projects = collectProjects(ctx);

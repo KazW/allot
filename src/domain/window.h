@@ -1,10 +1,9 @@
 #pragma once
 
-#include <QHash>
-#include <QString>
-#include <QStringList>
-#include <QVector>
 #include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
 
 // One limit window a plan has: how long it is, how it resets, and what to call
 // it. A provider declares its windows; nothing else knows which exist.
@@ -26,26 +25,26 @@ struct WindowSpec {
         WhenUsed   // once a reading of it is above 0%
     };
 
-    QString id;               // "weekly"
-    QString label;            // how lists and sentences name it: "weekly"
-    QString shortLabel;       // for narrow places, such as a status line: "wk"
-    QString title;            // how a sentence names it when the label would read wrong ("Codex"); empty: the label
-    QString limitName;        // "weekly" in "40% of the plan's weekly limit used"
-    QString budgetName;       // what a budget field is for: "Weekly limit"
-    QString hint;             // one sentence of guidance for an agent reading the status
+    std::string id;           // "weekly"
+    std::string label;        // how lists and sentences name it: "weekly"
+    std::string shortLabel;   // for narrow places, such as a status line: "wk"
+    std::string title;        // how a sentence names it when the label would read wrong ("Codex"); empty: the label
+    std::string limitName;    // "weekly" in "40% of the plan's weekly limit used"
+    std::string budgetName;   // what a budget field is for: "Weekly limit"
+    std::string hint;         // one sentence of guidance for an agent reading the status
     std::int64_t length = 0;  // ms
     Reset reset = Reset::Scheduled;
     Show show = Show::Always;
     // Only responses of a model family starting with this count towards the
     // window (a provider's per-model allowance); empty: every response.
-    QString modelFilter;
+    std::string modelFilter;
     // The provider's main window: it names the account a reset belongs to,
     // orders the projects, and is the one the by-model breakdown is of.
     bool primary = false;
 
-    [[nodiscard]] QString name() const { return title.isEmpty() ? label : title; }
-    [[nodiscard]] bool counts(const QString &family) const {
-        return modelFilter.isEmpty() || family.startsWith(modelFilter);
+    [[nodiscard]] std::string name() const { return title.empty() ? label : title; }
+    [[nodiscard]] bool counts(const std::string &family) const {
+        return modelFilter.empty() || family.compare(0, modelFilter.size(), modelFilter) == 0;
     }
 };
 
@@ -54,20 +53,23 @@ struct WindowSpec {
 // seen enough readings to fit its own, and how a family it hasn't seen is
 // scaled from the ones it has.
 struct Prices {
-    QHash<QString, double> byFamily;
+    std::map<std::string, double> byFamily;
     double fallback = 1;  // for a family not listed
-    [[nodiscard]] double of(const QString &family) const { return byFamily.value(family, fallback); }
+    [[nodiscard]] double of(const std::string &family) const {
+        const auto found = byFamily.find(family);
+        return found != byFamily.end() ? found->second : fallback;
+    }
 };
 
 // What a provider is, as far as the rest of allot needs to know.
 struct ProviderInfo {
-    QString id;        // "codex": stored with every row
-    QString name;      // "Codex CLI": what to call the agent
-    QString planName;  // "Codex plan": what its limits are the limits of
-    QVector<WindowSpec> windows;
+    std::string id;        // "codex": stored with every row
+    std::string name;      // "Codex CLI": what to call the agent
+    std::string planName;  // "Codex plan": what its limits are the limits of
+    std::vector<WindowSpec> windows;
     Prices prices;
 
-    [[nodiscard]] const WindowSpec *window(const QString &windowId) const {
+    [[nodiscard]] const WindowSpec *window(const std::string &windowId) const {
         for (const WindowSpec &w : windows)
             if (w.id == windowId)
                 return &w;
@@ -78,6 +80,6 @@ struct ProviderInfo {
         for (const WindowSpec &w : windows)
             if (w.primary)
                 return w;
-        return windows.first();
+        return windows.front();
     }
 };

@@ -1,4 +1,5 @@
 #include "app/budgetrules.h"
+#include "qtstd.h"
 
 namespace {
 QString pct(double value) { return QString::number(value, 'f', 1) + "%"; }
@@ -8,19 +9,19 @@ QString est(double value) { return value < 0 ? QStringLiteral("–") : "~" + pct
 QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &report, const ProjectUsage &project) {
     QVector<Ruling> found;
     for (const WindowSpec &w : provider.windows) {
-        const WindowUsage u = project.usage(w.id);
-        const WindowState *state = report.window(w.id);
+        const WindowUsage u = project.usage(toQt(w.id));
+        const WindowState *state = report.window(toQt(w.id));
         const QString budgetState = u.budgetState();
         if (budgetState == "over" || budgetState == "near") {
             Ruling r;
             r.rule = u.budgetDefault ? "default" : "own";
-            r.window = w.id;
+            r.window = toQt(w.id);
             r.blocked = budgetState == "over";
             r.measure = QStringLiteral("%1 of the plan's %2 limit used, %3 budget %4")
-                            .arg(est(u.percent), w.limitName, u.budgetDefault ? "default" : "own", pct(u.budget));
+                            .arg(est(u.percent), toQt(w.limitName), u.budgetDefault ? "default" : "own", pct(u.budget));
             // The flag names the window whose number is the budget: the
             // primary one when this window follows it.
-            const QString flag = u.budgetFollows.isEmpty() ? w.id : u.budgetFollows;
+            const QString flag = u.budgetFollows.isEmpty() ? toQt(w.id) : u.budgetFollows;
             r.advice = u.budgetDefault
                            ? QStringLiteral("That is the default budget of every project without its own: give this "
                                             "one its own in the allot app or with `allot budget set %1 --%2 N`, or "
@@ -34,13 +35,13 @@ QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &r
         if (state && (u.reserve == "reached" || u.reserve == "near")) {
             Ruling r;
             r.rule = "reserve";
-            r.window = w.id;
+            r.window = toQt(w.id);
             r.blocked = u.reserve == "reached";
             r.measure = QStringLiteral("the plan's %1 limit is at %2, and the last %3 of it is held in reserve")
-                            .arg(w.limitName, pct(state->current), pct(state->reserve));
+                            .arg(toQt(w.limitName), pct(state->current), pct(state->reserve));
             r.advice = QStringLiteral("Let this project use the reserve with `allot reserve allow %1`, or lower the "
                                       "reserve with `allot reserve set --%2 N` (`allot reserve clear` removes it).")
-                           .arg(project.path, state->reserveFollows.isEmpty() ? w.id : state->reserveFollows);
+                           .arg(project.path, state->reserveFollows.isEmpty() ? toQt(w.id) : state->reserveFollows);
             found.append(r);
         }
     }

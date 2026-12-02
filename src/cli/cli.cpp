@@ -76,11 +76,11 @@ QByteArray readStdin() {
 // "  weekly 25.0%  session 25.0% (follows weekly)": a budget's share in each
 // window, and which of them follow the primary window's.
 QString budgetText(const ProviderInfo &provider, const Budget &budget) {
-    const QString primary = provider.primary().id;
+    const QString primary = toQt(provider.primary().id);
     QString text;
     for (const WindowSpec &w : provider.windows) {
-        text += "  " + w.label + " " + pct(budget.effective(w.id, primary));
-        if (budget.follows(w.id, primary))
+        text += "  " + toQt(w.label) + " " + pct(budget.effective(toQt(w.id), primary));
+        if (budget.follows(toQt(w.id), primary))
             text += " (follows " + provider.primary().label + ")";
     }
     return text;
@@ -89,16 +89,16 @@ QString budgetText(const ProviderInfo &provider, const Budget &budget) {
 // The budget's shares as {id: {"percent", "source": "explicit"|"follows"|null, "follows": id}}:
 // the share that applies in each window and where it comes from.
 QJsonObject sharesJson(const ProviderInfo &provider, const Budget &budget) {
-    const QString primary = provider.primary().id;
+    const QString primary = toQt(provider.primary().id);
     QJsonObject o;
     for (const WindowSpec &w : provider.windows) {
-        const double percent = budget.effective(w.id, primary);
+        const double percent = budget.effective(toQt(w.id), primary);
         QJsonObject share{{"percent", percent < 0 ? QJsonValue() : QJsonValue(percent)}};
-        const bool follows = budget.follows(w.id, primary);
+        const bool follows = budget.follows(toQt(w.id), primary);
         share.insert("source", percent < 0 ? QJsonValue() : QJsonValue(follows ? "follows" : "explicit"));
         if (follows)
             share.insert("follows", primary);
-        o.insert(w.id, share);
+        o.insert(toQt(w.id), share);
     }
     return o;
 }
@@ -106,7 +106,7 @@ QJsonObject sharesJson(const ProviderInfo &provider, const Budget &budget) {
 QStringList windowIds(const ProviderInfo &provider) {
     QStringList ids;
     for (const WindowSpec &w : provider.windows)
-        ids << w.id;
+        ids << toQt(w.id);
     return ids;
 }
 
@@ -129,14 +129,14 @@ QString parseShares(const ProviderInfo &provider, const QStringList &args, bool 
     for (const WindowSpec &w : provider.windows) {
         const qsizetype at = args.indexOf("--" + w.id);
         if (at >= 0)
-            wanted.append({w.id, args.value(at + 1)});
+            wanted.append({toQt(w.id), args.value(at + 1)});
     }
     for (qsizetype at = args.indexOf("--window"); at >= 0; at = args.indexOf("--window", at + 1)) {
         if (at + 1 >= args.size())
             return "--window takes ID=PERCENT, with ID one of " + windowIds(provider).join(", ");
         const QString given = args.value(at + 1);
         const QString id = given.section('=', 0, 0);
-        if (!provider.window(id))
+        if (!provider.window(toStd(id)))
             return "--window takes ID=PERCENT, with ID one of " + windowIds(provider).join(", ");
         wanted.append({id, given.section('=', 1)});
     }
@@ -176,10 +176,10 @@ void usage() {
         flags += " [--" + w.id + " N]";
     QStringList ids;
     for (const WindowSpec &w : info.windows)
-        ids << w.id;
-    const QString p = info.id;
+        ids << toQt(w.id);
+    const QString p = toQt(info.id);
     const QString text =
-        "allot – each project's share of your " + info.planName
+        "allot – each project's share of your " + toQt(info.planName)
         + "\n\n"
           "Usage:\n"
         + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
@@ -188,14 +188,14 @@ void usage() {
         + "DATE the week holding it (weeks follow the account's resets)\n"
         + line("accounts [--json]", "The accounts and their plans")
         + line("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
-        + ids.join(", ") + "\n" + pad + "A window left unset follows the " + info.primary().label
+        + ids.join(", ") + "\n" + pad + "A window left unset follows the " + toQt(info.primary().label)
         + " share; `--ID clear` goes back to that\n" + line("budget clear DIR", "Remove a project's budget")
         + line("budget list [--json]", "Every budget") + line("budget default" + flags + " [--json]") + pad
         + "The budget of every project without its own (no flags: show it)\n"
         + line("budget default clear", "Back to no cap for projects without a budget")
         + line("reserve set" + flags + " [--json]") + pad
         + "Hold N% of a window back: once the plan reaches 100% minus it,\n" + pad
-        + "only reserve users may go on (windows follow the " + info.primary().label + " one)\n"
+        + "only reserve users may go on (windows follow the " + toQt(info.primary().label) + " one)\n"
         + line("reserve clear", "No reserve") + line("reserve allow DIR", "DIR may use the reserve (e.g. system work)")
         + line("reserve disallow DIR", "Take that back") + line("reserve [list] [--json]", "The reserve and its users")
         + line("project rename DIR NAME", "Show NAME for a project instead of its folder name")
@@ -208,11 +208,11 @@ void usage() {
         + "them against the limits the account actually hit\n" + line(p + " setup [--replace-statusline]") + pad
         + "Register the MCP server, hook, and status line\n" + line(p + " remove", "Undo " + p + " setup")
         + line("bar install | remove", "Put allot's widget on the Omarchy bar, or take it off")
-        + line(p + " status [--json]", "Whether " + info.name + " is connected")
+        + line(p + " status [--json]", "Whether " + toQt(info.name) + " is connected")
         + line("daemon", "Background service (systemctl --user enable --now allot)")
         + "\n"
           "Run by "
-        + info.name + ", not by hand:\n" + line("statusline", "Status line: records the plan's readings")
+        + toQt(info.name) + ", not by hand:\n" + line("statusline", "Status line: records the plan's readings")
         + line("hook", "UserPromptSubmit hook: blocks prompts over budget")
         + line("mcp", "MCP server with the budget tools and skill");
     out() << text << Qt::flush;
@@ -222,16 +222,16 @@ void printProject(const Report &r, const ProjectUsage &p) {
     out() << p.name << "  " << p.path << "\n";
     qsizetype labelWidth = 0;
     for (const WindowState &w : r.windows)
-        labelWidth = std::max(labelWidth, w.spec.label.size());
+        labelWidth = std::max(labelWidth, toQt(w.spec.label).size());
     for (const WindowState &w : r.windows) {
         if (!p.lists(w))
             continue;
-        const WindowUsage u = p.usage(w.spec.id);
-        out() << "  " << w.spec.label.leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
+        const WindowUsage u = p.usage(toQt(w.spec.id));
+        out() << "  " << toQt(w.spec.label).leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
         if (u.budget >= 0) {
             out() << " · " << (u.budgetDefault ? "default " : "") << "budget " << pct(u.budget);
             if (const WindowState *followed = u.budgetFollows.isEmpty() ? nullptr : r.window(u.budgetFollows))
-                out() << " (follows " << followed->spec.label << ")";
+                out() << " (follows " << toQt(followed->spec.label) << ")";
             out() << "  " << u.state();
         }
         if (!u.reserve.isEmpty())
@@ -242,7 +242,7 @@ void printProject(const Report &r, const ProjectUsage &p) {
     if (p.reserveUser
         && std::any_of(r.windows.begin(), r.windows.end(), [](const WindowState &w) { return w.reserve >= 0; }))
         out() << "  reserve user: may go on into the plan's reserve\n";
-    const Tokens &t = p.usage(r.primary().spec.id).tokens;
+    const Tokens &t = p.usage(toQt(r.primary().spec.id)).tokens;
     out() << "  this week " << tokens(t.output) << " out · " << tokens(t.input) << " in · "
           << tokens(t.cacheWrite5m + t.cacheWrite1h) << " cache write · " << tokens(t.cacheRead) << " cache read\n";
 }
@@ -253,20 +253,22 @@ void printPlan(const Report &r, const ProviderInfo &provider) {
     const QVector<const WindowState *> shown = r.shownWindows();
     out() << "Plan     ";
     for (const WindowState *w : shown)
-        out() << (w == shown.first() ? " " : "   ") << w->spec.label << " " << pct(w->current) << " (resets "
+        out() << (w == shown.first() ? " " : "   ") << toQt(w->spec.label) << " " << pct(w->current) << " (resets "
               << when(w->resetsAt) << ")";
     out() << "\n";
     QStringList reserves;
     for (const WindowState *w : shown)
         if (w->reserve >= 0)
-            reserves << w->spec.label + " " + pct(w->reserve) + " (held back above " + pct(w->reserveLine()) + ", "
-                            + (w->reserveState() == "none" ? QStringLiteral("no reading") : w->reserveState()) + ")";
+            reserves << toQt(w->spec.label) + " " + pct(w->reserve) + " (held back above " + pct(w->reserveLine())
+                            + ", " + (w->reserveState() == "none" ? QStringLiteral("no reading") : w->reserveState())
+                            + ")";
     if (!reserves.isEmpty())
         out() << "Reserve   " << reserves.join("  ") << "\n";
     for (const WindowState *w : shown) {
-        out() << "          " << w->spec.label << ": ";
+        out() << "          " << toQt(w->spec.label) << ": ";
         if (!w->known)
-            out() << "no readings yet; run `allot " << provider.id << " setup` and use " << provider.name << "\n";
+            out() << "no readings yet; run `allot " << toQt(provider.id) << " setup` and use " << toQt(provider.name)
+                  << "\n";
         else if (w->fit.calibrated)
             out() << "calibrated from " << w->fit.intervals << " steps, ±" << QString::number(w->fit.rmse, 'f', 1)
                   << " pts · elsewhere " << pct(w->elsewhere) << "\n";
@@ -287,7 +289,7 @@ void printWeek(const WeekReport &w) {
                             : QString::number(-w.offset) + (w.offset == -1 ? " week back" : " weeks back"))
           << ")\n";
     if (w.known)
-        out() << "Plan      " << w.window.label << " " << pct(w.percent) << " at the end · "
+        out() << "Plan      " << toQt(w.window.label) << " " << pct(w.percent) << " at the end · "
               << (w.calibrated ? "calibrated on this week's readings" : "split by API price ratios") << " · elsewhere "
               << pct(w.elsewhere) << "\n";
     else
@@ -379,7 +381,7 @@ int status(const QStringList &args) {
     if (p)
         printProject(r, *p);
     else
-        out() << "No " << c.runtime.info().name << " usage recorded under " << QDir(directory).absolutePath()
+        out() << "No " << toQt(c.runtime.info().name) << " usage recorded under " << QDir(directory).absolutePath()
               << " yet.\n";
     out() << Qt::flush;
     return 0;
@@ -480,10 +482,10 @@ int budget(const QStringList &args) {
     if (json) {
         QJsonObject o{{"ok", true}, {"project", project}};
         // Each window's key holds the share that applies there, set or followed.
-        const QString primary = runtime.info().primary().id;
+        const QString primary = toQt(runtime.info().primary().id);
         for (const WindowSpec &w : runtime.info().windows) {
-            const double share = b.effective(w.id, primary);
-            o.insert(w.id, share < 0 ? QJsonValue() : QJsonValue(share));
+            const double share = b.effective(toQt(w.id), primary);
+            o.insert(toQt(w.id), share < 0 ? QJsonValue() : QJsonValue(share));
         }
         o.insert("shares", sharesJson(runtime.info(), b));
         printJson(o);
@@ -550,7 +552,7 @@ int reserve(const QStringList &args) {
         out() << "reserve (held back for reserve users)" << budgetText(runtime.info(), held) << "\n";
     else
         out() << "no reserve: every project may use the whole plan (set one with `allot reserve set --"
-              << runtime.info().primary().id << " N`)\n";
+              << toQt(runtime.info().primary().id) << " N`)\n";
     for (const QString &user : std::as_const(users))
         out() << "reserve user  " << user << "\n";
     out() << Qt::flush;
@@ -700,7 +702,7 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
             Calibration::crossValidate(window, provider.prices, data.readings, data.samples, {1.0, 1.0});
         QJsonArray rows;
         if (!json && !checks.isEmpty())
-            out() << window.label << "\n";
+            out() << toQt(window.label) << "\n";
         for (const auto &c : checks) {
             const QString from = QDateTime::fromMSecsSinceEpoch(c.step.from).toString("MMM d HH:mm");
             const QString to = QDateTime::fromMSecsSinceEpoch(c.step.to).toString("MMM d HH:mm");
@@ -720,7 +722,7 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
                           << " other steps\n";
             }
         }
-        windows.append(QJsonObject{{"window", window.id}, {"checks", rows}});
+        windows.append(QJsonObject{{"window", toQt(window.id)}, {"checks", rows}});
     }
     if (json)
         printJson({{"account", account}, {"windows", windows}});
@@ -762,15 +764,15 @@ int calibration(const QStringList &args) {
     if (args.contains("--json")) {
         QJsonObject fits;
         for (const WindowState &w : r.windows)
-            fits.insert(w.spec.id, w.fit.toJson());
+            fits.insert(toQt(w.spec.id), w.fit.toJson());
         printJson(fits);
         return 0;
     }
     for (const WindowState &window : r.windows) {
         const WindowState *w = &window;
-        out() << w->spec.label << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", " << w->fit.intervals
-              << " steps, " << w->fit.outliers << " from elsewhere, ±" << QString::number(w->fit.rmse, 'f', 2)
-              << " pts\n";
+        out() << toQt(w->spec.label) << ": " << (w->fit.calibrated ? "calibrated" : "calibrating") << ", "
+              << w->fit.intervals << " steps, " << w->fit.outliers << " from elsewhere, ±"
+              << QString::number(w->fit.rmse, 'f', 2) << " pts\n";
         for (auto it = w->fit.perUnit.begin(); it != w->fit.perUnit.end(); ++it) {
             if (w->fit.calibrated)
                 out() << "  " << it.key() << ": 1M output tokens ≈ " << pct(it.value() * 5e6) << " of the plan\n";
@@ -811,12 +813,12 @@ int statusLine() {
         // budgeted; it would crowd every other project's line.
         for (const WindowState &w : r.windows)
             if (p->listsCompactly(w))
-                line += (w.spec.primary ? " " : "  ") + part(p->usage(w.spec.id), w.spec.shortLabel);
+                line += (w.spec.primary ? " " : "  ") + part(p->usage(toQt(w.spec.id)), toQt(w.spec.shortLabel));
     }
     if (r.primary().current >= 0) {
         line += dim + "  · plan";
         for (const WindowState *w : r.shownWindows())
-            line += " " + pct(w->current) + " " + w->spec.shortLabel;
+            line += " " + pct(w->current) + " " + toQt(w->spec.shortLabel);
         line += reset;
     }
     // The reserve: held back (dim), near, or reached; the project's own
@@ -829,7 +831,7 @@ int statusLine() {
         if (state == "reached" || state == "near") {
             const QString color = user ? "" : state == "reached" ? "\033[31m" : "\033[33m";
             line += "  " + color + (state == "reached" ? (user ? "reserve in use" : "reserve reached") : "near reserve")
-                    + reset + dim + " " + w->spec.shortLabel + reset;
+                    + reset + dim + " " + toQt(w->spec.shortLabel) + reset;
         } else if (w->spec.primary) {
             line += dim + "  · reserve " + pct(w->reserve) + reset;
         }

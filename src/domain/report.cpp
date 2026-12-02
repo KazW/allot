@@ -62,17 +62,17 @@ bool budgeted(const WindowUsage &u, const WindowState &window) {
 }
 
 bool ProjectUsage::lists(const WindowState &window) const {
-    const WindowUsage u = usage(window.spec.id);
+    const WindowUsage u = usage(toQt(window.spec.id));
     if (window.spec.primary || budgeted(u, window))
         return true;
-    return window.spec.modelFilter.isEmpty() ? window.shown() : u.tokens.total() > 0;
+    return window.spec.modelFilter.empty() ? window.shown() : u.tokens.total() > 0;
 }
 
 bool ProjectUsage::listsCompactly(const WindowState &window) const {
-    const WindowUsage u = usage(window.spec.id);
+    const WindowUsage u = usage(toQt(window.spec.id));
     if (window.spec.primary || budgeted(u, window))
         return true;
-    return window.spec.modelFilter.isEmpty() && window.shown();
+    return window.spec.modelFilter.empty() && window.shown();
 }
 
 const WindowState *Report::window(const QString &id) const {
@@ -90,7 +90,7 @@ const WindowState &Report::primary() const {
 }
 
 bool Report::active(const ProjectUsage &p) const {
-    if (p.usage(primary().spec.id).tokens.total() > 0)
+    if (p.usage(toQt(primary().spec.id)).tokens.total() > 0)
         return true;
     // A default budget lists no one: it holds every project, used or not.
     return std::any_of(p.windows.begin(), p.windows.end(),
@@ -194,7 +194,7 @@ QJsonObject Report::projectJson(const ProjectUsage &p) const {
                   {"byModel", models},
                   {"allTime", tokensJson(p.total)}};
     if (!windows.isEmpty())
-        o.insert(primary().spec.id + "ByModel", models);
+        o.insert(toQt(primary().spec.id) + "ByModel", models);
     for (auto it = p.windows.begin(); it != p.windows.end(); ++it)
         o.insert(it.key(), usageJson(it.value()));
     return o;
@@ -223,11 +223,11 @@ QJsonObject Report::windowsJson() const {
     QJsonObject o;
     QJsonArray list;
     for (const WindowState &w : windows) {
-        o.insert(w.spec.id, windowJson(w));
-        list.append(QJsonObject{{"id", w.spec.id},
-                                {"label", w.spec.label},
-                                {"shortLabel", w.spec.shortLabel},
-                                {"budgetName", w.spec.budgetName},
+        o.insert(toQt(w.spec.id), windowJson(w));
+        list.append(QJsonObject{{"id", toQt(w.spec.id)},
+                                {"label", toQt(w.spec.label)},
+                                {"shortLabel", toQt(w.spec.shortLabel)},
+                                {"budgetName", toQt(w.spec.budgetName)},
                                 {"primary", w.spec.primary},
                                 {"listed", w.spec.primary || w.shown()}});
     }

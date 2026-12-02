@@ -1,8 +1,9 @@
 #include "runtime.h"
+#include "qtstd.h"
 
 Runtime::Runtime() { m_providers.push_back(std::make_unique<ClaudeProvider>()); }
 
-QStringList Runtime::providerIds() { return {ClaudeProvider::describe().id}; }
+QStringList Runtime::providerIds() { return {toQt(ClaudeProvider::describe().id)}; }
 
 Provider *Runtime::provider(const QString &id) {
     for (const auto &provider : m_providers)

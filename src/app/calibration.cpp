@@ -2,6 +2,7 @@
 
 #include "domain/window.h"
 #include "domain/usage.h"
+#include "qtstd.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -121,7 +122,7 @@ struct Usage {
     [[nodiscard]] QVector<double> row(const Step &s) const {
         double weighted = 0;
         for (int f = 0; f < families.size(); ++f)
-            weighted += m_prices.of(families[f]) * (at(s.to, f) - at(s.from, f));
+            weighted += m_prices.of(toStd(families[f])) * (at(s.to, f) - at(s.from, f));
         return {weighted / 1e6};
     }
 };
@@ -207,7 +208,7 @@ QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, con
 Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
         const QVector<Sample> &samples, double minStep) {
     Fit result;
-    result.window = window.id;
+    result.window = toQt(window.id);
     const Usage usage(samples, prices);
 
     // Only the latest window's steps: the allotment changes between weeks.
@@ -237,7 +238,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
     result.intervals = kept;
     const double scale = x.value(0) / 1e6;
     for (const auto &family : usage.families)
-        result.perUnit.insert(family, scale * prices.of(family));
+        result.perUnit.insert(family, scale * prices.of(toStd(family)));
     // One step already fixes the scale (the week so far: 0% at the reset to
     // the latest reading); "calibrated" means enough steps to also confirm
     // the rate held and to tell usage elsewhere apart.
@@ -247,7 +248,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
         // fit takes over; the report scales them to the official percentage.
         result.perUnit.clear();
         for (const auto &family : usage.families)
-            result.perUnit.insert(family, prices.of(family));
+            result.perUnit.insert(family, prices.of(toStd(family)));
     }
     return result;
 }

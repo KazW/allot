@@ -17,10 +17,10 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
             if (state != "near" && state != "reached")
                 continue;
             const int level = state == "reached" ? 2 : 1;
-            if (!m_log.firstTime({account.id + ":reserve", toStd(window.spec.id), window.resetsAt, level,
-                                  toStd(m_provider.info().id)}))
+            if (!m_log.firstTime(
+                    {account.id + ":reserve", window.spec.id, window.resetsAt, level, m_provider.info().id}))
                 continue;
-            const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));
+            const QString which = QCoreApplication::translate("Daemon", qPrintable(toQt(window.spec.name())));
             const QString title =
                 level == 2
                     ? QCoreApplication::translate("Daemon", "The plan's %1 reserve is reached").arg(which)
@@ -34,15 +34,15 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
         }
         for (const auto &p : report.projects) {
             for (const WindowState &window : report.windows) {
-                const WindowUsage usage = p.usage(window.spec.id);
+                const WindowUsage usage = p.usage(toQt(window.spec.id));
                 const QString state = usage.budgetState();
                 if (state != "near" && state != "over")
                     continue;
                 const int level = state == "over" ? 2 : 1;
-                if (!m_log.firstTime({account.id + ":" + toStd(p.path), toStd(window.spec.id), window.resetsAt, level,
-                                      toStd(m_provider.info().id)}))
+                if (!m_log.firstTime({account.id + ":" + toStd(p.path), window.spec.id, window.resetsAt, level,
+                                      m_provider.info().id}))
                     continue;
-                const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));
+                const QString which = QCoreApplication::translate("Daemon", qPrintable(toQt(window.spec.name())));
                 // A project the default budget holds has none of its own: say so.
                 const QString title =
                     usage.budgetDefault

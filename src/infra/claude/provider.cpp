@@ -1,6 +1,7 @@
 #include "infra/claude/provider.h"
 
 #include "infra/claude/paths.h"
+#include "qtstd.h"
 
 #include <cstdint>
 
@@ -16,8 +17,8 @@ Prices prices() {
                                         {"sonnet", 3.0},
                                         {"haiku", 1.0},
                                         {"other", 3.0}}) {
-        p.byFamily.insert(family, price);
-        p.byFamily.insert(QString(family) + "-fast", price * 6.0);
+        p.byFamily.insert_or_assign(family, price);
+        p.byFamily.insert_or_assign(std::string(family) + "-fast", price * 6.0);
     }
     return p;
 }

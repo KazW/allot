@@ -38,7 +38,7 @@ const QStringList &versions() {
 QString limitNames(const ProviderInfo &info) {
     QStringList names;
     for (const WindowSpec &w : info.windows)
-        names << w.limitName;
+        names << toQt(w.limitName);
     const QString last = names.takeLast();
     return names.isEmpty() ? last : names.join(", ") + " and " + last;
 }
@@ -47,13 +47,14 @@ QString limitNames(const ProviderInfo &info) {
 QString fields(const ProviderInfo &info, const QString &field) {
     QStringList each;
     for (const WindowSpec &w : info.windows)
-        each << w.id + "." + field;
+        each << toQt(w.id) + "." + field;
     return each.join("` / `");
 }
 
 QString instructions(const ProviderInfo &info) {
-    return "allot tracks this machine's " + info.name + " usage per project folder and the budget (share of the "
-           + info.planName + ") the user gave each. Check budget_status before large work; stop when the project is "
+    return "allot tracks this machine's " + toQt(info.name) + " usage per project folder and the budget (share of the "
+           + toQt(info.planName)
+           + ") the user gave each. Check budget_status before large work; stop when the project is "
            + "blocked (budget_status.blocked): over its budget, or the plan's reserve is reached and it is not a "
            + "reserve user.";
 }
@@ -62,15 +63,15 @@ QString instructions(const ProviderInfo &info) {
 QByteArray skillFor(const ProviderInfo &info, QString text) {
     QStringList hints;
     for (const WindowSpec &w : info.windows)
-        if (!w.hint.isEmpty())
-            hints << "- `" + w.id + "`: " + w.limitName + ", " + w.hint + ".";
-    text.replace("@PLAN@", info.planName);
-    text.replace("@AGENT@", info.name);
+        if (!w.hint.empty())
+            hints << "- `" + toQt(w.id) + "`: " + toQt(w.limitName) + ", " + toQt(w.hint) + ".";
+    text.replace("@PLAN@", toQt(info.planName));
+    text.replace("@AGENT@", toQt(info.name));
     text.replace("@LIMITS@", limitNames(info));
     text.replace("@PERCENTS@", fields(info, "percent"));
     text.replace("@BUDGETS@", fields(info, "budget"));
     text.replace("@HINTS@", hints.join("\n"));
-    text.replace("@FIRST@", info.primary().id);
+    text.replace("@FIRST@", toQt(info.primary().id));
     return text.toUtf8();
 }
 }
@@ -104,7 +105,7 @@ QJsonObject McpServer::skillEntry() const {
          QJsonObject{
              {"name", "budget"},
              {"description",
-              "Check this project's share of the " + m_info.planName
+              "Check this project's share of the " + toQt(m_info.planName)
                   + " before starting large work, and stop when allot says the project is blocked "
                     "(over its budget, or the plan's reserve is reached and it is not a reserve user). Use at the start of any multi-step task, before "
                     "spawning subagents, and whenever the user asks how much "
@@ -179,7 +180,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         if (!p) {
             out.insert("project", QJsonValue());
             out.insert("state", "none");
-            out.insert("note", "No " + m_info.name + " usage recorded for this directory yet, and no budget set.");
+            out.insert("note",
+                       "No " + toQt(m_info.name) + " usage recorded for this directory yet, and no budget set.");
             return out;
         }
         out.insert("project", report.projectJson(*p));
@@ -274,8 +276,8 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
                   QJsonArray{
                       QJsonObject{{"name", "budget_status"},
                                   {"title", "Project budget status"},
-                                  {"description", "How much of the " + m_info.planName + " this project has used in "
-                                                      + limitNames(m_info)
+                                  {"description", "How much of the " + toQt(m_info.planName)
+                                                      + " this project has used in " + limitNames(m_info)
                                                       + " windows, its budgets, and whether it is ok, near, or over."},
                                   {"inputSchema", toolSchema({{"directory", directory}})},
                                   {"annotations", QJsonObject{{"readOnlyHint", true}}}},

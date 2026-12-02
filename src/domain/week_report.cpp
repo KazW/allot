@@ -35,8 +35,8 @@ QJsonObject WeekReport::toJson() const {
                                 {"byModel", models}});
     }
     QJsonObject o{{"account", accountJson(account)},
-                  {"window", window.id},
-                  {"label", window.label},
+                  {"window", toQt(window.id)},
+                  {"label", toQt(window.label)},
                   {"offset", offset},
                   {"start", iso(start)},
                   {"end", iso(end)},

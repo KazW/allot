@@ -34,4 +34,3 @@ src/domain/session.h
 src/domain/shares.h
 src/domain/week_report.cpp
 src/domain/week_report.h
-src/domain/window.h

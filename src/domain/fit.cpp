@@ -1,6 +1,7 @@
 #include "domain/fit.h"
 
 #include "domain/usage.h"
+#include "qtstd.h"
 
 #include <QJsonObject>
 
@@ -11,10 +12,10 @@ double Fit::percentFor(const QString &family, double units, const Prices &prices
     double ratio = 0;
     double weight = 0;
     for (auto it = perUnit.begin(); it != perUnit.end(); ++it) {
-        ratio += it.value() / prices.of(it.key());
+        ratio += it.value() / prices.of(toStd(it.key()));
         weight += 1;
     }
-    return (weight > 0 ? ratio / weight : 0) * prices.of(family) * units;
+    return (weight > 0 ? ratio / weight : 0) * prices.of(toStd(family)) * units;
 }
 
 QJsonObject Fit::toJson() const {

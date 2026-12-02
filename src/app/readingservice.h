@@ -5,6 +5,7 @@
 #include "domain/usage_store.h"
 
 #include <QString>
+#include <string>
 #include <QVector>
 #include <utility>
 #include <vector>
@@ -13,7 +14,7 @@
 class ReadingService {
   public:
     // For one provider's readings: it stamps its id on what it records.
-    ReadingService(UsageStore &store, QString provider) : m_store(store), m_provider(std::move(provider)) {}
+    ReadingService(UsageStore &store, std::string provider) : m_store(store), m_provider(std::move(provider)) {}
 
     // Stores the readings that changed since the last one of their series (or
     // are five minutes newer), so an idle status line doesn't flood the
@@ -24,5 +25,5 @@ class ReadingService {
 
   private:
     UsageStore &m_store;
-    QString m_provider;
+    std::string m_provider;
 };
