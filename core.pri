@@ -68,6 +68,7 @@ HEADERS += \
     $$PWD/src/infra/claude/projects.h \
      \
     $$PWD/src/runtime.h \
+    $$PWD/src/qtstd.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
     $$PWD/src/mcp/mcpserver.h \

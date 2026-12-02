@@ -39,6 +39,7 @@
 #include "infra/claude/plan.h"
 #include "infra/sqlite/store.h"
 #include "infra/system/zone.h"
+#include "qtstd.h"
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
 
@@ -89,10 +90,10 @@ const WindowSpec &claudeWindow(const QString &id) {
 Reading reading(std::int64_t ts, const QString &window, double percent, std::int64_t resetsAt, const QString &source) {
     Reading r;
     r.ts = ts;
-    r.window = window;
+    r.window = toStd(window);
     r.percent = percent;
     r.resetsAt = resetsAt;
-    r.source = source;
+    r.source = toStd(source);
     return r;
 }
 
@@ -140,7 +141,7 @@ struct PlanWeek {
     static Message response(std::int64_t ts, const QString &project, double blocks) {
         Message m;
         m.ts = ts;
-        m.project = project;
+        m.project = toStd(project);
         m.session = "s1";
         m.family = "any";
         m.tokens.output = static_cast<std::int64_t>(1000 * blocks);
@@ -228,7 +229,7 @@ class AllotTests : public QObject {
         QCOMPARE(m.id, QString("msg_1"));
         QCOMPARE(m.tokens.output, 500);
         QCOMPARE(m.tokens.cacheRead, 1000);
-        QCOMPARE(m.family, QString("opus"));
+        QCOMPARE(toQt(m.family), QString("opus"));
         QCOMPARE(cwd, QString("/work/app"));
     }
 
@@ -2239,7 +2240,7 @@ class AllotTests : public QObject {
             Message m;
             m.ts = now - Hour;
             m.project = "/p/a";
-            m.session = QString("s-") + family;
+            m.session = std::string("s-") + family;
             m.family = family;
             m.model = family;
             m.tokens.output = 1000;
@@ -2347,7 +2348,7 @@ class AllotTests : public QObject {
             batch.projects.append({"-a", "/p/" + provider, "/p/a"});
             QCOMPARE(store.commit(batch), 1);
             Reading r;
-            r.provider = provider;
+            r.provider = toStd(provider);
             r.ts = 5;
             r.source = "poll";
             r.window = "w";
@@ -2435,6 +2436,52 @@ class AllotTests : public QObject {
         }
     }
 
+    // Absent is not empty: a response that recorded no session, or an empty
+    // one, reads back as exactly that, and a required field that is missing
+    // fails the batch instead of being stored.
+    void anOptionalFieldKeepsAbsentApartFromEmpty() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SqliteStore store(dir.filePath("allot.db"));
+        QVERIFY(store.ok());
+        Message empty;
+        empty.id = "m1";
+        empty.ts = 5;
+        empty.project = "/p/a";
+        empty.session = "";  // recorded, and empty
+        empty.family = "any";
+        Message absent = empty;
+        absent.id = "m2";
+        absent.ts = 6;
+        absent.session = std::nullopt;  // not recorded
+        absent.model = std::nullopt;
+        empty.model = "";
+        ScanBatch batch;
+        batch.provider = "claude";
+        batch.path = "/t/a";
+        batch.messages = {empty, absent};
+        QCOMPARE(store.commit(batch), 2);
+        const QVector<Message> back = store.messages("claude", 0);
+        QCOMPARE(back.size(), 2);
+        QVERIFY(back[0].session.has_value());
+        QCOMPARE(back[0].session.value_or("x"), std::string());
+        QVERIFY(back[0].model.has_value());
+        QCOMPARE(back[0].model.value_or("x"), std::string());
+        QVERIFY(!back[1].session.has_value());
+        QVERIFY(!back[1].model.has_value());
+        QCOMPARE(back[1].family.value_or(""), std::string("any"));
+        // Required: no id, or no project, is refused whole.
+        Message nameless = empty;
+        nameless.id.clear();
+        batch.messages = {nameless};
+        batch.path = "/t/b";
+        QVERIFY(store.commit(batch) < 0);
+        nameless = empty;
+        nameless.project.clear();
+        batch.messages = {nameless};
+        QVERIFY(store.commit(batch) < 0);
+    }
+
     // A batch is stored whole or not at all, and a failed one leaves the file unread.
     void aBatchThatFailsToStoreLeavesTheOffset() {
         const QTemporaryDir dir;
@@ -2447,7 +2494,7 @@ class AllotTests : public QObject {
         good.project = "/p/a";
         Message bad = good;
         bad.id = "m2";
-        bad.project = QString();  // the project can't be NULL: this insert fails
+        bad.project = {};  // a response needs its project: this batch is refused
         ScanBatch batch;
         batch.provider = "claude";
         batch.path = "/t/a";
@@ -2467,7 +2514,7 @@ class AllotTests : public QObject {
         Reading nameless;
         nameless.provider = "claude";
         nameless.ts = 1;
-        nameless.window = "weekly";  // the source is null
+        nameless.window = "weekly";  // no source
         batch.readings = {nameless};
         batch.path = "/t/c";
         QVERIFY(store.commit(batch) < 0);
@@ -3142,7 +3189,7 @@ class AllotTests : public QObject {
         const auto response = [&](std::int64_t ts, const QString &project, std::int64_t output) {
             Message m;
             m.ts = ts;
-            m.project = project;
+            m.project = toStd(project);
             m.session = "s1";
             m.family = "any";
             m.model = "m1";

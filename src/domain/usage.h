@@ -1,6 +1,7 @@
 #pragma once
 
-#include <QString>
+#include <optional>
+#include <string>
 #include <cstdint>
 
 // Token counts for one response, or summed over many.
@@ -23,11 +24,13 @@ struct Tokens {
 
 // One API response as recorded in a transcript.
 struct Message {
-    QString id;
+    std::string id;       // required: a response without one is not stored
     std::int64_t ts = 0;  // ms since epoch
-    QString project;
-    QString session;
-    QString model;
-    QString family;
+    std::string project;  // required, likewise
+    // What the transcript doesn't always say; nullopt is "not recorded", which
+    // is not the same as recorded as empty.
+    std::optional<std::string> session;
+    std::optional<std::string> model;
+    std::optional<std::string> family;
     Tokens tokens;
 };

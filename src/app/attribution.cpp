@@ -1,4 +1,5 @@
 #include "app/attribution.h"
+#include "qtstd.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -28,7 +29,7 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
     scheduled.withAccount = true;
     scheduled.withReset = true;
     for (const Reading &r : reader.readings(scheduled))
-        m_phase.insert(r.account, r.resetsAt);
+        m_phase.insert(toQt(r.account), r.resetsAt);
     // The schedule stays right even when the source's numbers for an account
     // are stale (a lapsed token), so it's read from its record directly.
     const QHash<QString, std::int64_t> resets = source.scheduleResets();
@@ -49,13 +50,13 @@ void Attribution::learnLimitHits(const UsageReader &reader) {
     ReadingQuery hits;
     hits.provider = m_provider;
     hits.window = m_window;
-    hits.source = Sources::LimitHit;
+    hits.source = toQt(Sources::LimitHit);
     hits.atLeast = 100;
     for (const Reading &hit : reader.readings(hits)) {
         const QString account = owner(hit.resetsAt);
         if (account.isEmpty())
             continue;
-        m_spans[hit.session].append({hit.ts, account});
+        m_spans[toQt(hit.session)].append({hit.ts, account});
         m_exhausted[account].append({hit.ts, hit.resetsAt});
     }
     for (auto &list : m_spans)

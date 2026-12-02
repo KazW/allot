@@ -2,6 +2,7 @@
 
 #include "infra/claude/models.h"
 #include "infra/claude/readings.h"
+#include "qtstd.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -45,8 +46,8 @@ void Scanner::rememberProject(UsageCursor &cursor, const QString &folder, const 
     const QString provisional = decodeFolder(folder);
     batch.projects.append({folder, path, provisional});
     for (Message &m : batch.messages)
-        if (m.project == provisional)
-            m.project = path;
+        if (m.project == toStd(provisional))
+            m.project = toStd(path);
 }
 
 namespace {
@@ -101,11 +102,12 @@ bool Scanner::parseLine(const QByteArray &line, Message &message, QString *cwd) 
     if (tokens.total() == 0)
         return false;
 
-    message.id = msg.value("id").toString();
+    message.id = toStd(msg.value("id").toString());
     message.ts = QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
-    message.session = o.value("sessionId").toString();
-    message.model = model;
-    message.family = ClaudeModels::family(model, usage.value("speed").toString());
+    if (o.value("sessionId").isString())
+        message.session = toStd(o.value("sessionId").toString());
+    message.model = toStd(model);
+    message.family = toStd(ClaudeModels::family(model, usage.value("speed").toString()));
     message.tokens = tokens;
     return message.ts > 0;
 }
@@ -162,7 +164,7 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
         }
         if (!billable)
             continue;
-        m.project = projectFor(cursor, folder);
+        m.project = toStd(projectFor(cursor, folder));
         batch.messages.append(m);
     }
     batch.offset = position;

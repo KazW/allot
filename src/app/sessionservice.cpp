@@ -1,4 +1,5 @@
 #include "app/sessionservice.h"
+#include "qtstd.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -50,7 +51,7 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     QVector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
-        reading.account = account;
+        reading.account = toStd(account);
     }
     m_readings.record(readings);
 
