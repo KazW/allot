@@ -52,7 +52,17 @@ ApplicationWindow {
             report[w.id] = w
         return report
     }
-    readonly property var donut: Model.slices(planReport, windowKey)
+    // A week gone by is usage only: no budgets to edit, and when the plan
+    // read nothing in it, the projects show their share of the week's tokens.
+    // Also true while a past report is still on show after stepping forward, until the current one arrives.
+    readonly property bool past: backend.week !== 0 || Object.keys(backend.weekInfo).length > 0
+    readonly property bool byTokens: past && backend.weekInfo.known === false
+    readonly property var donut: {
+        const shown = Model.slices(planReport, windowKey)
+        if (!byTokens)
+            return shown
+        return { known: shown.known, used: shown.used, slices: shown.slices.filter(s => s.kind !== "left") }
+    }
     // Bars share one scale per window (see scaleFor).
     readonly property var scales: {
         const result = {}
@@ -149,6 +159,10 @@ ApplicationWindow {
     function pct(v, digits) {
         return v === null || v === undefined ? "–" : Number(v).toLocaleString(Qt.locale(), 'f', digits === undefined ? 1 : digits) + "%"
     }
+    function day(iso) {
+        void translator.language
+        return iso ? new Date(iso).toLocaleString(Qt.locale(), "ddd MMM d, HH:mm") : "–"
+    }
     function when(iso) {
         void translator.language  // Re-render on a language switch.
         if (!iso)
@@ -205,25 +219,27 @@ ApplicationWindow {
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: Qt.quit() }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
-    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: editor.open(win.current) }
+    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: editor.open(win.current) }
     Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.onOthersRow; onActivated: win.othersOpen = !win.othersOpen }
-    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: nameEditor.open(win.current) }
-    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: adder.open() }
-    Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: limits.open() }
-    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.toggleReserveUse() }
-    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickMergeTarget() }
-    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickSplit() }
+    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: nameEditor.open(win.current) }
+    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past; onActivated: adder.open() }
+    Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past; onActivated: limits.open() }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.toggleReserveUse() }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.pickMergeTarget() }
+    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.pickSplit() }
     Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(-1) }
     Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(1) }
-    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
-    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: backend.redo() }
+    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
     Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "donut" ? "bars" : "donut" }
     Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
                onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.legendSelected = 0 } }
     Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
                onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.legendSelected = 0 } }
+    Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.earlierWeek(); win.legendSelected = 0; win.selected = 0 } }
+    Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.laterWeek(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
     Shortcut { sequence: "C"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.connectAgent() }
 
@@ -297,6 +313,30 @@ ApplicationWindow {
                 }
             }
 
+            // ── A past week ──────────────────────────────────────────
+            Rectangle {
+                Layout.fillWidth: true
+                visible: win.past
+                implicitHeight: weekNote.implicitHeight + 16
+                color: theme.surface
+                border.color: theme.muted
+                radius: Math.min(4, theme.radius)
+                Text {
+                    id: weekNote
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    anchors.leftMargin: 12
+                    wrapMode: Text.WordWrap
+                    color: theme.soft
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    text: !win.past ? ""
+                          : win.byTokens
+                            ? qsTr("Week %1 to %2 · usage only, budgets have no history\nThe plan's percentage isn't known for this week (no readings of it), so each project shows its share of the week's tokens.").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
+                            : qsTr("Week %1 to %2 · usage only, budgets have no history").arg(win.day(backend.weekInfo.start)).arg(win.day(backend.weekInfo.end))
+                }
+            }
+
             // ── Problems ─────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
@@ -359,13 +399,13 @@ ApplicationWindow {
                             Meter {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 8
-                                value: w.percent === null || w.percent === undefined ? -1 : w.percent
+                                value: win.byTokens || w.percent === null || w.percent === undefined ? -1 : w.percent
                                 reserveLine: w.reserve === null || w.reserve === undefined ? -1 : 100 - w.reserve
                             }
                             Text {
                                 Layout.preferredWidth: 64
                                 horizontalAlignment: Text.AlignRight
-                                text: win.pct(w.percent)
+                                text: win.byTokens ? "–" : win.pct(w.percent)
                                 color: theme.foreground
                                 font.family: theme.fontFamily
                                 font.pixelSize: 13
@@ -373,7 +413,7 @@ ApplicationWindow {
                             }
                             Text {
                                 Layout.preferredWidth: 180
-                                text: qsTr("resets %1").arg(win.when(w.resetsAt))
+                                text: win.past ? qsTr("ended %1").arg(win.when(backend.weekInfo.end)) : qsTr("resets %1").arg(win.when(w.resetsAt))
                                 color: theme.dim
                                 font.family: theme.fontFamily
                                 font.pixelSize: 11
@@ -384,7 +424,9 @@ ApplicationWindow {
                                 color: theme.dim
                                 font.family: theme.fontFamily
                                 font.pixelSize: 11
-                                text: !w.known ? qsTr("no readings yet")
+                                text: win.byTokens ? qsTr("no readings that week")
+                                    : win.past ? (w.calibration.calibrated ? qsTr("calibrated on that week's readings") : qsTr("split by API price ratios"))
+                                    : !w.known ? qsTr("no readings yet")
                                     : w.calibration && w.calibration.calibrated
                                       ? qsTr("calibrated · %1 steps · ±%2 pts")
                                             .arg(w.calibration.steps).arg(Number(w.calibration.error).toLocaleString(Qt.locale(), 'f', 1))
@@ -469,8 +511,8 @@ ApplicationWindow {
                         fontFamily: theme.fontFamily
                         centerColor: win.centerSlice && win.centerSlice.state === "over" && (win.donutHover >= 0 || win.selectedMember) ? theme.danger : theme.foreground
                         labelColor: theme.dim
-                        centerText: win.centerSlice ? (win.centerSlice.kind === "left" ? "" : "~") + win.pct(win.centerSlice.percent) : win.pct(win.donut.used)
-                        centerLabel: win.centerSlice ? win.sliceName(win.centerSlice) : qsTr("used")
+                        centerText: win.centerSlice ? (win.centerSlice.kind === "left" || win.byTokens ? "" : "~") + win.pct(win.centerSlice.percent) : win.byTokens ? "–" : win.pct(win.donut.used)
+                        centerLabel: win.centerSlice ? win.sliceName(win.centerSlice) : win.byTokens ? qsTr("share of tokens") : qsTr("used")
                         onHoveredSlice: index => win.donutHover = index
                         onClickedSlice: index => win.selectSlice(index)
                     }
@@ -485,6 +527,7 @@ ApplicationWindow {
                         font.bold: true
                         color: win.donutHover >= 0 && win.donutSlice && win.donutSlice.state === "over" ? theme.danger : theme.foreground
                         text: !win.donut.known ? qsTr("no readings yet")
+                              : win.byTokens && !(win.donutHover >= 0 && win.donutSlice) ? qsTr("share of tokens")
                               : win.donutHover >= 0 && win.donutSlice ? win.sliceName(win.donutSlice)
                               : qsTr("%1 used").arg(win.pct(win.donut.used))
                     }
@@ -499,11 +542,13 @@ ApplicationWindow {
                             if (!win.donut.known) return ""
                             const slice = win.donutHover >= 0 ? win.donutSlice : null
                             if (slice) {
-                                let line = (slice.kind === "left" ? "" : "~") + win.pct(slice.percent)
+                                let line = (slice.kind === "left" || win.byTokens ? "" : "~") + win.pct(slice.percent)
                                 if (slice.kind === "other") line += " · " + qsTr("%n projects", "", slice.count)
                                 if (slice.budget !== null) line += " / " + win.budgetText(slice.budget)
                                 return line
                             }
+                            if (win.byTokens) return ""
+                            if (win.past) return qsTr("%1 left").arg(win.pct(100 - win.donut.used))
                             return qsTr("%1 left").arg(win.pct(100 - win.donut.used)) + " · "
                                    + qsTr("resets %1").arg(win.when(win.windowKey === "" ? 0 : (backend.windows.find(w => w.id === win.windowKey) || {}).resetsAt))
                         }
@@ -558,7 +603,7 @@ ApplicationWindow {
                                 font.italic: legendItem.entry.kind !== "project"
                             }
                             Text {
-                                text: (legendItem.entry.kind === "left" ? "" : "~") + win.pct(legendItem.entry.percent)
+                                text: (legendItem.entry.kind === "left" ? "" : win.byTokens ? "" : "~") + win.pct(legendItem.entry.percent)
                                 color: legendItem.entry.state === "over" ? theme.danger
                                        : legendItem.entry.state === "near" ? theme.warning : theme.foreground
                                 font.family: theme.fontFamily
@@ -584,7 +629,7 @@ ApplicationWindow {
                                 win.legendSelected = legendItem.index
                                 if (legendItem.entry.kind === "other") win.othersOpen = !win.othersOpen
                             }
-                            onDoubleClicked: { win.legendSelected = legendItem.index; if (win.current) editor.open(win.current) }
+                            onDoubleClicked: { win.legendSelected = legendItem.index; if (win.current && !win.past) editor.open(win.current) }
                         }
                     }
                 }
@@ -606,7 +651,7 @@ ApplicationWindow {
                     Repeater {
                         model: [[qsTr("PROJECT"), 200, false]]
                                .concat(win.listedWindows.map(w => [qsTr(w.label).toLocaleUpperCase(), 160, true]))
-                               .concat([[qsTr("TOKENS THIS WEEK"), 150, false]])
+                               .concat([[win.past ? qsTr("TOKENS THAT WEEK") : qsTr("TOKENS THIS WEEK"), 150, false]])
                         delegate: Text {
                             required property var modelData
                             required property int index
@@ -647,13 +692,13 @@ ApplicationWindow {
                             scales: win.scales
                             primaryId: win.primaryWindow.id
                             onClicked: win.selected = index
-                            onActivated: { win.selected = index; editor.open(modelData) }
+                            onActivated: { win.selected = index; if (!win.past) editor.open(modelData) }
                         }
                     }
                     Text {
                         anchors.centerIn: parent
                         visible: backend.loaded && backend.projects.length === 0
-                        text: qsTr("No %1 usage this week.").arg(backend.provider.name)
+                        text: win.past ? qsTr("No %1 usage in that week.").arg(backend.provider.name) : qsTr("No %1 usage this week.").arg(backend.provider.name)
                         color: theme.dim
                         font.family: theme.fontFamily
                         font.pixelSize: 13
@@ -715,6 +760,7 @@ ApplicationWindow {
                         font.bold: true
                     }
                     Text {
+                        visible: !win.past
                         text: win.current
                               ? qsTr("budget  %1").arg(win.listedWindows.map(w => qsTr(w.label) + " " + win.budgetText(win.current[w.id].budget)
                                                                + (win.current[w.id].budgetFollows ? " (" + qsTr("follows %1").arg(win.windowName(win.current[w.id].budgetFollows)) + ")" : "")).join(" · "))
@@ -745,6 +791,7 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     Text {
+                        visible: !win.past
                         text: qsTr("space budget · n name · m merge · u split · e reserve use")
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -822,8 +869,10 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
                         : win.view === "donut"
-                          ? qsTr("↑↓ segment   ←→ window   space budget   a add   d defaults   n name   m merge   v bars   ? help   q quit")
-                          : qsTr("↑↓ select   space budget   a add   d defaults   n name   m merge   v donut   r refresh   ? help   q quit")
+                          ? (win.past ? qsTr("↑↓ segment   ←→ window   [ ] week   v bars   ? help   q quit")
+                                     : qsTr("↑↓ segment   ←→ window   [ ] week   space budget   a add   d defaults   n name   m merge   v bars   ? help   q quit"))
+                          : (win.past ? qsTr("↑↓ select   [ ] week   v donut   r refresh   ? help   q quit")
+                                      : qsTr("↑↓ select   [ ] week   space budget   a add   d defaults   n name   m merge   v donut   r refresh   ? help   q quit"))
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11

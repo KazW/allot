@@ -21,7 +21,9 @@
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
+#include "app/weekservice.h"
 #include "domain/budgets.h"
+#include "domain/week.h"
 #include "fakes.h"
 #include "infra/claude/accounts.h"
 #include "infra/claude/provider.h"
@@ -2823,6 +2825,193 @@ class AllotTests : public QObject {
         QVERIFY(budgets.changeReserve({{"fake.week", 10}}).ok());
         view = sessions.promptSubmitted(event);
         QVERIFY(view.has_value() && view->project.has_value());
+    }
+
+    // A week is a run of the primary window between two resets: the moment of
+    // a reset starts the next one, and the length never changes, so the
+    // reset's hour is the same in UTC all year even where the clock moves.
+    void weeksFollowTheResetSchedule() {
+        const QTimeZone zone("Europe/Copenhagen");
+        // Tuesday 2026-10-20 22:00 local (summer time), a reset; the clocks go
+        // back on Sunday 2026-10-25.
+        const qint64 reset = QDateTime(QDate(2026, 10, 20), QTime(22, 0), zone).toMSecsSinceEpoch();
+        if (!zone.isValid()
+            || zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(reset, zone))
+                   == zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(reset + Week, zone)))
+            QSKIP("this system's time zone data has no clock change in that week");
+        const Weeks::Span first = Weeks::holding(reset, Week, reset + (3 * Hour));
+        QCOMPARE(first.start, reset);
+        QCOMPARE(first.end, reset + Week);
+        // Just before a reset still belongs to the week it closes; the reset itself opens the next.
+        QCOMPARE(Weeks::holding(reset, Week, reset + Week - 1).end, reset + Week);
+        QCOMPARE(Weeks::holding(reset, Week, reset + Week).start, reset + Week);
+        QCOMPARE(Weeks::holding(reset, Week, reset - 1).end, reset);
+        // The schedule runs back as well as forward.
+        QCOMPARE(Weeks::holding(reset, Week, reset - (240 * Hour)).end, reset - Week);
+        QCOMPARE(Weeks::shifted(first, Week, -2).start, reset - (2 * Week));
+        // After daylight time ends the reset is an hour earlier on the clock, not in UTC.
+        const QDateTime next = QDateTime::fromMSecsSinceEpoch(first.end, zone);
+        QCOMPARE(next.time(), QTime(21, 0));
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(first.end, QTimeZone::UTC).time(),
+                 QDateTime::fromMSecsSinceEpoch(first.start, QTimeZone::UTC).time());
+    }
+
+    void aDateNamesTheWeekHoldingItsNoon() {
+        // Fixed offsets, so the test doesn't depend on a zone database.
+        const QTimeZone mountain(QByteArray("UTC-07:00"));
+        const QTimeZone tokyo(QByteArray("UTC+09:00"));
+        const QDate date(2026, 11, 3);
+        // The same date is a different moment in each zone, so a different week can hold it.
+        QCOMPARE(Weeks::noon(date, mountain),
+                 QDateTime(QDate(2026, 11, 3), QTime(19, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+        QCOMPARE(Weeks::noon(date, tokyo),
+                 QDateTime(QDate(2026, 11, 3), QTime(3, 0), QTimeZone::UTC).toMSecsSinceEpoch());
+        // A reset at Tuesday 22:00 in UTC-7 (05:00 UTC Wednesday) leaves Tuesday's noon in the week before it.
+        const qint64 reset = QDateTime(QDate(2026, 11, 4), QTime(5, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(date, mountain)).end, reset);
+        QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(QDate(2026, 11, 4), mountain)).start, reset);
+
+        QCOMPARE(Weeks::parse("-1", mountain).value_or(WeekRequest{99, 0}).offset, -1);
+        const auto now = Weeks::parse("0", mountain);
+        QVERIFY(now.has_value() && now->current());
+        QVERIFY(!Weeks::parse("1", mountain));
+        QVERIFY(!Weeks::parse("last", mountain));
+        QVERIFY(!Weeks::parse("2026-13-40", mountain));
+        QCOMPARE(Weeks::parse("2026-11-03", mountain).value_or(WeekRequest{}).at, Weeks::noon(date, mountain));
+    }
+
+    // A week with readings: the plan's level at its end is shared out among the
+    // projects, and the token totals are exactly what the store holds for it.
+    void aPastWeekWithReadingsHasCalibratedShares() {
+        FakeUsageStore store;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const qint64 reset = now + (48 * Hour);  // closes the current week
+        const qint64 end = reset - Week;         // closes last week
+        const FakeClock clock(now);
+        const auto response = [&](qint64 ts, const QString &project, qint64 output) {
+            Message m;
+            m.ts = ts;
+            m.project = project;
+            m.session = "s1";
+            m.family = "any";
+            m.model = "m1";
+            m.tokens.output = output;
+            return m;
+        };
+        store.responses = {response(end - Week - 1, "/p/a", 5),  // the week before
+                           response(end - Week, "/p/a", 700),    // a reset starts its week
+                           response(end - Hour, "/p/b", 300),    //
+                           response(end, "/p/a", 9000)};         // the next reset belongs to the next week
+        const auto reading = [&](qint64 ts, double percent) {
+            Reading r;
+            r.ts = ts;
+            r.window = "fake.week";
+            r.percent = percent;
+            r.resetsAt = end;
+            r.source = "poll";
+            r.account = "main";
+            r.provider = "fake";
+            return r;
+        };
+        Reading current = reading(now - Hour, 10);
+        current.resetsAt = reset;
+        store.stored = {reading(end - (3 * Hour), 25), reading(end - Hour, 40), reading(end - (2 * Hour), 30), current};
+
+        const WeekService weeks(provider, store, names, clock);
+        const WeekReport r = weeks.build(Budgets(), {"main", {-1, 0}});
+        QVERIFY(r.ok());
+        QCOMPARE(r.offset, -1);
+        QCOMPARE(r.start, end - Week);
+        QCOMPARE(r.end, end);
+        QVERIFY(r.hasEarlier);
+        QVERIFY(r.known);
+        QCOMPARE(r.percent, 40.0);  // the highest reading of that week, not the current week's
+        QCOMPARE(r.tokens.output, qint64(1000));
+        QCOMPARE(r.projects.size(), 2);
+        QCOMPARE(r.projects[0].path, QString("/p/a"));
+        QCOMPARE(r.projects[0].tokens.output, qint64(700));
+        QCOMPARE(r.projects[0].byModel.value("m1").output, qint64(700));
+        QVERIFY(qAbs(r.projects[0].percent - 28.0) < 1e-6);
+        QVERIFY(qAbs(r.projects[1].percent - 12.0) < 1e-6);
+        QVERIFY(qAbs(r.projects[0].tokenShare - 70.0) < 1e-6);
+        QCOMPARE(r.toJson().value("known").toBool(), true);
+        QCOMPARE(r.toJson()
+                     .value("projects")
+                     .toArray()
+                     .first()
+                     .toObject()
+                     .value("tokens")
+                     .toObject()
+                     .value("total")
+                     .toInteger(),
+                 qint64(700));
+
+        // A reading with no local usage in its week is all elsewhere.
+        store.responses = {};
+        const WeekReport away = weeks.build(Budgets(), {"main", {-1, 0}});
+        QVERIFY(away.ok() && away.known && away.projects.isEmpty());
+        QCOMPARE(away.local, 0.0);
+        QCOMPARE(away.elsewhere, 40.0);
+        store.responses = {response(end - Week, "/p/a", 700), response(end - Hour, "/p/b", 300)};
+
+        // The week named by a moment in it is the same one; a moment on its closing reset is the next.
+        QCOMPARE(weeks.build(Budgets(), {"main", {0, end - Hour}}).start, end - Week);
+        QCOMPARE(weeks.build(Budgets(), {"main", {0, end}}).start, end);
+    }
+
+    // A week the plan read nothing in has no percentage to claim: projects
+    // show their share of the week's tokens, and the report says so.
+    void aPastWeekWithoutReadingsSharesTokens() {
+        FakeUsageStore store;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const qint64 reset = now + (48 * Hour);
+        const FakeClock clock(now);
+        Reading current;
+        current.ts = now - Hour;
+        current.window = "fake.week";
+        current.percent = 10;
+        current.resetsAt = reset;
+        current.source = "poll";
+        current.account = "main";
+        current.provider = "fake";
+        store.stored = {current};
+        Message a;
+        a.ts = reset - (3 * Week) + Hour;
+        a.project = "/p/a";
+        a.session = "s1";
+        a.family = "any";
+        a.model = "m1";
+        a.tokens.output = 750;
+        Message b = a;
+        b.project = "/p/b";
+        b.tokens.output = 250;
+        store.responses = {a, b};
+
+        const WeekService weeks(provider, store, names, clock);
+        const WeekReport r = weeks.build(Budgets(), {"main", {-2, 0}});
+        QVERIFY(r.ok());
+        QVERIFY(!r.known);
+        QCOMPARE(r.percent, -1.0);
+        QVERIFY(!r.hasEarlier);
+        QCOMPARE(r.projects.size(), 2);
+        QCOMPARE(r.projects[0].percent, -1.0);
+        QCOMPARE(r.projects[0].tokenShare, 75.0);
+        QCOMPARE(r.projects[1].tokenShare, 25.0);
+        const QJsonObject json = r.toJson();
+        QVERIFY(json.value("percent").isNull());
+        QVERIFY(json.value("note").toString().contains("isn't known"));
+
+        // Nothing was used the week before: an empty week, not an error.
+        const WeekReport empty = weeks.build(Budgets(), {"main", {-3, 0}});
+        QVERIFY(empty.ok() && empty.projects.isEmpty());
+        // And a week that hasn't happened has no report.
+        QVERIFY(!weeks.build(Budgets(), {"main", {0, reset + Hour}}).ok());
     }
 
     void aSetupStatusSpeaksInParts() {

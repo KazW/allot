@@ -4,6 +4,7 @@
 #include "app/reportservice.h"
 #include "cli/daemon.h"
 #include "domain/budgets.h"
+#include "domain/week.h"
 #include "infra/paths.h"
 #include "mcp/mcpserver.h"
 #include "runtime.h"
@@ -17,7 +18,9 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTextStream>
+#include <QTimeZone>
 #include <algorithm>
+#include <optional>
 #include <cmath>
 
 namespace Cli {
@@ -176,7 +179,10 @@ void usage() {
         + "\n\n"
           "Usage:\n"
         + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
-        + "Usage and budget for a project (default: here)\n" + line("accounts [--json]", "The accounts and their plans")
+        + "Usage and budget for a project (default: here)\n"
+        + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
+        + "DATE the week holding it (weeks follow the account's resets)\n"
+        + line("accounts [--json]", "The accounts and their plans")
         + line("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
         + ids.join(", ") + "\n" + pad + "A window left unset follows the " + info.primary().label
         + " share; `--ID clear` goes back to that\n" + line("budget clear DIR", "Remove a project's budget")
@@ -266,15 +272,55 @@ void printPlan(const Report &r, const ProviderInfo &provider) {
     }
 }
 
+// A past week: usage only, every project, with the plan's share when the
+// week has readings and the share of tokens when it has none.
+void printWeek(const WeekReport &w) {
+    const auto day = [](qint64 ms) { return QDateTime::fromMSecsSinceEpoch(ms).toString("ddd MMM d HH:mm"); };
+    out() << "Account   " << w.account.label << (w.account.plan.isEmpty() ? QString() : " (" + w.account.plan + ")")
+          << "\n";
+    out() << "Week      " << day(w.start) << " to " << day(w.end) << " ("
+          << (w.offset == 0 ? QString("this week")
+                            : QString::number(-w.offset) + (w.offset == -1 ? " week back" : " weeks back"))
+          << ")\n";
+    if (w.known)
+        out() << "Plan      " << w.window.label << " " << pct(w.percent) << " at the end · "
+              << (w.calibrated ? "calibrated on this week's readings" : "split by API price ratios") << " · elsewhere "
+              << pct(w.elsewhere) << "\n";
+    else
+        out()
+            << "Plan      the plan's percentage isn't known for this week (no readings of it); shares are of the week's tokens\n";
+    out() << "Usage only: budgets have no history.\n";
+    for (const WeekProject &p : w.projects) {
+        out() << "\n" << p.name << "  " << p.path << "\n";
+        out() << "  " << (w.known ? est(p.percent) + " of plan" : pct(p.tokenShare) + " of tokens") << "\n";
+        for (auto it = p.byModel.begin(); it != p.byModel.end(); ++it)
+            out() << "  " << it.key() << "  " << tokens(it.value().output) << " out · " << tokens(it.value().input)
+                  << " in · " << tokens(it.value().cacheWrite5m + it.value().cacheWrite1h) << " cache write · "
+                  << tokens(it.value().cacheRead) << " cache read\n";
+    }
+    if (w.projects.isEmpty())
+        out() << "\nNo usage recorded in this week.\n";
+    out() << Qt::flush;
+}
+
 int status(const QStringList &args) {
     const bool json = args.contains("--json");
     const bool all = args.contains("--all");
     QString directory = QDir::currentPath();
+    std::optional<WeekRequest> week;
     for (int i = 0; i < args.size(); ++i) {
-        if (args[i] == "--account")
+        if (args[i] == "--week") {
+            week = Weeks::parse(args.value(i + 1), QTimeZone::systemTimeZone());
+            if (!week)
+                return fail("--week takes 0 for this week, -1 for last week, -2 for the one before, or a date like "
+                            "2026-11-24 for the week holding it",
+                            json);
             ++i;
-        else if (!args[i].startsWith("--"))
+        } else if (args[i] == "--account") {
+            ++i;
+        } else if (!args[i].startsWith("--")) {
             directory = args[i];
+        }
     }
     Context c;
     if (!c.runtime.open())
@@ -282,6 +328,17 @@ int status(const QStringList &args) {
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
         return fail(loaded.error, json);
     c.runtime.sync().refresh();
+    if (week && !week->current()) {
+        const WeekReport w =
+            c.runtime.weeks().build(c.budgets, {accountArg(c.runtime.provider().accounts(), args), *week});
+        if (!w.ok())
+            return fail(w.error, json);
+        if (json)
+            printJson(w.toJson());
+        else
+            printWeek(w);
+        return 0;
+    }
     // A folder without usage is held to the default budget and the reserve too.
     ReportRequest request{accountArg(c.runtime.provider().accounts(), args)};
     if (!all && (c.budgets.defaultBudget().isSet() || c.budgets.reserve().isSet()))

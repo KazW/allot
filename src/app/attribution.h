@@ -27,6 +27,9 @@ class Attribution {
     [[nodiscard]] bool available(const QString &account, qint64 ts) const;
     // The account whose weekly schedule a reset time matches.
     [[nodiscard]] QString owner(qint64 resetsAt) const;
+    // A moment the account's primary window resets at (its schedule repeats
+    // from there, both ways); 0 when none is known.
+    [[nodiscard]] qint64 phase(const QString &account) const { return m_phase.value(account, 0); }
 
   private:
     QString m_primary;

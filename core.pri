@@ -29,6 +29,9 @@ HEADERS += \
     $$PWD/src/domain/account_source.h \
     $$PWD/src/domain/fit.h \
     $$PWD/src/domain/report.h \
+    $$PWD/src/domain/week.h \
+    $$PWD/src/domain/week_report.h \
+    $$PWD/src/app/weekservice.h \
     $$PWD/src/infra/claude/scanner.h \
     $$PWD/src/app/calibration.h \
     $$PWD/src/domain/budgets.h \
@@ -81,6 +84,9 @@ SOURCES += \
     $$PWD/src/domain/account.cpp \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/domain/report.cpp \
+    $$PWD/src/domain/week.cpp \
+    $$PWD/src/domain/week_report.cpp \
+    $$PWD/src/app/weekservice.cpp \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \
     $$PWD/src/domain/budgets.cpp \

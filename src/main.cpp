@@ -76,7 +76,12 @@ int main(int argc, char *argv[]) {
     // has settled, save a picture of it and quit. Normal runs never set it.
     if (qEnvironmentVariableIsSet("ALLOT_SCREENSHOT")) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QTimer::singleShot(3000, &app, [window] {
+        // ALLOT_SCREENSHOT_WEEK=N also steps back N weeks first, a step every
+        // 1.5 seconds so each one's report has arrived before the next.
+        const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
+        for (int step = 1; step <= weeksBack; ++step)
+            QTimer::singleShot(1500 * step, &backend, [&backend] { backend.earlierWeek(); });
+        QTimer::singleShot(3000 + (1500 * weeksBack), &app, [window] {
             QSaveFile file(qEnvironmentVariable("ALLOT_SCREENSHOT"));
             bool saved = window != nullptr && file.open(QIODevice::WriteOnly);
             saved = saved && window->grabWindow().save(&file, "PNG");

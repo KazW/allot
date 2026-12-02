@@ -11,6 +11,7 @@ Rectangle {
     readonly property var keys: [
         ["↑ ↓  J K", qsTr("Select a project, or a segment of the ring")],
         ["← →  H L", qsTr("Donut of another window")],
+        ["[ ]", qsTr("A week back, a week forward (past weeks show usage only)")],
         ["V", qsTr("Switch between the donut and the bars")],
         ["Space  Enter", qsTr("Set the selected project's budget")],
         ["Space  Enter", qsTr("On \"Other projects\": fold or unfold the projects inside it")],

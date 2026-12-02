@@ -79,6 +79,13 @@ class FakeUsageStore : public UsageStore {
         return last;
     }
 
+    [[nodiscard]] qint64 firstMessageAt(const QString & /*provider*/) const override {
+        qint64 first = 0;
+        for (const Message &m : responses)
+            first = first == 0 ? m.ts : std::min(first, m.ts);
+        return first;
+    }
+
     [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override {
         QVector<Reading> found;
         for (const Reading &r : stored) {

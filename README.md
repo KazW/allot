@@ -147,6 +147,7 @@ Every command takes `--json`, exits 0 or 1, and writes errors to stderr:
 ```sh
 allot status                     # this directory's project
 allot status --all --json        # every project
+allot status --week -1           # last week; --week 2026-11-24 for the week holding that date
 allot budget set ~/Work/app --weekly 25 --session 40
 allot budget set ~/Work/app --session clear  # a window with no share of its own follows the weekly one
 allot budget clear ~/Work/app
@@ -216,6 +217,7 @@ it off.
 | Key | Action |
 | --- | --- |
 | ↑ ↓ / J K | Select a project |
+| [ ] | A week back / forward: past weeks show usage only |
 | Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |
 | A | Add a project with no usage yet (type its folder, or Ctrl+O to pick it) and budget it |

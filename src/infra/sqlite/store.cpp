@@ -228,6 +228,13 @@ qint64 SqliteStore::lastMessageAt(const QString &provider, const QString &sessio
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
 }
 
+qint64 SqliteStore::firstMessageAt(const QString &provider) const {
+    QSqlQuery q(m_db);
+    q.prepare("SELECT MIN(ts) FROM messages WHERE provider = ?");
+    q.addBindValue(provider);
+    return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
+}
+
 QVector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
     QVector<Reading> readings;
     QString sql = "SELECT ts, percent, resets_at, source, IFNULL(session, ''), IFNULL(account, '') FROM readings"
