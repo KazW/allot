@@ -1,10 +1,10 @@
 #pragma once
 
-#include <QString>
+#include <string>
 
 struct Notification {
-    QString title;
-    QString body;
+    std::string title;
+    std::string body;
     bool critical = false;
 };
 

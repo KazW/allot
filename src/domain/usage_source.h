@@ -2,10 +2,10 @@
 
 #include "domain/scan_ledger.h"
 
-#include <QHash>
-#include <QString>
-#include <functional>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
 
 struct ScanResult {
     int files = 0;           // units that had something new
@@ -20,8 +20,8 @@ using ScanProgress = std::function<void(std::int64_t done, std::int64_t total)>;
 // it as its own bookkeeping: it reads the positions to know what is new, and
 // writes them as it goes, so a batch it hands over is never read again.
 struct UsageCursor {
-    QHash<QString, std::int64_t> positions;  // how far each unit of record (a file) has been read
-    QHash<QString, QString> projects;        // which project each of the source's folders is
+    std::map<std::string, std::int64_t> positions;  // how far each unit of record (a file) has been read
+    std::map<std::string, std::string> projects;    // which project each of the source's folders is
 };
 
 // Takes one batch to store, all or nothing; returns how many responses it
@@ -35,5 +35,5 @@ class UsageSource {
     virtual ~UsageSource() = default;
     virtual ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) = 0;
     // One unit of record, when something else already knows which changed.
-    virtual ScanResult scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink &sink) = 0;
+    virtual ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) = 0;
 };

@@ -10,8 +10,8 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
       m_length(provider.primary().length), m_spans(accounts.sessionSpans()) {
     for (const auto &account : accounts.accounts().all())
         m_accounts.append(account.id);
-    for (const SessionAccount &s : reader.sessionAccounts(m_provider))
-        m_spans[s.session].append({s.since, s.account});
+    for (const SessionAccount &s : reader.sessionAccounts(toStd(m_provider)))
+        m_spans[toQt(s.session)].append({s.since, toQt(s.account)});
     learnSchedules(reader, source);
     learnBirths();
     learnLimitHits(reader);
@@ -24,8 +24,8 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
     // the account at that moment, and the account can't answer anyone until
     // the reset.
     ReadingQuery scheduled;
-    scheduled.provider = m_provider;
-    scheduled.window = m_window;
+    scheduled.provider = toStd(m_provider);
+    scheduled.window = toStd(m_window);
     scheduled.withAccount = true;
     scheduled.withReset = true;
     for (const Reading &r : reader.readings(scheduled))
@@ -48,9 +48,9 @@ void Attribution::learnBirths() {
 
 void Attribution::learnLimitHits(const UsageReader &reader) {
     ReadingQuery hits;
-    hits.provider = m_provider;
-    hits.window = m_window;
-    hits.source = toQt(Sources::LimitHit);
+    hits.provider = toStd(m_provider);
+    hits.window = toStd(m_window);
+    hits.source = std::string(Sources::LimitHit);
     hits.atLeast = 100;
     for (const Reading &hit : reader.readings(hits)) {
         const QString account = owner(hit.resetsAt);
