@@ -5,12 +5,27 @@
 #include <algorithm>
 #include <cmath>
 
-QString WindowUsage::state() const {
+QString WindowState::reserveState() const {
+    if (reserve < 0 || current < 0)
+        return "none";
+    if (current >= reserveLine())
+        return "reached";
+    return current >= reserveLine() - ReserveWarning ? "near" : "ok";
+}
+
+QString WindowUsage::budgetState() const {
     if (budget < 0 || percent < 0)
         return "none";
     if (percent >= budget)
         return "over";
     return percent >= 0.8 * budget ? "near" : "ok";
+}
+
+QString WindowUsage::state() const {
+    if (reserve == "reached")
+        return "over";
+    const QString state = budgetState();
+    return reserve == "near" && (state == "none" || state == "ok") ? "near" : state;
 }
 
 QString ProjectUsage::state() const {
@@ -24,11 +39,13 @@ QString ProjectUsage::state() const {
 
 double ProjectUsage::remaining() const {
     double remaining = -1;
-    for (const WindowUsage &u : windows)
-        if (u.budget >= 0 && u.percent >= 0) {
-            const double left = std::max(0.0, u.budget - u.percent);
-            remaining = remaining < 0 ? left : std::min(remaining, left);
-        }
+    const auto take = [&](double left) { remaining = remaining < 0 ? left : std::min(remaining, left); };
+    for (const WindowUsage &u : windows) {
+        if (u.budget >= 0 && u.percent >= 0)
+            take(std::max(0.0, u.budget - u.percent));
+        if (u.reserveRoom >= 0)
+            take(u.reserveRoom);
+    }
     return remaining;
 }
 
@@ -73,7 +90,9 @@ const WindowState &Report::primary() const {
 bool Report::active(const ProjectUsage &p) const {
     if (p.usage(primary().spec.id).tokens.total() > 0)
         return true;
-    return std::any_of(p.windows.begin(), p.windows.end(), [](const WindowUsage &u) { return u.budget >= 0; });
+    // A default budget lists no one: it holds every project, used or not.
+    return std::any_of(p.windows.begin(), p.windows.end(),
+                       [](const WindowUsage &u) { return u.budget >= 0 && !u.budgetDefault; });
 }
 
 QVector<const WindowState *> Report::shownWindows() const {
@@ -147,6 +166,9 @@ QJsonObject usageJson(const WindowUsage &u) {
         {"budget", maybe(u.budget)},
         {"budgetSource", u.budget < 0 ? QJsonValue() : QJsonValue(u.budgetFollows.isEmpty() ? "explicit" : "follows")},
         {"budgetFollows", u.budgetFollows.isEmpty() ? QJsonValue() : QJsonValue(u.budgetFollows)},
+        {"budgetKind", u.budget < 0 ? QJsonValue() : QJsonValue(u.budgetDefault ? "default" : "own")},
+        {"reserve", u.reserve.isEmpty() ? QJsonValue() : QJsonValue(u.reserve)},
+        {"reserveRoom", maybe(u.reserveRoom)},
         {"state", u.state()},
         {"tokens", tokensJson(u.tokens)}};
 }
@@ -158,10 +180,15 @@ QJsonObject Report::projectJson(const ProjectUsage &p) const {
     QJsonObject models;
     for (auto it = p.primaryByModel.begin(); it != p.primaryByModel.end(); ++it)
         models.insert(it.key(), tokensJson(it.value()));
-    QJsonObject o{{"path", p.path},       {"name", p.name},
-                  {"renamed", p.renamed}, {"merged", QJsonArray::fromStringList(p.merged)},
-                  {"state", p.state()},   {"lastActive", iso(p.lastActive)},
-                  {"byModel", models},    {"allTime", tokensJson(p.total)}};
+    QJsonObject o{{"path", p.path},
+                  {"name", p.name},
+                  {"renamed", p.renamed},
+                  {"reserveUser", p.reserveUser},
+                  {"merged", QJsonArray::fromStringList(p.merged)},
+                  {"state", p.state()},
+                  {"lastActive", iso(p.lastActive)},
+                  {"byModel", models},
+                  {"allTime", tokensJson(p.total)}};
     if (!windows.isEmpty())
         o.insert(primary().spec.id + "ByModel", models);
     for (auto it = p.windows.begin(); it != p.windows.end(); ++it)
@@ -179,6 +206,9 @@ QJsonObject Report::windowJson(const WindowState &w) {
             {"resetsAt", iso(w.resetsAt)},
             {"local", maybe(w.local)},
             {"elsewhere", maybe(w.elsewhere)},
+            {"reserve", maybe(w.reserve)},
+            {"reserveFollows", w.reserveFollows.isEmpty() ? QJsonValue() : QJsonValue(w.reserveFollows)},
+            {"reserveState", w.reserveState()},
             {"calibration", QJsonObject{{"calibrated", w.fit.calibrated},
                                         {"steps", w.fit.intervals},
                                         {"stepsFromElsewhere", w.fit.outliers},

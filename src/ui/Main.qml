@@ -25,7 +25,7 @@ ApplicationWindow {
     property bool helpVisible: false
     property int selected: 0
     property string toast: ""
-    readonly property bool editing: editor.visible || nameEditor.visible || picker.visible
+    readonly property bool editing: editor.visible || nameEditor.visible || picker.visible || limits.visible || adder.visible
     readonly property bool overlay: helpVisible || editing
     // "donut" or "bars"; V switches, and the choice is remembered.
     property string view: "donut"
@@ -183,6 +183,16 @@ ApplicationWindow {
         if (!picker.visible)
             flash(qsTr("Nothing is merged into this project."))
     }
+    function toggleReserveUse() {
+        const allowed = !win.current.reserveUser
+        if (backend.setReserveUser(win.current.path, allowed))
+            flash(allowed ? qsTr("%1 may now use the plan's reserve.").arg(win.current.name)
+                          : qsTr("%1 can no longer use the plan's reserve.").arg(win.current.name))
+    }
+    // The windows with a reserve, as "weekly 10%".
+    readonly property var reserved: backend.windows.filter(w => w.listed && w.reserve !== null && w.reserve !== undefined)
+    readonly property string reserveState: reserved.some(w => w.reserveState === "reached") ? "reached"
+                                           : reserved.some(w => w.reserveState === "near") ? "near" : "ok"
     function budgetText(v) { return v === null || v === undefined ? "–" : win.pct(v, v % 1 ? 1 : 0) }
     function flash(text) { toast = text; toastTimer.restart() }
 
@@ -198,6 +208,9 @@ ApplicationWindow {
     Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: editor.open(win.current) }
     Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.onOthersRow; onActivated: win.othersOpen = !win.othersOpen }
     Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: nameEditor.open(win.current) }
+    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: adder.open() }
+    Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: limits.open() }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.toggleReserveUse() }
     Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickMergeTarget() }
     Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.current !== null; onActivated: win.pickSplit() }
     Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(-1) }
@@ -347,6 +360,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 8
                                 value: w.percent === null || w.percent === undefined ? -1 : w.percent
+                                reserveLine: w.reserve === null || w.reserve === undefined ? -1 : 100 - w.reserve
                             }
                             Text {
                                 Layout.preferredWidth: 64
@@ -378,6 +392,24 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+            }
+
+            // The plan-wide reserve, when there is one.
+            Text {
+                Layout.fillWidth: true
+                visible: win.reserved.length > 0
+                elide: Text.ElideRight
+                font.family: theme.fontFamily
+                font.pixelSize: 11
+                color: win.reserveState === "reached" ? theme.danger : win.reserveState === "near" ? theme.warning : theme.dim
+                text: {
+                    const held = win.reserved.map(w => qsTr(w.label) + " " + win.pct(w.reserve, 0)).join(" · ")
+                    if (win.reserveState === "reached")
+                        return qsTr("reserve  %1 held back for reserve users · reached: every other project is blocked").arg(held)
+                    if (win.reserveState === "near")
+                        return qsTr("reserve  %1 held back for reserve users · about to be reached").arg(held)
+                    return qsTr("reserve  %1 held back for reserve users").arg(held)
                 }
             }
 
@@ -686,12 +718,22 @@ ApplicationWindow {
                         text: win.current
                               ? qsTr("budget  %1").arg(win.listedWindows.map(w => qsTr(w.label) + " " + win.budgetText(win.current[w.id].budget)
                                                                + (win.current[w.id].budgetFollows ? " (" + qsTr("follows %1").arg(win.windowName(win.current[w.id].budgetFollows)) + ")" : "")).join(" · "))
+                                + ((win.current[win.primaryWindow.id] || {}).budgetKind === "default" ? " · " + qsTr("default") : "")
                               : ""
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: theme.soft
                         font.family: theme.fontFamily
                         font.pixelSize: 12
+                    }
+                    Text {
+                        visible: win.current !== null && win.current.reserveUser === true
+                        text: qsTr("reserve user: may go on into the plan's reserve")
+                        color: theme.soft
+                        font.family: theme.fontFamily
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
                     Text {
                         visible: win.current !== null && (win.current.merged || []).length > 0
@@ -703,7 +745,7 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     Text {
-                        text: qsTr("space budget · n name · m merge · u split")
+                        text: qsTr("space budget · n name · m merge · u split · e reserve use")
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: theme.dim
@@ -780,8 +822,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
                         : win.view === "donut"
-                          ? qsTr("↑↓ segment   ←→ window   space budget   n name   m merge   v bars   ? help   q quit")
-                          : qsTr("↑↓ select   space budget   n name   m merge   v donut   r refresh   ? help   q quit")
+                          ? qsTr("↑↓ segment   ←→ window   space budget   a add   d defaults   n name   m merge   v bars   ? help   q quit")
+                          : qsTr("↑↓ select   space budget   a add   d defaults   n name   m merge   v donut   r refresh   ? help   q quit")
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 11
@@ -806,5 +848,27 @@ ApplicationWindow {
         BudgetEditor { id: editor }
         NameEditor { id: nameEditor }
         ProjectPicker { id: picker }
+        LimitsEditor { id: limits; onAddReserveUser: adder.open("reserve") }
+        ProjectAdder {
+            id: adder
+            // A folder added: its budget is the next thing to set. It isn't a project allot lists until the budget exists.
+            onChosen: path => {
+                if (purpose === "reserve")
+                    backend.setReserveUser(path, true)
+                else
+                    // A folder that already has a budget opens with it, so saving unedited keeps it.
+                    editor.open(backend.projects.find(p => p.path === path) || { path: path, name: path.split("/").pop() })
+            }
+        }
+        // `mise run sandbox:window --open NAME` shows a panel in the screenshot.
+        Timer {
+            interval: 1200
+            running: backend.screenshotOpen !== ""
+            onTriggered: {
+                if (backend.screenshotOpen === "limits") limits.open()
+                else if (backend.screenshotOpen === "add") adder.open()
+                else if (backend.screenshotOpen === "budget" && win.current) editor.open(win.current)
+            }
+        }
     }
 }

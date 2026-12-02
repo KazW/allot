@@ -56,6 +56,19 @@ function slices(report, key) {
   })
   var rest = members.reduce(function(sum, m) { return sum + m.percent }, 0)
   if (rest > 0) result.push({ kind: "other", percent: rest, count: members.length, members: members, budget: null, state: "none" })
+  // A project given its own budget that has used nothing yet still gets its
+  // line (at 0%, no segment), so it shows before work starts. The default
+  // budget holds every project and lists none.
+  var unused = (list && typeof list.length === "number" ? Array.prototype.slice.call(list) : [])
+    .filter(function(p) {
+      var usage = p ? p[key] : null
+      return p && typeof p.name === "string" && projectPercent(p, key) === 0 && usage
+        && typeof usage.budget === "number" && usage.budgetKind === "own"
+    })
+  unused.forEach(function(p) {
+    result.push({ kind: "project", name: p.name.slice(0, 120), path: String(p.path || ""), percent: 0, unused: true,
+                  budget: p[key].budget, state: typeof p[key].state === "string" ? p[key].state : "none" })
+  })
   if (typeof window.elsewhere === "number" && window.elsewhere > 0)
     result.push({ kind: "elsewhere", percent: window.elsewhere, budget: null, state: "none" })
 

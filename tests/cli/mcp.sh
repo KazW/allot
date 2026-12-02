@@ -38,3 +38,26 @@ listed="$(by_id 5 | jq -r '.result.skills[0].resources[0].digest')"
 for field in weekly.percent session.budget fable.percent; do
   [[ $skill == *"$field"* ]] || fail "skill doesn't name $field"
 done
+
+# budget_status says which rule applies: here the plan's reserve.
+transcript "$project" s1 msg_2 20 100 >/dev/null
+statusline_input "$project" "$file" 93 10 | allot statusline >/dev/null
+echo '{"projects":{},"reserve":{"weekly":10}}' >"$ALLOT_CONFIG_DIR/budgets.json"
+fresh="$sandbox/work/fresh"
+mkdir -p "$fresh"
+status_in() {
+  (cd "$1" && printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"budget_status","arguments":{}}}' | allot mcp) |
+    jq -c .result.structuredContent
+}
+reserve="$(status_in "$project")"
+expect "reserve state" "$(jq -r .state <<<"$reserve")" over
+expect "reserve blocks" "$(jq -r .blocked <<<"$reserve")" true
+expect "reserve rule" "$(jq -r '.rules[0].rule' <<<"$reserve")" reserve
+expect "plan reserve" "$(jq -r .plan.weekly.reserve <<<"$reserve")" 10
+expect "a folder without usage is blocked too" "$(status_in "$fresh" | jq -r .blocked)" true
+echo '{"projects":{},"default":{"weekly":15}}' >"$ALLOT_CONFIG_DIR/budgets.json"
+dflt="$(status_in "$project")"
+expect "default rule" "$(jq -r '.rules[0].rule' <<<"$dflt")" default
+expect "default kind" "$(jq -r .project.weekly.budgetKind <<<"$dflt")" default
+expect "default for an unused folder" "$(status_in "$fresh" | jq -r .project.weekly.budget)" 15
