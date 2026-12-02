@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 QString WindowState::reserveState() const {
     if (reserve < 0 || current < 0)
@@ -150,12 +151,12 @@ const ProjectUsage *Report::find(const QString &directory) const {
 
 namespace {
 QJsonObject tokensJson(const Tokens &t) {
-    return {{"input", t.input},
-            {"output", t.output},
-            {"cacheWrite5m", t.cacheWrite5m},
-            {"cacheWrite1h", t.cacheWrite1h},
-            {"cacheRead", t.cacheRead},
-            {"total", t.total()}};
+    return {{"input", static_cast<long long>(t.input)},
+            {"output", static_cast<long long>(t.output)},
+            {"cacheWrite5m", static_cast<long long>(t.cacheWrite5m)},
+            {"cacheWrite1h", static_cast<long long>(t.cacheWrite1h)},
+            {"cacheRead", static_cast<long long>(t.cacheRead)},
+            {"total", static_cast<long long>(t.total())}};
 }
 
 QJsonValue maybe(double value) { return value < 0 ? QJsonValue() : QJsonValue(std::round(value * 100) / 100); }
@@ -173,7 +174,9 @@ QJsonObject usageJson(const WindowUsage &u) {
         {"tokens", tokensJson(u.tokens)}};
 }
 
-QString iso(qint64 ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate) : QString(); }
+QString iso(std::int64_t ms) {
+    return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate) : QString();
+}
 }
 
 QJsonObject Report::projectJson(const ProjectUsage &p) const {

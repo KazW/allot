@@ -11,6 +11,7 @@
 #include <QTemporaryFile>
 #include <QtTest>
 #include <unistd.h>
+#include <cstdint>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
@@ -45,9 +46,9 @@
 #endif
 
 namespace {
-const qint64 Hour = 3600LL * 1000;
-const qint64 Minute = 60LL * 1000;
-const qint64 Week = 7LL * 24 * Hour;
+const std::int64_t Hour = 3600LL * 1000;
+const std::int64_t Minute = 60LL * 1000;
+const std::int64_t Week = 7LL * 24 * Hour;
 // Reads transcripts into a store the way SyncService does: a cursor from the
 // ledger, and every batch committed back to it.
 class Scan {
@@ -83,7 +84,7 @@ const WindowSpec &claudeWindow(const QString &id) {
 }
 
 // A reading without a session or account, so each test names only what it checks.
-Reading reading(qint64 ts, const QString &window, double percent, qint64 resetsAt, const QString &source) {
+Reading reading(std::int64_t ts, const QString &window, double percent, std::int64_t resetsAt, const QString &source) {
     Reading r;
     r.ts = ts;
     r.window = window;
@@ -93,16 +94,16 @@ Reading reading(qint64 ts, const QString &window, double percent, qint64 resetsA
     return r;
 }
 
-QByteArray assistantLine(const QString &id, const QString &ts, qint64 out, const QString &cwd = "/work/app",
+QByteArray assistantLine(const QString &id, const QString &ts, std::int64_t out, const QString &cwd = "/work/app",
                          const QString &model = "claude-opus-5-5", bool iterations = false) {
     QJsonObject usage{{"input_tokens", iterations ? 0 : 10},
-                      {"output_tokens", iterations ? 0 : out},
+                      {"output_tokens", iterations ? 0 : static_cast<qlonglong>(out)},
                       {"cache_read_input_tokens", iterations ? 0 : 1000},
                       {"cache_creation_input_tokens", 0}};
     if (iterations)
         usage.insert("iterations",
                      QJsonArray{QJsonObject{{"input_tokens", 10},
-                                            {"output_tokens", out},
+                                            {"output_tokens", static_cast<qlonglong>(out)},
                                             {"cache_read_input_tokens", 1000},
                                             {"cache_creation", QJsonObject{{"ephemeral_5m_input_tokens", 0},
                                                                            {"ephemeral_1h_input_tokens", 200}}}}});
@@ -130,20 +131,20 @@ struct PlanWeek {
     FakeProvider provider;
     FakeWorkspaces workspaces;
     ProjectNames names{workspaces};
-    qint64 start = 1'000'000'000'000;
-    qint64 resetsAt = start + Week;
+    std::int64_t start = 1'000'000'000'000;
+    std::int64_t resetsAt = start + Week;
     double level = 0;
 
-    static Message response(qint64 ts, const QString &project, double blocks) {
+    static Message response(std::int64_t ts, const QString &project, double blocks) {
         Message m;
         m.ts = ts;
         m.project = project;
         m.session = "s1";
         m.family = "any";
-        m.tokens.output = static_cast<qint64>(1000 * blocks);
+        m.tokens.output = static_cast<std::int64_t>(1000 * blocks);
         return m;
     }
-    void read(qint64 ts, double percent) {
+    void read(std::int64_t ts, double percent) {
         Reading r;
         r.ts = ts;
         r.window = "fake.week";
@@ -155,7 +156,7 @@ struct PlanWeek {
     }
     // The reading at the end of step k, after `blocks` of usage at the given rate.
     void step(int k, const QString &project, double blocks, double rate) {
-        const qint64 t = start + (2 * Hour * k);
+        const std::int64_t t = start + (2 * Hour * k);
         store.responses.append(response(t - (Hour / 2), project, blocks));
         level += blocks * rate;
         read(t, level);
@@ -182,7 +183,7 @@ struct PlanWorld {
     FakeProvider provider;
     FakeWorkspaces workspaces;
     ProjectNames names{workspaces};
-    qint64 now = 1'000'000'000'000;
+    std::int64_t now = 1'000'000'000'000;
     FakeClock clock{now};
     ReportService reports{provider, store, cache, names, clock};
 
@@ -322,8 +323,8 @@ class AllotTests : public QObject {
         QVector<Sample> samples;
         QVector<Reading> readings;
         double percent = 0;
-        const qint64 reset = 200 * Hour;
-        qint64 t = reset - (7LL * 24 * Hour);  // The window opens at 0%.
+        const std::int64_t reset = 200 * Hour;
+        std::int64_t t = reset - (7LL * 24 * Hour);  // The window opens at 0%.
         for (int step = 0; step < 20; ++step) {
             const double opus = 300000 + (50000.0 * (step % 4));
             const double sonnet = 200000 + (90000.0 * (step % 3));
@@ -344,12 +345,12 @@ class AllotTests : public QObject {
     // Anthropic changes the allotment between weeks, so last week's rate
     // (here three times this week's) must not leak into this week's fit.
     void calibrationUsesOnlyTheCurrentWeek() {
-        const qint64 week = 7LL * 24 * Hour;
-        const qint64 reset = 400 * Hour;
+        const std::int64_t week = 7LL * 24 * Hour;
+        const std::int64_t reset = 400 * Hour;
         QVector<Sample> samples;
         QVector<Reading> readings;
         for (int w = 0; w < 2; ++w) {
-            const qint64 base = reset - ((1 - w) * week) - week;  // window start
+            const std::int64_t base = reset - ((1 - w) * week) - week;  // window start
             const double rate = w == 0 ? 6e-6 : 2e-6;
             double percent = 0;
             for (int i = 0; i < 8; ++i) {
@@ -367,7 +368,7 @@ class AllotTests : public QObject {
     // A session's status line repeats its own last header, which can be
     // older and lower than another session's: only new highs make steps.
     void stepsIgnoreStaleReadings() {
-        const qint64 reset = 1000 * Hour;
+        const std::int64_t reset = 1000 * Hour;
         const QVector<Reading> readings{reading(10 * Hour, "session", 10, reset, "statusline"),
                                         reading(11 * Hour, "session", 9, reset, "statusline"),
                                         reading(12 * Hour, "session", 11, reset, "statusline"),
@@ -382,7 +383,7 @@ class AllotTests : public QObject {
 
     // A window's first reading is a step from 0% at its reset.
     void stepsStartAtTheReset() {
-        const qint64 reset = 300 * Hour;
+        const std::int64_t reset = 300 * Hour;
         const auto steps = Calibration::steps({reading(200 * Hour, "weekly", 40, reset, "omarchy")}, 1.0, Week);
         QCOMPARE(steps.size(), 1);
         QCOMPARE(steps[0].from, reset - (7LL * 24 * Hour));
@@ -390,7 +391,7 @@ class AllotTests : public QObject {
     }
 
     void readsLimitMessages() {
-        const qint64 at = QDateTime::fromString("2026-11-26T13:42:33Z", Qt::ISODate).toMSecsSinceEpoch();
+        const std::int64_t at = QDateTime::fromString("2026-11-26T13:42:33Z", Qt::ISODate).toMSecsSinceEpoch();
         const auto r = Readings::fromLimitMessage(
             "You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)", at, "s1");
         QCOMPARE(r.size(), 2);
@@ -439,7 +440,7 @@ class AllotTests : public QObject {
         // come before the session existed.
         const QDateTime resetsAt =
             QDateTime::fromSecsSinceEpoch(((QDateTime::currentSecsSinceEpoch() / 3600) + 96) * 3600, QTimeZone::UTC);
-        const qint64 workReset = resetsAt.toMSecsSinceEpoch();
+        const std::int64_t workReset = resetsAt.toMSecsSinceEpoch();
         const QString resetText =
             QLocale::c().toString(resetsAt.toTimeZone(QTimeZone("America/Edmonton")), "MMM d, hap");
         write(
@@ -455,7 +456,7 @@ class AllotTests : public QObject {
                                                                    {"resetsAt", resetsAt.toString(Qt::ISODate)}}}}}}}})
                 .toJson());
         SqliteStore store(dir.filePath("allot.db"));
-        const qint64 hit = workReset - (3LL * 24 * Hour);
+        const std::int64_t hit = workReset - (3LL * 24 * Hour);
         ReadingService(store, "claude")
             .record(Readings::fromLimitMessage(
                 "You've hit your weekly limit · resets " + resetText + " (America/Edmonton)", hit, "s1"));
@@ -534,15 +535,16 @@ class AllotTests : public QObject {
     // objects over the same database) and a recalibration must not repeat it.
     void notifiesOncePerWindow_data() {
         QTest::addColumn<QString>("window");
+        // Qt Test stores its columns as Qt types: qint64 (long long), not std::int64_t (long).
         QTest::addColumn<qint64>("length");
         QTest::addColumn<double>("budget");
         QTest::addColumn<bool>("weeklyOnly");  // the budget is the weekly one and the window follows it
         QTest::newRow("weekly over") << "weekly" << 7LL * 24 * Hour << 20.0 << false;
         QTest::newRow("weekly near") << "weekly" << 7LL * 24 * Hour << 24.0 << false;
-        QTest::newRow("session over") << "session" << 5 * Hour << 20.0 << false;
-        QTest::newRow("session near") << "session" << 5 * Hour << 24.0 << false;
-        QTest::newRow("session follows weekly, over") << "session" << 5 * Hour << 20.0 << true;
-        QTest::newRow("session follows weekly, near") << "session" << 5 * Hour << 24.0 << true;
+        QTest::newRow("session over") << "session" << qint64{5 * Hour} << 20.0 << false;
+        QTest::newRow("session near") << "session" << qint64{5 * Hour} << 24.0 << false;
+        QTest::newRow("session follows weekly, over") << "session" << qint64{5 * Hour} << 20.0 << true;
+        QTest::newRow("session follows weekly, near") << "session" << qint64{5 * Hour} << 24.0 << true;
     }
 
     void notifiesOncePerWindow() {
@@ -565,12 +567,12 @@ class AllotTests : public QObject {
 
         FakeNotifier notifier;
         // The percent used by /work/a is the whole reading (it's the only project).
-        const qint64 start = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
-        const qint64 resets = start + length - Hour;
+        const std::int64_t start = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
+        const std::int64_t resets = start + length - Hour;
         const double percent = 22;  // 110% of a 20 budget (over), 92% of a 24 budget (near)
         int n = 0;
         // Each pass builds new objects over the same database, as a restart does.
-        const auto pass = [&](qint64 now, qint64 resetsAt, double level) {
+        const auto pass = [&](std::int64_t now, std::int64_t resetsAt, double level) {
             SqliteStore store;
             ReadingService(store, "claude").record({reading(now - 1000, window, level, resetsAt, "statusline")});
             write(transcript,
@@ -592,7 +594,7 @@ class AllotTests : public QObject {
             pass(start + (i * 60LL * 1000), resets + ((i % 3) * 7000LL) - 7000, percent + (i * 0.1));
         QCOMPARE(notifier.sent.size(), 1);
         // The next window: one more, and only one.
-        const qint64 later = start + length + Hour;
+        const std::int64_t later = start + length + Hour;
         for (int i = 0; i < 4; ++i)
             pass(later + (i * 60LL * 1000), resets + length + ((i % 2) * 5000LL), percent + (i * 0.1));
         QCOMPARE(notifier.sent.size(), 2);
@@ -608,7 +610,7 @@ class AllotTests : public QObject {
         qputenv("ALLOT_CONFIG_DIR", dir.filePath("config").toUtf8());
         qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("omarchy.json").toUtf8());
         qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
-        const qint64 now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
+        const std::int64_t now = QDateTime::fromString("2026-11-27T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
         write(dir.filePath("claude/projects/-work-a/s.jsonl"),
               assistantLine("m1",
                             QDateTime::fromMSecsSinceEpoch(now - 500).toUTC().toString("yyyy-MM-ddTHH:mm:ss.zzzZ"), 100,
@@ -1103,7 +1105,7 @@ class AllotTests : public QObject {
         const FakeProvider provider;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Message m;
         m.ts = now - Hour;
@@ -1208,9 +1210,9 @@ class AllotTests : public QObject {
         provider.planSource.held = {r};
         provider.planSource.changed = 100;
         SyncService sync(provider, ledger, readings);
-        qint64 seen = 0;
+        std::int64_t seen = 0;
         QCOMPARE(sync.importReadingsChangedSince(seen), 1);
-        QCOMPARE(seen, qint64(100));
+        QCOMPARE(seen, std::int64_t(100));
         QCOMPARE(sync.importReadingsChangedSince(seen), 0);
         QVERIFY(!provider.planSource.askedFor.isEmpty());
         sync.refresh();
@@ -1234,11 +1236,11 @@ class AllotTests : public QObject {
         provider.source.pending = {batch};
         SyncService sync(provider, ledger, readings);
         QCOMPARE(sync.scan().messages, 1);
-        QCOMPARE(provider.source.seen.positions.value("/t/a"), qint64(30));
+        QCOMPARE(provider.source.seen.positions.value("/t/a"), std::int64_t(30));
         QCOMPARE(provider.source.seen.projects.value("-a"), QString("/p/a"));
-        QCOMPARE(ledger.read.value("/t/a"), qint64(80));
+        QCOMPARE(ledger.read.value("/t/a"), std::int64_t(80));
         QCOMPARE(sync.scan().messages, 0);
-        QCOMPARE(provider.source.seen.positions.value("/t/a"), qint64(80));
+        QCOMPARE(provider.source.seen.positions.value("/t/a"), std::int64_t(80));
     }
 
     void sessionServiceLetsPromptsThroughWhenBudgetsCannotBeRead() {
@@ -1352,7 +1354,7 @@ class AllotTests : public QObject {
         const FakeProvider provider;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Message m;
         m.ts = now - Hour;
@@ -1463,7 +1465,7 @@ class AllotTests : public QObject {
     // earlier, lower reading must not push the rest to "elsewhere".
     void importedUsageStaysWithItsProjectsAsTheReadingRises() {
         PlanWeek w;
-        const qint64 now = w.start + (20 * Hour);
+        const std::int64_t now = w.start + (20 * Hour);
         const FakeClock clock(now);
         const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
         const Budgets budgets;
@@ -1576,7 +1578,7 @@ class AllotTests : public QObject {
         const QTemporaryDir dir;
         SqliteStore one(dir.filePath("allot.db"));
         SqliteStore two(dir.filePath("allot.db"));
-        QCOMPARE(one.loadShares("claude", "main", "weekly").start, qint64(0));
+        QCOMPARE(one.loadShares("claude", "main", "weekly").start, std::int64_t(0));
         const auto written = [](double percent, double units) {
             WindowShares shares;
             shares.start = 1234;
@@ -1592,7 +1594,7 @@ class AllotTests : public QObject {
         }
         for (const SqliteStore *store : {&one, &two}) {
             const WindowShares loaded = store->loadShares("claude", "main", "weekly");
-            QCOMPARE(loaded.start, qint64(1234));
+            QCOMPARE(loaded.start, std::int64_t(1234));
             QCOMPARE(loaded.projects.value("/p/a").percent, 12.5);
             QCOMPARE(loaded.projects.value("/p/a").counted.value("opus"), 300.0);
             QVERIFY(store->loadShares("claude", "main", "day").projects.isEmpty());
@@ -1606,7 +1608,7 @@ class AllotTests : public QObject {
         QCOMPARE(now.start, 1234 + Week);
         QCOMPARE(now.projects.value("/p/a").percent, 1.0);
         // A stale writer is told its own shares, not the newer window's.
-        QCOMPARE(one.saveShares("claude", "main", "weekly", written(50, 900)).start, qint64(1234));
+        QCOMPARE(one.saveShares("claude", "main", "weekly", written(50, 900)).start, std::int64_t(1234));
     }
 
     // Two reports built from the same stored shares can each spend the room
@@ -1684,7 +1686,7 @@ class AllotTests : public QObject {
         PlanWeek w;
         for (int k = 1; k <= 8; ++k)
             w.step(k, "/p/busy", 1, 5);
-        const qint64 reached = w.start + (16 * Hour);
+        const std::int64_t reached = w.start + (16 * Hour);
         FakeClock clock(reached);
         const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
         QCOMPARE(reports.build(Budgets(), {{}, true}).window("fake.week")->current, 40.0);
@@ -1785,7 +1787,7 @@ class AllotTests : public QObject {
         const FakeProvider provider;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Message m;
         m.ts = now - Hour;
@@ -1865,7 +1867,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].reset = WindowSpec::Reset::OnUse;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Fit fit;
         fit.window = "fake.day";
@@ -1913,7 +1915,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Fit fit;
         fit.window = "fake.day";
@@ -1970,7 +1972,7 @@ class AllotTests : public QObject {
         // 5-hour window, readings at h89 (90%) and h93 (80%) that both reset at
         // h94 and a response at h99, at h100, the window runs.
         provider.declared.windows[1].length = 5 * Hour;
-        const qint64 h0 = now - (100 * Hour);
+        const std::int64_t h0 = now - (100 * Hour);
         cache.fits.insert("fake.main.fake.day", {fit, now});
         Reading high = day;
         high.ts = h0 + (89 * Hour);
@@ -1997,7 +1999,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Reading week;
         week.ts = now - Hour;
@@ -2033,7 +2035,7 @@ class AllotTests : public QObject {
         provider.declared = ClaudeProvider::describe();
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Message m;
         m.ts = now - Hour;
@@ -2070,7 +2072,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Reading day;
         day.ts = now - (3 * Hour);
@@ -2102,7 +2104,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         // A calibrated fit: 0.01 points per unit, 5 units per output token.
         Fit fit;
@@ -2132,7 +2134,7 @@ class AllotTests : public QObject {
         Report r = reports.build(budgets);
         QVERIFY(!r.window("fake.day")->known);
         QCOMPARE(r.find("/p/a")->usage("fake.day").percent, 0.0);
-        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(0));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, std::int64_t(0));
         QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
 
         // The first response after the reset starts the next window, and only it counts.
@@ -2142,7 +2144,7 @@ class AllotTests : public QObject {
         store.responses = {heavy, fresh};
         r = reports.build(budgets);
         QVERIFY(qAbs(r.find("/p/a")->usage("fake.day").percent - 5) < 1e-6);
-        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(100));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, std::int64_t(100));
         QCOMPARE(r.find("/p/a")->usage("fake.day").state(), QString("ok"));
 
         // A window that began after the reset and has run out too is over: nothing counts.
@@ -2152,7 +2154,7 @@ class AllotTests : public QObject {
         heavy.ts = now - (27 * Hour);
         store.responses = {heavy, fresh};
         r = reports.build(budgets);
-        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, qint64(0));
+        QCOMPARE(r.find("/p/a")->usage("fake.day").tokens.output, std::int64_t(0));
     }
 
     // An alert is told apart by the window's reset time, so a window worked out
@@ -2165,7 +2167,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].show = WindowSpec::Show::WhenUsed;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         Fit fit;
         fit.window = "fake.day";
         fit.perUnit = {{"any", 0.01}};
@@ -2207,14 +2209,14 @@ class AllotTests : public QObject {
         // With no reading of the window at all nothing is inferred, so no reset time is made up.
         store.stored = {};
         const Report none = ReportService(provider, store, cache, names, FakeClock(now)).build(budgets);
-        QCOMPARE(none.window("fake.day")->resetsAt, qint64(0));
+        QCOMPARE(none.window("fake.day")->resetsAt, std::int64_t(0));
         store.stored = {day};
 
         // A day later the first window is over; the next response starts another.
         Message second = first;
         second.ts = now + (24 * Hour) + Hour;
         store.responses = {first, second};
-        const qint64 later = second.ts + (10LL * 60 * 1000);
+        const std::int64_t later = second.ts + (10LL * 60 * 1000);
         cache.fits.insert("fake.main.fake.day", {fit, later});
         const Report next = ReportService(provider, store, cache, names, FakeClock(later)).build(budgets);
         QCOMPARE(next.find("/p/a")->usage("fake.day").state(), QString("over"));
@@ -2229,7 +2231,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].modelFilter = "big";
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         for (const char *family : {"big", "small"}) {
             Message m;
@@ -2252,8 +2254,8 @@ class AllotTests : public QObject {
         const Report r = ReportService(provider, store, cache, names, clock).build(Budgets());
         const ProjectUsage *a = r.find("/p/a");
         QVERIFY(a);
-        QCOMPARE(a->usage("fake.day").tokens.output, qint64(1000));
-        QCOMPARE(a->usage("fake.week").tokens.output, qint64(2000));
+        QCOMPARE(a->usage("fake.day").tokens.output, std::int64_t(1000));
+        QCOMPARE(a->usage("fake.week").tokens.output, std::int64_t(2000));
     }
 
     // A database written before providers existed: everything in it was Claude's.
@@ -2297,12 +2299,12 @@ class AllotTests : public QObject {
         SqliteStore store(path);
         QVERIFY2(store.ok(), qPrintable(store.error()));
         QCOMPARE(store.messages("claude", 0).size(), 1);
-        QCOMPARE(store.messages("claude", 0).first().tokens.output, qint64(2));
+        QCOMPARE(store.messages("claude", 0).first().tokens.output, std::int64_t(2));
         QVERIFY(store.messages("other", 0).isEmpty());
         QCOMPARE(store.projectTotals("claude").size(), 1);
         QCOMPARE(store.projectFolders("claude").value("-a"), QString("/p/a"));
         QVERIFY(store.projectFolders("other").isEmpty());
-        QCOMPARE(store.offset("/t/a"), qint64(10));
+        QCOMPARE(store.offset("/t/a"), std::int64_t(10));
         ReadingQuery query;
         query.provider = "claude";
         query.window = "weekly";
@@ -2315,7 +2317,7 @@ class AllotTests : public QObject {
         QVERIFY(!store.firstTime({"/p/a", "weekly", 900, 1, "claude"}));  // already told
         QVERIFY(store.firstTime({"/p/a", "weekly", 900, 1, "other"}));
         // Fits were keyed without a provider: dropped, so they fit again.
-        QCOMPARE(store.load("claude", "main", "weekly").at, qint64(0));
+        QCOMPARE(store.load("claude", "main", "weekly").at, std::int64_t(0));
         QSqlQuery q(store.db());
         q.exec("SELECT value FROM meta WHERE key = 'other'");
         QVERIFY(q.next());
@@ -2351,14 +2353,14 @@ class AllotTests : public QObject {
             QVERIFY(store.insertReading(r));
         }
         QCOMPARE(store.messages("claude", 0).size(), 1);
-        QCOMPARE(store.messages("claude", 0).first().tokens.output, qint64(1));
-        QCOMPARE(store.messages("other", 0).first().tokens.output, qint64(20));
+        QCOMPARE(store.messages("claude", 0).first().tokens.output, std::int64_t(1));
+        QCOMPARE(store.messages("other", 0).first().tokens.output, std::int64_t(20));
         // The same session and account under two providers are two records.
         store.recordSession({"s1", "main", 10, "claude"});
         store.recordSession({"s1", "main", 20, "other"});
         QCOMPARE(store.sessionAccounts("claude").size(), 1);
-        QCOMPARE(store.sessionAccounts("other").first().since, qint64(20));
-        QCOMPARE(store.lastMessageAt("claude", "s1"), qint64(0));
+        QCOMPARE(store.sessionAccounts("other").first().since, std::int64_t(20));
+        QCOMPARE(store.lastMessageAt("claude", "s1"), std::int64_t(0));
         Message later;
         later.id = "m2";
         later.ts = 900;
@@ -2370,8 +2372,8 @@ class AllotTests : public QObject {
         more.path = "/t/more";
         more.messages.append(later);
         QCOMPARE(store.commit(more), 1);
-        QCOMPARE(store.lastMessageAt("other", "s1"), qint64(900));
-        QCOMPARE(store.lastMessageAt("claude", "s1"), qint64(0));
+        QCOMPARE(store.lastMessageAt("other", "s1"), std::int64_t(900));
+        QCOMPARE(store.lastMessageAt("claude", "s1"), std::int64_t(0));
         QCOMPARE(store.projectFolders("other").value("-a"), QString("/p/other"));
         ReadingQuery query;
         query.window = "w";
@@ -2380,8 +2382,8 @@ class AllotTests : public QObject {
         CachedFit cached;
         cached.at = 7;
         store.save("claude", "main", "w", cached);
-        QCOMPARE(store.load("claude", "main", "w").at, qint64(7));
-        QCOMPARE(store.load("other", "main", "w").at, qint64(0));
+        QCOMPARE(store.load("claude", "main", "w").at, std::int64_t(7));
+        QCOMPARE(store.load("other", "main", "w").at, std::int64_t(0));
     }
 
     // Fresh databases and migrated ones end with the same keys: a row belongs to a provider.
@@ -2451,12 +2453,12 @@ class AllotTests : public QObject {
         batch.offset = 100;
         batch.messages = {good, bad};
         QVERIFY(store.commit(batch) < 0);
-        QCOMPARE(store.offset("/t/a"), qint64(0));
+        QCOMPARE(store.offset("/t/a"), std::int64_t(0));
         QVERIFY(store.messages("claude", 0).isEmpty());  // the good one was undone too
 
         batch.messages = {good};
         QCOMPARE(store.commit(batch), 1);
-        QCOMPARE(store.offset("/t/a"), qint64(100));
+        QCOMPARE(store.offset("/t/a"), std::int64_t(100));
 
         // A reading that breaks a constraint other than "already there" fails the
         // batch; a duplicate is still fine.
@@ -2467,12 +2469,12 @@ class AllotTests : public QObject {
         batch.readings = {nameless};
         batch.path = "/t/c";
         QVERIFY(store.commit(batch) < 0);
-        QCOMPARE(store.offset("/t/c"), qint64(0));
+        QCOMPARE(store.offset("/t/c"), std::int64_t(0));
         Reading twice = nameless;
         twice.source = "limit";
         batch.readings = {twice, twice};
         QCOMPARE(store.commit(batch), 1);
-        QCOMPARE(store.offset("/t/c"), qint64(100));
+        QCOMPARE(store.offset("/t/c"), std::int64_t(100));
         batch.readings.clear();
         batch.offset = 100;
 
@@ -2488,7 +2490,7 @@ class AllotTests : public QObject {
         batch.offset = 7;
         QVERIFY(QSqlQuery(store.db()).exec("DROP TABLE readings"));
         QVERIFY(store.commit(batch) < 0);
-        QCOMPARE(store.offset("/t/b"), qint64(0));
+        QCOMPARE(store.offset("/t/b"), std::int64_t(0));
     }
 
     // The scanner doesn't move its cursor past a batch the sink couldn't store.
@@ -2543,7 +2545,7 @@ class AllotTests : public QObject {
         provider.declared.windows[0].show = WindowSpec::Show::WhenUsed;  // not shown, unless it is the primary
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
+        const std::int64_t now = 1'000'000'000'000;
         const FakeClock clock(now);
         Message m;
         m.ts = now - Hour;
@@ -2955,7 +2957,7 @@ class AllotTests : public QObject {
         const QTimeZone zone("Europe/Copenhagen");
         // Tuesday 2026-10-20 22:00 local (summer time), a reset; the clocks go
         // back on Sunday 2026-10-25.
-        const qint64 reset = QDateTime(QDate(2026, 10, 20), QTime(22, 0), zone).toMSecsSinceEpoch();
+        const std::int64_t reset = QDateTime(QDate(2026, 10, 20), QTime(22, 0), zone).toMSecsSinceEpoch();
         if (!zone.isValid()
             || zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(reset, zone))
                    == zone.offsetFromUtc(QDateTime::fromMSecsSinceEpoch(reset + Week, zone)))
@@ -2988,7 +2990,7 @@ class AllotTests : public QObject {
         QCOMPARE(Weeks::noon(date, tokyo),
                  QDateTime(QDate(2026, 11, 3), QTime(3, 0), QTimeZone::UTC).toMSecsSinceEpoch());
         // A reset at Tuesday 22:00 in UTC-7 (05:00 UTC Wednesday) leaves Tuesday's noon in the week before it.
-        const qint64 reset = QDateTime(QDate(2026, 11, 4), QTime(5, 0), QTimeZone::UTC).toMSecsSinceEpoch();
+        const std::int64_t reset = QDateTime(QDate(2026, 11, 4), QTime(5, 0), QTimeZone::UTC).toMSecsSinceEpoch();
         QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(date, mountain)).end, reset);
         QCOMPARE(Weeks::holding(reset, Week, Weeks::noon(QDate(2026, 11, 4), mountain)).start, reset);
 
@@ -3008,11 +3010,11 @@ class AllotTests : public QObject {
         const FakeProvider provider;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
-        const qint64 reset = now + (48 * Hour);  // closes the current week
-        const qint64 end = reset - Week;         // closes last week
+        const std::int64_t now = 1'000'000'000'000;
+        const std::int64_t reset = now + (48 * Hour);  // closes the current week
+        const std::int64_t end = reset - Week;         // closes last week
         const FakeClock clock(now);
-        const auto response = [&](qint64 ts, const QString &project, qint64 output) {
+        const auto response = [&](std::int64_t ts, const QString &project, std::int64_t output) {
             Message m;
             m.ts = ts;
             m.project = project;
@@ -3026,7 +3028,7 @@ class AllotTests : public QObject {
                            response(end - Week, "/p/a", 700),    // a reset starts its week
                            response(end - Hour, "/p/b", 300),    //
                            response(end, "/p/a", 9000)};         // the next reset belongs to the next week
-        const auto reading = [&](qint64 ts, double percent) {
+        const auto reading = [&](std::int64_t ts, double percent) {
             Reading r;
             r.ts = ts;
             r.window = "fake.week";
@@ -3050,11 +3052,11 @@ class AllotTests : public QObject {
         QVERIFY(r.hasEarlier);
         QVERIFY(r.known);
         QCOMPARE(r.percent, 40.0);  // the highest reading of that week, not the current week's
-        QCOMPARE(r.tokens.output, qint64(1000));
+        QCOMPARE(r.tokens.output, std::int64_t(1000));
         QCOMPARE(r.projects.size(), 2);
         QCOMPARE(r.projects[0].path, QString("/p/a"));
-        QCOMPARE(r.projects[0].tokens.output, qint64(700));
-        QCOMPARE(r.projects[0].byModel.value("m1").output, qint64(700));
+        QCOMPARE(r.projects[0].tokens.output, std::int64_t(700));
+        QCOMPARE(r.projects[0].byModel.value("m1").output, std::int64_t(700));
         QVERIFY(qAbs(r.projects[0].percent - 28.0) < 1e-6);
         QVERIFY(qAbs(r.projects[1].percent - 12.0) < 1e-6);
         QVERIFY(qAbs(r.projects[0].tokenShare - 70.0) < 1e-6);
@@ -3068,7 +3070,7 @@ class AllotTests : public QObject {
                      .toObject()
                      .value("total")
                      .toInteger(),
-                 qint64(700));
+                 std::int64_t(700));
 
         // A reading with no local usage in its week is all elsewhere.
         store.responses = {};
@@ -3090,8 +3092,8 @@ class AllotTests : public QObject {
         const FakeProvider provider;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const qint64 now = 1'000'000'000'000;
-        const qint64 reset = now + (48 * Hour);
+        const std::int64_t now = 1'000'000'000'000;
+        const std::int64_t reset = now + (48 * Hour);
         const FakeClock clock(now);
         Reading current;
         current.ts = now - Hour;

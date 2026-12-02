@@ -4,7 +4,6 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
-#include <QtGlobal>
 #include <cstdint>
 
 // One limit window a plan has: how long it is, how it resets, and what to call
@@ -27,14 +26,14 @@ struct WindowSpec {
         WhenUsed   // once a reading of it is above 0%
     };
 
-    QString id;          // "weekly"
-    QString label;       // how lists and sentences name it: "weekly"
-    QString shortLabel;  // for narrow places, such as a status line: "wk"
-    QString title;       // how a sentence names it when the label would read wrong ("Codex"); empty: the label
-    QString limitName;   // "weekly" in "40% of the plan's weekly limit used"
-    QString budgetName;  // what a budget field is for: "Weekly limit"
-    QString hint;        // one sentence of guidance for an agent reading the status
-    qint64 length = 0;   // ms
+    QString id;               // "weekly"
+    QString label;            // how lists and sentences name it: "weekly"
+    QString shortLabel;       // for narrow places, such as a status line: "wk"
+    QString title;            // how a sentence names it when the label would read wrong ("Codex"); empty: the label
+    QString limitName;        // "weekly" in "40% of the plan's weekly limit used"
+    QString budgetName;       // what a budget field is for: "Weekly limit"
+    QString hint;             // one sentence of guidance for an agent reading the status
+    std::int64_t length = 0;  // ms
     Reset reset = Reset::Scheduled;
     Show show = Show::Always;
     // Only responses of a model family starting with this count towards the

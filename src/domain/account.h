@@ -4,6 +4,7 @@
 #include <QString>
 #include <QVector>
 #include <utility>
+#include <cstdint>
 
 // One account of a provider, as Omarchy's account switcher keeps it. Each
 // account has a home of its own; the records are shared between them, so a response
@@ -22,7 +23,7 @@ struct Account {
 // A session started running as an account at a moment; a resumed session can
 // change account part way through.
 struct SessionSpan {
-    qint64 since = 0;
+    std::int64_t since = 0;
     QString account;
 };
 

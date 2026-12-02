@@ -24,16 +24,17 @@
 #include <QSet>
 #include <QVector>
 #include <algorithm>
+#include <cstdint>
 
 // A clock that says whatever the test set it to.
 class FakeClock : public Clock {
   public:
-    explicit FakeClock(qint64 now = 0) : m_now(now) {}
-    void set(qint64 now) { m_now = now; }
-    [[nodiscard]] qint64 now() const override { return m_now; }
+    explicit FakeClock(std::int64_t now = 0) : m_now(now) {}
+    void set(std::int64_t now) { m_now = now; }
+    [[nodiscard]] std::int64_t now() const override { return m_now; }
 
   private:
-    qint64 m_now;
+    std::int64_t m_now;
 };
 
 // A notifier that keeps what it was asked to send.
@@ -51,7 +52,7 @@ class FakeUsageStore : public UsageStore {
     QVector<Reading> stored;
     QVector<SessionAccount> sessions;
 
-    [[nodiscard]] QVector<Message> messages(const QString & /*provider*/, qint64 since) const override {
+    [[nodiscard]] QVector<Message> messages(const QString & /*provider*/, std::int64_t since) const override {
         QVector<Message> found;
         for (const Message &m : responses)
             if (m.ts >= since)
@@ -71,16 +72,16 @@ class FakeUsageStore : public UsageStore {
         return totals.values().toVector();
     }
 
-    [[nodiscard]] qint64 lastMessageAt(const QString & /*provider*/, const QString &session) const override {
-        qint64 last = 0;
+    [[nodiscard]] std::int64_t lastMessageAt(const QString & /*provider*/, const QString &session) const override {
+        std::int64_t last = 0;
         for (const Message &m : responses)
             if (m.session == session)
                 last = std::max(last, m.ts);
         return last;
     }
 
-    [[nodiscard]] qint64 firstMessageAt(const QString & /*provider*/) const override {
-        qint64 first = 0;
+    [[nodiscard]] std::int64_t firstMessageAt(const QString & /*provider*/) const override {
+        std::int64_t first = 0;
         for (const Message &m : responses)
             first = first == 0 ? m.ts : std::min(first, m.ts);
         return first;
@@ -202,12 +203,12 @@ class FakeNotificationLog : public NotificationLog {
 // The scan bookkeeping in memory; commits keeps every batch it was given.
 class FakeScanLedger : public ScanLedger {
   public:
-    QHash<QString, qint64> read;
+    QHash<QString, std::int64_t> read;
     QHash<QString, QString> folders;
     QVector<ScanBatch> commits;
 
-    [[nodiscard]] qint64 offset(const QString &path) const override { return read.value(path); }
-    [[nodiscard]] QHash<QString, qint64> offsets() const override { return read; }
+    [[nodiscard]] std::int64_t offset(const QString &path) const override { return read.value(path); }
+    [[nodiscard]] QHash<QString, std::int64_t> offsets() const override { return read; }
     [[nodiscard]] QHash<QString, QString> projectFolders(const QString & /*provider*/) const override {
         return folders;
     }
@@ -260,16 +261,16 @@ class FakeAccounts : public AccountSource {
 class FakePlanSource : public PlanSource {
   public:
     QVector<Reading> held;
-    qint64 changed = 0;
-    QHash<QString, qint64> resets;
+    std::int64_t changed = 0;
+    QHash<QString, std::int64_t> resets;
     mutable QString askedFor;  // the primary account the last poll named
 
     [[nodiscard]] QVector<Reading> readings(const QString &primary) const override {
         askedFor = primary;
         return held;
     }
-    [[nodiscard]] qint64 changedAt() const override { return changed; }
-    [[nodiscard]] QHash<QString, qint64> scheduleResets() const override { return resets; }
+    [[nodiscard]] std::int64_t changedAt() const override { return changed; }
+    [[nodiscard]] QHash<QString, std::int64_t> scheduleResets() const override { return resets; }
 };
 
 // A usage source that counts the calls it gets and hands over the batches the

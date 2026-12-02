@@ -7,9 +7,10 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <cstdint>
 
 namespace {
-QVector<Reading> limitsOf(const QJsonArray &limits, qint64 fetched, const QString &account) {
+QVector<Reading> limitsOf(const QJsonArray &limits, std::int64_t fetched, const QString &account) {
     QVector<Reading> readings;
     for (const auto &value : limits) {
         const QJsonObject limit = value.toObject();
@@ -29,7 +30,7 @@ QVector<Reading> limitsOf(const QJsonArray &limits, qint64 fetched, const QStrin
             window = "fable";
         else
             continue;
-        const qint64 resets = Times::parse(limit.value("resetsAt"));
+        const std::int64_t resets = Times::parse(limit.value("resetsAt"));
         if (resets <= 0)
             continue;  // A paused or unknown window says nothing about this one.
         readings.append({fetched, window, percent, resets, "omarchy", {}, account, {}});
@@ -43,7 +44,7 @@ QVector<Reading> ClaudePlan::fromRecord(const QJsonObject &record, const QString
     // before accounts lists only the one account at the top level.
     const QJsonArray accounts = record.value("accounts").toArray();
     if (accounts.isEmpty()) {
-        const qint64 fetched = static_cast<qint64>(record.value("limitsFetchedAt").toDouble());
+        const std::int64_t fetched = static_cast<std::int64_t>(record.value("limitsFetchedAt").toDouble());
         if (fetched <= 0 || record.value("limitsStale").toBool())
             return {};
         return limitsOf(record.value("limits").toArray(), fetched, primary);
@@ -51,7 +52,7 @@ QVector<Reading> ClaudePlan::fromRecord(const QJsonObject &record, const QString
     QVector<Reading> readings;
     for (const auto &value : accounts) {
         const QJsonObject a = value.toObject();
-        const qint64 fetched = static_cast<qint64>(a.value("fetchedAt").toDouble());
+        const std::int64_t fetched = static_cast<std::int64_t>(a.value("fetchedAt").toDouble());
         if (fetched <= 0 || a.value("stale").toBool())
             continue;
         readings += limitsOf(a.value("limits").toArray(), fetched, a.value("id").toString());
@@ -66,13 +67,13 @@ QVector<Reading> ClaudePlan::readings(const QString &primary) const {
     return fromRecord(QJsonDocument::fromJson(file.readAll()).object(), primary);
 }
 
-qint64 ClaudePlan::changedAt() const {
+std::int64_t ClaudePlan::changedAt() const {
     const QFileInfo file(ClaudePaths::omarchyUsage());
     return file.exists() ? file.lastModified().toMSecsSinceEpoch() : 0;
 }
 
-QHash<QString, qint64> ClaudePlan::scheduleResets() const {
-    QHash<QString, qint64> resets;
+QHash<QString, std::int64_t> ClaudePlan::scheduleResets() const {
+    QHash<QString, std::int64_t> resets;
     QFile record(ClaudePaths::omarchyUsage());
     if (!record.open(QIODevice::ReadOnly))
         return resets;
@@ -80,7 +81,7 @@ QHash<QString, qint64> ClaudePlan::scheduleResets() const {
         const QJsonObject a = value.toObject();
         for (const auto &limit : a.value("limits").toArray())
             if (limit.toObject().value("label").toString().startsWith("Weekly")) {
-                const qint64 reset = Times::parse(limit.toObject().value("resetsAt"));
+                const std::int64_t reset = Times::parse(limit.toObject().value("resetsAt"));
                 if (reset > 0 && !resets.contains(a.value("id").toString()))
                     resets.insert(a.value("id").toString(), reset);
             }

@@ -11,6 +11,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <cstdint>
 
 // One limit window right now: the plan's official percentage and how much of
 // it this machine's projects account for.
@@ -19,16 +20,16 @@ struct WindowState {
     bool known = false;   // a reading exists for the current window
     double current = -1;  // official percent now, extrapolated past the last reading
     double reading = -1;  // the last official reading
-    qint64 readingAt = 0;
-    qint64 start = 0;
-    qint64 resetsAt = 0;
+    std::int64_t readingAt = 0;
+    std::int64_t start = 0;
+    std::int64_t resetsAt = 0;
     double local = 0;      // percent the projects below account for
     double elsewhere = 0;  // percent no local transcript explains
     Fit fit;
     // Whether to show the window at all. Plans can drop a window (Anthropic
     // dropped the 5-hour one for older accounts, whose usage endpoint reports
     // none, or 0%), so a window may only show when there is use in it.
-    qint64 lastSeenAt = 0;        // when the window's latest reading was taken, even if that window has ended
+    std::int64_t lastSeenAt = 0;  // when the window's latest reading was taken, even if that window has ended
     bool inferredActive = false;  // an on-use window with no reading, running now as its responses show
     // Whether the account has the window right now: it shows from a reading,
     // or it runs on an account that read it recently. A share that only
@@ -73,7 +74,7 @@ struct ProjectUsage {
     QString name;              // the display name: set by the user, else the folder's
     bool renamed = false;      // name was set with `allot project rename`
     QStringList merged;        // projects whose usage counts here, nearest first
-    qint64 lastActive = 0;
+    std::int64_t lastActive = 0;
     Tokens total;
     QMap<QString, WindowUsage> windows;    // by window id
     QMap<QString, Tokens> primaryByModel;  // the primary window's tokens, by model
@@ -93,7 +94,7 @@ struct ProjectUsage {
 };
 
 struct Report {
-    qint64 now = 0;
+    std::int64_t now = 0;
     Account account;               // whose plan this is
     QVector<WindowState> windows;  // as the provider declares them
     QVector<ProjectUsage> projects;

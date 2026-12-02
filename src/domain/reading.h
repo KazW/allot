@@ -2,7 +2,7 @@
 
 #include <QLatin1String>
 #include <QString>
-#include <QtGlobal>
+#include <cstdint>
 
 // The plan's official utilization of one limit window at one moment.
 namespace Sources {
@@ -13,12 +13,12 @@ inline constexpr QLatin1String LimitHit{"limit"};
 }
 
 struct Reading {
-    qint64 ts = 0;        // ms since epoch
-    QString window;       // a window id the provider declares (see WindowSpec)
-    double percent = 0;   // 0-100
-    qint64 resetsAt = 0;  // ms since epoch
-    QString source;       // where it came from: an adapter's own label, or Sources::LimitHit
-    QString session;      // the agent session it came from, when known
-    QString account;      // the account it describes; empty: the session's account at ts
-    QString provider;     // whose plan it is; the reading service sets it
+    std::int64_t ts = 0;        // ms since epoch
+    QString window;             // a window id the provider declares (see WindowSpec)
+    double percent = 0;         // 0-100
+    std::int64_t resetsAt = 0;  // ms since epoch
+    QString source;             // where it came from: an adapter's own label, or Sources::LimitHit
+    QString session;            // the agent session it came from, when known
+    QString account;            // the account it describes; empty: the session's account at ts
+    QString provider;           // whose plan it is; the reading service sets it
 };

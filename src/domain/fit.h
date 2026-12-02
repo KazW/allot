@@ -3,11 +3,12 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QString>
+#include <cstdint>
 #include "domain/window.h"
 
 // A response reduced to what the calibration needs.
 struct Sample {
-    qint64 ts = 0;
+    std::int64_t ts = 0;
     QString family;
     double units = 0;  // Tokens::units()
 };

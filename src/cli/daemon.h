@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QTimer>
+#include <cstdint>
 
 // `allot daemon`: the systemd user service. Every 30 seconds it reads what
 // the transcripts gained, takes in the plan readings Omarchy's Agents panel
@@ -20,5 +21,5 @@ class Daemon : public QObject {
     QTimer m_timer;
     int m_limit;  // ALLOT_TICK_LIMIT: stop after this many ticks (0: never)
     int m_ticks = 0;
-    qint64 m_omarchyModified = 0;
+    std::int64_t m_omarchyModified = 0;
 };

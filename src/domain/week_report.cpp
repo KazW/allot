@@ -3,18 +3,19 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <cmath>
+#include <cstdint>
 
 namespace {
 QJsonValue maybe(double value) { return value < 0 ? QJsonValue() : QJsonValue(std::round(value * 100) / 100); }
-QString iso(qint64 ms) { return QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate); }
+QString iso(std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate); }
 
 QJsonObject tokensJson(const Tokens &t) {
-    return {{"input", t.input},
-            {"output", t.output},
-            {"cacheWrite5m", t.cacheWrite5m},
-            {"cacheWrite1h", t.cacheWrite1h},
-            {"cacheRead", t.cacheRead},
-            {"total", t.total()}};
+    return {{"input", static_cast<long long>(t.input)},
+            {"output", static_cast<long long>(t.output)},
+            {"cacheWrite5m", static_cast<long long>(t.cacheWrite5m)},
+            {"cacheWrite1h", static_cast<long long>(t.cacheWrite1h)},
+            {"cacheRead", static_cast<long long>(t.cacheRead)},
+            {"total", static_cast<long long>(t.total())}};
 }
 }
 

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <optional>
 #include <cmath>
+#include <cstdint>
 
 namespace Cli {
 namespace {
@@ -48,7 +49,7 @@ QString pct(double value) { return value < 0 ? QStringLiteral("–") : QString::
 // An estimate: marked with ~ when there is one.
 QString est(double value) { return value < 0 ? QStringLiteral("–") : "~" + pct(value); }
 
-QString when(qint64 ms) {
+QString when(std::int64_t ms) {
     return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toString("ddd HH:mm") : QStringLiteral("unknown");
 }
 
@@ -275,7 +276,7 @@ void printPlan(const Report &r, const ProviderInfo &provider) {
 // A past week: usage only, every project, with the plan's share when the
 // week has readings and the share of tokens when it has none.
 void printWeek(const WeekReport &w) {
-    const auto day = [](qint64 ms) { return QDateTime::fromMSecsSinceEpoch(ms).toString("ddd MMM d HH:mm"); };
+    const auto day = [](std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toString("ddd MMM d HH:mm"); };
     out() << "Account   " << w.account.label << (w.account.plan.isEmpty() ? QString() : " (" + w.account.plan + ")")
           << "\n";
     out() << "Week      " << day(w.start) << " to " << day(w.end) << " ("
@@ -667,7 +668,7 @@ int scan(const QStringList &args) {
     Runtime runtime;
     if (!runtime.open())
         return fail(runtime.error(), json);
-    const ScanResult r = runtime.sync().scan([&](qint64 done, qint64 total) {
+    const ScanResult r = runtime.sync().scan([&](std::int64_t done, std::int64_t total) {
         if (!json && total > 0)
             err() << "\rScanning transcripts "
                   << static_cast<int>(100.0 * static_cast<double>(done) / static_cast<double>(total)) << "%"
@@ -678,7 +679,8 @@ int scan(const QStringList &args) {
     if (r.failed)
         return fail("Couldn't store what was read; it will be read again next time", json);
     if (json)
-        printJson({{"ok", true}, {"files", r.files}, {"bytes", r.bytes}, {"messages", r.messages}});
+        printJson(
+            {{"ok", true}, {"files", r.files}, {"bytes", static_cast<long long>(r.bytes)}, {"messages", r.messages}});
     else
         out() << "Read " << r.files << " transcripts, " << r.messages << " responses" << Qt::endl;
     return 0;
@@ -967,7 +969,7 @@ int providerCommand(const QString &providerId, const QStringList &args) {
 }
 }
 
-QString tokens(qint64 count) {
+QString tokens(std::int64_t count) {
     const auto n = static_cast<double>(count);
     if (n >= 1e9)
         return QString::number(n / 1e9, 'f', 1) + "B";
