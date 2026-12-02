@@ -29,12 +29,19 @@ struct Row {
     QString session;
 };
 
-QVector<Row> loadRows(const UsageReader &reader, const QString &provider, qint64 since, const QString &account,
-                      const Attribution &attribution, const Budgets *budgets = nullptr) {
+// Whose usage is wanted: one account's, of one provider.
+struct AccountScope {
+    const QString &provider;
+    const QString &account;
+    const Attribution &attribution;
+};
+
+QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, qint64 since,
+                      const Budgets *budgets = nullptr) {
     QVector<Row> rows;
-    for (const Message &m : reader.messages(provider, since)) {
+    for (const Message &m : reader.messages(scope.provider, since)) {
         Row r{m.ts, m.project, m.project, m.family, m.model, m.tokens, 0, m.session};
-        if (attribution.account(r.session, r.ts) != account)
+        if (scope.attribution.account(r.session, r.ts) != scope.account)
             continue;
         if (budgets)
             r.project = budgets->resolve(r.project);
@@ -44,11 +51,11 @@ QVector<Row> loadRows(const UsageReader &reader, const QString &provider, qint64
     return rows;
 }
 
-QVector<Reading> loadReadings(const UsageReader &reader, const QString &provider, const QString &window, qint64 since,
-                              const QString &account, const Attribution &attribution) {
+QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const QString &window,
+                              qint64 since) {
     QVector<Reading> kept;
     ReadingQuery query;
-    query.provider = provider;
+    query.provider = scope.provider;
     query.window = window;
     query.since = since;
     for (const Reading &r : reader.readings(query)) {
@@ -56,18 +63,30 @@ QVector<Reading> loadReadings(const UsageReader &reader, const QString &provider
         // matches, whoever the session was before.
         QString owner = r.account;
         if (owner.isEmpty() && r.source == Sources::LimitHit)
-            owner = attribution.owner(r.resetsAt);
+            owner = scope.attribution.owner(r.resetsAt);
         if (owner.isEmpty())
-            owner = attribution.account(r.session, r.ts);
-        if (owner == account)
+            owner = scope.attribution.account(r.session, r.ts);
+        if (owner == scope.account)
             kept.append(r);
     }
     return kept;
 }
 
-Fit cachedFit(FitCache &cache, const QString &provider, const QString &account, const WindowSpec &window,
-              const Prices &prices, const QVector<Reading> &readings, const QVector<Row> &rows, qint64 now,
-              bool refit) {
+// What a window's fit is made from.
+struct FitInputs {
+    const QString &provider;
+    const QString &account;
+    const WindowSpec &window;
+    const Prices &prices;
+    const QVector<Reading> &readings;
+    const QVector<Row> &rows;
+};
+
+Fit cachedFit(FitCache &cache, const FitInputs &in, qint64 now, bool refit) {
+    const QString &provider = in.provider;
+    const QString &account = in.account;
+    const WindowSpec &window = in.window;
+    const QVector<Row> &rows = in.rows;
     const CachedFit cached = cache.load(provider, account, window.id);
     if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.isEmpty())
         return cached.fit;
@@ -76,7 +95,7 @@ Fit cachedFit(FitCache &cache, const QString &provider, const QString &account, 
     for (const auto &r : rows)
         if (window.counts(r.family))
             samples.append({r.ts, r.family, r.units});
-    const Fit fit = Calibration::fit(window, prices, readings, samples, 1.0);
+    const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
     cache.save(provider, account, window.id, {fit, now});
     return fit;
 }
@@ -150,6 +169,18 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
     w.known = true;
 }
 
+// What the shares of a window are worked out from: each project's fresh share
+// (`computed`, before merges), its unit counts by family, the fit that prices
+// them, the scale, and the plan's reading (-1 when there is none).
+struct ShareBasis {
+    const QHash<QString, double> &computed;
+    const QHash<QString, QHash<QString, double>> &units;
+    const Fit &fit;
+    const Prices &prices;
+    double scale;
+    double plan;
+};
+
 // What each project is given on top of its held share (`base`), before the
 // plan's reading limits it.
 struct Allocation {
@@ -159,9 +190,9 @@ struct Allocation {
     double adding = 0;  // what new projects and new usage would add
 };
 
-Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const QHash<QString, double> &computed,
-                    const QHash<QString, QHash<QString, double>> &units, const Fit &fit, const Prices &prices,
-                    double scale) {
+Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const ShareBasis &basis) {
+    const auto &computed = basis.computed;
+    const auto &units = basis.units;
     Allocation a;
     for (const QString &key : keys) {
         if (!out.projects.contains(key)) {
@@ -175,7 +206,7 @@ Allocation allocate(const QSet<QString> &keys, const WindowShares &out, const QH
         const auto used = units.value(key);
         for (auto f = used.begin(); f != used.end(); ++f)
             if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
-                a.added[key] += fit.percentFor(f.key(), more, prices) * scale;
+                a.added[key] += basis.fit.percentFor(f.key(), more, basis.prices) * basis.scale;
         a.adding += a.added.value(key);
     }
     return a;
@@ -217,9 +248,10 @@ QHash<QString, double> liftToFresh(const QSet<QString> &keys, const Allocation &
 // were before any merge. A project seen for the first time gets what the whole window's usage works out to now. The
 // plan's reading is still the total: new usage only takes what is left of it, so shares don't add up to more than the
 // plan has used, but nobody's falls below what they had.
-WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QString, double> &computed,
-                        const QHash<QString, QHash<QString, double>> &units, const Fit &fit, const Prices &prices,
-                        double scale, double plan) {
+WindowShares holdShares(const WindowShares &before, qint64 start, const ShareBasis &basis) {
+    const auto &computed = basis.computed;
+    const auto &units = basis.units;
+    const double plan = basis.plan;
     WindowShares out;
     // Reset times drift by up to two hours between sources, so a window that
     // starts within that of the stored one is the same.
@@ -229,7 +261,7 @@ WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QS
         out.projects = before.projects;
     QSet<QString> keys(out.projects.keyBegin(), out.projects.keyEnd());
     keys.unite(QSet<QString>(computed.keyBegin(), computed.keyEnd()));
-    const Allocation a = allocate(keys, out, computed, units, fit, prices, scale);
+    const Allocation a = allocate(keys, out, basis);
     double factor = 1;
     // Nothing retained: the first report gets its normal allocation.
     if (plan >= 0 && a.adding > 0 && !out.projects.isEmpty())
@@ -272,9 +304,10 @@ CalibrationData ReportService::calibrationData(const QString &account, const Win
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const qint64 since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
-    data.readings = loadReadings(m_reader, m_provider.info().id, window.id, since, account, attribution);
-    for (const Row &r :
-         loadRows(m_reader, m_provider.info().id, since - (8LL * 24 * 3600 * 1000), account, attribution))
+    const QString provider = m_provider.info().id;
+    const AccountScope scope{provider, account, attribution};
+    data.readings = loadReadings(m_reader, scope, window.id, since);
+    for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
         if (window.counts(r.family))
             data.samples.append({r.ts, r.family, r.units});
     return data;
@@ -383,8 +416,9 @@ Projects collectProjects(const BuildContext &ctx) {
 
 // Fits the window and reads its state off the readings.
 void readWindow(const BuildContext &ctx, WindowState &w, const QVector<Reading> &readings) {
-    w.fit = cachedFit(ctx.cache, ctx.provider.info().id, ctx.account, w.spec, ctx.provider.info().prices, readings,
-                      *ctx.rows, ctx.now, ctx.request.refit);
+    const QString provider = ctx.provider.info().id;
+    w.fit = cachedFit(ctx.cache, {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows},
+                      ctx.now, ctx.request.refit);
     fillWindow(w, readings, ctx.now);
     if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty())
         w.start = startOfUseWindow(*ctx.rows, w.spec, w.start, ctx.now);
@@ -462,8 +496,8 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
     QHash<QString, double> computed;
     for (auto it = t.original.begin(); it != t.original.end(); ++it)
         computed.insert(it.key(), it.value() * scale);
-    WindowShares held = holdShares(t.before, w.start, computed, t.units, w.fit, ctx.provider.info().prices, scale,
-                                   w.known ? w.current : -1);
+    WindowShares held = holdShares(
+        t.before, w.start, {computed, t.units, w.fit, ctx.provider.info().prices, scale, w.known ? w.current : -1});
     // Report what was stored: another report may have spent the room
     // the reading leaves first, and what is saved is what later reports
     // will see.
@@ -516,10 +550,20 @@ double heldPercent(const Budgets &budgets, const WindowShares &held, const QStri
     return percent;
 }
 
+// How a window's usage is divided: the tally, the shares held against it (none
+// when it has no fixed run) and the scale.
+struct Division {
+    const Tally &tally;
+    const WindowShares *held;
+    double scale;
+};
+
 // Gives each project its percent, reserve and budget in the window; returns
 // the total given out.
-double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &projects, const Tally &t,
-                   const WindowShares *held, double scale) {
+double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &projects, const Division &d) {
+    const Tally &t = d.tally;
+    const WindowShares *held = d.held;
+    const double scale = d.scale;
     const QString reserveState = w.reserveState();
     double given = 0;
     for (auto it = projects.begin(); it != projects.end(); ++it) {
@@ -537,8 +581,9 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
 }
 
 void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
-    const QVector<Reading> readings = loadReadings(ctx.reader, ctx.provider.info().id, w.spec.id,
-                                                   ctx.now - (30LL * 24 * 3600 * 1000), ctx.account, ctx.attribution);
+    const QString provider = ctx.provider.info().id;
+    const QVector<Reading> readings = loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec.id,
+                                                   ctx.now - (30LL * 24 * 3600 * 1000));
     readWindow(ctx, w, readings);
     const Tally tally = tallyWindow(ctx, w, projects);
     const double scale = scaleWindow(w, tally);
@@ -549,7 +594,7 @@ void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
     if (tracked)
         held = holdWindowShares(ctx, w, tally, scale);
     applyReserve(ctx, w);
-    const double given = assignUsage(ctx, w, projects, tally, tracked ? &held : nullptr, scale);
+    const double given = assignUsage(ctx, w, projects, {tally, tracked ? &held : nullptr, scale});
     if (tracked && w.fit.calibrated) {
         w.local = given;
         w.elsewhere = std::max(0.0, w.current - w.local);
@@ -577,8 +622,9 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
+    const QString provider = m_provider.info().id;
     const QVector<Row> rows =
-        loadRows(m_reader, m_provider.info().id, now - (31LL * 24 * 3600 * 1000), account, attribution, &budgets);
+        loadRows(m_reader, {provider, account, attribution}, now - (31LL * 24 * 3600 * 1000), &budgets);
     const BuildContext ctx{m_provider, m_reader,    m_cache, m_names, budgets,
                            request,    attribution, &rows,   account, m_provider.info().primary().id,
                            now};
