@@ -111,6 +111,47 @@ const char *const OmarchyFixture = R"json({"limitsFetchedAt":1795815372408,"limi
             {"label":"Weekly (7-day)","percent":0.89,"resetsAt":"2026-12-03T13:00:00+00:00"},
             {"label":"Fable Weekly","percent":0.94,"resetsAt":"2026-12-03T13:00:00+00:00"}]})json";
 
+// The fake provider's plan over a week: every two hours one project works
+// for some blocks of usage and the plan's reading rises by the rate. The
+// rises are the steps the calibration fits.
+struct PlanWeek {
+    FakeUsageStore store;
+    FakeFitCache cache;
+    FakeProvider provider;
+    FakeWorkspaces workspaces;
+    ProjectNames names{workspaces};
+    qint64 start = 1'000'000'000'000;
+    qint64 resetsAt = start + Week;
+    double level = 0;
+
+    static Message response(qint64 ts, const QString &project, double blocks) {
+        Message m;
+        m.ts = ts;
+        m.project = project;
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = static_cast<qint64>(1000 * blocks);
+        return m;
+    }
+    void read(qint64 ts, double percent) {
+        Reading r;
+        r.ts = ts;
+        r.window = "fake.week";
+        r.percent = percent;
+        r.resetsAt = resetsAt;
+        r.source = "poll";
+        r.provider = "fake";
+        store.stored.append(r);
+    }
+    // The reading at the end of step k, after `blocks` of usage at the given rate.
+    void step(int k, const QString &project, double blocks, double rate) {
+        const qint64 t = start + (2 * Hour * k);
+        store.responses.append(response(t - (Hour / 2), project, blocks));
+        level += blocks * rate;
+        read(t, level);
+    }
+};
+
 bool saveBudgets(const Budgets &budgets, const QString &path) { return BudgetFile(path).save(budgets).ok(); }
 bool loadBudgets(Budgets &budgets, const QString &path) { return BudgetFile(path).load(budgets).ok(); }
 
@@ -1271,6 +1312,35 @@ class AllotTests : public QObject {
         QCOMPARE(service.notifyBudgets(budgets), 1);
         QVERIFY(notifier.sent.first().title.contains("day"));
         QCOMPARE(service.notifyBudgets(budgets), 0);
+    }
+
+    // The plan's reading already holds what was used before it was taken:
+    // a level that is read again later is the total, with nothing added for
+    // the usage between its first and its latest reading.
+    void aWindowsTotalIsItsLatestReadingPlusOnlyWhatCameAfter() {
+        PlanWeek w;
+        for (int k = 1; k <= 8; ++k)
+            w.step(k, "/p/busy", 1, 5);
+        const qint64 reached = w.start + (16 * Hour);
+        FakeClock clock(reached);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        QCOMPARE(reports.build(Budgets(), {{}, true}).window("fake.week")->current, 40.0);
+
+        // The same 40% is read again half an hour later; a response in between is in it.
+        w.store.responses.append(PlanWeek::response(reached + (10 * Minute), "/p/busy", 0.2));
+        w.read(reached + (30 * Minute), 40);
+        clock.set(reached + (31 * Minute));
+        Report r = reports.build(Budgets(), {{}, true});
+        QCOMPARE(r.window("fake.week")->current, 40.0);
+        QCOMPARE(r.window("fake.week")->reading, 40.0);
+
+        // Usage after the reading is added at the fitted rate: 0.4 of a block
+        // is 2 points, off by no more than the fit says it is.
+        w.store.responses.append(PlanWeek::response(reached + (40 * Minute), "/p/busy", 0.4));
+        clock.set(reached + (45 * Minute));
+        r = reports.build(Budgets(), {{}, true});
+        QVERIFY(r.window("fake.week")->fit.calibrated);
+        QVERIFY(qAbs(r.window("fake.week")->current - 42.0) <= r.window("fake.week")->fit.rmse + 1e-6);
     }
 
     // A window with no share of its own follows the primary window's.

@@ -86,8 +86,16 @@ void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
         if (r.percent > last.percent + 1e-9 || (std::abs(r.percent - last.percent) < 1e-9 && r.ts < last.ts))
             last = r;
     }
+    // The level is as of the latest reading that agrees with it, not of when
+    // it was first reached: what was used since then is already in a reading
+    // that still shows it, so adding it again would count it twice. Sources
+    // round differently, so a reading within a point below the level agrees.
+    qint64 confirmedAt = last.ts;
+    for (const Reading &r : readings)
+        if (std::llabs(r.resetsAt - last.resetsAt) <= 2LL * 3600 * 1000 && r.percent >= last.percent - 1.0)
+            confirmedAt = std::max(confirmedAt, r.ts);
     w.reading = last.percent;
-    w.readingAt = last.ts;
+    w.readingAt = confirmedAt;
     w.resetsAt = last.resetsAt;
     if (last.resetsAt > 0 && now >= last.resetsAt
         && (w.spec.reset == WindowSpec::Reset::OnUse || now >= last.resetsAt + length)) {
