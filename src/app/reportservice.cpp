@@ -143,14 +143,17 @@ WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QS
     keys.unite(QSet<QString>(computed.keyBegin(), computed.keyEnd()));
     QHash<QString, double> base;
     QHash<QString, double> added;
-    double held = 0;
-    double adding = 0;
+    double held = 0;    // what retained projects already have
+    double adding = 0;  // what new projects and new usage would add
     for (const QString &key : std::as_const(keys)) {
-        const bool had = out.projects.contains(key);
-        base[key] = had ? out.projects.value(key).percent : computed.value(key);
-        held += base[key];
-        if (!had)
+        if (!out.projects.contains(key)) {
+            base[key] = 0;
+            added[key] = computed.value(key);
+            adding += added.value(key);
             continue;
+        }
+        base[key] = out.projects.value(key).percent;
+        held += base[key];
         const auto used = units.value(key);
         for (auto f = used.begin(); f != used.end(); ++f)
             if (const double more = f.value() - out.projects.value(key).counted.value(f.key()); more > 0)
@@ -158,7 +161,8 @@ WindowShares holdShares(const WindowShares &before, qint64 start, const QHash<QS
         adding += added.value(key);
     }
     double factor = 1;
-    if (plan >= 0 && adding > 0)
+    // Nothing retained: the first report gets its normal allocation.
+    if (plan >= 0 && adding > 0 && !out.projects.isEmpty())
         factor = std::min(1.0, std::max(0.0, plan - held) / adding);
     for (const QString &key : std::as_const(keys)) {
         ProjectShare &share = out.projects[key];
@@ -286,14 +290,24 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         QHash<QString, double> estimate;
         QHash<QString, QHash<QString, double>> units;  // by project before merging, then family
         QHash<QString, double> original;               // the cost of each of those
+        // Retained counts were made from the stored window's start; resets drift
+        // between sources, so count units from that same boundary.
+        const bool trackable = w->resetsAt > 0;
+        const WindowShares before =
+            trackable ? m_cache.loadShares(m_provider.info().id, account, w->spec.id) : WindowShares();
+        const qint64 unitsFrom =
+            before.start > 0 && std::llabs(before.start - w->start) <= 2LL * 3600 * 1000 ? before.start : w->start;
         double local = 0;
         double sinceReading = 0;
         for (const auto &r : rows) {
-            if (r.ts < w->start || r.ts > now || !w->spec.counts(r.family))
+            if (r.ts > now || !w->spec.counts(r.family))
+                continue;
+            if (r.ts >= unitsFrom)
+                units[r.origin][r.family] += r.units;
+            if (r.ts < w->start)
                 continue;
             const double pct = w->fit.percentFor(r.family, r.units, m_provider.info().prices);
             estimate[r.project] += pct;
-            units[r.origin][r.family] += r.units;
             original[r.origin] += pct;
             local += pct;
             if (r.ts > w->readingAt)
@@ -328,8 +342,6 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         // shares against.
         const bool tracked = scale >= 0 && w->resetsAt > 0;
         WindowShares held;
-        const WindowShares before =
-            tracked ? m_cache.loadShares(m_provider.info().id, account, w->spec.id) : WindowShares();
         if (tracked) {
             QHash<QString, double> computed;
             for (auto it = original.begin(); it != original.end(); ++it)

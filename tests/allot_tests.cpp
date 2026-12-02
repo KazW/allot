@@ -1358,6 +1358,46 @@ class AllotTests : public QObject {
         QVERIFY(held > 8);
     }
 
+    // A project first seen after others hold shares only gets what is left of
+    // the plan's reading: together they never add up to more than it.
+    void aNewProjectOnlyGetsWhatTheHeldSharesLeave() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        w.step(1, "/p/a", 1, 40);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        const Report first = reports.build(budgets);
+        QCOMPARE(first.find("/p/a")->usage("fake.week").percent, 40.0);
+        w.step(2, "/p/b", 1, 10);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const Report second = reports.build(budgets);
+        const double a = second.find("/p/a")->usage("fake.week").percent;
+        const double b = second.find("/p/b")->usage("fake.week").percent;
+        QVERIFY(a >= 40.0 - 1e-9);
+        QVERIFY2(a + b <= 50.0 + 1e-9, qPrintable(QString("%1 + %2 is over the plan's 50").arg(a).arg(b)));
+    }
+
+    // Resets drift between sources: a window that starts later than before is
+    // still the same one, and what a project sent in the part that dropped out
+    // must not hide the usage that comes next.
+    void aWindowStartThatDriftsForwardStillCountsNewUsage() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        w.store.responses.append(PlanWeek::response(w.start + (30 * Minute), "/p/a", 1));
+        w.level = 5;
+        w.step(1, "/p/a", 1, 5);
+        clock.set(w.start + (2 * Hour) + (10 * Minute));
+        const double before = reports.build(budgets).find("/p/a")->usage("fake.week").percent;
+        w.resetsAt += Hour;  // the next source puts the reset an hour later
+        w.step(2, "/p/a", 1, 5);
+        clock.set(w.start + (4 * Hour) + (10 * Minute));
+        const double after = reports.build(budgets).find("/p/a")->usage("fake.week").percent;
+        QVERIFY2(after > before + 1e-9, qPrintable(QString("%1 did not grow from %2").arg(after).arg(before)));
+    }
+
     // Reports are built by the daemon, the hook, the status line, MCP and the
     // window, each in a process (a connection) of its own, so a writer can
     // hold a report older than what another stored.
