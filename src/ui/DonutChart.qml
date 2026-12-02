@@ -3,7 +3,9 @@ import QtQuick
 // The plan as one donut, drawn from Model.slices(): segments clockwise from
 // twelve o'clock, the focused one pulled out a little, and a project past
 // its budget edged in the danger color. Reports the segment under the
-// pointer so the window can name it. The hollow center shows centerText
+// pointer so the window can name it. A reserve (the percent of the plan held
+// back) is marked where it begins: a thin tick across the ring and a light
+// hatching over what the reserve covers of the "left" arc. The hollow center shows centerText
 // (the focused segment's share, or the window's total) over a small label.
 Item {
     id: chart
@@ -21,6 +23,12 @@ Item {
     property color centerColor: "white"
     property color labelColor: "gray"
     property string fontFamily: ""
+    // The percent of the plan held back, or -1 for none (and in past weeks).
+    property real reserve: -1
+    property color reserveColor: "gray"
+    readonly property bool hasReserve: known && reserve > 0 && reserve < 100
+    // Whether the pointer is over the reserve's hatched arc.
+    property bool reserveHovered: false
     // Bumped by the owner when colors change, since colorFor is a function.
     property int paletteRevision: 0
 
@@ -40,6 +48,27 @@ Item {
     readonly property real outer: size / 2 - pull
     readonly property real inner: outer * (1 - thickness)
 
+    // The turn's start, as a percentage, of the "left" arc: where the
+    // reserve's hatching starts (the later of its line and where usage ends).
+    readonly property real reserveFrom: {
+        let used = 0
+        for (const s of slices)
+            if (s.kind !== "left")
+                used += Math.max(0, s.share)
+        return Math.max(100 - reserve, Math.min(100, used))
+    }
+
+    function reserveAt(x, y) {
+        if (!hasReserve)
+            return false
+        const dx = x - width / 2, dy = y - height / 2
+        const distance = Math.sqrt(dx * dx + dy * dy)
+        if (distance > outer + pull || distance < inner)
+            return false
+        const turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
+        return turn >= reserveFrom
+    }
+
     function sliceAt(x, y) {
         const dx = x - width / 2, dy = y - height / 2
         const distance = Math.sqrt(dx * dx + dy * dy)
@@ -56,11 +85,20 @@ Item {
         return slices.length - 1
     }
 
-    onSlicesChanged: canvas.requestPaint()
+    onSlicesChanged: {
+        reserveHovered = false
+        canvas.requestPaint()
+    }
     onFocusedChanged: canvas.requestPaint()
     onDimOthersChanged: canvas.requestPaint()
     onPaletteRevisionChanged: canvas.requestPaint()
     onKnownChanged: canvas.requestPaint()
+    // The pointer may no longer be on a reserve that is gone or has moved.
+    onReserveChanged: {
+        reserveHovered = false
+        canvas.requestPaint()
+    }
+    onReserveColorChanged: canvas.requestPaint()
 
     Canvas {
         id: canvas
@@ -91,6 +129,7 @@ Item {
             const half = chart.channel / 2 / ((outer + inner) / 2)
             const rim = 3
             let angle = -Math.PI / 2
+            let left = null  // the painted "left" segment, for the reserve's hatching
             for (let i = 0; i < sweeps.length; i++) {
                 const sweep = sweeps[i]
                 if (sweep > 0) {
@@ -104,6 +143,8 @@ Item {
                     ctx.arc(cx, cy, inner + pulled, to, from, true)
                     ctx.closePath()
                     ctx.fill()
+                    if (chart.slices[i].kind === "left")
+                        left = { from: from, to: to, pulled: pulled }
                     // A project past its budget gets an edge on its rim.
                     if (chart.slices[i].state === "over") {
                         ctx.globalAlpha = 1
@@ -117,6 +158,39 @@ Item {
                 angle += sweep
             }
             ctx.globalAlpha = 1
+
+            if (chart.hasReserve) {
+                const at = angleOf => -Math.PI / 2 + angleOf / 100 * turn
+                const line = at(100 - chart.reserve)
+                const from = left ? Math.max(left.from, at(chart.reserveFrom)) : 0
+                ctx.strokeStyle = chart.reserveColor
+                if (left && from < left.to) {
+                    // Hatching clipped to Left's painted arc (pulled out when
+                    // focused), so the ring's own color shows through.
+                    ctx.save()
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, outer + left.pulled, from, left.to)
+                    ctx.arc(cx, cy, inner + left.pulled, left.to, from, true)
+                    ctx.closePath()
+                    ctx.clip()
+                    ctx.globalAlpha = 0.55
+                    ctx.lineWidth = 1.5
+                    ctx.beginPath()
+                    for (let d = -width; d < width * 2; d += 6) {
+                        ctx.moveTo(d, 0)
+                        ctx.lineTo(d - height, height)
+                    }
+                    ctx.stroke()
+                    ctx.restore()
+                }
+                // The tick reaches a little past both edges of the ring.
+                ctx.globalAlpha = 1
+                ctx.lineWidth = 2
+                ctx.beginPath()
+                ctx.moveTo(cx + (inner - 3) * Math.cos(line), cy + (inner - 3) * Math.sin(line))
+                ctx.lineTo(cx + (outer + 3) * Math.cos(line), cy + (outer + 3) * Math.sin(line))
+                ctx.stroke()
+            }
         }
     }
 
@@ -154,8 +228,14 @@ Item {
     MouseArea {
         anchors.fill: canvas
         hoverEnabled: true
-        onPositionChanged: mouse => chart.hoveredSlice(chart.sliceAt(mouse.x + canvas.x, mouse.y + canvas.y))
-        onExited: chart.hoveredSlice(-1)
+        onPositionChanged: mouse => {
+            chart.reserveHovered = chart.reserveAt(mouse.x + canvas.x, mouse.y + canvas.y)
+            chart.hoveredSlice(chart.sliceAt(mouse.x + canvas.x, mouse.y + canvas.y))
+        }
+        onExited: {
+            chart.reserveHovered = false
+            chart.hoveredSlice(-1)
+        }
         onClicked: mouse => {
             const index = chart.sliceAt(mouse.x + canvas.x, mouse.y + canvas.y)
             if (index >= 0)
