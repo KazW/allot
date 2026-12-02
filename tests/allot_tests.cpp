@@ -1656,6 +1656,24 @@ class AllotTests : public QObject {
         }
     }
 
+    // Projects that tie on share, usage and last activity list in path order,
+    // whatever order they were stored or seen in, so output is the same every run.
+    void projectsThatTieListByPath() {
+        PlanWeek w;
+        const std::int64_t at = w.start + Hour;
+        for (const char *path : {"/p/c", "/p/a", "/p/b"})
+            w.store.responses.append(PlanWeek::response(at, path, 3));
+        w.read(at + Hour, 30);
+        const FakeClock clock(at + (2 * Hour));
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Report r = reports.build(Budgets());
+        QCOMPARE(r.projects.size(), 3U);
+        QCOMPARE(r.projects[0].usage("fake.week").percent, r.projects[2].usage("fake.week").percent);
+        QCOMPARE(r.projects[0].path, std::string("/p/a"));
+        QCOMPARE(r.projects[1].path, std::string("/p/b"));
+        QCOMPARE(r.projects[2].path, std::string("/p/c"));
+    }
+
     // Each project is held as it was before a merge, so merging, unmerging and
     // merging again gives back the same shares: the merged project's is the
     // sum, and nobody keeps the other's.
