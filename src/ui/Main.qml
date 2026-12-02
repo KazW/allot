@@ -843,11 +843,16 @@ ApplicationWindow {
         BudgetEditor { id: editor }
         NameEditor { id: nameEditor }
         ProjectPicker { id: picker }
-        LimitsEditor { id: limits }
+        LimitsEditor { id: limits; onAddReserveUser: adder.open("reserve") }
         ProjectAdder {
             id: adder
             // A folder added: its budget is the next thing to set. It isn't a project allot lists until the budget exists.
-            onChosen: path => editor.open({ path: path, name: path.split("/").pop() })
+            onChosen: path => {
+                if (purpose === "reserve")
+                    backend.setReserveUser(path, true)
+                else
+                    editor.open({ path: path, name: path.split("/").pop() })
+            }
         }
         // `mise run sandbox:window --open NAME` shows a panel in the screenshot.
         Timer {

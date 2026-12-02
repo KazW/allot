@@ -113,7 +113,6 @@
   "RESERVE USERS": "RESERVEBRUGERE",
   "%1 held back (%)": "%1 holdt tilbage (%)",
   "A budget is above 0 and at most 100; a reserve above 0 and below 100.": "Et budget er over 0 og højst 100; en reserve over 0 og under 100.",
-  "None. Select a project and press E to let it use the reserve.": "Ingen. Vælg et projekt og tryk E for at lade det bruge reserven.",
   "Remove": "Fjern",
   "Add a project": "Tilføj et projekt",
   "Give a folder a budget before any work starts in it. It shows in the list at 0% until it has usage.": "Giv en mappe et budget, før der startes arbejde i den. Den vises på listen med 0 %, indtil den har forbrug.",
@@ -122,5 +121,10 @@
   "Next": "Næste",
   "Pick the project's folder": "Vælg projektets mappe",
   "%1 isn't a folder.": "%1 er ikke en mappe.",
+  "Add…": "Tilføj…",
+  "Add": "Tilføj",
+  "Add a reserve user": "Tilføj en reservebruger",
+  "A folder that may keep working once the plan reaches its reserve, e.g. one for system work.": "En mappe, der må arbejde videre, når planen når sin reserve, fx til systemarbejde.",
+  "Press Add… (or select a project and press E) to let one use the reserve.": "Tryk Tilføj… (eller vælg et projekt og tryk E) for at lade en bruge reserven.",
   "On \"Other projects\": fold or unfold the projects inside it": "På \"Andre projekter\": fold projekterne i det sammen eller ud"
 }

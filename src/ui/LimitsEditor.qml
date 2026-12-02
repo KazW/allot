@@ -11,6 +11,8 @@ Rectangle {
     id: editor
     property bool shown: false
     signal done()
+    // Asks the window to pick a folder to mark as a reserve user.
+    signal addReserveUser()
 
     // The windows the provider declares, taken when the editor opens: a
     // report refresh while someone types replaces backend.windows, and fields
@@ -23,8 +25,8 @@ Rectangle {
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.55)
 
-    function defaultField(i) { return defaultFields.itemAt(i) }
-    function reserveField(i) { return reserveFields.itemAt(i) }
+    function defaultField(i) { const row = defaultFields.itemAt(i); return row ? row.children[1] : null }
+    function reserveField(i) { const row = reserveFields.itemAt(i); return row ? row.children[1] : null }
     function text(value) { return value === undefined || value === null ? "" : String(value) }
     function open() {
         windowList = backend.windows.map(w => ({ id: w.id, budgetName: w.budgetName, label: w.label, primary: w.primary }))
@@ -86,7 +88,7 @@ Rectangle {
 
     Rectangle {
         anchors.centerIn: parent
-        width: 640
+        width: 720
         height: Math.min(column.implicitHeight + 40, editor.height - 40)
         color: theme.surface
         border.color: theme.muted
@@ -132,19 +134,33 @@ Rectangle {
                     Repeater {
                         id: defaultFields
                         model: editor.windowList
-                        delegate: TextField {
+                        delegate: RowLayout {
                             required property var modelData
                             required property int index
+                            property alias field: input
                             Layout.fillWidth: true
-                            placeholderText: !modelData.primary && editor.followHint(editor.defaultPrimaryText, 101)
-                                             ? qsTr("%1% · follows %2").arg(editor.parse(editor.defaultPrimaryText)).arg(qsTr(editor.windowList.find(w => w.primary).label))
-                                             : qsTr("%1 (%)").arg(qsTr(modelData.budgetName))
-                            onTextChanged: if (modelData.primary) editor.defaultPrimaryText = text
-                            inputMethodHints: Qt.ImhFormattedNumbersOnly
-                            font.family: theme.fontFamily
-                            Keys.onReturnPressed: editor.save()
-                            Keys.onEnterPressed: editor.save()
-                            Keys.onEscapePressed: editor.close()
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 64
+                                text: qsTr(modelData.label)
+                                color: theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                            TextField {
+                                id: input
+                                Layout.fillWidth: true
+                                placeholderText: !modelData.primary && editor.followHint(editor.defaultPrimaryText, 101)
+                                                 ? qsTr("%1% · follows %2").arg(editor.parse(editor.defaultPrimaryText)).arg(qsTr(editor.windowList.find(w => w.primary).label))
+                                                 : qsTr("%1 (%)").arg(qsTr(modelData.budgetName))
+                                onTextChanged: if (modelData.primary) editor.defaultPrimaryText = text
+                                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                                font.family: theme.fontFamily
+                                Keys.onReturnPressed: editor.save()
+                                Keys.onEnterPressed: editor.save()
+                                Keys.onEscapePressed: editor.close()
+                            }
                         }
                     }
                 }
@@ -162,19 +178,33 @@ Rectangle {
                     Repeater {
                         id: reserveFields
                         model: editor.windowList
-                        delegate: TextField {
+                        delegate: RowLayout {
                             required property var modelData
                             required property int index
+                            property alias field: reserveInput
                             Layout.fillWidth: true
-                            placeholderText: !modelData.primary && editor.followHint(editor.reservePrimaryText, 100)
-                                             ? qsTr("%1% · follows %2").arg(editor.parse(editor.reservePrimaryText)).arg(qsTr(editor.windowList.find(w => w.primary).label))
-                                             : qsTr("%1 held back (%)").arg(qsTr(modelData.budgetName))
-                            onTextChanged: if (modelData.primary) editor.reservePrimaryText = text
-                            inputMethodHints: Qt.ImhFormattedNumbersOnly
-                            font.family: theme.fontFamily
-                            Keys.onReturnPressed: editor.save()
-                            Keys.onEnterPressed: editor.save()
-                            Keys.onEscapePressed: editor.close()
+                            spacing: 10
+                            Text {
+                                Layout.preferredWidth: 64
+                                text: qsTr(modelData.label)
+                                color: theme.soft
+                                font.family: theme.fontFamily
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+                            TextField {
+                                id: reserveInput
+                                Layout.fillWidth: true
+                                placeholderText: !modelData.primary && editor.followHint(editor.reservePrimaryText, 100)
+                                                 ? qsTr("%1% · follows %2").arg(editor.parse(editor.reservePrimaryText)).arg(qsTr(editor.windowList.find(w => w.primary).label))
+                                                 : qsTr("%1 held back (%)").arg(qsTr(modelData.budgetName))
+                                onTextChanged: if (modelData.primary) editor.reservePrimaryText = text
+                                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                                font.family: theme.fontFamily
+                                Keys.onReturnPressed: editor.save()
+                                Keys.onEnterPressed: editor.save()
+                                Keys.onEscapePressed: editor.close()
+                            }
                         }
                     }
                 }
@@ -186,17 +216,27 @@ Rectangle {
                 font.family: theme.fontFamily
                 font.pixelSize: 11
             }
-            Text {
-                text: qsTr("RESERVE USERS")
-                color: theme.dim
-                font.family: theme.fontFamily
-                font.pixelSize: 11
-                font.letterSpacing: 1.5
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("RESERVE USERS")
+                    color: theme.dim
+                    font.family: theme.fontFamily
+                    font.pixelSize: 11
+                    font.letterSpacing: 1.5
+                }
+                Button {
+                    text: qsTr("Add…")
+                    flat: true
+                    font.family: theme.fontFamily
+                    onClicked: editor.addReserveUser()
+                }
             }
             Text {
                 visible: backend.limits.reserveUsers.length === 0
                 Layout.fillWidth: true
-                text: qsTr("None. Select a project and press E to let it use the reserve.")
+                text: qsTr("None. Press Add… (or select a project and press E) to let one use the reserve.")
                 color: theme.soft
                 font.family: theme.fontFamily
                 font.pixelSize: 12

@@ -12,13 +12,16 @@ Rectangle {
     property bool shown: false
     // The folder was accepted: its project path.
     signal chosen(string path)
+    // "budget": the folder is budgeted next; "reserve": it is marked as a reserve user.
+    property string purpose: "budget"
     signal done()
 
     visible: shown
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.55)
 
-    function open() {
+    function open(forWhat) {
+        purpose = forWhat || "budget"
         shown = true
         field.text = ""
         field.forceActiveFocus()
@@ -69,7 +72,7 @@ Rectangle {
             spacing: 12
 
             Text {
-                text: qsTr("Add a project")
+                text: adder.purpose === "reserve" ? qsTr("Add a reserve user") : qsTr("Add a project")
                 color: theme.foreground
                 font.family: theme.fontFamily
                 font.pixelSize: 15
@@ -77,7 +80,8 @@ Rectangle {
             }
             Text {
                 Layout.fillWidth: true
-                text: qsTr("Give a folder a budget before any work starts in it. It shows in the list at 0% until it has usage.")
+                text: adder.purpose === "reserve" ? qsTr("A folder that may keep working once the plan reaches its reserve, e.g. one for system work.")
+                      : qsTr("Give a folder a budget before any work starts in it. It shows in the list at 0% until it has usage.")
                 color: theme.dim
                 font.family: theme.fontFamily
                 font.pixelSize: 11
@@ -118,7 +122,7 @@ Rectangle {
                     onClicked: adder.close()
                 }
                 Button {
-                    text: qsTr("Next")
+                    text: adder.purpose === "reserve" ? qsTr("Add") : qsTr("Next")
                     enabled: field.text.trim() !== ""
                     highlighted: true
                     font.family: theme.fontFamily
