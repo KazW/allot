@@ -1,0 +1,16 @@
+# LeakSanitizer suppressions for `mise run test:sanitize`. Each entry names a
+# leak in a system library, not in allot, with the reason. Add one only after
+# the report's stack shows allot's code isn't to blame, and match the narrowest
+# function you can: a library-wide match would hide allot's own leaks that
+# allocate through that library.
+
+# QML's Canvas (DonutChart.qml) keeps the QImage its 2D context paints into,
+# and that image's raster paint engine and paths, until exit: LeakSanitizer
+# reports them as indirect leaks (a 250000 byte QImage from QImage::detach,
+# QRasterPaintEngine::init, QBezier::addToPolygon) with no allot frame in the
+# stack. Every stack runs QQuickWindow::event -> QQuickWindowPrivate::polishItems,
+# where Canvas paints; the Quick frames under it are stripped, so this is the
+# narrowest name there is. It only shows in CI's Arch container (offscreen, no
+# theme plugin). Allot's own allocations never go through polishItems, so a
+# leak of ours still reports.
+leak:QQuickWindowPrivate::polishItems

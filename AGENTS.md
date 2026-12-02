@@ -10,7 +10,7 @@ hook and status line, a daemon, and an Omarchy bar widget. Read
 
 Anything that builds, tests, lints, or runs allot or its tools (compilers,
 qmake/make, clang-*, qmllint, the allot binary, before/after comparisons) goes
-through a mise task: `build`, `test`, `lint`, `ci`, `sandbox`,
+through a mise task: `build`, `test`, `test:sanitize`, `lint`, `ci`, `sandbox`,
 `sandbox:window`, `sandbox:demo`. Git for the branch workflow, `gh` for reading issues and
 PRs, and read-only inspection (reading and searching files) are fine.
 
