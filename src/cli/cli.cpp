@@ -111,6 +111,44 @@ QString windowFlags(const ProviderInfo &provider) {
     return flags.join(", ");
 }
 
+// --ID N for each window the provider declares, and --window ID=N for any of
+// them, as the shares to change (a negative one for `clear`: back to following
+// the primary window's). Changes go through the budget service, which starts
+// from what is stored, so a share cleared there is cleared in what applies.
+// Returns the problem, empty when the arguments are fine.
+QString parseShares(const ProviderInfo &provider, const QStringList &args, bool (*valid)(double), const QString &what,
+                    QMap<QString, double> *changes) {
+    QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
+    for (const WindowSpec &w : provider.windows) {
+        const qsizetype at = args.indexOf("--" + w.id);
+        if (at >= 0)
+            wanted.append({w.id, args.value(at + 1)});
+    }
+    for (qsizetype at = args.indexOf("--window"); at >= 0; at = args.indexOf("--window", at + 1)) {
+        if (at + 1 >= args.size())
+            return "--window takes ID=PERCENT, with ID one of " + windowIds(provider).join(", ");
+        const QString given = args.value(at + 1);
+        const QString id = given.section('=', 0, 0);
+        if (!provider.window(id))
+            return "--window takes ID=PERCENT, with ID one of " + windowIds(provider).join(", ");
+        wanted.append({id, given.section('=', 1)});
+    }
+    for (const auto &[window, text] : wanted) {
+        if (text == "clear") {  // back to following the primary window's share
+            changes->insert(window, -1);
+            continue;
+        }
+        bool ok = false;
+        const double value = text.toDouble(&ok);
+        if (!ok || !valid(value))
+            return "--" + window + " takes " + what + ", or clear";
+        changes->insert(window, value);
+    }
+    if (wanted.isEmpty())
+        return "Give " + windowFlags(provider) + ", or a mix";
+    return {};
+}
+
 // Opens the store and budgets and builds the report; nullopt-style via ok.
 struct Context {
     Runtime runtime;
@@ -139,10 +177,17 @@ void usage() {
           "Usage:\n"
         + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
         + "Usage and budget for a project (default: here)\n" + line("accounts [--json]", "The accounts and their plans")
-        + line("budget set DIR" + flags + " [--window ID=N]") + pad
-        + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n" + pad + "A window left unset follows the "
-        + info.primary().label + " share; `--ID clear` goes back to that\n"
-        + line("budget clear DIR", "Remove a project's budget") + line("budget list [--json]", "Every budget")
+        + line("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
+        + ids.join(", ") + "\n" + pad + "A window left unset follows the " + info.primary().label
+        + " share; `--ID clear` goes back to that\n" + line("budget clear DIR", "Remove a project's budget")
+        + line("budget list [--json]", "Every budget") + line("budget default" + flags + " [--json]") + pad
+        + "The budget of every project without its own (no flags: show it)\n"
+        + line("budget default clear", "Back to no cap for projects without a budget")
+        + line("reserve set" + flags + " [--json]") + pad
+        + "Hold N% of a window back: once the plan reaches 100% minus it,\n" + pad
+        + "only reserve users may go on (windows follow the " + info.primary().label + " one)\n"
+        + line("reserve clear", "No reserve") + line("reserve allow DIR", "DIR may use the reserve (e.g. system work)")
+        + line("reserve disallow DIR", "Take that back") + line("reserve [list] [--json]", "The reserve and its users")
         + line("project rename DIR NAME", "Show NAME for a project instead of its folder name")
         + line("project rename DIR --clear", "Go back to the folder name")
         + line("project merge FROM INTO", "Count FROM's usage, history and budget under INTO") + pad
@@ -279,6 +324,37 @@ int status(const QStringList &args) {
     return 0;
 }
 
+// `allot budget default [--ID N ...] | clear`: the budget of every project
+// without one of its own. With no shares given, shows it.
+int defaultBudget(Runtime &runtime, const QStringList &args, bool json) {
+    QStringList given = args;
+    given.removeAll("--json");
+    BudgetEdit edit;
+    if (given == QStringList{"clear"}) {
+        edit = runtime.budgets().clearDefault();
+    } else if (!given.isEmpty()) {
+        QMap<QString, double> changes;
+        if (const QString problem = parseShares(runtime.info(), given, Budget::validShare,
+                                                "a percentage of the plan, above 0 and at most 100", &changes);
+            !problem.isEmpty())
+            return fail(problem, json);
+        edit = runtime.budgets().changeDefault(changes);
+    }
+    if (!edit.ok())
+        return fail(edit.error, json);
+    Budgets saved;
+    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
+        return fail(readBack.error, json);
+    const Budget b = saved.defaultBudget();
+    if (json)
+        printJson({{"ok", true}, {"default", b.isSet() ? sharesJson(runtime.info(), b) : QJsonValue()}});
+    else if (b.isSet())
+        out() << "default budget (every project without one of its own)" << budgetText(runtime.info(), b) << Qt::endl;
+    else
+        out() << "no default budget: a project without one is not capped" << Qt::endl;
+    return 0;
+}
+
 int budget(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
@@ -286,6 +362,9 @@ int budget(const QStringList &args) {
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(loaded.error, json);
+
+    if (action == "default")
+        return defaultBudget(runtime, args.mid(1), json);
 
     if (action == "list") {
         if (json) {
@@ -295,13 +374,19 @@ int budget(const QStringList &args) {
             const auto all = budgets.all();
             for (auto it = all.begin(); it != all.end(); ++it)
                 shares.insert(it.key(), sharesJson(runtime.info(), *it));
-            printJson({{"projects", budgets.toJson().value("projects").toObject()}, {"shares", shares}});
+            QJsonObject o{{"projects", budgets.toJson().value("projects").toObject()}, {"shares", shares}};
+            if (budgets.defaultBudget().isSet())
+                o.insert("default", sharesJson(runtime.info(), budgets.defaultBudget()));
+            printJson(o);
         } else {
             const auto all = budgets.all();
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
                 out() << it.key() << budgetText(runtime.info(), *it) << "\n";
+            if (budgets.defaultBudget().isSet())
+                out() << "default (every project without a budget)"
+                      << budgetText(runtime.info(), budgets.defaultBudget()) << "\n";
             out() << Qt::flush;
         }
         return 0;
@@ -315,39 +400,11 @@ int budget(const QStringList &args) {
     if (action == "clear") {
         edit = runtime.budgets().clearBudget(project);
     } else if (action == "set") {
-        // --ID N for each window the provider declares, and --window ID=N for any of them.
-        QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
-        for (const WindowSpec &w : runtime.info().windows) {
-            const qsizetype at = args.indexOf("--" + w.id);
-            if (at >= 0)
-                wanted.append({w.id, args.value(at + 1)});
-        }
-        for (qsizetype at = args.indexOf("--window"); at >= 0; at = args.indexOf("--window", at + 1)) {
-            if (at + 1 >= args.size())
-                return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.info()).join(", "), json);
-            const QString given = args.value(at + 1);
-            const QString id = given.section('=', 0, 0);
-            if (!runtime.info().window(id))
-                return fail("--window takes ID=PERCENT, with ID one of " + windowIds(runtime.info()).join(", "), json);
-            wanted.append({id, given.section('=', 1)});
-        }
-        // Changes go through the budget service, which starts from the budget
-        // that governs the project (a merge target's own, else the first merged
-        // project's), so a share cleared there is cleared in what applies.
         QMap<QString, double> changes;
-        for (const auto &[window, text] : wanted) {
-            if (text == "clear") {  // back to following the primary window's share
-                changes.insert(window, -1);
-                continue;
-            }
-            bool ok = false;
-            const double value = text.toDouble(&ok);
-            if (!ok || !Budget::validShare(value))
-                return fail("--" + window + " takes a percentage of the plan, above 0 and at most 100, or clear", json);
-            changes.insert(window, value);
-        }
-        if (wanted.isEmpty())
-            return fail("Give " + windowFlags(runtime.info()) + ", or a mix", json);
+        if (const QString problem = parseShares(runtime.info(), args, Budget::validShare,
+                                                "a percentage of the plan, above 0 and at most 100", &changes);
+            !problem.isEmpty())
+            return fail(problem, json);
         edit = runtime.budgets().changeShares(project, changes);
     } else {
         return fail("Unknown budget action " + action + "; use set, clear, or list", json);
@@ -374,6 +431,68 @@ int budget(const QStringList &args) {
     } else {
         out() << project << "  no budget" << Qt::endl;
     }
+    return 0;
+}
+
+// `allot reserve [list] | set [--ID N ...] | clear | allow DIR | disallow DIR`:
+// the part of the plan held back for the projects marked as reserve users.
+int reserve(const QStringList &args) {
+    const bool json = args.contains("--json");
+    const QString action = args.isEmpty() || args.first().startsWith("--") ? QStringLiteral("list") : args.first();
+    Runtime runtime;
+    BudgetEdit edit;
+    QString project;
+    if (action == "set") {
+        QStringList given = args.mid(1);
+        given.removeAll("--json");
+        QMap<QString, double> changes;
+        if (const QString problem = parseShares(runtime.info(), given, Budget::validReserve,
+                                                "a percentage of the plan, above 0 and below 100", &changes);
+            !problem.isEmpty())
+            return fail(problem, json);
+        edit = runtime.budgets().changeReserve(changes);
+    } else if (action == "clear") {
+        edit = runtime.budgets().clearReserve();
+    } else if (action == "allow" || action == "disallow") {
+        if (args.size() < 2 || args.value(1).startsWith("--"))
+            return fail("Name the project directory: allot reserve " + action + " DIR", json);
+        project = projectPath(runtime.provider().projects(), args.value(1));
+        edit = runtime.budgets().setReserveUser(project, action == "allow");
+    } else if (action != "list") {
+        return fail("Unknown reserve action " + action + "; use list, set, clear, allow, or disallow", json);
+    }
+    if (!edit.ok())
+        return fail(edit.error, json);
+    Budgets saved;
+    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
+        return fail(readBack.error, json);
+    const Budget held = saved.reserve();
+    QStringList users = saved.reserveUsers();
+    users.sort();
+    if (json) {
+        QJsonObject o{{"ok", true},
+                      {"reserve", held.isSet() ? sharesJson(runtime.info(), held) : QJsonValue()},
+                      {"reserveUsers", QJsonArray::fromStringList(users)}};
+        if (!project.isEmpty()) {
+            o.insert("project", project);
+            o.insert("reserveUser", saved.isReserveUser(project));
+        }
+        printJson(o);
+        return 0;
+    }
+    if (!project.isEmpty()) {
+        out() << project << (saved.isReserveUser(project) ? "  may use the plan's reserve" : "  is not a reserve user")
+              << Qt::endl;
+        return 0;
+    }
+    if (held.isSet())
+        out() << "reserve (held back for reserve users)" << budgetText(runtime.info(), held) << "\n";
+    else
+        out() << "no reserve: every project may use the whole plan (set one with `allot reserve set --"
+              << runtime.info().primary().id << " N`)\n";
+    for (const QString &user : std::as_const(users))
+        out() << "reserve user  " << user << "\n";
+    out() << Qt::flush;
     return 0;
 }
 
@@ -802,9 +921,9 @@ QString tokens(qint64 count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status",      "accounts",   "budget", "project", "scan",
-                                      "calibration", "statusline", "hook",   "mcp",     "bar",
-                                      "daemon",      "help",       "--help", "-h",      "--version"};
+    static const QStringList commands{"status",      "accounts",   "budget", "reserve",  "project", "scan",
+                                      "calibration", "statusline", "hook",   "mcp",      "bar",     "daemon",
+                                      "help",        "--help",     "-h",     "--version"};
     return !args.isEmpty() && (commands.contains(args.first()) || Runtime::providerIds().contains(args.first()));
 }
 
@@ -815,6 +934,8 @@ int run(const QStringList &args) {
         return status(rest);
     if (command == "budget")
         return budget(rest);
+    if (command == "reserve")
+        return reserve(rest);
     if (command == "project")
         return project(rest);
     if (command == "scan")

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# The plan-wide reserve and its users: set, show, allow, clear, and the errors.
+# shellcheck source=tests/cli/lib.bash
+source "$(dirname "$0")/lib.bash"
+
+expect "no reserve" "$(allot reserve --json | jq -c .reserve)" null
+[[ $(allot reserve) == *"no reserve"* ]] || fail "no note that nothing is reserved"
+
+allot reserve set --weekly 10 --json >"$sandbox/out"
+expect "reserve weekly" "$(jq -r .reserve.weekly.percent "$sandbox/out")" 10
+expect "session follows" "$(jq -r .reserve.session.source "$sandbox/out")" follows
+expect "file" "$(jq -c .reserve "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":10}'
+allot reserve set --session 20 >/dev/null
+expect "own session reserve" "$(jq -c .reserve "$ALLOT_CONFIG_DIR/budgets.json")" '{"session":20,"weekly":10}'
+allot reserve set --session clear >/dev/null
+expect "session back to following" "$(jq -c .reserve "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":10}'
+allot reserve set --window fable=5 >/dev/null
+expect "generic form" "$(allot reserve --json | jq -r .reserve.fable.percent)" 5
+allot reserve set --fable clear >/dev/null
+
+# Holding everything back, or nothing, isn't a reserve.
+if allot reserve set --weekly 100 2>"$sandbox/err"; then fail "accepted a 100% reserve"; fi
+grep -q "below 100" "$sandbox/err" || fail "no reason for refusing 100%"
+if allot reserve set --weekly 0 2>/dev/null; then fail "accepted a 0% reserve"; fi
+if allot reserve set 2>/dev/null; then fail "accepted no window"; fi
+if allot reserve nonsense 2>/dev/null; then fail "accepted an unknown action"; fi
+expect "refused edits change nothing" "$(jq -c .reserve "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":10}'
+
+# Reserve users: marked by folder, even one with no usage yet.
+infra="$sandbox/work/infra"
+allot reserve allow "$infra" --json >"$sandbox/out"
+expect "allowed" "$(jq -r .reserveUser "$sandbox/out")" true
+expect "listed" "$(allot reserve --json | jq -r '.reserveUsers[0]')" "$infra"
+[[ $(allot reserve) == *"reserve user  $infra"* ]] || fail "text doesn't list the reserve user"
+[[ $(allot reserve allow "$infra") == *"may use the plan's reserve"* ]] || fail "allow output"
+expect "allowing twice stores one" "$(jq -c .reserveUsers "$ALLOT_CONFIG_DIR/budgets.json")" "[\"$infra\"]"
+if allot reserve allow 2>/dev/null; then fail "accepted allow without a folder"; fi
+
+# A merged project is the target's: the mark is set there.
+old="$sandbox/work/old-infra"
+allot project merge "$old" "$infra" >/dev/null
+if allot reserve allow "$old" 2>"$sandbox/err"; then fail "marked a merged project"; fi
+grep -q "merged into" "$sandbox/err" || fail "no reason for refusing a merged project"
+allot project unmerge "$old" >/dev/null
+
+allot reserve disallow "$infra" --json >"$sandbox/out"
+expect "disallowed" "$(jq -r .reserveUser "$sandbox/out")" false
+expect "unlisted" "$(allot reserve --json | jq -c .reserveUsers)" "[]"
+allot reserve clear >/dev/null
+expect "cleared" "$(jq -c 'has("reserve")' "$ALLOT_CONFIG_DIR/budgets.json")" false
+
+# Old files read as they were, and the new keys leave them alone.
+echo '{"projects":{"/p/a":{"weekly":20}}}' >"$ALLOT_CONFIG_DIR/budgets.json"
+allot reserve >/dev/null
+allot budget default >/dev/null
+expect "an old file is untouched by reading" "$(jq -c . "$ALLOT_CONFIG_DIR/budgets.json")" '{"projects":{"/p/a":{"weekly":20}}}'
+allot reserve set --weekly 15 >/dev/null
+expect "an old file keeps its budgets" "$(jq -c .projects "$ALLOT_CONFIG_DIR/budgets.json")" '{"/p/a":{"weekly":20}}'
+
+# The usage text lists the commands.
+[[ $(allot help) == *"reserve allow DIR"* && $(allot help) == *"budget default"* ]] || fail "help doesn't list them"
