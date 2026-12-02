@@ -85,8 +85,10 @@ Consequences of "std only":
   code and arguments; the edge translates it (`tr()`).
 - Callbacks the edges hand to the core (`BatchSink`, `ScanProgress`) must not
   throw. The core library can't unwind, so the edge's callback catches at its
-  own boundary (D4). Allocation failure in the core aborts (the library calls
-  `std::terminate`), which agrees with decision 4.
+  own boundary (D4). Allocation failure must abort before it can unwind through core
+  frames: `main` installs a `std::set_new_handler` that calls `std::abort()`
+  before anything else runs, so `bad_alloc` is never thrown. This agrees with
+  decision 4.
 
 ## 4. The edges (`src/infra`, `src/cli`, `src/mcp`, `src/ui`, `src/runtime.*`, `main.cpp`)
 
