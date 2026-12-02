@@ -14,7 +14,7 @@ bin="$root/build/allot" shot=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
-    --bin) bin="${2:?--bin needs a path}"; shift 2 ;;
+    --bin) bin="$(realpath -- "${2:?--bin needs a path}")"; shift 2 ;;
     --) shift ;;
     *) echo "sandbox:demo: unknown argument $1" >&2; exit 1 ;;
   esac
