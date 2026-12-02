@@ -179,7 +179,8 @@ void usage() {
         + "\n\n"
           "Usage:\n"
         + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
-        + "Usage and budget for a project (default: here)\n" + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
+        + "Usage and budget for a project (default: here)\n"
+        + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
         + "DATE the week holding it (weeks follow the account's resets)\n"
         + line("accounts [--json]", "The accounts and their plans")
         + line("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
