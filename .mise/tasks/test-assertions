@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Test how lint:assertions counts code lines and ALLOT_EXPECT uses (tests/assertions/*.cpp against expected.txt)"
+set -euo pipefail
+
+# The fixtures hold strings and raw strings with comment delimiters, block
+# comments beside code, macros and lambdas. The checker lists every function
+# with its code lines and uses; that has to match the file by hand-counted
+# expectations, so a change to how lines are counted shows up as a diff.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
+
+actual="$(ALLOT_ASSERTIONS_FIXTURES=tests/assertions "$root/.mise/tasks/lint/assertions")"
+if ! diff -u tests/assertions/expected.txt <(printf '%s\n' "$actual"); then
+  echo "test-assertions: lint:assertions counted differently from tests/assertions/expected.txt" >&2
+  exit 1
+fi
+echo "test-assertions: ok ($(wc -l <tests/assertions/expected.txt) functions)"

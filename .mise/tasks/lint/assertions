@@ -4,11 +4,18 @@
 set -euo pipefail
 
 # docs/code-standards.md, section 5.4. A function is non-trivial when its body
-# has more than 5 lines after dropping braces, blank lines and comments. The
-# density is the ALLOT_EXPECT uses in non-trivial functions over the number of
-# non-trivial functions. Function extents and uses come from the compiler's
-# AST (clang-query dumps every function definition in the core), not a regex:
-# an use is a call to allot::contractViolated, which the macro expands to.
+# has more than 5 lines holding code. The density is the ALLOT_EXPECT uses in
+# non-trivial functions over the number of non-trivial functions. Nothing is
+# parsed from source text: function extents and uses come from the compiler's
+# AST (clang-query dumps every function definition in the core; a use is a
+# call to allot::contractViolated, which the macro expands to), and a line
+# holds code when clang's lexer finds a token on it other than `{`, `}` or `;`
+# (clang -Xclang -dump-raw-tokens), so comments, string literals, raw strings
+# and macros are the lexer's business.
+#
+# ALLOT_ASSERTIONS_FIXTURES=DIR checks the *.cpp in DIR instead of the core and
+# lists every function with its code lines and uses; `mise run test-assertions`
+# compares that with tests/assertions/expected.txt.
 #
 # Until the core reaches the target this reports and exits 0; with
 # ALLOT_ASSERTIONS_GATE=1 it fails below ALLOT_ASSERTIONS_TARGET (default 2.0).
@@ -16,48 +23,75 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 target="${ALLOT_ASSERTIONS_TARGET:-2.0}"
 
-mapfile -t sources < <(find "$PWD/src/domain" "$PWD/src/app" -name '*.cpp' | sort)
+fixtures="${ALLOT_ASSERTIONS_FIXTURES:-}"
+if [[ -n $fixtures ]]; then
+  mapfile -t sources < <(find "$root/$fixtures" -name '*.cpp' | sort)
+  scope='tests/assertions/'
+  # Not in the compilation database: the fixtures only need the contract header.
+  query_args=(-- -std=c++17 "-I$root/src/domain")
+else
+  mapfile -t sources < <(find "$PWD/src/domain" "$PWD/src/app" -name '*.cpp' | sort)
+  scope='src/(domain|app)/'
+  query_args=()
+fi
 # ALLOT_ASSERTIONS_DUMP=FILE keeps the raw AST dump there, to debug the counting.
 dump="${ALLOT_ASSERTIONS_DUMP:-$(mktemp)}"
-[[ -n ${ALLOT_ASSERTIONS_DUMP:-} ]] || trap 'rm -f "$dump"' EXIT
-clang-query -p build/compdb "${sources[@]}" \
+tokens="$(mktemp)"
+cleanup=("$tokens")
+[[ -n ${ALLOT_ASSERTIONS_DUMP:-} ]] || cleanup+=("$dump")
+trap 'rm -f "${cleanup[@]}"' EXIT
+if [[ -n $fixtures ]]; then compdb=(); else compdb=(-p build/compdb); fi
+clang-query "${compdb[@]}" "${sources[@]}" \
   -c 'set output dump' \
-  -c 'match functionDecl(isDefinition(), unless(isImplicit()), isExpansionInFileMatching("src/(domain|app)/"))' \
+  -c "match functionDecl(isDefinition(), unless(isImplicit()), isExpansionInFileMatching(\"$scope\"))" \
+  "${query_args[@]}" \
   >"$dump" || { echo "lint:assertions: clang-query failed; the count would be partial" >&2; exit 1; }
 grep -q '^Match #' "$dump" || { echo "lint:assertions: clang-query found no function definitions" >&2; exit 1; }
 
-report="$(awk -v root="$root" -v target="$target" '
-  # Source lines b..e that are code: not blank, not only braces, not comment.
-  function codeLines(file, b, e, col,    i, n, line, code, inBlock) {
-    if (!(file in loaded)) {
-      count = 0
-      while ((getline line < file) > 0) lines[file, ++count] = line
-      close(file)
-      loaded[file] = count
-    }
-    n = 0; inBlock = 0
+# Every token that is code, as "file<TAB>line<TAB>column", one per source line
+# it covers (a raw string spans several). Comments and whitespace are not
+# tokens that count, nor are `{`, `}` and `;`.
+# The files to lex are the ones the functions are in: the sources, and any
+# header in scope that defines a function. The dump names them relative to the
+# compilation directory or absolute.
+mapfile -t lexed < <(grep -oE '^(FunctionDecl|CXX[A-Za-z]+Decl) 0x[0-9a-f]+ [^<]*<[^:>]+' "$dump" |
+  sed -E 's/^[^<]*<//; s#^(\.\./)+##; s#^'"$root"'/##' | sort -u)
+for f in "${lexed[@]}"; do
+  clang -fsyntax-only -Xclang -dump-raw-tokens "$root/$f" 2>&1 |
+    awk -v file="$f" '
+      !/Loc=<[^>]*>/ { next }
+      {
+        kind = $1
+        if (kind == "comment" || kind == "l_brace" || kind == "r_brace" || kind == "semi") next
+        text = $0; sub(/^[^ ]+ +\x27/, "", text); sub(/\x27 +Loc=<.*$/, "", text)
+        if (kind == "unknown" && text ~ /^(\\[nrtfv]| )+$/) next
+        loc = $0; sub(/^.*Loc=</, "", loc); sub(/>.*$/, "", loc)
+        n = split(loc, p, ":"); line = p[n - 1]; col = p[n]
+        print file "\t" line "\t" col
+        # Escapes in the printed text: a backslash pair is one backslash and
+        # \n is a newline inside the token (a raw string, a spliced line).
+        rest = text
+        while (match(rest, /\\[\\n]/)) {
+          if (substr(rest, RSTART, 2) == "\\n") print file "\t" ++line "\t" 1
+          rest = substr(rest, RSTART + 2)
+        }
+      }'
+done >"$tokens"
+[[ -s $tokens ]] || { echo "lint:assertions: clang produced no tokens" >&2; exit 1; }
+
+report="$(awk -v root="$root" -v target="$target" -v list="${ALLOT_ASSERTIONS_FIXTURES:+1}" -v tokens="$tokens" '
+  # Source lines from b (column bc) to e (column ec) that hold a code token,
+  # as the lexer found them.
+  function codeLines(file, b, bc, e, ec,    i, n, k, m, c) {
+    n = 0
     for (i = b; i <= e; i++) {
-      line = lines[file, i]
-      if (i == b && col > 1) line = substr(line, col)
-      # Drop comment text, keeping any code around a block comment.
-      code = ""
-      while (line != "") {
-        if (inBlock) {
-          if (!match(line, /\*\//)) break
-          line = substr(line, RSTART + 2); inBlock = 0
-        } else if (match(line, /\/\*|\/\//)) {
-          code = code substr(line, 1, RSTART - 1)
-          if (substr(line, RSTART, 2) == "//") break
-          line = substr(line, RSTART + 2); inBlock = 1
-        } else { code = code line; break }
-      }
-      sub(/^[ \t]+/, "", code); sub(/[ \t]+$/, "", code)
-      if (code == "" || code ~ /^[{};]+$/) continue
-      n++
+      m = split(cols[file, i], c, " ")
+      for (k = 1; k <= m; k++)
+        if ((i > b || c[k] + 0 >= bc) && (i < e || c[k] + 0 <= ec)) { n++; break }
     }
     return n
   }
-  function finish(   suffix, key, body) {
+  function finish(   key, n) {
     if (!pending) return
     pending = 0
     if (!(bodyBegin > 0)) return
@@ -72,7 +106,9 @@ report="$(awk -v root="$root" -v target="$target" '
     nIntervals[file]++
     from[file, nIntervals[file]] = startLine
     to[file, nIntervals[file]] = bodyEnd
-    if (codeLines(path, bodyBegin, bodyEnd, bodyCol) <= 5) return
+    n = codeLines(file, bodyBegin, bodyCol, bodyEnd, bodyEndCol)
+    if (list) printf "FUNC\t%s\t%d\t%d\n", name, n, uses
+    if (n <= 5) return
     perFile[file, "n"]++
     perFile[file, "x"] += uses
     files[file] = 1
@@ -81,15 +117,22 @@ report="$(awk -v root="$root" -v target="$target" '
   }
   # Walk the loc tokens of a dump line, keeping the running line number.
   function scan(text, which,    rest, tok, got, first) {
-    rest = text; first = ""; firstCol = 0
+    rest = text; first = ""; firstCol = 0; lastCol = 0
     while (match(rest, /(line|col|[^ <>,:]+):[0-9]+(:[0-9]+)?/)) {
       tok = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
       split(tok, p, ":")
-      if (tok ~ /^col:/) { if (first == "") { first = cur; firstCol = p[2] } continue }
-      if (tok ~ /^line:/) { cur = p[2]; if (first == "") { first = cur; firstCol = p[3] } continue }
-      curFile = p[1]; cur = p[2]; if (first == "") { first = cur; firstCol = p[3] }
+      if (tok ~ /^col:/) { lastCol = p[2]; if (first == "") { first = cur; firstCol = p[2] } continue }
+      if (tok ~ /^line:/) { cur = p[2]; lastCol = p[3]; if (first == "") { first = cur; firstCol = p[3] } continue }
+      curFile = p[1]; cur = p[2]; lastCol = p[3]; if (first == "") { first = cur; firstCol = p[3] }
     }
     return first
+  }
+  BEGIN {
+    while ((getline line < tokens) > 0) {
+      split(line, t, "\t")
+      cols[t[1], t[2]] = cols[t[1], t[2]] " " t[3]
+    }
+    close(tokens)
   }
   /^(FunctionDecl|CXXMethodDecl|CXXConstructorDecl|CXXDestructorDecl|CXXConversionDecl) / {
     finish()
@@ -106,7 +149,10 @@ report="$(awk -v root="$root" -v target="$target" '
     n = split(decl, words, " ")
     for (i = 1; i <= n; i++)
       if (words[i] !~ /^(line|col):/ && words[i] !~ /^(used|referenced|invalid|primary|implicit)$/) { name = words[i]; break }
-    suffix = file; sub(/^.*\/src\//, "src/", suffix); path = root "/" suffix; file = suffix
+    # Locations are relative to the compilation directory (../../../src/...) or
+    # absolute; the key is the path from the repository root, like the tokens.
+    sub(/^(\.\.\/)+/, "", file)
+    if (index(file, root "/") == 1) file = substr(file, length(root) + 2)
     next
   }
   pending {
@@ -116,7 +162,7 @@ report="$(awk -v root="$root" -v target="$target" '
       if (match(line, /<[^>]*>/)) {
         r = substr(line, RSTART + 1, RLENGTH - 2)
         savedCur = cur; b = scan(r); e = cur
-        bodyBegin = b; bodyEnd = e; bodyCol = firstCol
+        bodyBegin = b; bodyEnd = e; bodyCol = firstCol; bodyEndCol = lastCol
       }
       next
     }
@@ -135,6 +181,12 @@ report="$(awk -v root="$root" -v target="$target" '
     printf "TOTAL\t%d\t%d\n", total, expects
   }
 ' "$dump")"
+
+if [[ -n $fixtures ]]; then
+  # Fixture mode: one line per function, "name code-lines expects".
+  printf '%s\n' "$report" | awk -F'\t' '$1 == "FUNC" { printf "%s %d %d\n", $2, $3, $4 }'
+  exit 0
+fi
 
 echo "assertion density, non-trivial functions in src/domain and src/app"
 echo "-----------------------------------------------------------------"
