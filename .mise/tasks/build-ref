@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Build allot at a git REF into build/ref/REF/allot (a baseline for sandbox --bin): mise run build-ref -- REF"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+[[ ${1:-} && $1 != -* ]] || { echo "build-ref: usage: mise run build-ref -- REF" >&2; exit 1; }
+sha="$(git -C "$root" rev-parse --verify --short "$1^{commit}")"
+src="$root/build/ref/$sha"
+mkdir -p "$src/src" "$src/obj"
+# A plain export of the tree: no .git, no effect on this checkout.
+git -C "$root" archive "$sha" | tar -x -C "$src/src"
+cd "$src/obj"
+printf '#define ALLOT_VERSION "ref-%s"\n' "$sha" >version.h
+qmake6 ALLOT_WERROR=0 "$src/src/allot.pro" >/dev/null
+make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+cp allot "$src/allot"
+echo "Built $src/allot"
