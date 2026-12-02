@@ -1555,6 +1555,8 @@ class AllotTests : public QObject {
         const WindowShares now = one.loadShares("claude", "main", "weekly");
         QCOMPARE(now.start, 1234 + Week);
         QCOMPARE(now.projects.value("/p/a").percent, 1.0);
+        // A stale writer is told its own shares, not the newer window's.
+        QCOMPARE(one.saveShares("claude", "main", "weekly", written(50, 900)).start, qint64(1234));
     }
 
     // Two reports built from the same stored shares can each spend the room

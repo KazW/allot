@@ -411,7 +411,7 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
     if (known && !same && stored > shares.start) {
         tx.exec("ROLLBACK");
-        return loadShares(provider, account, window);
+        return shares;
     }
     if (known && !same) {
         for (const char *table : {"shares", "share_units"}) {

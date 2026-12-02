@@ -161,7 +161,7 @@ class FakeFitCache : public FitCache {
         WindowShares &stored = shares[provider + "." + account + "." + window];
         const bool same = stored.start != 0 && std::llabs(stored.start - held.start) <= 2LL * 3600 * 1000;
         if (stored.start > held.start && !same)
-            return stored;
+            return held;
         if (!same)
             stored = {held.start, {}};
         const QHash<QString, double> percents = roomedPercents(stored, held, reading);
