@@ -103,6 +103,7 @@
   "reserve  %1 held back for reserve users": "reserve  %1 holdt tilbage til reservebrugere",
   "reserve  %1 held back for reserve users · reached: every other project is blocked": "reserve  %1 holdt tilbage til reservebrugere · nået: alle andre projekter er blokeret",
   "reserve  %1 held back for reserve users · about to be reached": "reserve  %1 holdt tilbage til reservebrugere · ved at være nået",
+  "Reserve · %1 held back": "Reserve · %1 holdt tilbage",
   "default": "standard",
   "reserve user: may go on into the plan's reserve": "reservebruger: må fortsætte ind i planens reserve",
   "space budget · n name · m merge · u split · e reserve use": "mellemrum budget · n navn · m sammenlæg · u adskil · e reserve",

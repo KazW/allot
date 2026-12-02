@@ -357,7 +357,11 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     q.addBindValue(provider);
     q.addBindValue(account);
     q.addBindValue(window);
-    if (!q.exec() || !q.next())
+    if (!q.exec()) {
+        shares.failed = true;
+        return shares;
+    }
+    if (!q.next())
         return shares;
     shares.start = q.value(0).toLongLong();
     q.finish();
@@ -368,6 +372,10 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     if (q.exec())
         while (q.next())
             shares.projects[q.value(0).toString()].percent = q.value(1).toDouble();
+    else
+        shares.failed = true;
+    // A fetch that failed part-way ends the loop like the end of the rows.
+    shares.failed = shares.failed || q.lastError().isValid();
     q.finish();
     q.prepare("SELECT project, family, units FROM share_units WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
@@ -376,6 +384,9 @@ WindowShares SqliteStore::loadShares(const QString &provider, const QString &acc
     if (q.exec())
         while (q.next())
             shares.projects[q.value(0).toString()].counted[q.value(1).toString()] = q.value(2).toDouble();
+    else
+        shares.failed = true;
+    shares.failed = shares.failed || q.lastError().isValid();
     return shares;
 }
 
@@ -390,8 +401,10 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     // earlier is a stale writer's, and is dropped. Resets drift by up to two
     // hours between sources, so starts that close are the same window.
     QSqlQuery tx(m_db);
+    WindowShares failed = shares;
+    failed.failed = true;
     if (!tx.exec("BEGIN IMMEDIATE"))
-        return shares;
+        return failed;
     const auto bind = [&](QSqlQuery &q) {
         q.addBindValue(provider);
         q.addBindValue(account);
@@ -464,9 +477,12 @@ WindowShares SqliteStore::saveShares(const QString &provider, const QString &acc
     }
     if (!tx.exec(ok ? "COMMIT" : "ROLLBACK")) {
         tx.exec("ROLLBACK");
-        return shares;
+        return failed;
     }
-    return ok ? loadShares(provider, account, window) : shares;
+    if (!ok)
+        return failed;
+    const WindowShares saved = loadShares(provider, account, window);
+    return saved.failed ? failed : saved;
 }
 
 bool SqliteStore::firstTime(const Alert &alert) {

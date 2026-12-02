@@ -19,6 +19,8 @@ struct ProjectShare {
 struct WindowShares {
     qint64 start = 0;  // ms since epoch; the window these shares are of
     QHash<QString, ProjectShare> projects;
+    // Set by a store that couldn't read them; not part of the shares.
+    bool failed = false;
     bool operator==(const WindowShares &other) const { return start == other.start && projects == other.projects; }
 };
 

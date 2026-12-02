@@ -22,7 +22,8 @@ class FitCache {
                                          const QString &window) const = 0;
     virtual void save(const QString &provider, const QString &account, const QString &window,
                       const CachedFit &cached) = 0;
-    // The shares last given in a window; empty (start 0) when there are none.
+    // The shares last given in a window; empty (start 0) when there are none,
+    // and marked failed when the store couldn't be read.
     [[nodiscard]] virtual WindowShares loadShares(const QString &provider, const QString &account,
                                                   const QString &window) const = 0;
     // Saves shares, merged with what is stored when the window is the same: a
@@ -31,8 +32,9 @@ class FitCache {
     // shares is cut back to the room the reading leaves, so reports built
     // from the same state that grow different projects can't together
     // exceed it. Returns the shares as stored afterwards, which the caller
-    // should report instead of its own; `shares` when nothing could be stored (a window older than
-    // the stored one is dropped, and stays the caller's own).
+    // should report instead of its own. A window older than the stored one is
+    // a stale writer's: it is dropped and `shares` comes back. `failed` is set
+    // on the result when the store couldn't save.
     virtual WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
                                     const WindowShares &shares, double reading = -1) = 0;
 };

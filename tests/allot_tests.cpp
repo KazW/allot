@@ -8,7 +8,9 @@
 #include <QtConcurrent>
 #include <QMutex>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QtTest>
+#include <unistd.h>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
@@ -1092,6 +1094,54 @@ class AllotTests : public QObject {
         QCOMPARE(store.saves, 2);
     }
 
+    // A store that can't save or read shares is reported on stderr once, and
+    // the report still comes out.
+    void failedShareSavesAndReadsAreReportedOnceAndTheReportGoesOn() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        cache.failShares = true;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const qint64 now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        Reading week;
+        week.ts = now - Hour;
+        week.window = "fake.week";
+        week.percent = 30;
+        week.resetsAt = now + (24 * Hour);
+        week.source = "poll";
+        week.provider = "fake";
+        store.stored = {week};
+        const ReportService reports(provider, store, cache, names, clock);
+
+        QTemporaryFile captured;
+        QVERIFY(captured.open());
+        static_cast<void>(fflush(stderr));
+        const int saved = dup(fileno(stderr));
+        QVERIFY(saved >= 0);
+        QVERIFY(dup2(captured.handle(), fileno(stderr)) >= 0);
+        const Report first = reports.build(Budgets());
+        const Report second = reports.build(Budgets());
+        static_cast<void>(fflush(stderr));
+        if (saved >= 0)
+            static_cast<void>(dup2(saved, fileno(stderr)));
+        close(saved);
+
+        QVERIFY(first.find("/p/a"));
+        QVERIFY(second.find("/p/a"));
+        captured.seek(0);
+        const QString text = QString::fromUtf8(captured.readAll());
+        QCOMPARE(text.count("the held shares"), 1);
+    }
+
     void budgetServiceReportsStoreFailures() {
         FakeBudgetStore store;
         store.failure = "disk full";
@@ -1534,11 +1584,11 @@ class AllotTests : public QObject {
             return shares;
         };
         if (higherFirst) {
-            one.saveShares("claude", "main", "weekly", written(12.5, 300));
-            two.saveShares("claude", "main", "weekly", written(9, 200));
+            QVERIFY(!one.saveShares("claude", "main", "weekly", written(12.5, 300)).failed);
+            QVERIFY(!two.saveShares("claude", "main", "weekly", written(9, 200)).failed);
         } else {
-            two.saveShares("claude", "main", "weekly", written(9, 200));
-            one.saveShares("claude", "main", "weekly", written(12.5, 300));
+            QVERIFY(!two.saveShares("claude", "main", "weekly", written(9, 200)).failed);
+            QVERIFY(!one.saveShares("claude", "main", "weekly", written(12.5, 300)).failed);
         }
         for (const SqliteStore *store : {&one, &two}) {
             const WindowShares loaded = store->loadShares("claude", "main", "weekly");
@@ -1550,8 +1600,8 @@ class AllotTests : public QObject {
         // A later window starts over; an earlier one is a stale writer's and is dropped.
         WindowShares next = written(1, 10);
         next.start = 1234 + Week;
-        two.saveShares("claude", "main", "weekly", next);
-        one.saveShares("claude", "main", "weekly", written(50, 900));
+        QVERIFY(!two.saveShares("claude", "main", "weekly", next).failed);
+        QVERIFY(!one.saveShares("claude", "main", "weekly", written(50, 900)).failed);
         const WindowShares now = one.loadShares("claude", "main", "weekly");
         QCOMPARE(now.start, 1234 + Week);
         QCOMPARE(now.projects.value("/p/a").percent, 1.0);

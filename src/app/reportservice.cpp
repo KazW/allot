@@ -6,8 +6,21 @@
 #include <QJsonDocument>
 #include <QSet>
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
 
 namespace {
+// A store that can't save or read shares leaves the report as accurate as it
+// can be from the transcripts, so it carries on; the first failure says so on
+// stderr (the daemon would otherwise repeat it every tick).
+void reportShareFailure(bool saving) {
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true))
+        static_cast<void>(std::fputs(saving ? "allot: can't save the held shares; reports go on without them\n"
+                                            : "allot: can't read the held shares; reports go on without them\n",
+                                     stderr));
+}
+
 struct Row {
     qint64 ts;
     QString origin, project, family, model;  // origin: the project before any merge
@@ -331,6 +344,8 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         const bool trackable = w->resetsAt > 0;
         const WindowShares before =
             trackable ? m_cache.loadShares(m_provider.info().id, account, w->spec.id) : WindowShares();
+        if (before.failed)
+            reportShareFailure(false);
         const qint64 unitsFrom =
             before.start > 0 && std::llabs(before.start - w->start) <= 2LL * 3600 * 1000 ? before.start : w->start;
         double local = 0;
@@ -387,8 +402,14 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
             // Report what was stored: another report may have spent the room
             // the reading leaves first, and what is saved is what later reports
             // will see.
-            if (!(held == before))
-                held = m_cache.saveShares(m_provider.info().id, account, w->spec.id, held, w->known ? w->current : -1);
+            if (!(held == before)) {
+                const WindowShares saved =
+                    m_cache.saveShares(m_provider.info().id, account, w->spec.id, held, w->known ? w->current : -1);
+                if (saved.failed)
+                    reportShareFailure(true);
+                else
+                    held = saved;
+            }
         }
         // The plan-wide reserve in this window; a followed one holds only
         // where the account has the window, like a followed share.

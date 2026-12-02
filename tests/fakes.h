@@ -140,6 +140,7 @@ class FakeFitCache : public FitCache {
     QHash<QString, CachedFit> fits;
     QHash<QString, WindowShares> shares;
     int saves = 0;
+    bool failShares = false;  // makes shares unreadable and unsavable, like a broken store
 
     [[nodiscard]] CachedFit load(const QString &provider, const QString &account,
                                  const QString &window) const override {
@@ -152,10 +153,17 @@ class FakeFitCache : public FitCache {
     }
     [[nodiscard]] WindowShares loadShares(const QString &provider, const QString &account,
                                           const QString &window) const override {
-        return shares.value(provider + "." + account + "." + window);
+        WindowShares found = shares.value(provider + "." + account + "." + window);
+        found.failed = failShares;
+        return found;
     }
     WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
                             const WindowShares &held, double reading = -1) override {
+        if (failShares) {
+            WindowShares failed = held;
+            failed.failed = true;
+            return failed;
+        }
         // The SQLite store's rule: a value only grows, and a window that
         // starts earlier than the stored one is a stale writer's.
         WindowShares &stored = shares[provider + "." + account + "." + window];
@@ -163,7 +171,7 @@ class FakeFitCache : public FitCache {
         if (stored.start > held.start && !same)
             return held;
         if (!same)
-            stored = {held.start, {}};
+            stored = {held.start, {}, false};
         const QHash<QString, double> percents = roomedPercents(stored, held, reading);
         for (auto it = held.projects.begin(); it != held.projects.end(); ++it) {
             ProjectShare &share = stored.projects[it.key()];

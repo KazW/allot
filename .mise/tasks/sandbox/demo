@@ -73,7 +73,7 @@ done
 
 sandbox_mkdir "$ALLOT_CONFIG_DIR"
 sandbox_emit "$ALLOT_CONFIG_DIR/budgets.json" 644 <<'J'
-{"projects": {"/home/demo/storefront": {"weekly": 40.0}, "/home/demo/api": {"weekly": 13.0}, "/home/demo/docs-site": {"weekly": 12.0}}}
+{"projects": {"/home/demo/storefront": {"weekly": 40.0}, "/home/demo/api": {"weekly": 13.0}, "/home/demo/docs-site": {"weekly": 12.0}}, "reserve": {"weekly": 15.0}}
 J
 sandbox_emit "$ALLOT_CLAUDE_DIR/settings.json" 644 <<'J'
 {"statusLine": {"type": "command", "command": "allot statusline", "padding": 0},
