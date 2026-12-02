@@ -7,6 +7,7 @@
 #include <QSet>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace Calibration {
 QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y) {
@@ -42,13 +43,13 @@ QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y
     return x;
 }
 
-QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLength) {
+QVector<Step> steps(QVector<Reading> readings, double minStep, std::int64_t windowLength) {
     std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
     // A window has a length: a zero one would put every start at its reset.
     Q_ASSERT(windowLength > 0);
     QVector<Step> out;
-    qint64 resetsAt = 0;
-    qint64 anchorAt = 0;
+    std::int64_t resetsAt = 0;
+    std::int64_t anchorAt = 0;
     double anchor = -1;
     double level = -1;
     for (const Reading &r : readings) {
@@ -61,7 +62,7 @@ QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLeng
             // A window starts at 0% when it resets, so its first reading is
             // already a step from there.
             resetsAt = r.resetsAt;
-            const qint64 start = r.resetsAt - windowLength;
+            const std::int64_t start = r.resetsAt - windowLength;
             anchor = level = 0;
             anchorAt = start;
             if (r.ts < start || r.resetsAt <= 0) {
@@ -88,7 +89,7 @@ namespace {
 // Each family's cost between two times, from running totals.
 struct Usage {
     QStringList families;
-    QVector<qint64> times;
+    QVector<std::int64_t> times;
     QVector<QVector<double>> cumulative;
     const Prices &m_prices;
 
@@ -107,7 +108,7 @@ struct Usage {
                 cumulative[f].append(running[f]);
         }
     }
-    [[nodiscard]] double at(qint64 t, int f) const {
+    [[nodiscard]] double at(std::int64_t t, int f) const {
         const auto it = std::upper_bound(times.begin(), times.end(), t);
         const int index = static_cast<int>(it - times.begin()) - 1;
         return index < 0 ? 0.0 : cumulative[f][index];
@@ -211,7 +212,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
 
     // Only the latest window's steps: the allotment changes between weeks.
     QVector<Step> all;
-    qint64 latestReset = 0;
+    std::int64_t latestReset = 0;
     for (const Step &step : steps(readings, minStep, window.length))
         latestReset = std::max(latestReset, step.resetsAt);
     for (const Step &step : steps(readings, minStep, window.length))

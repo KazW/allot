@@ -2,8 +2,10 @@
 
 #include "domain/clock.h"
 
+#include <cstdint>
+
 // The system clock.
 class SystemClock : public Clock {
   public:
-    [[nodiscard]] qint64 now() const override;
+    [[nodiscard]] std::int64_t now() const override;
 };

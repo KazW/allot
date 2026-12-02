@@ -1,6 +1,7 @@
 #include "app/sessionservice.h"
 
 #include <algorithm>
+#include <cstdint>
 
 void SessionService::recordSession(const SessionEvent &event, const QString &account) {
     if (event.session.isEmpty() || account.isEmpty())
@@ -40,12 +41,12 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     // The status line runs in the session's environment, so this is
     // the account whose plan the numbers describe.
     const QString account = m_provider.accounts().currentAccount();
-    const qint64 now = m_clock.now();
+    const std::int64_t now = m_clock.now();
     recordSession(event, account);
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    const qint64 spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
+    const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
     QVector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;

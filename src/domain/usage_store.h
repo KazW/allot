@@ -6,19 +6,20 @@
 #include <QString>
 #include <QVector>
 #include <optional>
+#include <cstdint>
 
 // What one project has used over all time.
 struct ProjectTotal {
     QString project;
     Tokens tokens;
-    qint64 lastActive = 0;
+    std::int64_t lastActive = 0;
 };
 
 // A session was seen running as an account from a moment on.
 struct SessionAccount {
     QString session;
     QString account;
-    qint64 since = 0;  // ms since epoch
+    std::int64_t since = 0;  // ms since epoch
     QString provider;
 };
 
@@ -27,7 +28,7 @@ struct SessionAccount {
 struct ReadingQuery {
     QString provider;
     QString window;
-    qint64 since = 0;
+    std::int64_t since = 0;
     QString source;            // only this source; empty: any
     bool withAccount = false;  // only readings that name their account
     bool withReset = false;    // only readings that know when the window resets
@@ -40,12 +41,12 @@ class UsageReader {
   public:
     virtual ~UsageReader() = default;
     // Every response since a time, oldest first. Message::id isn't filled.
-    [[nodiscard]] virtual QVector<Message> messages(const QString &provider, qint64 since) const = 0;
+    [[nodiscard]] virtual QVector<Message> messages(const QString &provider, std::int64_t since) const = 0;
     [[nodiscard]] virtual QVector<ProjectTotal> projectTotals(const QString &provider) const = 0;
     // When a session last answered; 0 when it never has.
-    [[nodiscard]] virtual qint64 lastMessageAt(const QString &provider, const QString &session) const = 0;
+    [[nodiscard]] virtual std::int64_t lastMessageAt(const QString &provider, const QString &session) const = 0;
     // When the first response was made; 0 when there is none.
-    [[nodiscard]] virtual qint64 firstMessageAt(const QString &provider) const = 0;
+    [[nodiscard]] virtual std::int64_t firstMessageAt(const QString &provider) const = 0;
     [[nodiscard]] virtual QVector<Reading> readings(const ReadingQuery &query) const = 0;
     // The newest reading of the same window, source, account and session as
     // the one given.

@@ -9,9 +9,10 @@
 #include <QRegularExpression>
 #include <QTimeZone>
 #include <array>
+#include <cstdint>
 
 namespace Readings {
-QVector<Reading> fromStatusLine(const QJsonObject &input, qint64 now) {
+QVector<Reading> fromStatusLine(const QJsonObject &input, std::int64_t now) {
     QVector<Reading> readings;
     const QJsonObject limits = input.value("rate_limits").toObject();
     const std::array<QPair<const char *, const char *>, 2> windows{{{"five_hour", "session"}, {"seven_day", "weekly"}}};
@@ -31,7 +32,7 @@ QVector<Reading> fromStatusLine(const QJsonObject &input, qint64 now) {
     return readings;
 }
 
-qint64 parseReset(const QString &when, const QString &zone, qint64 ts) {
+std::int64_t parseReset(const QString &when, const QString &zone, std::int64_t ts) {
     // "Nov 26, 7am", "Dec 1, 10pm", "6:50pm", "7am".
     static const QRegularExpression pattern(R"(^(?:([A-Z][a-z]{2}) (\d{1,2}), )?(\d{1,2})(?::(\d{2}))?(am|pm)$)");
     const auto m = pattern.match(when.trimmed());
@@ -56,7 +57,7 @@ qint64 parseReset(const QString &when, const QString &zone, qint64 ts) {
     return reset.toMSecsSinceEpoch();
 }
 
-QVector<Reading> fromLimitMessage(const QString &text, qint64 ts, const QString &session) {
+QVector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, const QString &session) {
     static const QRegularExpression pattern(
         R"(You've hit your (weekly|5-hour|session|Fable) limit · resets (.+?) \(([A-Za-z_/+-]+)\))");
     const auto m = pattern.match(text);
@@ -64,7 +65,7 @@ QVector<Reading> fromLimitMessage(const QString &text, qint64 ts, const QString 
         return {};
     const QString kind = m.captured(1);
     const QString window = kind == "weekly" ? "weekly" : kind == "Fable" ? "fable" : "session";
-    const qint64 reset = parseReset(m.captured(2), m.captured(3), ts);
+    const std::int64_t reset = parseReset(m.captured(2), m.captured(3), ts);
     if (reset <= ts)
         return {};
     static const ProviderInfo claude = ClaudeProvider::describe();

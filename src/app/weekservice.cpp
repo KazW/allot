@@ -6,24 +6,25 @@
 #include <QHash>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace {
-constexpr qint64 Day = 24LL * 3600 * 1000;
+constexpr std::int64_t Day = 24LL * 3600 * 1000;
 // Sources disagree about a reset by up to an hour (see Calibration::steps).
-constexpr qint64 ResetSlack = 2LL * 3600 * 1000;
+constexpr std::int64_t ResetSlack = 2LL * 3600 * 1000;
 // With no reading to say when an account's weeks end, they end on Mondays at
 // midnight UTC: stable, so stepping back lands on the same weeks every time.
-constexpr qint64 FirstMonday = 4 * Day;
+constexpr std::int64_t FirstMonday = 4 * Day;
 
 struct Row {
     QString project, family, model;
     Tokens tokens;
     double units;
-    qint64 ts;
+    std::int64_t ts;
 };
 
 // The week the query names, never later than this one.
-Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, qint64 phase, qint64 length) {
+Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, std::int64_t phase, std::int64_t length) {
     if (query.week.at == 0)
         return Weeks::shifted(thisWeek, length, query.week.offset);
     // A negative moment is no request: it means the current week, as before.
@@ -127,7 +128,7 @@ double splitPercent(WeekReport &report, double local) {
 
 // Each project's display name, merges, scaled percent and share of the tokens.
 void nameAndScale(WeekTally &tally, const Budgets &budgets, const ProjectNames &names, double scale,
-                  qint64 totalTokens) {
+                  std::int64_t totalTokens) {
     for (auto it = tally.projects.begin(); it != tally.projects.end(); ++it) {
         it->name = budgets.name(it.key());
         if (it->name.isEmpty())
@@ -152,7 +153,7 @@ void sortProjects(QVector<WeekProject> &projects) {
 
 WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) const {
     WeekReport report;
-    const qint64 now = m_clock.now();
+    const std::int64_t now = m_clock.now();
     const WindowSpec &window = m_provider.info().primary();
     report.window = window;
     report.window.primary = true;
@@ -167,7 +168,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
         report.account = {account, account, {}, {}, false};
 
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
-    const qint64 phase = attribution.phase(account) > 0 ? attribution.phase(account) : FirstMonday;
+    const std::int64_t phase = attribution.phase(account) > 0 ? attribution.phase(account) : FirstMonday;
     const Weeks::Span thisWeek = Weeks::holding(phase, window.length, now);
     const Weeks::Span span = querySpan(query, thisWeek, phase, window.length);
     if (span.start >= thisWeek.end) {
@@ -178,7 +179,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     report.end = span.end;
     report.offset = static_cast<int>((span.end - thisWeek.end) / window.length);
     const QString providerId = m_provider.info().id;
-    const qint64 first = m_reader.firstMessageAt(providerId);
+    const std::int64_t first = m_reader.firstMessageAt(providerId);
     report.hasEarlier = first > 0 && first < span.start;
 
     const AccountScope scope{providerId, account, attribution};

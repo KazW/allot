@@ -81,6 +81,25 @@ Consequences of "std only":
   `std::unordered_map`, `std::array`, `std::optional`. C++17 has no calendar
   or time-zone support, so week and day boundaries come from the `Clock` port
   or a small civil-date function in the core.
+- Qt to standard mapping, fixed up front so each slice converts the same way:
+
+  | Qt | Core |
+  | --- | --- |
+  | `qint64`, `quint64`, `qsizetype` | `std::int64_t`, `std::uint64_t`, `std::size_t`. Time stays "ms since epoch" in a `std::int64_t` until the time slice, which may wrap it in `std::chrono::sys_time<std::chrono::milliseconds>` |
+  | `QString`, `QLatin1String` | `std::string` (UTF-8), `std::string_view` for parameters |
+  | `QStringList` | `std::vector<std::string>` |
+  | `QVector<T>`, `QList<T>` | `std::vector<T>` |
+  | `QHash<K, V>`, `QMap<K, V>` | `std::map` wherever the order reaches output (the report, JSON, CLI text, tests), `std::unordered_map` only where it never does. Iteration order is never relied on from a hash |
+  | `QSet<T>` | `std::set<T>`, same rule |
+  | `QJsonObject`, `QJsonArray`, `QJsonValue` | not in the core: the core exposes plain structs and the adapter (`cli/`, `mcp/`, `infra/`) builds and parses JSON |
+  | `QDate`, `QDateTime`, `QTimeZone` | civil-date helper in the core, or a value from the `Clock` port; zone arithmetic stays at the edge |
+  | nullable value | `std::optional<T>` |
+  | `QVariant`, `QObject`, signals | not in the core: callbacks are `std::function` or a port method |
+  | `tr()` text | not in the core (next point) |
+
+  `std::int64_t` is `long` on Linux and Qt's 64-bit type is `long long`, so
+  an adapter that hands one to `QVariant` or `QJsonValue` converts
+  explicitly (`static_cast<qlonglong>`).
 - Messages shown to a person are not built in the core. `Outcome` carries a
   code and arguments; the edge translates it (`tr()`).
 - Callbacks the edges hand to the core (`BatchSink`, `ScanProgress`) must not
@@ -369,10 +388,26 @@ and MISRA C++:2023 don't require a single exit), pointer-to-member `connect`.
 In order; each step is its own pull request and turns its checks on when it
 lands.
 
-1. Move the core to `std::`, port by port (`Clock`, the stores and ledgers,
-   `UsageReader`/`UsageWriter`, `Provider` and its sources, then the value
-   types and services), with the conversion in each adapter. `lint:layers`
-   keeps the Qt ban until step 2 makes it structural.
+1. Move the core to `std::` in slices, each its own always-green pull
+   request with no behaviour change, with the conversion in each adapter.
+   `lint:std-core` ratchets: `.mise/std-core-pending` lists the core files
+   that still use Qt, a slice removes the files it cleans, and nothing may
+   be added. Step 2 makes the ban structural and deletes the list.
+   1. Integers: `qint64` becomes `std::int64_t` everywhere, `lint:std-core`
+      and the mapping table above.
+   2. Time and the week rules: `Weeks`, `WeekRequest`, `Clock`.
+   3. Leaf value types with text (`Tokens`, `Message`, `Reading`,
+      `WindowSpec`, `Prices`, `ProviderInfo`, `Account`, `Outcome`), their
+      ports (`UsageStore`, `ScanLedger`, `FitCache`, `NotificationLog`,
+      `BudgetStore`, ...) and the fakes together, since the text types are
+      shared by all of them.
+   4. Provider sources and `Integration`, `Shares`, `Fit`.
+   5. Report types: the report and week report become plain structs, and the
+      JSON they build moves to the adapters.
+   6. Services: calibration, attribution, budget rules and history, week,
+      reading, sync, session, notification, report.
+   7. Remove Qt from the core's include path (step 2); the pending list is
+      empty by now and is deleted.
 2. Build `src/domain` and `src/app` as the `allot-core` static library with
    `-fno-exceptions -fno-rtti` and no Qt include path; add `lint:core` and the
    core `.clang-tidy` files; turn the 60-line, parameter, nesting and

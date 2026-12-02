@@ -7,6 +7,7 @@
 
 #include <QSqlDatabase>
 #include <QString>
+#include <cstdint>
 
 // One SQLite connection to allot's database. The window, the daemon, the
 // hook, and the status line all open it at once, so it runs in WAL mode with
@@ -26,10 +27,10 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     [[nodiscard]] QString error() const { return m_error; }
     QSqlDatabase &db() { return m_db; }
 
-    [[nodiscard]] QVector<Message> messages(const QString &provider, qint64 since) const override;
+    [[nodiscard]] QVector<Message> messages(const QString &provider, std::int64_t since) const override;
     [[nodiscard]] QVector<ProjectTotal> projectTotals(const QString &provider) const override;
-    [[nodiscard]] qint64 lastMessageAt(const QString &provider, const QString &session) const override;
-    [[nodiscard]] qint64 firstMessageAt(const QString &provider) const override;
+    [[nodiscard]] std::int64_t lastMessageAt(const QString &provider, const QString &session) const override;
+    [[nodiscard]] std::int64_t firstMessageAt(const QString &provider) const override;
     [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override;
     [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override;
     [[nodiscard]] QVector<SessionAccount> sessionAccounts(const QString &provider) const override;
@@ -46,8 +47,8 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
 
     bool firstTime(const Alert &alert) override;
 
-    [[nodiscard]] qint64 offset(const QString &path) const override;
-    [[nodiscard]] QHash<QString, qint64> offsets() const override;
+    [[nodiscard]] std::int64_t offset(const QString &path) const override;
+    [[nodiscard]] QHash<QString, std::int64_t> offsets() const override;
     [[nodiscard]] QHash<QString, QString> projectFolders(const QString &provider) const override;
     int commit(const ScanBatch &batch) override;
 

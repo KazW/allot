@@ -1,18 +1,18 @@
 #pragma once
 
 #include <QString>
-#include <QtGlobal>
+#include <cstdint>
 
 // Token counts for one response, or summed over many.
 struct Tokens {
-    qint64 input = 0;
-    qint64 output = 0;
-    qint64 cacheWrite5m = 0;
-    qint64 cacheWrite1h = 0;
-    qint64 cacheRead = 0;
+    std::int64_t input = 0;
+    std::int64_t output = 0;
+    std::int64_t cacheWrite5m = 0;
+    std::int64_t cacheWrite1h = 0;
+    std::int64_t cacheRead = 0;
 
     Tokens &operator+=(const Tokens &other);
-    [[nodiscard]] qint64 total() const { return input + output + cacheWrite5m + cacheWrite1h + cacheRead; }
+    [[nodiscard]] std::int64_t total() const { return input + output + cacheWrite5m + cacheWrite1h + cacheRead; }
     // Cost-weighted size in "input-token equivalents", using the ratios API
     // prices commonly share across models: output 5x, cache writes 1.25x
     // (5 minute) and 2x (1 hour), cache reads 0.1x. Plan limits aren't
@@ -24,7 +24,7 @@ struct Tokens {
 // One API response as recorded in a transcript.
 struct Message {
     QString id;
-    qint64 ts = 0;  // ms since epoch
+    std::int64_t ts = 0;  // ms since epoch
     QString project;
     QString session;
     QString model;

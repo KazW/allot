@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
+#include <cstdint>
 
 namespace Calibration {
 // The fewest steps a fit needs before it replaces the price-ratio prior.
@@ -31,11 +32,11 @@ QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y
 // already reached are ignored, because a session's status line repeats the
 // header of its own last response, which can be older than another's.
 struct Step {
-    qint64 from = 0, to = 0;
+    std::int64_t from = 0, to = 0;
     double delta = 0;
-    qint64 resetsAt = 0;
+    std::int64_t resetsAt = 0;
 };
-QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLength);
+QVector<Step> steps(QVector<Reading> readings, double minStep, std::int64_t windowLength);
 
 // Leave-one-out within one window: each step predicted by a fit of the
 // window's other steps. Anthropic changes a plan's allotment from week to

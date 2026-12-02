@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <cstdint>
 
 Scanner::Scanner(const QString &projectsDir) : m_root(QDir(projectsDir).absolutePath()) {}
 
@@ -49,8 +50,8 @@ void Scanner::rememberProject(UsageCursor &cursor, const QString &folder, const 
 }
 
 namespace {
-qint64 count(const QJsonObject &o, const char *key) {
-    return static_cast<qint64>(o.value(QLatin1String(key)).toDouble());
+std::int64_t count(const QJsonObject &o, const char *key) {
+    return static_cast<std::int64_t>(o.value(QLatin1String(key)).toDouble());
 }
 
 Tokens tokensOf(const QJsonObject &usage) {
@@ -115,8 +116,8 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
     if (!info.isFile() || !info.absoluteFilePath().startsWith(m_root + "/"))
         return result;
 
-    qint64 offset = cursor.positions.value(info.absoluteFilePath());
-    const qint64 size = info.size();
+    std::int64_t offset = cursor.positions.value(info.absoluteFilePath());
+    const std::int64_t size = info.size();
     if (size < offset)  // Rewritten or truncated: read it again from the top.
         offset = 0;
     if (size == offset)
@@ -134,7 +135,7 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
     ScanBatch batch;
     batch.path = info.absoluteFilePath();
     batch.size = size;
-    qint64 position = offset;
+    std::int64_t position = offset;
     while (!file.atEnd()) {
         const QByteArray line = file.readLine();
         // A line still being written has no newline yet; leave it for the
@@ -148,7 +149,7 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
             const QJsonObject o = QJsonDocument::fromJson(line).object();
             const QString text =
                 o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
-            const qint64 ts =
+            const std::int64_t ts =
                 QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
             batch.readings += Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
             continue;
@@ -181,19 +182,19 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
 ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress) {
     struct Pending {
         QString path;
-        qint64 size;
+        std::int64_t size;
     };
-    const QHash<QString, qint64> offsets = cursor.positions;
+    const QHash<QString, std::int64_t> offsets = cursor.positions;
 
     // Only files that grew (or shrank) are opened, so an idle scan is one
     // stat per transcript.
     QVector<Pending> pending;
-    qint64 total = 0;
+    std::int64_t total = 0;
     QDirIterator it(m_root, {"*.jsonl"}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo info(it.next());
-        const qint64 size = info.size();
-        const qint64 offset = offsets.value(info.absoluteFilePath(), 0);
+        const std::int64_t size = info.size();
+        const std::int64_t offset = offsets.value(info.absoluteFilePath(), 0);
         if (size == offset)
             continue;
         pending.append({info.absoluteFilePath(), size});
@@ -201,7 +202,7 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
     }
 
     ScanResult result;
-    qint64 done = 0;
+    std::int64_t done = 0;
     for (const auto &file : pending) {
         const ScanResult one = scanUnit(file.path, cursor, sink);
         result.files += one.files;

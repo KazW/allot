@@ -4,11 +4,12 @@
 #include "domain/shares.h"
 
 #include <QString>
+#include <cstdint>
 
 // A fit and when it was made.
 struct CachedFit {
     Fit fit;
-    qint64 at = 0;  // ms since epoch; 0 when nothing is cached
+    std::int64_t at = 0;  // ms since epoch; 0 when nothing is cached
 };
 
 // What a report remembers between calls, for a provider's account: the fits,

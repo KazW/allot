@@ -14,6 +14,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QtConcurrent>
+#include <cstdint>
 
 Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
@@ -98,7 +99,7 @@ void Backend::refresh() {
         Runtime runtime;
         if (!runtime.open())
             return {{"error", runtime.error()}};
-        runtime.sync().refresh([self](qint64 done, qint64 total) {
+        runtime.sync().refresh([self](std::int64_t done, std::int64_t total) {
             QMetaObject::invokeMethod(
                 self.data(),
                 [self, done, total] {
@@ -366,5 +367,5 @@ QString Backend::tokens(double count) const {
     for (const auto &[size, suffix] : {std::pair<double, const char *>{1e9, "B"}, {1e6, "M"}, {1e3, "K"}})
         if (count >= size)
             return locale.toString(count / size, 'f', size == 1e3 ? 0 : 1) + QLatin1String(suffix);
-    return locale.toString(static_cast<qint64>(count));
+    return locale.toString(static_cast<std::int64_t>(count));
 }

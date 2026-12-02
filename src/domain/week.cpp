@@ -2,23 +2,24 @@
 
 #include <QDateTime>
 #include <QTime>
+#include <cstdint>
 
 namespace Weeks {
-Span holding(qint64 phase, qint64 length, qint64 moment) {
+Span holding(std::int64_t phase, std::int64_t length, std::int64_t moment) {
     // The first reset after the moment closes the week it is in.
-    qint64 ahead = (phase - moment) % length;
+    std::int64_t ahead = (phase - moment) % length;
     if (ahead <= 0)
         ahead += length;
-    const qint64 end = moment + ahead;
+    const std::int64_t end = moment + ahead;
     return {end - length, end};
 }
 
-Span shifted(const Span &span, qint64 length, int weeks) {
-    const qint64 shift = static_cast<qint64>(weeks) * length;
+Span shifted(const Span &span, std::int64_t length, int weeks) {
+    const std::int64_t shift = static_cast<std::int64_t>(weeks) * length;
     return {span.start + shift, span.end + shift};
 }
 
-qint64 noon(const QDate &date, const QTimeZone &zone) {
+std::int64_t noon(const QDate &date, const QTimeZone &zone) {
     return QDateTime(date, QTime(12, 0), zone).toMSecsSinceEpoch();
 }
 
