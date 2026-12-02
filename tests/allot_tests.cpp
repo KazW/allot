@@ -34,6 +34,11 @@
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
 
+// The memory checks of hardening.pri must reach the compiler, in every build.
+#if !defined(QT_FORCE_ASSERTS) || !defined(_GLIBCXX_ASSERTIONS)
+#error "hardening.pri's memory checks are off"
+#endif
+
 namespace {
 const qint64 Hour = 3600LL * 1000;
 const qint64 Minute = 60LL * 1000;
@@ -2142,6 +2147,27 @@ class AllotTests : public QObject {
         QVERIFY(service.load(loaded).ok());
         QCOMPARE(loaded.effective("/p/target").share("weekly"), 30.0);
         QCOMPARE(loaded.effective("/p/target").share("codex.weekly"), 40.0);
+    }
+
+    // The child runs this binary again with the variable set; see below.
+    void anOutOfRangeAccessAborts() {
+        if (qEnvironmentVariableIsSet("ALLOT_TEST_OVERRUN")) {
+            QList<int> list{1, 2, 3};
+            // volatile: the compiler may not fold the access away.
+            const volatile qsizetype at = list.size() + 8;
+            const int value = list[at];
+            Q_UNUSED(value)
+            return;  // Only reached when nothing checked the index.
+        }
+        QProcess child;
+        child.setProcessEnvironment([] {
+            auto env = QProcessEnvironment::systemEnvironment();
+            env.insert("ALLOT_TEST_OVERRUN", "1");
+            return env;
+        }());
+        child.start(QCoreApplication::applicationFilePath(), {"anOutOfRangeAccessAborts"});
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(child.exitStatus(), QProcess::CrashExit);
     }
 
     void aSetupStatusSpeaksInParts() {

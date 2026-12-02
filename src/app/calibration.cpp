@@ -44,6 +44,8 @@ QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y
 
 QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLength) {
     std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+    // A window has a length: a zero one would put every start at its reset.
+    Q_ASSERT(windowLength > 0);
     QVector<Step> out;
     qint64 resetsAt = 0;
     qint64 anchorAt = 0;
@@ -72,6 +74,8 @@ QVector<Step> steps(QVector<Reading> readings, double minStep, qint64 windowLeng
             continue;
         level = r.percent;
         if (level - anchor >= minStep) {
+            // A step climbs, and ends no earlier than it began.
+            Q_ASSERT(level > anchor && r.ts >= anchorAt);
             out.append({anchorAt, r.ts, level - anchor, resetsAt});
             anchor = level;
             anchorAt = r.ts;
