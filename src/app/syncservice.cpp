@@ -1,4 +1,5 @@
 #include "app/syncservice.h"
+#include "qtstd.h"
 
 #include <cstdint>
 
@@ -10,7 +11,7 @@ BatchSink SyncService::sink() {
         ScanBatch batch = found;
         batch.provider = m_provider.info().id;
         for (Reading &reading : batch.readings)
-            reading.provider = batch.provider;
+            reading.provider = toStd(batch.provider);
         return m_ledger.commit(batch);
     };
 }

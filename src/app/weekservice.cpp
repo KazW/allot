@@ -2,6 +2,7 @@
 
 #include "app/attribution.h"
 #include "app/calibration.h"
+#include "qtstd.h"
 
 #include <QHash>
 #include <algorithm>
@@ -43,9 +44,10 @@ QVector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, cons
                       const Budgets &budgets) {
     QVector<Row> rows;
     for (const Message &m : reader.messages(scope.provider, span.start)) {
-        if (m.ts >= span.end || scope.attribution.account(m.session, m.ts) != scope.account)
+        if (m.ts >= span.end || scope.attribution.account(toQt(m.session), m.ts) != scope.account)
             continue;
-        rows.append({budgets.resolve(m.project), m.family, m.model, m.tokens, m.tokens.units(), m.ts});
+        rows.append(
+            {budgets.resolve(toQt(m.project)), toQt(m.family), toQt(m.model), m.tokens, m.tokens.units(), m.ts});
     }
     return rows;
 }
@@ -63,11 +65,11 @@ QVector<Reading> weekReadings(const UsageReader &reader, const AccountScope &sco
     for (const Reading &r : reader.readings(wanted)) {
         if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
             continue;
-        QString owner = r.account;
+        QString owner = toQt(r.account);
         if (owner.isEmpty() && r.source == Sources::LimitHit)
             owner = scope.attribution.owner(r.resetsAt);
         if (owner.isEmpty())
-            owner = scope.attribution.account(r.session, r.ts);
+            owner = scope.attribution.account(toQt(r.session), r.ts);
         if (owner == scope.account)
             readings.append(r);
     }

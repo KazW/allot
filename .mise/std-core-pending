@@ -36,13 +36,11 @@ src/domain/notifier.h
 src/domain/outcome.h
 src/domain/plan_source.h
 src/domain/project_resolver.h
-src/domain/reading.h
 src/domain/report.cpp
 src/domain/report.h
 src/domain/scan_ledger.h
 src/domain/session.h
 src/domain/shares.h
-src/domain/usage.h
 src/domain/usage_source.h
 src/domain/usage_store.h
 src/domain/week_report.cpp

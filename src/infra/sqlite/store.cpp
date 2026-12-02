@@ -1,6 +1,7 @@
 #include "infra/sqlite/store.h"
 
 #include "infra/paths.h"
+#include "qtstd.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -14,6 +15,14 @@
 #include <cstdint>
 
 namespace {
+// An optional text column: nullopt is NULL, and present text (empty included)
+// is bound as it is.
+QVariant optionalText(const std::optional<std::string> &text) { return text ? QVariant(toQt(*text)) : QVariant(); }
+
+std::optional<std::string> readOptionalText(const QVariant &value) {
+    return value.isNull() ? std::nullopt : std::optional<std::string>(toStd(value.toString()));
+}
+
 // std::int64_t is `long` here and Qt's own 64-bit type is `long long`, so a
 // bare value binds ambiguously.
 QVariant sqlInt(std::int64_t value) { return {static_cast<qlonglong>(value)}; }
@@ -201,12 +210,12 @@ QVector<Message> SqliteStore::messages(const QString &provider, std::int64_t sin
     while (q.next()) {
         Message m;
         m.ts = q.value(0).toLongLong();
-        m.project = q.value(1).toString();
-        m.family = q.value(2).toString();
-        m.model = q.value(3).toString();
+        m.project = toStd(q.value(1).toString());
+        m.family = readOptionalText(q.value(2));
+        m.model = readOptionalText(q.value(3));
         m.tokens = {q.value(4).toLongLong(), q.value(5).toLongLong(), q.value(6).toLongLong(), q.value(7).toLongLong(),
                     q.value(8).toLongLong()};
-        m.session = q.value(9).toString();
+        m.session = readOptionalText(q.value(9));
         rows.append(m);
     }
     return rows;
@@ -267,8 +276,9 @@ QVector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
     if (!q.exec())
         return readings;
     while (q.next())
-        readings.append({q.value(0).toLongLong(), query.window, q.value(1).toDouble(), q.value(2).toLongLong(),
-                         q.value(3).toString(), q.value(4).toString(), q.value(5).toString(), query.provider});
+        readings.append({q.value(0).toLongLong(), toStd(query.window), q.value(1).toDouble(), q.value(2).toLongLong(),
+                         toStd(q.value(3).toString()), toStd(q.value(4).toString()), toStd(q.value(5).toString()),
+                         toStd(query.provider)});
     return readings;
 }
 
@@ -276,12 +286,14 @@ std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
     QSqlQuery q(m_db);
     q.prepare("SELECT ts, percent, resets_at FROM readings WHERE provider = ? AND window = ? AND source = ?"
               " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
-    q.addBindValue(series.provider);
-    q.addBindValue(series.window);
-    q.addBindValue(series.source);
-    // An empty QString binds as NULL, which never equals ''.
-    q.addBindValue(series.account.isEmpty() ? QStringLiteral("") : series.account);
-    q.addBindValue(series.session.isEmpty() ? QStringLiteral("") : series.session);
+    q.addBindValue(toQt(series.provider));
+    q.addBindValue(toQt(series.window));
+    q.addBindValue(toQt(series.source));
+    // A reading without an account or session is stored as NULL; the query
+    // compares IFNULL(..., '') with '', so it binds '' (toQt is never null)
+    // where the reading has none.
+    q.addBindValue(toQt(series.account));
+    q.addBindValue(toQt(series.session));
     if (!q.exec() || !q.next())
         return std::nullopt;
     Reading latest = series;
@@ -307,17 +319,23 @@ bool SqliteStore::insertReading(const Reading &reading) { return writeReading(re
 // Whether the row is new; *failed is set when the write itself went wrong
 // (a duplicate is not a failure).
 bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
+    // A reading must say where it came from and which window it is of.
+    if (reading.source.empty() || reading.window.empty()) {
+        if (failed != nullptr)
+            *failed = true;
+        return false;
+    }
     QSqlQuery q(m_db);
     q.prepare("INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
               " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING");
-    q.addBindValue(reading.provider);
+    q.addBindValue(toQt(reading.provider));
     q.addBindValue(sqlInt(reading.ts));
-    q.addBindValue(reading.source);
-    q.addBindValue(reading.window);
+    q.addBindValue(toQt(reading.source));
+    q.addBindValue(toQt(reading.window));
     q.addBindValue(reading.percent);
     q.addBindValue(sqlInt(reading.resetsAt));
-    q.addBindValue(reading.session.isEmpty() ? QVariant() : QVariant(reading.session));
-    q.addBindValue(reading.account.isEmpty() ? QVariant() : QVariant(reading.account));
+    q.addBindValue(reading.session.empty() ? QVariant() : QVariant(toQt(reading.session)));
+    q.addBindValue(reading.account.empty() ? QVariant() : QVariant(toQt(reading.account)));
     const bool ran = q.exec();
     if (failed != nullptr)
         *failed = !ran;
@@ -608,13 +626,17 @@ int SqliteStore::commit(const ScanBatch &batch) {
         "INSERT OR REPLACE INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h,"
         " cr) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const Message &m : batch.messages) {
+        // A response must name itself and its project; refusing it here keeps
+        // the whole batch unstored, as the NOT NULL columns always did.
+        if (m.id.empty() || m.project.empty())
+            return abandon();
         insert.addBindValue(batch.provider);
-        insert.addBindValue(m.id);
+        insert.addBindValue(toQt(m.id));
         insert.addBindValue(sqlInt(m.ts));
-        insert.addBindValue(m.project);
-        insert.addBindValue(m.session);
-        insert.addBindValue(m.model);
-        insert.addBindValue(m.family);
+        insert.addBindValue(toQt(m.project));
+        insert.addBindValue(optionalText(m.session));
+        insert.addBindValue(optionalText(m.model));
+        insert.addBindValue(optionalText(m.family));
         insert.addBindValue(sqlInt(m.tokens.input));
         insert.addBindValue(sqlInt(m.tokens.output));
         insert.addBindValue(sqlInt(m.tokens.cacheWrite5m));

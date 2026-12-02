@@ -3,6 +3,7 @@
 #include "infra/claude/provider.h"
 #include "infra/paths.h"
 #include "infra/time.h"
+#include "qtstd.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -21,11 +22,11 @@ QVector<Reading> fromStatusLine(const QJsonObject &input, std::int64_t now) {
         if (!w.value("used_percentage").isDouble())
             continue;
         readings.append({now,
-                         QLatin1String(window),
+                         window,
                          w.value("used_percentage").toDouble(),
                          Times::parse(w.value("resets_at")),
                          "statusline",
-                         input.value("session_id").toString(),
+                         toStd(input.value("session_id").toString()),
                          {},
                          {}});
     }
@@ -70,7 +71,10 @@ QVector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, const QS
         return {};
     static const ProviderInfo claude = ClaudeProvider::describe();
     const WindowSpec *spec = claude.window(window);
-    return {{reset - (spec ? spec->length : 0), window, 0, reset, Sources::LimitHit, session, {}, {}},
-            {ts, window, 100, reset, Sources::LimitHit, session, {}, {}}};
+    const std::string stdWindow = toStd(window);
+    const std::string stdSession = toStd(session);
+    return {
+        {reset - (spec ? spec->length : 0), stdWindow, 0, reset, std::string(Sources::LimitHit), stdSession, {}, {}},
+        {ts, stdWindow, 100, reset, std::string(Sources::LimitHit), stdSession, {}, {}}};
 }
 }
