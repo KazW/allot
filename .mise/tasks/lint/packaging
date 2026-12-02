@@ -14,7 +14,7 @@ cmp -s pkgbuild/allot.install aur/allot.install || {
 # The daemon's heap check needs both halves: the tunable, and the preload that
 # loads the code that reads it (glibc 2.34 and later).
 for line in 'LD_PRELOAD=libc_malloc_debug.so.0' 'GLIBC_TUNABLES=glibc.malloc.check=3'; do
-  grep -q "^Environment=$line\$" pkgbuild/allot.service || {
+  grep -Fxq "Environment=$line" pkgbuild/allot.service || {
     echo "pkgbuild/allot.service must set Environment=$line" >&2
     exit 1
   }
