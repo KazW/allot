@@ -13,6 +13,7 @@
 #include "app/attribution.h"
 #include "app/budgetservice.h"
 #include "app/budgethistory.h"
+#include "app/budgetrules.h"
 #include "app/calibration.h"
 #include "app/notificationservice.h"
 #include "app/projectnames.h"
@@ -2443,7 +2444,7 @@ class AllotTests : public QObject {
     }
 
     void aDefaultBudgetCapsProjectsWithoutTheirOwn() {
-        PlanWorld w(40);  // /p/a is at 30 points, /p/b at 10
+        const PlanWorld w(40);  // /p/a is at 30 points, /p/b at 10
         Budgets budgets;
         budgets.set("/p/a", Budget::of({{"fake.week", 50}}));
 
@@ -2494,7 +2495,7 @@ class AllotTests : public QObject {
     }
 
     void aFolderWithoutUsageIsHeldToTheDefaultBudget() {
-        PlanWorld w(40);
+        const PlanWorld w(40);
         Budgets budgets;
         budgets.setDefaultBudget(Budget::of({{"fake.week", 12}}));
         ReportRequest request;
@@ -2525,7 +2526,7 @@ class AllotTests : public QObject {
     void theReserveBlocksEveryoneButItsUsersOnceReached() {
         QFETCH(double, plan);    // NOLINT(misc-const-correctness): QFETCH declares it
         QFETCH(QString, state);  // NOLINT(misc-const-correctness): QFETCH declares it
-        PlanWorld w(plan);
+        const PlanWorld w(plan);
         Budgets budgets;
         budgets.setReserve(Budget::of({{"fake.week", 10}}));
         budgets.setReserveUser("/p/b", true);
@@ -2556,7 +2557,7 @@ class AllotTests : public QObject {
     }
 
     void theReserveIsOffWhenUnsetAndOwnWindowsOverrideIt() {
-        PlanWorld w(95);
+        const PlanWorld w(95);
         Budgets budgets;
         Report r = w.reports.build(budgets);
         QCOMPARE(r.window("fake.week")->reserve, -1.0);
@@ -2662,6 +2663,104 @@ class AllotTests : public QObject {
         QVERIFY(!b.defaultBudget().isSet());
         QCOMPARE(b.reserve().shares.size(), 1);
         QCOMPARE(b.reserve().share("session"), 12.0);
+    }
+
+    void theReserveAlertsOncePerWindowAndLevel() {
+        PlanWorld w(87);
+        Budgets budgets;
+        budgets.setReserve(Budget::of({{"fake.week", 10}}));
+        FakeNotificationLog log;
+        FakeNotifier notifier;
+        NotificationService service(w.provider, w.reports, log, notifier);
+        // Near the line: the week's alert, and the day window follows the week's reserve.
+        QCOMPARE(service.notifyBudgets(budgets), 2);
+        QVERIFY(notifier.sent.first().title.contains("about to be reached"));
+        QVERIFY(!notifier.sent.first().critical);
+        QCOMPARE(service.notifyBudgets(budgets), 0);
+        // Reached: once more, urgent.
+        w.setPlan(91);
+        QCOMPARE(service.notifyBudgets(budgets), 2);
+        QVERIFY(notifier.sent.last().title.contains("is reached"));
+        QVERIFY(notifier.sent.last().critical);
+        QCOMPARE(service.notifyBudgets(budgets), 0);
+        // Nothing is said when no reserve is set, however full the plan.
+        FakeNotifier quiet;
+        FakeNotificationLog fresh;
+        QCOMPARE(NotificationService(w.provider, w.reports, fresh, quiet).notifyBudgets(Budgets()), 0);
+
+        // A default budget alerts like an own one, and says which it is.
+        w.setPlan(40);
+        Budgets capped;
+        capped.setDefaultBudget(Budget::of({{"fake.week", 12}}));
+        QVERIFY(service.notifyBudgets(capped) > 0);
+        QVERIFY(notifier.sent.last().title.contains("default"));
+    }
+
+    void rulingsNameTheRuleAndHowToChangeIt() {
+        const PlanWorld w(92);
+        Budgets budgets;
+        budgets.set("/p/a", Budget::of({{"fake.week", 20}}));
+        budgets.setDefaultBudget(Budget::of({{"fake.week", 5}}));
+        budgets.setReserve(Budget::of({{"fake.week", 10}}));
+        budgets.setReserveUser("/p/b", true);
+        const Report r = w.reports.build(budgets);
+        const ProviderInfo &info = w.provider.info();
+        const ProjectUsage *a = r.find("/p/a");
+        const QString own = BudgetRules::sentence(*a, BudgetRules::judge(info, r, *a), true);
+        QVERIFY(own.contains("over its budget"));
+        QVERIFY(own.contains("allot budget set /p/a --fake.week N"));
+        QVERIFY(own.contains("reserve is reached"));
+        QVERIFY(own.contains("allot reserve allow /p/a"));
+
+        // A project the default budget holds, which isn't a reserve user.
+        budgets.clear("/p/a");
+        const Report d = w.reports.build(budgets);
+        const QString dflt = BudgetRules::sentence(*d.find("/p/a"), BudgetRules::judge(info, d, *d.find("/p/a")), true);
+        QVERIFY(dflt.contains("over the default budget"));
+        QVERIFY(dflt.contains("allot budget default --fake.week N"));
+        // A reserve user is held by the budget alone: 23 points of the plan is over 5 too.
+        const ProjectUsage *b = d.find("/p/b");
+        const QVector<Ruling> forB = BudgetRules::judge(info, d, *b);
+        for (const Ruling &ruling : forB)
+            QVERIFY(ruling.rule != "reserve");
+        // Under the lines there is nothing to say.
+        const PlanWorld calm(10);
+        const Report c = calm.reports.build(Budgets());
+        QVERIFY(BudgetRules::judge(info, c, *c.find("/p/a")).isEmpty());
+    }
+
+    void aFirstPromptInANewFolderIsHeldToTheDefaultBudget() {
+        FakeUsageStore store;
+        FakeScanLedger ledger;
+        FakeFitCache cache;
+        FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        FakeBudgetStore budgetStore;
+        const FakeClock clock(10'000);
+        const ProjectNames names(workspaces);
+        const ReportService reports(provider, store, cache, names, clock);
+        ReadingService readings(store, "fake");
+        SyncService sync(provider, ledger, readings);
+        BudgetService budgets(budgetStore);
+        SessionService sessions(provider, sync, readings, store, reports, budgets, clock);
+        SessionEvent event;
+        event.session = "s1";
+        event.directories = {"/p/new"};
+
+        // Nothing is set: an unknown folder is still no project.
+        std::optional<SessionView> view = sessions.promptSubmitted(event);
+        QVERIFY(view.has_value() && !view->project.has_value());
+        QVERIFY(budgets.changeDefault({{"fake.week", 5}}).ok());
+        view = sessions.promptSubmitted(event);
+        if (!view || !view->project)
+            QFAIL("a folder with no usage is a project under the default budget");
+        QCOMPARE(view->project->path, QString("/p/new"));
+        QCOMPARE(view->project->usage("fake.week").budget, 5.0);
+        // The reserve alone holds it too, as a project that isn't a reserve user.
+        QVERIFY(budgets.clearDefault().ok());
+        QVERIFY(budgets.changeReserve({{"fake.week", 10}}).ok());
+        view = sessions.promptSubmitted(event);
+        QVERIFY(view.has_value() && view->project.has_value());
     }
 
     void aSetupStatusSpeaksInParts() {

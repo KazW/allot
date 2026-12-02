@@ -11,9 +11,9 @@ void Budgets::fromJson(const QJsonObject &o) {
     m_default = {};
     m_reserve = {};
     m_reserveUsers.clear();
-    const auto shares = [](const QJsonObject &o, double max) {
+    const auto shares = [](const QJsonObject &object, double max) {
         Budget budget;
-        for (auto share = o.begin(); share != o.end(); ++share)
+        for (auto share = object.begin(); share != object.end(); ++share)
             if (share.value().isDouble() && share.value().toDouble() > 0 && share.value().toDouble() <= max)
                 budget.setShare(share.key(), share.value().toDouble());
         return budget;

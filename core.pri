@@ -39,6 +39,7 @@ HEADERS += \
     $$PWD/src/app/attribution.h \
     $$PWD/src/app/readingservice.h \
     $$PWD/src/app/budgetservice.h \
+    $$PWD/src/app/budgetrules.h \
     $$PWD/src/app/budgethistory.h \
     $$PWD/src/app/sessionservice.h \
     $$PWD/src/app/syncservice.h \
@@ -88,6 +89,7 @@ SOURCES += \
     $$PWD/src/app/attribution.cpp \
     $$PWD/src/app/readingservice.cpp \
     $$PWD/src/app/budgetservice.cpp \
+    $$PWD/src/app/budgetrules.cpp \
     $$PWD/src/app/budgethistory.cpp \
     $$PWD/src/app/sessionservice.cpp \
     $$PWD/src/app/syncservice.cpp \

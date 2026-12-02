@@ -1,5 +1,6 @@
 #include "mcp/mcpserver.h"
 
+#include "app/budgetrules.h"
 #include "app/reportservice.h"
 #include "domain/budgets.h"
 #include "infra/paths.h"
@@ -46,7 +47,7 @@ QString fields(const ProviderInfo &info, const QString &field) {
 QString instructions(const ProviderInfo &info) {
     return "allot tracks this machine's " + info.name + " usage per project folder and the budget (share of the "
            + info.planName + ") the user gave each. Check budget_status before large work; stop when a project is "
-           + "over its budget.";
+           + "over its budget or the plan's reserve is reached.";
 }
 
 // The skill is a template over the provider's declaration: no window is named in it.
@@ -89,16 +90,17 @@ QJsonObject McpServer::error(const QJsonValue &id, int code, const QString &mess
 
 QJsonObject McpServer::skillEntry() const {
     const QString digest = "sha256:" + QCryptographicHash::hash(m_skill, QCryptographicHash::Sha256).toHex();
-    return {{"uri", SkillUri},
-            {"frontmatter",
-             QJsonObject{
-                 {"name", "budget"},
-                 {"description", "Check this project's share of the " + m_info.planName
-                                     + " before starting large work, and stop when allot says the project is over its "
-                                       "budget. Use at the start of any multi-step task, before "
-                                       "spawning subagents, and whenever the user asks how much "
-                                       "usage is left."}}},
-            {"resources", QJsonArray{QJsonObject{{"uri", SkillUri}, {"digest", digest}, {"size", m_skill.size()}}}}};
+    return {
+        {"uri", SkillUri},
+        {"frontmatter",
+         QJsonObject{{"name", "budget"},
+                     {"description",
+                      "Check this project's share of the " + m_info.planName
+                          + " before starting large work, and stop when allot says the project is over its "
+                            "budget or the plan's reserve is reached. Use at the start of any multi-step task, before "
+                            "spawning subagents, and whenever the user asks how much "
+                            "usage is left."}}},
+        {"resources", QJsonArray{QJsonObject{{"uri", SkillUri}, {"digest", digest}, {"size", m_skill.size()}}}}};
 }
 
 namespace {
@@ -129,7 +131,13 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return {{"error", loaded.error}};
     }
     // The agent starts the server in the session's environment, which names the account.
-    const Report report = runtime.reports().build(budgets, {runtime.provider().accounts().currentAccount()});
+    ReportRequest request;
+    request.account = runtime.provider().accounts().currentAccount();
+    // A folder with no usage yet is held to the default budget and the reserve.
+    if (name == "budget_status" && (budgets.defaultBudget().isSet() || budgets.reserve().isSet()))
+        request.directories = {
+            runtime.provider().projects().canonical(arguments.value("directory").toString(m_directory))};
+    const Report report = runtime.reports().build(budgets, request);
 
     if (name == "budget_status") {
         const QString directory = arguments.value("directory").toString(m_directory);
@@ -146,6 +154,20 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         out.insert("state", p->state());
         const double remaining = p->remaining();
         out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
+        // Which rule holds the project where it is near or over a limit: its
+        // own budget, the default budget, or the plan's reserve.
+        QJsonArray rules;
+        bool blocked = false;
+        for (const Ruling &r : BudgetRules::judge(m_info, report, *p)) {
+            blocked = blocked || r.blocked;
+            rules.append(QJsonObject{{"rule", r.rule},
+                                     {"window", r.window},
+                                     {"blocked", r.blocked},
+                                     {"measure", r.measure},
+                                     {"advice", r.advice}});
+        }
+        out.insert("rules", rules);
+        out.insert("blocked", blocked);
         return out;
     }
     if (name == "usage_report")

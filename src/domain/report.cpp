@@ -13,13 +13,19 @@ QString WindowState::reserveState() const {
     return current >= reserveLine() - ReserveWarning ? "near" : "ok";
 }
 
+QString WindowUsage::budgetState() const {
+    if (budget < 0 || percent < 0)
+        return "none";
+    if (percent >= budget)
+        return "over";
+    return percent >= 0.8 * budget ? "near" : "ok";
+}
+
 QString WindowUsage::state() const {
     if (reserve == "reached")
         return "over";
-    QString state = "none";
-    if (budget >= 0 && percent >= 0)
-        state = percent >= budget ? "over" : percent >= 0.8 * budget ? "near" : "ok";
-    return state == "none" || state == "ok" ? (reserve == "near" ? "near" : state) : state;
+    const QString state = budgetState();
+    return reserve == "near" && (state == "none" || state == "ok") ? "near" : state;
 }
 
 QString ProjectUsage::state() const {

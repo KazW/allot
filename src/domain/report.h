@@ -63,6 +63,8 @@ struct WindowUsage {
     // "none", "ok", "near" (80% of budget, or near the reserve), "over" (over
     // budget, or blocked by the reserve)
     [[nodiscard]] QString state() const;
+    // The same by the budget alone: "none", "ok", "near", "over".
+    [[nodiscard]] QString budgetState() const;
 };
 
 struct ProjectUsage {

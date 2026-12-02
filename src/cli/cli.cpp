@@ -1,5 +1,6 @@
 #include "cli/cli.h"
 
+#include "app/budgetrules.h"
 #include "app/reportservice.h"
 #include "cli/daemon.h"
 #include "domain/budgets.h"
@@ -16,6 +17,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTextStream>
+#include <algorithm>
 #include <cmath>
 
 namespace Cli {
@@ -172,13 +174,19 @@ void printProject(const Report &r, const ProjectUsage &p) {
         const WindowUsage u = p.usage(w.spec.id);
         out() << "  " << w.spec.label.leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
         if (u.budget >= 0) {
-            out() << " · budget " << pct(u.budget);
+            out() << " · " << (u.budgetDefault ? "default " : "") << "budget " << pct(u.budget);
             if (const WindowState *followed = u.budgetFollows.isEmpty() ? nullptr : r.window(u.budgetFollows))
                 out() << " (follows " << followed->spec.label << ")";
             out() << "  " << u.state();
         }
+        if (!u.reserve.isEmpty())
+            out() << (u.budget >= 0 ? "" : "  ") << " · "
+                  << (u.reserve == "reached" ? "plan reserve reached: blocked" : "near the plan's reserve");
         out() << "\n";
     }
+    if (p.reserveUser
+        && std::any_of(r.windows.begin(), r.windows.end(), [](const WindowState &w) { return w.reserve >= 0; }))
+        out() << "  reserve user: may go on into the plan's reserve\n";
     const Tokens &t = p.usage(r.primary().spec.id).tokens;
     out() << "  this week " << tokens(t.output) << " out · " << tokens(t.input) << " in · "
           << tokens(t.cacheWrite5m + t.cacheWrite1h) << " cache write · " << tokens(t.cacheRead) << " cache read\n";
@@ -193,6 +201,13 @@ void printPlan(const Report &r, const ProviderInfo &provider) {
         out() << (w == shown.first() ? " " : "   ") << w->spec.label << " " << pct(w->current) << " (resets "
               << when(w->resetsAt) << ")";
     out() << "\n";
+    QStringList reserves;
+    for (const WindowState *w : shown)
+        if (w->reserve >= 0)
+            reserves << w->spec.label + " " + pct(w->reserve) + " (held back above " + pct(w->reserveLine()) + ", "
+                            + (w->reserveState() == "none" ? QStringLiteral("no reading") : w->reserveState()) + ")";
+    if (!reserves.isEmpty())
+        out() << "Reserve   " << reserves.join("  ") << "\n";
     for (const WindowState *w : shown) {
         out() << "          " << w->spec.label << ": ";
         if (!w->known)
@@ -222,7 +237,11 @@ int status(const QStringList &args) {
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
         return fail(loaded.error, json);
     c.runtime.sync().refresh();
-    const Report r = c.runtime.reports().build(c.budgets, {accountArg(c.runtime.provider().accounts(), args)});
+    // A folder without usage is held to the default budget and the reserve too.
+    ReportRequest request{accountArg(c.runtime.provider().accounts(), args)};
+    if (!all && (c.budgets.defaultBudget().isSet() || c.budgets.reserve().isSet()))
+        request.directories = {projectPath(c.runtime.provider().projects(), directory)};
+    const Report r = c.runtime.reports().build(c.budgets, request);
     if (all) {
         if (json) {
             printJson(r.toJson());
@@ -239,6 +258,8 @@ int status(const QStringList &args) {
         return 0;
     }
     const ProjectUsage *p = r.find(QDir(directory).absolutePath());
+    if (!p)
+        p = r.find(projectPath(c.runtime.provider().projects(), directory));
     if (json) {
         QJsonObject o = r.windowsJson();
         o.insert("directory", QDir(directory).absolutePath());
@@ -616,6 +637,21 @@ int statusLine() {
             line += " " + pct(w->current) + " " + w->spec.shortLabel;
         line += reset;
     }
+    // The reserve: held back (dim), near, or reached; the project's own
+    // standing says whether it is blocked by it or may use it.
+    for (const WindowState *w : r.shownWindows()) {
+        const QString state = w->reserveState();
+        if (state == "none")
+            continue;
+        const bool user = p != nullptr && p->reserveUser;
+        if (state == "reached" || state == "near") {
+            const QString color = user ? "" : state == "reached" ? "\033[31m" : "\033[33m";
+            line += "  " + color + (state == "reached" ? (user ? "reserve in use" : "reserve reached") : "near reserve")
+                    + reset + dim + " " + w->spec.shortLabel + reset;
+        } else if (w->spec.primary) {
+            line += dim + "  · reserve " + pct(w->reserve) + reset;
+        }
+    }
     out() << line << Qt::endl;
     return 0;
 }
@@ -633,29 +669,19 @@ int hook() {
         return 0;
     const ProjectUsage *p = &*session->project;
 
-    QStringList over;
-    QStringList near;
-    for (const WindowSpec &w : runtime.info().windows) {
-        const WindowUsage u = p->usage(w.id);
-        const QString line =
-            QStringLiteral("%1 of the plan's %2 limit used, budget %3").arg(est(u.percent), w.limitName, pct(u.budget));
-        if (u.state() == "over")
-            over << line;
-        else if (u.state() == "near")
-            near << line;
-    }
-    if (!over.isEmpty()) {
-        const QString reason = QStringLiteral("allot: %1 is over its budget (%2). Raise it in the allot app or with "
-                                              "`allot budget set %3 --%4 N`.")
-                                   .arg(p->name, over.join("; "), p->path, runtime.info().primary().id);
-        out() << QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", reason}}).toJson(QJsonDocument::Compact)
+    const QVector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
+    const QString blocked = BudgetRules::sentence(*p, rulings, true);
+    if (!blocked.isEmpty()) {
+        out() << QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", "allot: " + blocked}})
+                     .toJson(QJsonDocument::Compact)
               << Qt::endl;
         return 0;
     }
+    const QString near = BudgetRules::sentence(*p, rulings, false);
     if (!near.isEmpty()) {
-        const QString context = QStringLiteral("allot: this project (%1) is near its budget: %2. Prefer the cheaper "
-                                               "approach and tell the user before large work.")
-                                    .arg(p->name, near.join("; "));
+        const QString context = QStringLiteral("allot: %1. Prefer the cheaper approach and tell the user before "
+                                               "large work.")
+                                    .arg(near);
         out() << QJsonDocument(QJsonObject{{"hookSpecificOutput", QJsonObject{{"hookEventName", "UserPromptSubmit"},
                                                                               {"additionalContext", context}}}})
                      .toJson(QJsonDocument::Compact)

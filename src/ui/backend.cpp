@@ -114,7 +114,9 @@ void Backend::apply(const QJsonObject &report) {
             const QJsonObject usage = p.value(declared.toObject().value("id").toString()).toObject();
             if (declared.toObject().value("primary").toBool())
                 active = usage.value("tokens").toObject().value("total").toDouble() > 0;
-            budgeted = budgeted || !usage.value("budget").isNull();
+            // The default budget holds every project: it lists none of them.
+            budgeted =
+                budgeted || (!usage.value("budget").isNull() && usage.value("budgetKind").toString() != "default");
         }
         if (active || budgeted)
             projects.append(p.toVariantMap());
