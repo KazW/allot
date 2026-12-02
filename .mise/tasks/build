@@ -24,7 +24,9 @@ fi
 # drop the old objects so the new flags reach every one.
 key=$(cat "$root/hardening.pri" "$root/core.pri" "$root/allot.pro" | sha256sum | cut -c1-12)
 if [[ $(cat flags.key 2>/dev/null || true) != "$key" ]]; then
-  [[ ! -f Makefile ]] || make clean --no-print-directory >/dev/null 2>&1 || true
+  if [[ -f Makefile ]]; then
+    make clean --no-print-directory >/dev/null 2>&1 || { echo "make clean failed: stale objects remain" >&2; exit 1; }
+  fi
   printf '%s\n' "$key" >flags.key
 fi
 # -Werror only where ALLOT_WERROR=1 (CI and lint); a package build never sets it.
