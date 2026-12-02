@@ -4,6 +4,7 @@
 
 #include <QHash>
 #include <QString>
+#include <cstdint>
 
 // What one project had been given of a window the last time a report was
 // built, and the usage that share was worked out from. A window's tokens only
@@ -17,7 +18,7 @@ struct ProjectShare {
 
 // The shares of one window of one account, for one run of that window.
 struct WindowShares {
-    qint64 start = 0;  // ms since epoch; the window these shares are of
+    std::int64_t start = 0;  // ms since epoch; the window these shares are of
     QHash<QString, ProjectShare> projects;
     // Set by a store that couldn't read them; not part of the shares.
     bool failed = false;

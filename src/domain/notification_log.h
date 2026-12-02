@@ -1,14 +1,14 @@
 #pragma once
 
 #include <QString>
-#include <QtGlobal>
+#include <cstdint>
 
 // One budget alert: a project reached a level in a window's current run.
 struct Alert {
     QString project;  // "<account>:<path>"
     QString window;
-    qint64 resetsAt = 0;  // the window's reset, so the next run alerts again
-    int level = 0;        // 1 near, 2 over
+    std::int64_t resetsAt = 0;  // the window's reset, so the next run alerts again
+    int level = 0;              // 1 near, 2 over
     QString provider;
 };
 

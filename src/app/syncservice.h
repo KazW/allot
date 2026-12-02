@@ -5,6 +5,7 @@
 #include "domain/scan_ledger.h"
 
 #include <QString>
+#include <cstdint>
 
 // Brings allot's record up to date with what a provider's agent and the
 // plan's own polling have written since it last looked.
@@ -25,7 +26,7 @@ class SyncService {
     int importReadings();
     // The same, but only when the source's record changed since the time in
     // seen (which is updated), so a long-running caller can poll cheaply.
-    int importReadingsChangedSince(qint64 &seen);
+    int importReadingsChangedSince(std::int64_t &seen);
 
   private:
     [[nodiscard]] UsageCursor cursor() const;

@@ -1,5 +1,7 @@
 #include "app/syncservice.h"
 
+#include <cstdint>
+
 UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.projectFolders(m_provider.info().id)}; }
 
 // Everything a provider's source finds is stored as that provider's.
@@ -33,8 +35,8 @@ int SyncService::importReadings() {
     return m_readings.import(m_provider.plan(), m_provider.accounts().accounts().primary());
 }
 
-int SyncService::importReadingsChangedSince(qint64 &seen) {
-    const qint64 changed = m_provider.plan().changedAt();
+int SyncService::importReadingsChangedSince(std::int64_t &seen) {
+    const std::int64_t changed = m_provider.plan().changedAt();
     if (changed == 0 || changed == seen)
         return 0;
     seen = changed;

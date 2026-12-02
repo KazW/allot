@@ -1,6 +1,7 @@
 #include "app/attribution.h"
 
 #include <algorithm>
+#include <cstdint>
 
 Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
                          const AccountSource &accounts)
@@ -30,7 +31,7 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
         m_phase.insert(r.account, r.resetsAt);
     // The schedule stays right even when the source's numbers for an account
     // are stale (a lapsed token), so it's read from its record directly.
-    const QHash<QString, qint64> resets = source.scheduleResets();
+    const QHash<QString, std::int64_t> resets = source.scheduleResets();
     for (auto it = resets.begin(); it != resets.end(); ++it)
         if (!m_phase.contains(it.key()))
             m_phase.insert(it.key(), it.value());
@@ -62,11 +63,11 @@ void Attribution::learnLimitHits(const UsageReader &reader) {
                   [](const SessionSpan &x, const SessionSpan &y) { return x.since < y.since; });
 }
 
-QString Attribution::owner(qint64 resetsAt) const {
-    const qint64 week = m_length;
-    const qint64 slack = 2LL * 3600 * 1000;
+QString Attribution::owner(std::int64_t resetsAt) const {
+    const std::int64_t week = m_length;
+    const std::int64_t slack = 2LL * 3600 * 1000;
     for (auto it = m_phase.begin(); it != m_phase.end(); ++it) {
-        qint64 offset = (resetsAt - it.value()) % week;
+        std::int64_t offset = (resetsAt - it.value()) % week;
         if (offset < 0)
             offset += week;
         if (offset < slack || week - offset < slack)
@@ -75,15 +76,16 @@ QString Attribution::owner(qint64 resetsAt) const {
     return {};
 }
 
-bool Attribution::available(const QString &account, qint64 ts) const {
+bool Attribution::available(const QString &account, std::int64_t ts) const {
     if (m_born.contains(account) && ts < m_born.value(account))
         return false;
     const auto exhausted = m_exhausted.value(account);
-    return std::none_of(exhausted.begin(), exhausted.end(),
-                        [ts](const QPair<qint64, qint64> &span) { return ts > span.first && ts < span.second; });
+    return std::none_of(exhausted.begin(), exhausted.end(), [ts](const QPair<std::int64_t, std::int64_t> &span) {
+        return ts > span.first && ts < span.second;
+    });
 }
 
-QString Attribution::account(const QString &session, qint64 ts) const {
+QString Attribution::account(const QString &session, std::int64_t ts) const {
     const QVector<SessionSpan> spans = m_spans.value(session);
     // The latest account the session was seen running as, unless that
     // account had already hit its weekly limit: then the response came from

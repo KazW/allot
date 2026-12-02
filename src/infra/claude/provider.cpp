@@ -2,8 +2,10 @@
 
 #include "infra/claude/paths.h"
 
+#include <cstdint>
+
 namespace {
-constexpr qint64 Hour = 3600LL * 1000;
+constexpr std::int64_t Hour = 3600LL * 1000;
 
 Prices prices() {
     // API price relative to haiku. Fast mode costs six times as much per token.

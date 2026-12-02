@@ -1,5 +1,6 @@
 #include "infra/system/clock.h"
 
 #include <QDateTime>
+#include <cstdint>
 
-qint64 SystemClock::now() const { return QDateTime::currentMSecsSinceEpoch(); }
+std::int64_t SystemClock::now() const { return QDateTime::currentMSecsSinceEpoch(); }

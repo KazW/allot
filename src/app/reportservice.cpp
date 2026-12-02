@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdint>
 
 namespace {
 // A store that can't save or read shares leaves the report as accurate as it
@@ -22,7 +23,7 @@ void reportShareFailure(bool saving) {
 }
 
 struct Row {
-    qint64 ts;
+    std::int64_t ts;
     QString origin, project, family, model;  // origin: the project before any merge
     Tokens tokens;
     double units;
@@ -36,7 +37,7 @@ struct AccountScope {
     const Attribution &attribution;
 };
 
-QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, qint64 since,
+QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
                       const Budgets *budgets = nullptr) {
     QVector<Row> rows;
     for (const Message &m : reader.messages(scope.provider, since)) {
@@ -52,7 +53,7 @@ QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, qint
 }
 
 QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const QString &window,
-                              qint64 since) {
+                              std::int64_t since) {
     QVector<Reading> kept;
     ReadingQuery query;
     query.provider = scope.provider;
@@ -82,7 +83,7 @@ struct FitInputs {
     const QVector<Row> &rows;
 };
 
-Fit cachedFit(FitCache &cache, const FitInputs &in, qint64 now, bool refit) {
+Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit) {
     const QString &provider = in.provider;
     const QString &account = in.account;
     const WindowSpec &window = in.window;
@@ -125,23 +126,23 @@ Reading currentLevel(const QVector<Reading> &readings, Reading last) {
 // was first reached: what was used since then is already in a reading that
 // still shows it, so adding it again would count it twice. Sources round
 // differently, so a reading within a point below the level agrees.
-qint64 confirmedTime(const QVector<Reading> &readings, const Reading &last) {
-    qint64 confirmedAt = last.ts;
+std::int64_t confirmedTime(const QVector<Reading> &readings, const Reading &last) {
+    std::int64_t confirmedAt = last.ts;
     for (const Reading &r : readings)
         if (std::llabs(r.resetsAt - last.resetsAt) <= 2LL * 3600 * 1000 && r.percent >= last.percent - 1.0)
             confirmedAt = std::max(confirmedAt, r.ts);
     return confirmedAt;
 }
 
-void fillWindow(WindowState &w, const QVector<Reading> &readings, qint64 now) {
-    const qint64 length = w.spec.length;
+void fillWindow(WindowState &w, const QVector<Reading> &readings, std::int64_t now) {
+    const std::int64_t length = w.spec.length;
     w.start = now - length;
     if (readings.isEmpty())
         return;
     const Reading newest = newestReading(readings);
     w.lastSeenAt = newest.ts;
     const Reading last = currentLevel(readings, newest);
-    const qint64 confirmedAt = confirmedTime(readings, last);
+    const std::int64_t confirmedAt = confirmedTime(readings, last);
     w.reading = last.percent;
     w.readingAt = confirmedAt;
     w.resetsAt = last.resetsAt;
@@ -248,7 +249,7 @@ QHash<QString, double> liftToFresh(const QSet<QString> &keys, const Allocation &
 // were before any merge. A project seen for the first time gets what the whole window's usage works out to now. The
 // plan's reading is still the total: new usage only takes what is left of it, so shares don't add up to more than the
 // plan has used, but nobody's falls below what they had.
-WindowShares holdShares(const WindowShares &before, qint64 start, const ShareBasis &basis) {
+WindowShares holdShares(const WindowShares &before, std::int64_t start, const ShareBasis &basis) {
     const auto &computed = basis.computed;
     const auto &units = basis.units;
     const double plan = basis.plan;
@@ -281,15 +282,15 @@ WindowShares holdShares(const WindowShares &before, qint64 start, const ShareBas
 // now began with the first response after the last window's reset (or, when
 // that window has run out too, with the first one after its end), and no
 // response before that counts.
-qint64 startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, qint64 since, qint64 now) {
-    QVector<qint64> times;
+std::int64_t startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, std::int64_t since, std::int64_t now) {
+    QVector<std::int64_t> times;
     for (const auto &r : rows)
         if (r.ts >= since && r.ts <= now && spec.counts(r.family))
             times.append(r.ts);
     std::sort(times.begin(), times.end());
-    qint64 start = since;
-    qint64 end = 0;  // 0: no window has started since the reset
-    for (const qint64 t : std::as_const(times))
+    std::int64_t start = since;
+    std::int64_t end = 0;  // 0: no window has started since the reset
+    for (const std::int64_t t : std::as_const(times))
         if (end == 0 || t >= end) {
             start = t;
             end = t + spec.length;
@@ -300,9 +301,9 @@ qint64 startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, qint64
 }
 
 CalibrationData ReportService::calibrationData(const QString &account, const WindowSpec &window) const {
-    const qint64 now = m_clock.now();
+    const std::int64_t now = m_clock.now();
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
-    const qint64 since = now - (30LL * 24 * 3600 * 1000);
+    const std::int64_t since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
     const QString provider = m_provider.info().id;
     const AccountScope scope{provider, account, attribution};
@@ -329,7 +330,7 @@ struct BuildContext {
     const QVector<Row> *rows;
     QString account;
     QString primaryId;
-    qint64 now;
+    std::int64_t now;
 };
 
 // One window's rows, folded: each project's estimated cost, the unit counts
@@ -444,7 +445,7 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         t.before = ctx.cache.loadShares(ctx.provider.info().id, ctx.account, w.spec.id);
     if (t.before.failed)
         reportShareFailure(false);
-    const qint64 unitsFrom =
+    const std::int64_t unitsFrom =
         t.before.start > 0 && std::llabs(t.before.start - w.start) <= 2LL * 3600 * 1000 ? t.before.start : w.start;
     for (const auto &r : *ctx.rows) {
         if (r.ts > ctx.now || !w.spec.counts(r.family))
@@ -617,7 +618,7 @@ void sortProjects(Report &report, const QString &primary) {
 }
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
-    const qint64 now = m_clock.now();
+    const std::int64_t now = m_clock.now();
     const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     // A month of this account's responses covers the current windows and
