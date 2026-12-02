@@ -141,12 +141,13 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     if (name == "usage_report" && arguments.contains("week")) {
         const QJsonValue value = arguments.value("week");
         const double number = value.toDouble();
-        const bool whole = value.isDouble() && number == std::floor(number)
-                           && number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max();
-        const auto week = value.isString() || whole
-                              ? Weeks::parse(value.isString() ? value.toString() : QString::number(static_cast<int>(number)),
-                                             QTimeZone::systemTimeZone())
-                              : std::nullopt;
+        const bool whole = value.isDouble() && number == std::floor(number) && number >= std::numeric_limits<int>::min()
+                           && number <= std::numeric_limits<int>::max();
+        const auto week =
+            value.isString() || whole
+                ? Weeks::parse(value.isString() ? value.toString() : QString::number(static_cast<int>(number)),
+                               QTimeZone::systemTimeZone())
+                : std::nullopt;
         if (!week) {
             *isError = true;
             return {{"error", "week is 0 for this week, -1 for last week, -2 for the one before, or a date "
