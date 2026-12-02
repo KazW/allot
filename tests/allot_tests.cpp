@@ -36,6 +36,7 @@
 
 namespace {
 const qint64 Hour = 3600LL * 1000;
+const qint64 Minute = 60LL * 1000;
 const qint64 Week = 7LL * 24 * Hour;
 // Reads transcripts into a store the way SyncService does: a cursor from the
 // ledger, and every batch committed back to it.
@@ -341,29 +342,37 @@ class AllotTests : public QObject {
                              QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
                                         QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
                 .toJson());
-        const qint64 workReset = QDateTime::fromString("2026-12-02T04:00:00Z", Qt::ISODate).toMSecsSinceEpoch();
-        write(dir.filePath("usage.json"),
-              QJsonDocument(
-                  QJsonObject{
-                      {"accounts", QJsonArray{QJsonObject{
-                                       {"id", "work"},
-                                       {"stale", true},
-                                       {"fetchedAt", 1},
-                                       {"limits", QJsonArray{QJsonObject{{"label", "Weekly (7-day)"},
-                                                                         {"percent", 1.0},
-                                                                         {"resetsAt", "2026-12-02T04:00:00Z"}}}}}}}})
-                  .toJson());
+        // Dates ahead of the real clock: a session's account is known from when
+        // its folder was created, which is now, so a fixed past date would
+        // come before the session existed.
+        const QDateTime resetsAt =
+            QDateTime::fromSecsSinceEpoch(((QDateTime::currentSecsSinceEpoch() / 3600) + 96) * 3600, QTimeZone::UTC);
+        const qint64 workReset = resetsAt.toMSecsSinceEpoch();
+        const QString resetText =
+            QLocale::c().toString(resetsAt.toTimeZone(QTimeZone("America/Edmonton")), "MMM d, hap");
+        write(
+            dir.filePath("usage.json"),
+            QJsonDocument(
+                QJsonObject{{"accounts",
+                             QJsonArray{QJsonObject{
+                                 {"id", "work"},
+                                 {"stale", true},
+                                 {"fetchedAt", 1},
+                                 {"limits", QJsonArray{QJsonObject{{"label", "Weekly (7-day)"},
+                                                                   {"percent", 1.0},
+                                                                   {"resetsAt", resetsAt.toString(Qt::ISODate)}}}}}}}})
+                .toJson());
         SqliteStore store(dir.filePath("allot.db"));
         const qint64 hit = workReset - (3LL * 24 * Hour);
         ReadingService(store, "claude")
-            .record(Readings::fromLimitMessage("You've hit your weekly limit · resets Dec 1, 10pm (America/Edmonton)",
-                                               hit, "s1"));
+            .record(Readings::fromLimitMessage(
+                "You've hit your weekly limit · resets " + resetText + " (America/Edmonton)", hit, "s1"));
 
         const ClaudeProvider claude;
         const Attribution attribution(claude.info(), store, claude.plan(), claude.accounts());
         QCOMPARE(attribution.owner(workReset), QString("work"));
         QCOMPARE(attribution.account("s1", hit - Hour), QString("work"));  // Its session-env says so.
-        QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until Dec 2.
+        QCOMPARE(attribution.account("s1", hit + Hour), QString("main"));  // Work is out until its reset.
         QCOMPARE(attribution.account("other", hit - Hour), QString("main"));
         qunsetenv("ALLOT_ACCOUNTS");
         qunsetenv("ALLOT_OMARCHY_USAGE");
