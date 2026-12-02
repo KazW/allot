@@ -21,6 +21,126 @@ struct Row {
     double units;
     qint64 ts;
 };
+
+// The week the query names, never later than this one.
+Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, qint64 phase, qint64 length) {
+    if (query.week.at == 0)
+        return Weeks::shifted(thisWeek, length, query.week.offset);
+    // A negative moment is no request: it means the current week, as before.
+    return query.week.at > 0 ? Weeks::holding(phase, length, query.week.at) : thisWeek;
+}
+
+// The week's responses from this account, each under the project it counts for now.
+QVector<Row> weekRows(const UsageReader &reader, const QString &provider, const Weeks::Span &span,
+                      const QString &account, const Budgets &budgets, const Attribution &attribution) {
+    QVector<Row> rows;
+    for (const Message &m : reader.messages(provider, span.start)) {
+        if (m.ts >= span.end || attribution.account(m.session, m.ts) != account)
+            continue;
+        rows.append({budgets.resolve(m.project), m.family, m.model, m.tokens, m.tokens.units(), m.ts});
+    }
+    return rows;
+}
+
+// The week's readings are the ones of the reset that closed it. The plan's
+// level at its end is the highest one: a status line can repeat an older,
+// lower header.
+QVector<Reading> weekReadings(const UsageReader &reader, const QString &provider, const WindowSpec &window,
+                              const Weeks::Span &span, const QString &account, const Attribution &attribution) {
+    QVector<Reading> readings;
+    ReadingQuery wanted;
+    wanted.provider = provider;
+    wanted.window = window.id;
+    wanted.since = span.start;
+    for (const Reading &r : reader.readings(wanted)) {
+        if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
+            continue;
+        QString owner = r.account;
+        if (owner.isEmpty() && r.source == Sources::LimitHit)
+            owner = attribution.owner(r.resetsAt);
+        if (owner.isEmpty())
+            owner = attribution.account(r.session, r.ts);
+        if (owner == account)
+            readings.append(r);
+    }
+    return readings;
+}
+
+// The responses that count against the window, as samples for the fit.
+QVector<Sample> countedSamples(const QVector<Row> &rows, const WindowSpec &window) {
+    QVector<Sample> samples;
+    for (const Row &r : rows)
+        if (window.counts(r.family))
+            samples.append({r.ts, r.family, r.units});
+    return samples;
+}
+
+// What the week's responses add up to, per project, before scaling.
+struct WeekTally {
+    QHash<QString, WeekProject> projects;
+    QHash<QString, double> estimate;  // each project's percentage points, unscaled
+    double local = 0;
+};
+
+WeekTally tallyRows(WeekReport &report, const QVector<Row> &rows, const WindowSpec &window, const Fit &fit,
+                    const Prices &prices) {
+    WeekTally t;
+    for (const Row &r : rows) {
+        WeekProject &p = t.projects[r.project];
+        p.path = r.project;
+        p.tokens += r.tokens;
+        p.byModel[r.model] += r.tokens;
+        report.tokens += r.tokens;
+        if (!window.counts(r.family))
+            continue;
+        const double pct = fit.percentFor(r.family, r.units, prices);
+        t.estimate[r.project] += pct;
+        t.local += pct;
+    }
+    return t;
+}
+
+// Splits the week's percent between this machine's usage and the rest, and
+// returns the factor that scales each project's estimate; -1 when the week
+// has no reading to scale to.
+double splitPercent(WeekReport &report, double local) {
+    if (!report.known)
+        return -1;
+    if (report.calibrated) {
+        const double scale = local > report.percent && local > 0 ? report.percent / local : 1;
+        report.local = local * scale;
+        report.elsewhere = std::max(0.0, report.percent - report.local);
+        return scale;
+    }
+    // Usage no message here accounts for is elsewhere, not local.
+    report.local = local > 0 ? report.percent : 0;
+    report.elsewhere = local > 0 ? 0 : report.percent;
+    return local > 0 ? report.percent / local : 0;
+}
+
+// Each project's display name, merges, scaled percent and share of the tokens.
+void nameAndScale(WeekTally &tally, const Budgets &budgets, const ProjectNames &names, double scale,
+                  qint64 totalTokens) {
+    for (auto it = tally.projects.begin(); it != tally.projects.end(); ++it) {
+        it->name = budgets.name(it.key());
+        if (it->name.isEmpty())
+            it->name = names.displayName(it.key());
+        it->merged = budgets.mergedInto(it.key());
+        it->percent = scale < 0 ? -1 : tally.estimate.value(it.key()) * scale;
+        it->tokenShare =
+            totalTokens > 0 ? 100.0 * static_cast<double>(it->tokens.total()) / static_cast<double>(totalTokens) : 0;
+    }
+}
+
+void sortProjects(QVector<WeekProject> &projects) {
+    std::sort(projects.begin(), projects.end(), [](const WeekProject &a, const WeekProject &b) {
+        if (a.percent != b.percent)
+            return a.percent > b.percent;
+        if (a.tokens.total() != b.tokens.total())
+            return a.tokens.total() > b.tokens.total();
+        return a.path < b.path;
+    });
+}
 }
 
 WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) const {
@@ -42,9 +162,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const qint64 phase = attribution.phase(account) > 0 ? attribution.phase(account) : FirstMonday;
     const Weeks::Span thisWeek = Weeks::holding(phase, window.length, now);
-    Weeks::Span span = Weeks::holding(phase, window.length, query.week.at > 0 ? query.week.at : now);
-    if (query.week.at == 0)
-        span = Weeks::shifted(thisWeek, window.length, query.week.offset);
+    const Weeks::Span span = querySpan(query, thisWeek, phase, window.length);
     if (span.start >= thisWeek.end) {
         report.error = "That week hasn't happened yet.";
         return report;
@@ -52,95 +170,26 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     report.start = span.start;
     report.end = span.end;
     report.offset = static_cast<int>((span.end - thisWeek.end) / window.length);
-    const qint64 first = m_reader.firstMessageAt(m_provider.info().id);
+    const QString providerId = m_provider.info().id;
+    const qint64 first = m_reader.firstMessageAt(providerId);
     report.hasEarlier = first > 0 && first < span.start;
 
-    // The week's responses from this account, each under the project it counts for now.
-    QVector<Row> rows;
-    for (const Message &m : m_reader.messages(m_provider.info().id, span.start)) {
-        if (m.ts >= span.end || attribution.account(m.session, m.ts) != account)
-            continue;
-        rows.append({budgets.resolve(m.project), m.family, m.model, m.tokens, m.tokens.units(), m.ts});
-    }
-
-    // The week's readings are the ones of the reset that closed it. The plan's
-    // level at its end is the highest one: a status line can repeat an older,
-    // lower header.
-    QVector<Reading> readings;
-    ReadingQuery wanted;
-    wanted.provider = m_provider.info().id;
-    wanted.window = window.id;
-    wanted.since = span.start;
-    for (const Reading &r : m_reader.readings(wanted)) {
-        if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
-            continue;
-        QString owner = r.account;
-        if (owner.isEmpty() && r.source == Sources::LimitHit)
-            owner = attribution.owner(r.resetsAt);
-        if (owner.isEmpty())
-            owner = attribution.account(r.session, r.ts);
-        if (owner == account)
-            readings.append(r);
-    }
+    const QVector<Row> rows = weekRows(m_reader, providerId, span, account, budgets, attribution);
+    const QVector<Reading> readings = weekReadings(m_reader, providerId, window, span, account, attribution);
     report.known = !readings.isEmpty();
-    for (const Reading &r : std::as_const(readings))
+    for (const Reading &r : readings)
         report.percent = std::max(report.percent, r.percent);
 
     // Each project's cost in percentage points of the plan, from a fit of the
     // week's own steps (or API price ratios until there are enough of them):
     // Anthropic changes the allotment from week to week, so no other week's fit applies.
-    QVector<Sample> samples;
-    for (const Row &r : std::as_const(rows))
-        if (window.counts(r.family))
-            samples.append({r.ts, r.family, r.units});
-    const Fit fit = Calibration::fit(window, m_provider.info().prices, readings, samples, 1.0);
+    const Fit fit = Calibration::fit(window, m_provider.info().prices, readings, countedSamples(rows, window), 1.0);
     report.calibrated = report.known && fit.calibrated;
 
-    QHash<QString, WeekProject> projects;
-    QHash<QString, double> estimate;
-    double local = 0;
-    for (const Row &r : std::as_const(rows)) {
-        WeekProject &p = projects[r.project];
-        p.path = r.project;
-        p.tokens += r.tokens;
-        p.byModel[r.model] += r.tokens;
-        report.tokens += r.tokens;
-        if (!window.counts(r.family))
-            continue;
-        const double pct = fit.percentFor(r.family, r.units, m_provider.info().prices);
-        estimate[r.project] += pct;
-        local += pct;
-    }
-    double scale = -1;
-    if (report.known) {
-        if (report.calibrated) {
-            scale = local > report.percent && local > 0 ? report.percent / local : 1;
-            report.local = local * scale;
-            report.elsewhere = std::max(0.0, report.percent - report.local);
-        } else {
-            scale = local > 0 ? report.percent / local : 0;
-            // Usage no message here accounts for is elsewhere, not local.
-            report.local = local > 0 ? report.percent : 0;
-            report.elsewhere = local > 0 ? 0 : report.percent;
-        }
-    }
-    for (auto it = projects.begin(); it != projects.end(); ++it) {
-        it->name = budgets.name(it.key());
-        if (it->name.isEmpty())
-            it->name = m_names.displayName(it.key());
-        it->merged = budgets.mergedInto(it.key());
-        it->percent = scale < 0 ? -1 : estimate.value(it.key()) * scale;
-        it->tokenShare = report.tokens.total() > 0 ? 100.0 * static_cast<double>(it->tokens.total())
-                                                         / static_cast<double>(report.tokens.total())
-                                                   : 0;
-    }
-    report.projects = projects.values().toVector();
-    std::sort(report.projects.begin(), report.projects.end(), [](const WeekProject &a, const WeekProject &b) {
-        if (a.percent != b.percent)
-            return a.percent > b.percent;
-        if (a.tokens.total() != b.tokens.total())
-            return a.tokens.total() > b.tokens.total();
-        return a.path < b.path;
-    });
+    WeekTally tally = tallyRows(report, rows, window, fit, m_provider.info().prices);
+    const double scale = splitPercent(report, tally.local);
+    nameAndScale(tally, budgets, m_names, scale, report.tokens.total());
+    report.projects = tally.projects.values().toVector();
+    sortProjects(report.projects);
     return report;
 }

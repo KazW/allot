@@ -1,0 +1,10 @@
+# The core profile (docs/code-standards.md, rule C4): a function is at most 60
+# lines, nesting depth 4, 50 statements, 15 branches. The 5-parameter cap is not
+# on yet: it needs parameter structs for the report and calibration helpers.
+# Everything else comes from the root.
+InheritParentConfig: true
+CheckOptions:
+  readability-function-size.LineThreshold: 60
+  readability-function-size.StatementThreshold: 50
+  readability-function-size.BranchThreshold: 15
+  readability-function-size.NestingThreshold: 4

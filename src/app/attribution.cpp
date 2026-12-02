@@ -10,7 +10,12 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
         m_accounts.append(account.id);
     for (const SessionAccount &s : reader.sessionAccounts(m_provider))
         m_spans[s.session].append({s.since, s.account});
+    learnSchedules(reader, source);
+    learnBirths();
+    learnLimitHits(reader);
+}
 
+void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &source) {
     // Each account's primary window resets on its own schedule (Omarchy reports
     // it per account), so a "you've hit your weekly limit · resets <when>"
     // message names its account by the reset alone. That pins the session to
@@ -29,12 +34,17 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
     for (auto it = resets.begin(); it != resets.end(); ++it)
         if (!m_phase.contains(it.key()))
             m_phase.insert(it.key(), it.value());
+}
+
+void Attribution::learnBirths() {
     // An account can't have answered before it existed.
     for (const auto &list : std::as_const(m_spans))
         for (const auto &span : list)
             if (span.account != m_primary && (!m_born.contains(span.account) || span.since < m_born[span.account]))
                 m_born[span.account] = span.since;
+}
 
+void Attribution::learnLimitHits(const UsageReader &reader) {
     ReadingQuery hits;
     hits.provider = m_provider;
     hits.window = m_window;

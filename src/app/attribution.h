@@ -32,6 +32,11 @@ class Attribution {
     [[nodiscard]] qint64 phase(const QString &account) const { return m_phase.value(account, 0); }
 
   private:
+    // Construction steps, in order: each reads one kind of record.
+    void learnSchedules(const UsageReader &reader, const PlanSource &source);
+    void learnBirths();
+    void learnLimitHits(const UsageReader &reader);
+
     QString m_primary;
     QString m_provider;
     QString m_window;  // the primary window's id
