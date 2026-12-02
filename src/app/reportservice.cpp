@@ -41,7 +41,7 @@ struct AccountScope {
 QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
                       const Budgets *budgets = nullptr) {
     QVector<Row> rows;
-    for (const Message &m : reader.messages(scope.provider, since)) {
+    for (const Message &m : reader.messages(toStd(scope.provider), since)) {
         Row r{m.ts, toQt(m.project), toQt(m.project), toQt(m.family), toQt(m.model), m.tokens, 0, toQt(m.session)};
         if (scope.attribution.account(r.session, r.ts) != scope.account)
             continue;
@@ -57,8 +57,8 @@ QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &sco
                               std::int64_t since) {
     QVector<Reading> kept;
     ReadingQuery query;
-    query.provider = scope.provider;
-    query.window = window;
+    query.provider = toStd(scope.provider);
+    query.window = toStd(window);
     query.since = since;
     for (const Reading &r : reader.readings(query)) {
         // A limit message belongs to the account whose schedule its reset
@@ -348,9 +348,9 @@ struct Tally {
 Report startReport(const BuildContext &ctx) {
     Report report;
     report.now = ctx.now;
-    report.account = ctx.provider.accounts().accounts().get(ctx.account);
-    if (report.account.id.isEmpty())
-        report.account = {ctx.account, ctx.account, {}, {}, false};
+    report.account = ctx.provider.accounts().accounts().get(toStd(ctx.account));
+    if (report.account.id.empty())
+        report.account = {toStd(ctx.account), toStd(ctx.account), {}, {}, false};
     // The primary window is decided once, with the provider's fallback to its
     // first window, and the report's windows say so: everything downstream
     // reads spec.primary and agrees with Report::primary().
@@ -364,9 +364,9 @@ Report startReport(const BuildContext &ctx) {
 }
 
 void addTotals(const BuildContext &ctx, Projects &projects) {
-    for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
+    for (const ProjectTotal &t : ctx.reader.projectTotals(toStd(ctx.provider.info().id))) {
         // A merged project's history counts under the project it was merged into.
-        const QString path = ctx.budgets.resolve(t.project);
+        const QString path = ctx.budgets.resolve(toQt(t.project));
         ProjectUsage &p = projects[path];
         p.path = path;
         p.total += t.tokens;
@@ -620,7 +620,7 @@ void sortProjects(Report &report, const QString &primary) {
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
     const std::int64_t now = m_clock.now();
-    const QString account = request.account.isEmpty() ? m_provider.accounts().currentAccount() : request.account;
+    const QString account = request.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).

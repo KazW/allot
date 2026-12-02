@@ -7,6 +7,7 @@
 #include "infra/paths.h"
 #include "infra/system/zone.h"
 #include "runtime.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -136,7 +137,7 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {
         *isError = true;
-        return {{"error", loaded.error}};
+        return {{"error", toQt(loaded.error)}};
     }
     // The agent starts the server in the session's environment, which names the account.
     if (name == "usage_report" && arguments.contains("week")) {
@@ -157,17 +158,17 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         }
         if (!week->current()) {
             const WeekReport past =
-                runtime.weeks().build(budgets, {runtime.provider().accounts().currentAccount(), *week});
+                runtime.weeks().build(budgets, {toQt(runtime.provider().accounts().currentAccount()), *week});
             *isError = !past.ok();
             return past.ok() ? past.toJson() : QJsonObject{{"error", past.error}};
         }
     }
     ReportRequest request;
-    request.account = runtime.provider().accounts().currentAccount();
+    request.account = toQt(runtime.provider().accounts().currentAccount());
     // A folder with no usage yet is held to the default budget and the reserve.
     if (name == "budget_status" && (budgets.defaultBudget().isSet() || budgets.reserve().isSet()))
         request.directories = {
-            runtime.provider().projects().canonical(arguments.value("directory").toString(m_directory))};
+            toQt(runtime.provider().projects().canonical(toStd(arguments.value("directory").toString(m_directory))))};
     const Report report = runtime.reports().build(budgets, request);
 
     if (name == "budget_status") {

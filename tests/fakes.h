@@ -26,6 +26,9 @@
 #include <QVector>
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
 
 // A clock that says whatever the test set it to.
 class FakeClock : public Clock {
@@ -53,50 +56,55 @@ class FakeUsageStore : public UsageStore {
     QVector<Reading> stored;
     QVector<SessionAccount> sessions;
 
-    [[nodiscard]] QVector<Message> messages(const QString & /*provider*/, std::int64_t since) const override {
-        QVector<Message> found;
+    [[nodiscard]] std::vector<Message> messages(const std::string & /*provider*/, std::int64_t since) const override {
+        std::vector<Message> found;
         for (const Message &m : responses)
             if (m.ts >= since)
-                found.append(m);
+                found.push_back(m);
         std::sort(found.begin(), found.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; });
         return found;
     }
 
-    [[nodiscard]] QVector<ProjectTotal> projectTotals(const QString & /*provider*/) const override {
-        QHash<QString, ProjectTotal> totals;
+    [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string & /*provider*/) const override {
+        std::map<std::string, ProjectTotal> totals;  // ordered, so the result is the same every time
         for (const Message &m : responses) {
-            ProjectTotal &t = totals[toQt(m.project)];
-            t.project = toQt(m.project);
+            ProjectTotal &t = totals[m.project];
+            t.project = m.project;
             t.tokens += m.tokens;
             t.lastActive = std::max(t.lastActive, m.ts);
         }
-        return totals.values().toVector();
+        std::vector<ProjectTotal> found;
+        found.reserve(totals.size());
+        for (const auto &entry : totals)
+            found.push_back(entry.second);
+        return found;
     }
 
-    [[nodiscard]] std::int64_t lastMessageAt(const QString & /*provider*/, const QString &session) const override {
+    [[nodiscard]] std::int64_t lastMessageAt(const std::string & /*provider*/,
+                                             const std::string &session) const override {
         std::int64_t last = 0;
         for (const Message &m : responses)
-            if (toQt(m.session) == session)
+            if (m.session.value_or("") == session)
                 last = std::max(last, m.ts);
         return last;
     }
 
-    [[nodiscard]] std::int64_t firstMessageAt(const QString & /*provider*/) const override {
+    [[nodiscard]] std::int64_t firstMessageAt(const std::string & /*provider*/) const override {
         std::int64_t first = 0;
         for (const Message &m : responses)
             first = first == 0 ? m.ts : std::min(first, m.ts);
         return first;
     }
 
-    [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override {
-        QVector<Reading> found;
+    [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query) const override {
+        std::vector<Reading> found;
         for (const Reading &r : stored) {
-            if (toQt(r.provider) != query.provider || toQt(r.window) != query.window || r.ts < query.since)
+            if (r.provider != query.provider || r.window != query.window || r.ts < query.since)
                 continue;
-            if ((!query.source.isEmpty() && toQt(r.source) != query.source) || (query.withAccount && r.account.empty())
+            if ((!query.source.empty() && r.source != query.source) || (query.withAccount && r.account.empty())
                 || (query.withReset && r.resetsAt <= 0) || (query.atLeast >= 0 && r.percent < query.atLeast))
                 continue;
-            found.append(r);
+            found.push_back(r);
         }
         std::sort(found.begin(), found.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
         return found;
@@ -111,11 +119,11 @@ class FakeUsageStore : public UsageStore {
         return latest;
     }
 
-    [[nodiscard]] QVector<SessionAccount> sessionAccounts(const QString &provider) const override {
-        QVector<SessionAccount> found;
+    [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
+        std::vector<SessionAccount> found;
         for (const SessionAccount &s : sessions)
             if (s.provider == provider)
-                found.append(s);
+                found.push_back(s);
         return found;
     }
 
@@ -190,7 +198,7 @@ class FakeNotificationLog : public NotificationLog {
   public:
     bool firstTime(const Alert &alert) override {
         const QString key = QStringLiteral("%1|%2|%3|%4|%5")
-                                .arg(alert.provider, alert.project, alert.window)
+                                .arg(toQt(alert.provider), toQt(alert.project), toQt(alert.window))
                                 .arg(alert.resetsAt)
                                 .arg(alert.level);
         if (seen.contains(key))
@@ -204,20 +212,23 @@ class FakeNotificationLog : public NotificationLog {
 // The scan bookkeeping in memory; commits keeps every batch it was given.
 class FakeScanLedger : public ScanLedger {
   public:
-    QHash<QString, std::int64_t> read;
-    QHash<QString, QString> folders;
+    std::map<std::string, std::int64_t> read;
+    std::map<std::string, std::string> folders;
     QVector<ScanBatch> commits;
 
-    [[nodiscard]] std::int64_t offset(const QString &path) const override { return read.value(path); }
-    [[nodiscard]] QHash<QString, std::int64_t> offsets() const override { return read; }
-    [[nodiscard]] QHash<QString, QString> projectFolders(const QString & /*provider*/) const override {
+    [[nodiscard]] std::int64_t offset(const std::string &path) const override {
+        const auto found = read.find(path);
+        return found != read.end() ? found->second : 0;
+    }
+    [[nodiscard]] std::map<std::string, std::int64_t> offsets() const override { return read; }
+    [[nodiscard]] std::map<std::string, std::string> projectFolders(const std::string & /*provider*/) const override {
         return folders;
     }
     int commit(const ScanBatch &batch) override {
         commits.append(batch);
-        read.insert(batch.path, batch.offset);
+        read.insert_or_assign(batch.path, batch.offset);
         for (const ProjectLink &link : batch.projects)
-            folders.insert(link.folder, link.path);
+            folders.insert_or_assign(link.folder, link.path);
         return static_cast<int>(batch.messages.size());
     }
 };
@@ -231,13 +242,13 @@ class FakeBudgetStore : public BudgetStore {
 
     Outcome load(Budgets &budgets) const override {
         if (!failure.isEmpty())
-            return Outcome::failure(failure);
+            return Outcome::failure(toStd(failure));
         budgets.fromJson(stored);
         return {};
     }
     Outcome save(const Budgets &budgets) override {
         if (!failure.isEmpty())
-            return Outcome::failure(failure);
+            return Outcome::failure(toStd(failure));
         stored = budgets.toJson();
         ++saves;
         return {};
@@ -253,9 +264,14 @@ class FakeAccounts : public AccountSource {
     QHash<QString, QVector<SessionSpan>> spans;
 
     [[nodiscard]] Accounts accounts() const override { return known; }
-    [[nodiscard]] QString currentAccount() const override { return current; }
-    [[nodiscard]] QString commandLineAccount() const override { return commandLine; }
-    [[nodiscard]] QHash<QString, QVector<SessionSpan>> sessionSpans() const override { return spans; }
+    [[nodiscard]] std::string currentAccount() const override { return toStd(current); }
+    [[nodiscard]] std::string commandLineAccount() const override { return toStd(commandLine); }
+    [[nodiscard]] std::map<std::string, std::vector<SessionSpan>> sessionSpans() const override {
+        std::map<std::string, std::vector<SessionSpan>> found;
+        for (auto it = spans.begin(); it != spans.end(); ++it)
+            found[toStd(it.key())].assign(it.value().begin(), it.value().end());
+        return found;
+    }
 };
 
 // A polled source with the readings, change time and schedule the test gives it.
@@ -266,12 +282,17 @@ class FakePlanSource : public PlanSource {
     QHash<QString, std::int64_t> resets;
     mutable QString askedFor;  // the primary account the last poll named
 
-    [[nodiscard]] QVector<Reading> readings(const QString &primary) const override {
-        askedFor = primary;
-        return held;
+    [[nodiscard]] std::vector<Reading> readings(const std::string &primary) const override {
+        askedFor = toQt(primary);
+        return {held.begin(), held.end()};
     }
     [[nodiscard]] std::int64_t changedAt() const override { return changed; }
-    [[nodiscard]] QHash<QString, std::int64_t> scheduleResets() const override { return resets; }
+    [[nodiscard]] std::map<std::string, std::int64_t> scheduleResets() const override {
+        std::map<std::string, std::int64_t> found;
+        for (auto it = resets.begin(); it != resets.end(); ++it)
+            found.emplace(toStd(it.key()), it.value());
+        return found;
+    }
 };
 
 // A usage source that counts the calls it gets and hands over the batches the
@@ -291,13 +312,13 @@ class FakeUsageSource : public UsageSource {
         ScanResult result{1, 10, 0};
         for (const ScanBatch &batch : std::as_const(pending)) {
             result.messages += sink(batch);
-            cursor.positions.insert(batch.path, batch.offset);
+            cursor.positions.insert_or_assign(batch.path, batch.offset);
         }
         pending.clear();
         return result;
     }
-    ScanResult scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink & /*sink*/) override {
-        units.append(unit);
+    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink & /*sink*/) override {
+        units.append(toQt(unit));
         seen = cursor;
         return {};
     }
@@ -307,8 +328,8 @@ class FakeUsageSource : public UsageSource {
 class FakeProjects : public ProjectResolver {
   public:
     QHash<QString, QString> mapped;
-    [[nodiscard]] QString canonical(const QString &directory) const override {
-        return mapped.value(directory, directory);
+    [[nodiscard]] std::string canonical(const std::string &directory) const override {
+        return toStd(mapped.value(toQt(directory), toQt(directory)));
     }
 };
 
@@ -316,8 +337,8 @@ class FakeProjects : public ProjectResolver {
 class FakeWorkspaces : public WorkspaceProbe {
   public:
     QSet<QString> workspaces;
-    [[nodiscard]] bool holdsCheckouts(const QString &directory) const override {
-        return workspaces.contains(directory);
+    [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override {
+        return workspaces.contains(toQt(directory));
     }
 };
 

@@ -13,6 +13,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
 
 Scanner::Scanner(const QString &projectsDir) : m_root(QDir(projectsDir).absolutePath()) {}
 
@@ -33,18 +37,20 @@ QString Scanner::decodeFolder(const QString &folder) {
 QString Scanner::folderOf(const QString &path) const { return QDir(m_root).relativeFilePath(path).section('/', 0, 0); }
 
 QString Scanner::projectFor(const UsageCursor &cursor, const QString &folder) {
-    return cursor.projects.value(folder, decodeFolder(folder));
+    const auto known = cursor.projects.find(toStd(folder));
+    return known != cursor.projects.end() ? toQt(known->second) : decodeFolder(folder);
 }
 
 void Scanner::rememberProject(UsageCursor &cursor, const QString &folder, const QString &path, ScanBatch &batch) {
-    if (cursor.projects.value(folder) == path)
+    const auto known = cursor.projects.find(toStd(folder));
+    if ((known != cursor.projects.end() ? toQt(known->second) : QString()) == path)
         return;
-    cursor.projects.insert(folder, path);
+    cursor.projects.insert_or_assign(toStd(folder), toStd(path));
     // Rows written before the folder's real path was known used the decoded
     // folder name; the ledger moves the stored ones over, and so do the ones
     // of this batch.
     const QString provisional = decodeFolder(folder);
-    batch.projects.append({folder, path, provisional});
+    batch.projects.push_back({toStd(folder), toStd(path), toStd(provisional)});
     for (Message &m : batch.messages)
         if (m.project == toStd(provisional))
             m.project = toStd(path);
@@ -112,13 +118,14 @@ bool Scanner::parseLine(const QByteArray &line, Message &message, QString *cwd) 
     return message.ts > 0;
 }
 
-ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const BatchSink &sink) {
+ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
-    const QFileInfo info(unit);
+    const QFileInfo info(toQt(unit));
     if (!info.isFile() || !info.absoluteFilePath().startsWith(m_root + "/"))
         return result;
 
-    std::int64_t offset = cursor.positions.value(info.absoluteFilePath());
+    const auto read = cursor.positions.find(toStd(info.absoluteFilePath()));
+    std::int64_t offset = read != cursor.positions.end() ? read->second : 0;
     const std::int64_t size = info.size();
     if (size < offset)  // Rewritten or truncated: read it again from the top.
         offset = 0;
@@ -129,13 +136,15 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
     if (!file.open(QIODevice::ReadOnly) || !file.seek(offset))
         return result;
 
-    // Restored if the batch is refused: what it learned of folders goes with it.
-    const QHash<QString, QString> projectsBefore = cursor.projects;
+    // Restored if the batch is refused: what it learned of folders goes with
+    // it. Copied only when a folder is learned (the first transcript of a
+    // folder), not for every transcript.
+    std::optional<std::map<std::string, std::string>> projectsBefore;
     const QString folder = folderOf(info.absoluteFilePath());
-    QString cwd = cursor.projects.contains(folder) ? QStringLiteral("known") : QString();
+    QString cwd = cursor.projects.count(toStd(folder)) > 0 ? QStringLiteral("known") : QString();
 
     ScanBatch batch;
-    batch.path = info.absoluteFilePath();
+    batch.path = toStd(info.absoluteFilePath());
     batch.size = size;
     std::int64_t position = offset;
     while (!file.atEnd()) {
@@ -153,29 +162,33 @@ ScanResult Scanner::scanUnit(const QString &unit, UsageCursor &cursor, const Bat
                 o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
             const std::int64_t ts =
                 QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
-            batch.readings += Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
+            const std::vector<Reading> hits = Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
+            batch.readings.insert(batch.readings.end(), hits.begin(), hits.end());
             continue;
         }
         Message m;
         const bool billable = parseLine(line, m, &cwd);
         if (!cwd.isEmpty() && cwd != "known") {
+            if (!projectsBefore)
+                projectsBefore = cursor.projects;
             rememberProject(cursor, folder, canonicalProject(cwd), batch);
             cwd = "known";
         }
         if (!billable)
             continue;
         m.project = toStd(projectFor(cursor, folder));
-        batch.messages.append(m);
+        batch.messages.push_back(m);
     }
     batch.offset = position;
     const int stored = sink(batch);
     if (stored < 0) {
-        cursor.projects = projectsBefore;
+        if (projectsBefore)
+            cursor.projects = std::move(*projectsBefore);
         result.failed = true;  // not stored, so not read: the next scan starts at the same line
         return result;
     }
     result.messages = stored;
-    cursor.positions.insert(batch.path, batch.offset);
+    cursor.positions.insert_or_assign(batch.path, batch.offset);
     result.files = position > offset ? 1 : 0;
     result.bytes = position - offset;
     return result;
@@ -186,7 +199,7 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         QString path;
         std::int64_t size;
     };
-    const QHash<QString, std::int64_t> offsets = cursor.positions;
+    const std::map<std::string, std::int64_t> offsets = cursor.positions;
 
     // Only files that grew (or shrank) are opened, so an idle scan is one
     // stat per transcript.
@@ -196,7 +209,8 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
     while (it.hasNext()) {
         const QFileInfo info(it.next());
         const std::int64_t size = info.size();
-        const std::int64_t offset = offsets.value(info.absoluteFilePath(), 0);
+        const auto seen = offsets.find(toStd(info.absoluteFilePath()));
+        const std::int64_t offset = seen != offsets.end() ? seen->second : 0;
         if (size == offset)
             continue;
         pending.append({info.absoluteFilePath(), size});
@@ -206,7 +220,7 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
     ScanResult result;
     std::int64_t done = 0;
     for (const auto &file : pending) {
-        const ScanResult one = scanUnit(file.path, cursor, sink);
+        const ScanResult one = scanUnit(toStd(file.path), cursor, sink);
         result.files += one.files;
         result.bytes += one.bytes;
         result.messages += one.messages;

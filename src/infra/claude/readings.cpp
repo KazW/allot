@@ -58,7 +58,7 @@ std::int64_t parseReset(const QString &when, const QString &zone, std::int64_t t
     return reset.toMSecsSinceEpoch();
 }
 
-QVector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, const QString &session) {
+std::vector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, const QString &session) {
     static const QRegularExpression pattern(
         R"(You've hit your (weekly|5-hour|session|Fable) limit · resets (.+?) \(([A-Za-z_/+-]+)\))");
     const auto m = pattern.match(text);

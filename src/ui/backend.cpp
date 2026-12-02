@@ -3,6 +3,8 @@
 #include "app/reportservice.h"
 #include "infra/paths.h"
 #include "runtime.h"
+#include "qtstd.h"
+#include "qtjson.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -29,7 +31,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_timer.setInterval(20000);
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
-    m_account = m_runtime.provider().accounts().accounts().active();
+    m_account = toQt(m_runtime.provider().accounts().accounts().active());
     refreshIntegration();
     loadLimits();
     refresh();
@@ -39,7 +41,7 @@ QVariantList Backend::accounts() const {
     const Accounts a = m_runtime.provider().accounts().accounts();
     QVariantList list;
     for (const auto &account : a.all()) {
-        QVariantMap o = account.toJson().toVariantMap();
+        QVariantMap o = accountJson(account).toVariantMap();
         o.insert("active", account.id == a.active());
         list.append(o);
     }
@@ -56,13 +58,13 @@ void Backend::setAccount(const QString &account) {
 
 void Backend::nextAccount() {
     const auto all = m_runtime.provider().accounts().accounts().all();
-    for (int i = 0; i < all.size(); ++i)
-        if (all[i].id == m_account) {
-            setAccount(all[(i + 1) % all.size()].id);
+    for (int i = 0; i < static_cast<int>(all.size()); ++i)
+        if (toQt(all[static_cast<std::size_t>(i)].id) == m_account) {
+            setAccount(toQt(all[static_cast<std::size_t>((i + 1) % static_cast<int>(all.size()))].id));
             return;
         }
-    if (!all.isEmpty())
-        setAccount(all.first().id);
+    if (!all.empty())
+        setAccount(toQt(all.front().id));
 }
 
 void Backend::earlierWeek() {
@@ -113,7 +115,7 @@ void Backend::refresh() {
         });
         Budgets budgets;
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-            return {{"error", loaded.error}};
+            return {{"error", toQt(loaded.error)}};
         if (week < 0) {
             const WeekReport past = runtime.weeks().build(budgets, {account, {week, 0}});
             return past.ok() ? QJsonObject{{"past", past.toJson()}} : QJsonObject{{"error", past.error}};
@@ -307,7 +309,7 @@ QString Backend::projectFolder(const QString &text) {
         emit message(tr("%1 isn't a folder.").arg(path));
         return {};
     }
-    return m_runtime.provider().projects().canonical(info.absoluteFilePath());
+    return toQt(m_runtime.provider().projects().canonical(toStd(info.absoluteFilePath())));
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }

@@ -43,7 +43,7 @@ struct AccountScope {
 QVector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, const Weeks::Span &span,
                       const Budgets &budgets) {
     QVector<Row> rows;
-    for (const Message &m : reader.messages(scope.provider, span.start)) {
+    for (const Message &m : reader.messages(toStd(scope.provider), span.start)) {
         if (m.ts >= span.end || scope.attribution.account(toQt(m.session), m.ts) != scope.account)
             continue;
         rows.append(
@@ -59,8 +59,8 @@ QVector<Reading> weekReadings(const UsageReader &reader, const AccountScope &sco
                               const Weeks::Span &span) {
     QVector<Reading> readings;
     ReadingQuery wanted;
-    wanted.provider = scope.provider;
-    wanted.window = window.id;
+    wanted.provider = toStd(scope.provider);
+    wanted.window = toStd(window.id);
     wanted.since = span.start;
     for (const Reading &r : reader.readings(wanted)) {
         if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
@@ -163,11 +163,11 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
         report.error = window.name() + " has no schedule of its own, so it has no weeks to step back through.";
         return report;
     }
-    const QString account = query.account.isEmpty() ? m_provider.accounts().currentAccount() : query.account;
+    const QString account = query.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : query.account;
     const Accounts accounts = m_provider.accounts().accounts();
-    report.account = accounts.get(account);
-    if (report.account.id.isEmpty())
-        report.account = {account, account, {}, {}, false};
+    report.account = accounts.get(toStd(account));
+    if (report.account.id.empty())
+        report.account = {toStd(account), toStd(account), {}, {}, false};
 
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t phase = attribution.phase(account) > 0 ? attribution.phase(account) : FirstMonday;
@@ -181,7 +181,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     report.end = span.end;
     report.offset = static_cast<int>((span.end - thisWeek.end) / window.length);
     const QString providerId = m_provider.info().id;
-    const std::int64_t first = m_reader.firstMessageAt(providerId);
+    const std::int64_t first = m_reader.firstMessageAt(toStd(providerId));
     report.hasEarlier = first > 0 && first < span.start;
 
     const AccountScope scope{providerId, account, attribution};

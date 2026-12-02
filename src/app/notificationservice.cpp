@@ -1,4 +1,5 @@
 #include "app/notificationservice.h"
+#include "qtstd.h"
 
 #include <QCoreApplication>
 
@@ -9,15 +10,15 @@ QString percent(double value) { return QString::number(value, 'f', 1) + "%"; }
 int NotificationService::notifyBudgets(const Budgets &budgets) {
     int sent = 0;
     for (const Account &account : m_provider.accounts().accounts().all()) {
-        const Report report = m_reports.build(budgets, {account.id, true});
+        const Report report = m_reports.build(budgets, {toQt(account.id), true});
         // The plan-wide reserve, once per window run and level, like a budget.
         for (const WindowState &window : report.windows) {
             const QString state = window.reserveState();
             if (state != "near" && state != "reached")
                 continue;
             const int level = state == "reached" ? 2 : 1;
-            if (!m_log.firstTime(
-                    {account.id + ":reserve", window.spec.id, window.resetsAt, level, m_provider.info().id}))
+            if (!m_log.firstTime({account.id + ":reserve", toStd(window.spec.id), window.resetsAt, level,
+                                  toStd(m_provider.info().id)}))
                 continue;
             const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));
             const QString title =
@@ -28,7 +29,7 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                 QCoreApplication::translate("Daemon", "~%1 of the plan used, the last %2 is held for reserve users; "
                                                       "every other project is blocked once it is reached")
                     .arg(percent(window.current), percent(window.reserve));
-            m_notifier.notify({title, body, level == 2});
+            m_notifier.notify({toStd(title), toStd(body), level == 2});
             ++sent;
         }
         for (const auto &p : report.projects) {
@@ -38,8 +39,8 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                 if (state != "near" && state != "over")
                     continue;
                 const int level = state == "over" ? 2 : 1;
-                if (!m_log.firstTime(
-                        {account.id + ":" + p.path, window.spec.id, window.resetsAt, level, m_provider.info().id}))
+                if (!m_log.firstTime({account.id + ":" + toStd(p.path), toStd(window.spec.id), window.resetsAt, level,
+                                      toStd(m_provider.info().id)}))
                     continue;
                 const QString which = QCoreApplication::translate("Daemon", qPrintable(window.spec.name()));
                 // A project the default budget holds has none of its own: say so.
@@ -53,7 +54,7 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                               .arg(p.name, which);
                 const QString body = QCoreApplication::translate("Daemon", "~%1 of the plan used, budget %2")
                                          .arg(percent(usage.percent), percent(usage.budget));
-                m_notifier.notify({title, body, level == 2});
+                m_notifier.notify({toStd(title), toStd(body), level == 2});
                 ++sent;
             }
         }

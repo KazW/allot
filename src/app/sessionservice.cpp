@@ -7,14 +7,14 @@
 void SessionService::recordSession(const SessionEvent &event, const QString &account) {
     if (event.session.isEmpty() || account.isEmpty())
         return;
-    m_store.recordSession({event.session, account, m_clock.now(), m_provider.info().id});
+    m_store.recordSession({toStd(event.session), toStd(account), m_clock.now(), toStd(m_provider.info().id)});
 }
 
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
     SessionView result;
     QStringList directories;
     for (const QString &directory : event.directories)
-        directories << m_provider.projects().canonical(directory);
+        directories << toQt(m_provider.projects().canonical(toStd(directory)));
     // The transcript's folder names the project exactly; the working
     // directories are the fallback.
     const auto locate = [&] {
@@ -41,19 +41,19 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
 
     // The status line runs in the session's environment, so this is
     // the account whose plan the numbers describe.
-    const QString account = m_provider.accounts().currentAccount();
+    const QString account = toQt(m_provider.accounts().currentAccount());
     const std::int64_t now = m_clock.now();
     recordSession(event, account);
     // The numbers are the headers of this session's last response, so they
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
-    const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
+    const std::int64_t spoke = m_store.lastMessageAt(toStd(m_provider.info().id), toStd(event.session));
     QVector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
         reading.account = toStd(account);
     }
-    m_readings.record(readings);
+    m_readings.record(std::vector<Reading>(readings.begin(), readings.end()));
 
     Budgets budgets;
     m_budgets.load(budgets);
@@ -67,7 +67,7 @@ std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &e
     if (!m_budgets.load(budgets).ok())
         return std::nullopt;
     // Budgets are held against the plan of the account this session runs as.
-    const QString account = m_provider.accounts().currentAccount();
+    const QString account = toQt(m_provider.accounts().currentAccount());
     recordSession(event, account);
     return view(event, budgets, account);
 }

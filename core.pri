@@ -70,6 +70,7 @@ HEADERS += \
      \
     $$PWD/src/runtime.h \
     $$PWD/src/qtstd.h \
+    $$PWD/src/qtjson.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
     $$PWD/src/mcp/mcpserver.h \

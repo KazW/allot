@@ -1,4 +1,5 @@
 #include "domain/week_report.h"
+#include "qtjson.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -33,13 +34,20 @@ QJsonObject WeekReport::toJson() const {
                                 {"tokens", tokensJson(p.tokens)},
                                 {"byModel", models}});
     }
-    QJsonObject o{{"account", account.toJson()},  {"window", window.id},
-                  {"label", window.label},        {"offset", offset},
-                  {"start", iso(start)},          {"end", iso(end)},
-                  {"hasEarlier", hasEarlier},     {"known", known},
-                  {"calibrated", calibrated},     {"percent", maybe(percent)},
-                  {"local", maybe(local)},        {"elsewhere", maybe(elsewhere)},
-                  {"tokens", tokensJson(tokens)}, {"projects", list}};
+    QJsonObject o{{"account", accountJson(account)},
+                  {"window", window.id},
+                  {"label", window.label},
+                  {"offset", offset},
+                  {"start", iso(start)},
+                  {"end", iso(end)},
+                  {"hasEarlier", hasEarlier},
+                  {"known", known},
+                  {"calibrated", calibrated},
+                  {"percent", maybe(percent)},
+                  {"local", maybe(local)},
+                  {"elsewhere", maybe(elsewhere)},
+                  {"tokens", tokensJson(tokens)},
+                  {"projects", list}};
     // Said in words too, for a reader that doesn't look at "known".
     o.insert("note", known ? QJsonValue("Usage only: budgets have no history.")
                            : QJsonValue("The plan's percentage isn't known for this week (no readings of it), so "

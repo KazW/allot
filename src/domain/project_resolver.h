@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QString>
+#include <string>
 
 // Which project a working directory is charged to.
 class ProjectResolver {
@@ -8,5 +8,5 @@ class ProjectResolver {
     virtual ~ProjectResolver() = default;
     // The project path for a directory: a checkout the agent made for a
     // session belongs to the project it came from.
-    [[nodiscard]] virtual QString canonical(const QString &directory) const = 0;
+    [[nodiscard]] virtual std::string canonical(const std::string &directory) const = 0;
 };

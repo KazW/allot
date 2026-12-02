@@ -3,15 +3,17 @@
 
 #include <cstdint>
 
-UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.projectFolders(m_provider.info().id)}; }
+UsageCursor SyncService::cursor() const {
+    return {m_ledger.offsets(), m_ledger.projectFolders(toStd(m_provider.info().id))};
+}
 
 // Everything a provider's source finds is stored as that provider's.
 BatchSink SyncService::sink() {
     return [this](const ScanBatch &found) {
         ScanBatch batch = found;
-        batch.provider = m_provider.info().id;
+        batch.provider = toStd(m_provider.info().id);
         for (Reading &reading : batch.readings)
-            reading.provider = toStd(batch.provider);
+            reading.provider = batch.provider;
         return m_ledger.commit(batch);
     };
 }
@@ -29,11 +31,11 @@ ScanResult SyncService::refresh(const ScanProgress &progress) {
 
 void SyncService::scanUnit(const QString &unit) {
     UsageCursor at = cursor();
-    m_provider.usage().scanUnit(unit, at, sink());
+    m_provider.usage().scanUnit(toStd(unit), at, sink());
 }
 
 int SyncService::importReadings() {
-    return m_readings.import(m_provider.plan(), m_provider.accounts().accounts().primary());
+    return m_readings.import(m_provider.plan(), toQt(m_provider.accounts().accounts().primary()));
 }
 
 int SyncService::importReadingsChangedSince(std::int64_t &seen) {

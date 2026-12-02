@@ -9,6 +9,8 @@
 #include "infra/system/zone.h"
 #include "mcp/mcpserver.h"
 #include "runtime.h"
+#include "qtstd.h"
+#include "qtjson.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -57,11 +59,11 @@ QString when(std::int64_t ms) {
 // --account ID, or whoever this command runs as.
 QString accountArg(const AccountSource &accounts, const QStringList &args) {
     const qsizetype at = args.indexOf("--account");
-    return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : accounts.commandLineAccount();
+    return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : toQt(accounts.commandLineAccount());
 }
 
 QString projectPath(const ProjectResolver &projects, const QString &directory) {
-    return projects.canonical(QDir(directory).absolutePath());
+    return toQt(projects.canonical(toStd(QDir(directory).absolutePath())));
 }
 
 QByteArray readStdin() {
@@ -246,8 +248,8 @@ void printProject(const Report &r, const ProjectUsage &p) {
 }
 
 void printPlan(const Report &r, const ProviderInfo &provider) {
-    out() << "Account   " << r.account.label << (r.account.plan.isEmpty() ? QString() : " (" + r.account.plan + ")")
-          << "\n";
+    out() << "Account   " << toQt(r.account.label)
+          << (r.account.plan.empty() ? QString() : " (" + toQt(r.account.plan) + ")") << "\n";
     const QVector<const WindowState *> shown = r.shownWindows();
     out() << "Plan     ";
     for (const WindowState *w : shown)
@@ -278,8 +280,8 @@ void printPlan(const Report &r, const ProviderInfo &provider) {
 // week has readings and the share of tokens when it has none.
 void printWeek(const WeekReport &w) {
     const auto day = [](std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toString("ddd MMM d HH:mm"); };
-    out() << "Account   " << w.account.label << (w.account.plan.isEmpty() ? QString() : " (" + w.account.plan + ")")
-          << "\n";
+    out() << "Account   " << toQt(w.account.label)
+          << (w.account.plan.empty() ? QString() : " (" + toQt(w.account.plan) + ")") << "\n";
     out() << "Week      " << day(w.start) << " to " << day(w.end) << " ("
           << (w.offset == 0 ? QString("this week")
                             : QString::number(-w.offset) + (w.offset == -1 ? " week back" : " weeks back"))
@@ -328,7 +330,7 @@ int status(const QStringList &args) {
     if (!c.runtime.open())
         return fail(c.runtime.error(), json);
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
-        return fail(loaded.error, json);
+        return fail(toQt(loaded.error), json);
     c.runtime.sync().refresh();
     if (week && !week->current()) {
         const WeekReport w =
@@ -367,7 +369,7 @@ int status(const QStringList &args) {
     if (json) {
         QJsonObject o = r.windowsJson();
         o.insert("directory", QDir(directory).absolutePath());
-        o.insert("account", r.account.toJson());
+        o.insert("account", accountJson(r.account));
         o.insert("project", p ? r.projectJson(*p) : QJsonValue());
         printJson(o);
         return 0;
@@ -403,7 +405,7 @@ int defaultBudget(Runtime &runtime, const QStringList &args, bool json) {
         return fail(edit.error, json);
     Budgets saved;
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail(readBack.error, json);
+        return fail(toQt(readBack.error), json);
     const Budget b = saved.defaultBudget();
     if (json)
         printJson({{"ok", true}, {"default", b.isSet() ? sharesJson(runtime.info(), b) : QJsonValue()}});
@@ -420,7 +422,7 @@ int budget(const QStringList &args) {
     Runtime runtime;
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-        return fail(loaded.error, json);
+        return fail(toQt(loaded.error), json);
 
     if (action == "default")
         return defaultBudget(runtime, args.mid(1), json);
@@ -473,7 +475,7 @@ int budget(const QStringList &args) {
     // The edit is stored by now; a failure to read it back is a separate error.
     Budgets saved;
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail("The budget was saved, but reading it back failed: " + readBack.error, json);
+        return fail("The budget was saved, but reading it back failed: " + toQt(readBack.error), json);
     const Budget b = saved.get(project);
     if (json) {
         QJsonObject o{{"ok", true}, {"project", project}};
@@ -524,7 +526,7 @@ int reserve(const QStringList &args) {
         return fail(edit.error, json);
     Budgets saved;
     if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail(readBack.error, json);
+        return fail(toQt(readBack.error), json);
     const Budget held = saved.reserve();
     QStringList users = saved.reserveUsers();
     users.sort();
@@ -561,7 +563,7 @@ int project(const QStringList &args) {
     Runtime runtime;
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-        return fail(loaded.error, json);
+        return fail(toQt(loaded.error), json);
 
     if (action == "list") {
         if (json) {
@@ -733,16 +735,16 @@ int accounts(const QStringList &args) {
     if (args.contains("--json")) {
         QJsonArray list;
         for (const auto &account : a.all()) {
-            QJsonObject o = account.toJson();
+            QJsonObject o = accountJson(account);
             o.insert("active", account.id == a.active());
             list.append(o);
         }
-        printJson({{"accounts", list}, {"active", a.active()}});
+        printJson({{"accounts", list}, {"active", toQt(a.active())}});
         return 0;
     }
     for (const auto &account : a.all())
-        out() << (account.id == a.active() ? "* " : "  ") << account.id.leftJustified(8)
-              << account.label.leftJustified(10) << account.plan << "\n";
+        out() << (account.id == a.active() ? "* " : "  ") << toQt(account.id).leftJustified(8)
+              << toQt(account.label).leftJustified(10) << toQt(account.plan) << "\n";
     out() << Qt::flush;
     return 0;
 }
