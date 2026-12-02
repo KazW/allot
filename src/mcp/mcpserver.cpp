@@ -37,7 +37,7 @@ const QStringList &versions() {
 // "weekly, daily and monthly": the provider's limits in a sentence.
 QString limitNames(const ProviderInfo &info) {
     QStringList names;
-    names.reserve(info.windows.size());
+    names.reserve(static_cast<qsizetype>(info.windows.size()));
     for (const WindowSpec &w : info.windows)
         names << toQt(w.limitName);
     const QString last = names.takeLast();
@@ -47,7 +47,7 @@ QString limitNames(const ProviderInfo &info) {
 // "`weekly.percent` / `session.percent`": a field of every window.
 QString fields(const ProviderInfo &info, const QString &field) {
     QStringList each;
-    each.reserve(info.windows.size());
+    each.reserve(static_cast<qsizetype>(info.windows.size()));
     for (const WindowSpec &w : info.windows)
         each << toQt(w.id) + "." + field;
     return each.join("` / `");

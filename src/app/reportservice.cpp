@@ -316,7 +316,8 @@ CalibrationData ReportService::calibrationData(const QString &account, const Win
     const QString provider = toQt(m_provider.info().id);
     const AccountScope scope{provider, account, attribution};
     data.readings = loadReadings(m_reader, scope, toQt(window.id), since);
-    for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
+    const auto rows = loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000));
+    for (const Row &r : rows)
         if (window.counts(toStd(r.family)))
             data.samples.append({r.ts, r.family, r.units});
     return data;

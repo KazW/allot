@@ -9,7 +9,7 @@ QString est(double value) { return value < 0 ? QStringLiteral("–") : "~" + pct
 QVector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &report, const ProjectUsage &project) {
     QVector<Ruling> found;
     // Each window can give a budget ruling and a reserve ruling.
-    found.reserve(provider.windows.size() * 2);
+    found.reserve(static_cast<qsizetype>(provider.windows.size()) * 2);
     for (const WindowSpec &w : provider.windows) {
         const WindowUsage u = project.usage(toQt(w.id));
         const WindowState *state = report.window(toQt(w.id));

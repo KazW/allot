@@ -107,7 +107,7 @@ QJsonObject sharesJson(const ProviderInfo &provider, const Budget &budget) {
 
 QStringList windowIds(const ProviderInfo &provider) {
     QStringList ids;
-    ids.reserve(provider.windows.size());
+    ids.reserve(static_cast<qsizetype>(provider.windows.size()));
     for (const WindowSpec &w : provider.windows)
         ids << toQt(w.id);
     return ids;
@@ -131,7 +131,7 @@ QString windowFlags(const ProviderInfo &provider) {
 QString parseShares(const ProviderInfo &provider, const QStringList &args, bool (*valid)(double), const QString &what,
                     QMap<QString, double> *changes) {
     QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
-    wanted.reserve(provider.windows.size());
+    wanted.reserve(static_cast<qsizetype>(provider.windows.size()));
     for (const WindowSpec &w : provider.windows) {
         const qsizetype at = args.indexOf("--" + w.id);
         if (at >= 0)
@@ -180,7 +180,7 @@ void usage() {
     for (const WindowSpec &w : info.windows)
         flags += " [--" + w.id + " N]";
     QStringList ids;
-    ids.reserve(info.windows.size());
+    ids.reserve(static_cast<qsizetype>(info.windows.size()));
     for (const WindowSpec &w : info.windows)
         ids << toQt(w.id);
     const QString p = toQt(info.id);
@@ -227,8 +227,9 @@ void usage() {
 void printProject(const Report &r, const ProjectUsage &p) {
     out() << p.name << "  " << p.path << "\n";
     const qsizetype labelWidth =
-        std::accumulate(r.windows.cbegin(), r.windows.cend(), qsizetype{0},
-                        [](qsizetype width, const WindowState &w) { return std::max(width, toQt(w.spec.label).size()); });
+        std::accumulate(r.windows.cbegin(), r.windows.cend(), qsizetype{0}, [](qsizetype width, const WindowState &w) {
+            return std::max(width, toQt(w.spec.label).size());
+        });
     for (const WindowState &w : r.windows) {
         if (!p.lists(w))
             continue;
@@ -824,7 +825,8 @@ int statusLine() {
     }
     if (r.primary().current >= 0) {
         line += dim + "  · plan";
-        for (const WindowState *w : r.shownWindows())
+        const auto shown = r.shownWindows();
+        for (const WindowState *w : shown)
             line += " " + pct(w->current) + " " + toQt(w->spec.shortLabel);
         line += reset;
     }
