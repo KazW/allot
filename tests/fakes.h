@@ -5,6 +5,7 @@
 // or the clock. Where a port has a real adapter (the SQLite store, the
 // budgets file), the adapter's own tests hold it to the same behavior.
 
+#include "qtstd.h"
 #include "domain/account_source.h"
 #include "domain/integration.h"
 #include "domain/plan_source.h"
@@ -64,8 +65,8 @@ class FakeUsageStore : public UsageStore {
     [[nodiscard]] QVector<ProjectTotal> projectTotals(const QString & /*provider*/) const override {
         QHash<QString, ProjectTotal> totals;
         for (const Message &m : responses) {
-            ProjectTotal &t = totals[m.project];
-            t.project = m.project;
+            ProjectTotal &t = totals[toQt(m.project)];
+            t.project = toQt(m.project);
             t.tokens += m.tokens;
             t.lastActive = std::max(t.lastActive, m.ts);
         }
@@ -75,7 +76,7 @@ class FakeUsageStore : public UsageStore {
     [[nodiscard]] std::int64_t lastMessageAt(const QString & /*provider*/, const QString &session) const override {
         std::int64_t last = 0;
         for (const Message &m : responses)
-            if (m.session == session)
+            if (toQt(m.session) == session)
                 last = std::max(last, m.ts);
         return last;
     }
@@ -90,9 +91,9 @@ class FakeUsageStore : public UsageStore {
     [[nodiscard]] QVector<Reading> readings(const ReadingQuery &query) const override {
         QVector<Reading> found;
         for (const Reading &r : stored) {
-            if (r.provider != query.provider || r.window != query.window || r.ts < query.since)
+            if (toQt(r.provider) != query.provider || toQt(r.window) != query.window || r.ts < query.since)
                 continue;
-            if ((!query.source.isEmpty() && r.source != query.source) || (query.withAccount && r.account.isEmpty())
+            if ((!query.source.isEmpty() && toQt(r.source) != query.source) || (query.withAccount && r.account.empty())
                 || (query.withReset && r.resetsAt <= 0) || (query.atLeast >= 0 && r.percent < query.atLeast))
                 continue;
             found.append(r);

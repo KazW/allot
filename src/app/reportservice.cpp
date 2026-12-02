@@ -2,6 +2,7 @@
 
 #include "app/attribution.h"
 #include "domain/window.h"
+#include "qtstd.h"
 
 #include <QJsonDocument>
 #include <QSet>
@@ -41,7 +42,7 @@ QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std:
                       const Budgets *budgets = nullptr) {
     QVector<Row> rows;
     for (const Message &m : reader.messages(scope.provider, since)) {
-        Row r{m.ts, m.project, m.project, m.family, m.model, m.tokens, 0, m.session};
+        Row r{m.ts, toQt(m.project), toQt(m.project), toQt(m.family), toQt(m.model), m.tokens, 0, toQt(m.session)};
         if (scope.attribution.account(r.session, r.ts) != scope.account)
             continue;
         if (budgets)
@@ -62,11 +63,11 @@ QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &sco
     for (const Reading &r : reader.readings(query)) {
         // A limit message belongs to the account whose schedule its reset
         // matches, whoever the session was before.
-        QString owner = r.account;
+        QString owner = toQt(r.account);
         if (owner.isEmpty() && r.source == Sources::LimitHit)
             owner = scope.attribution.owner(r.resetsAt);
         if (owner.isEmpty())
-            owner = scope.attribution.account(r.session, r.ts);
+            owner = scope.attribution.account(toQt(r.session), r.ts);
         if (owner == scope.account)
             kept.append(r);
     }

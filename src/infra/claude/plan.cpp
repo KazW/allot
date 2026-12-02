@@ -1,4 +1,5 @@
 #include "infra/claude/plan.h"
+#include "qtstd.h"
 
 #include "infra/claude/paths.h"
 #include "infra/time.h"
@@ -33,7 +34,7 @@ QVector<Reading> limitsOf(const QJsonArray &limits, std::int64_t fetched, const 
         const std::int64_t resets = Times::parse(limit.value("resetsAt"));
         if (resets <= 0)
             continue;  // A paused or unknown window says nothing about this one.
-        readings.append({fetched, window, percent, resets, "omarchy", {}, account, {}});
+        readings.append({fetched, toStd(window), percent, resets, "omarchy", {}, toStd(account), {}});
     }
     return readings;
 }
