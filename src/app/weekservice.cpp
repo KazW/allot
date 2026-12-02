@@ -30,12 +30,19 @@ Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, qint6
     return query.week.at > 0 ? Weeks::holding(phase, length, query.week.at) : thisWeek;
 }
 
+// Whose usage is wanted: one account's, of one provider.
+struct AccountScope {
+    const QString &provider;
+    const QString &account;
+    const Attribution &attribution;
+};
+
 // The week's responses from this account, each under the project it counts for now.
-QVector<Row> weekRows(const UsageReader &reader, const QString &provider, const Weeks::Span &span,
-                      const QString &account, const Budgets &budgets, const Attribution &attribution) {
+QVector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, const Weeks::Span &span,
+                      const Budgets &budgets) {
     QVector<Row> rows;
-    for (const Message &m : reader.messages(provider, span.start)) {
-        if (m.ts >= span.end || attribution.account(m.session, m.ts) != account)
+    for (const Message &m : reader.messages(scope.provider, span.start)) {
+        if (m.ts >= span.end || scope.attribution.account(m.session, m.ts) != scope.account)
             continue;
         rows.append({budgets.resolve(m.project), m.family, m.model, m.tokens, m.tokens.units(), m.ts});
     }
@@ -45,11 +52,11 @@ QVector<Row> weekRows(const UsageReader &reader, const QString &provider, const 
 // The week's readings are the ones of the reset that closed it. The plan's
 // level at its end is the highest one: a status line can repeat an older,
 // lower header.
-QVector<Reading> weekReadings(const UsageReader &reader, const QString &provider, const WindowSpec &window,
-                              const Weeks::Span &span, const QString &account, const Attribution &attribution) {
+QVector<Reading> weekReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
+                              const Weeks::Span &span) {
     QVector<Reading> readings;
     ReadingQuery wanted;
-    wanted.provider = provider;
+    wanted.provider = scope.provider;
     wanted.window = window.id;
     wanted.since = span.start;
     for (const Reading &r : reader.readings(wanted)) {
@@ -57,10 +64,10 @@ QVector<Reading> weekReadings(const UsageReader &reader, const QString &provider
             continue;
         QString owner = r.account;
         if (owner.isEmpty() && r.source == Sources::LimitHit)
-            owner = attribution.owner(r.resetsAt);
+            owner = scope.attribution.owner(r.resetsAt);
         if (owner.isEmpty())
-            owner = attribution.account(r.session, r.ts);
-        if (owner == account)
+            owner = scope.attribution.account(r.session, r.ts);
+        if (owner == scope.account)
             readings.append(r);
     }
     return readings;
@@ -174,8 +181,9 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     const qint64 first = m_reader.firstMessageAt(providerId);
     report.hasEarlier = first > 0 && first < span.start;
 
-    const QVector<Row> rows = weekRows(m_reader, providerId, span, account, budgets, attribution);
-    const QVector<Reading> readings = weekReadings(m_reader, providerId, window, span, account, attribution);
+    const AccountScope scope{providerId, account, attribution};
+    const QVector<Row> rows = weekRows(m_reader, scope, span, budgets);
+    const QVector<Reading> readings = weekReadings(m_reader, scope, window, span);
     report.known = !readings.isEmpty();
     for (const Reading &r : readings)
         report.percent = std::max(report.percent, r.percent);

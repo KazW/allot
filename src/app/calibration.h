@@ -46,6 +46,12 @@ struct Check {
     double predicted = -1;
     int trainedOn = 0;
 };
+// How small a step still counts: `minStep` to build one (see fit), `minimum`
+// to be held out and predicted.
+struct StepLimits {
+    double minStep;
+    double minimum;
+};
 QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
-                             const QVector<Sample> &samples, double minStep, double minimum);
+                             const QVector<Sample> &samples, const StepLimits &limits);
 }
