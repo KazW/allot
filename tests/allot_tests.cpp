@@ -27,7 +27,9 @@
 #include "app/syncservice.h"
 #include "app/weekservice.h"
 #include "domain/budgets.h"
+#include "domain/contract.h"
 #include "domain/week.h"
+#include "death.h"
 #include "fakes.h"
 #include "infra/claude/accounts.h"
 #include "infra/claude/provider.h"
@@ -3273,6 +3275,23 @@ class AllotTests : public QObject {
         QVERIFY(!json.contains("otherTools"));
         status.parts[1].done = true;
         QVERIFY(status.connected());
+    }
+
+    void anExpectationThatHoldsDoesNothing() {
+        const int items = 3;
+        ALLOT_EXPECT(items == 3);
+        const Death death = runForDeath([&] { ALLOT_EXPECT(items > 0); });
+        QVERIFY(death.exitedClean);
+        QVERIFY(death.err.empty());
+    }
+
+    void aViolatedExpectationAbortsAndNamesItself() {
+        const int items = 3;
+        const Death death = runForDeath([&] { ALLOT_EXPECT(items > 5); });
+        QVERIFY(death.aborted);
+        QVERIFY(!death.exitedClean);
+        QVERIFY(death.err.find("assertion failed: items > 5") != std::string::npos);
+        QVERIFY(death.err.find("allot_tests.cpp:") != std::string::npos);
     }
 };
 }  // namespace

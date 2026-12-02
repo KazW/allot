@@ -19,6 +19,7 @@ HEADERS += \
     $$PWD/src/infra/claude/models.h \
     $$PWD/src/infra/claude/provider.h \
     $$PWD/src/infra/sqlite/store.h \
+    $$PWD/src/domain/contract.h \
     $$PWD/src/domain/usage.h \
     $$PWD/src/domain/reading.h \
     $$PWD/src/domain/provider.h \
@@ -80,6 +81,7 @@ SOURCES += \
     $$PWD/src/infra/claude/models.cpp \
     $$PWD/src/infra/claude/provider.cpp \
     $$PWD/src/infra/sqlite/store.cpp \
+    $$PWD/src/domain/contract.cpp \
     $$PWD/src/domain/usage.cpp \
     $$PWD/src/domain/fit.cpp \
     $$PWD/src/domain/account.cpp \

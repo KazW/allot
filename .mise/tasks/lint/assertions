@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+#MISE description="Report assertion density in the core (src/domain, src/app): ALLOT_EXPECT per non-trivial function; fails below 2.0 only with ALLOT_ASSERTIONS_GATE=1"
+#MISE depends=["lint:compdb"]
+set -euo pipefail
+
+# docs/code-standards.md, section 5.4. A function is non-trivial when its body
+# has more than 5 lines after dropping braces, blank lines and comments. The
+# density is the ALLOT_EXPECT uses in non-trivial functions over the number of
+# non-trivial functions. Function extents and uses come from the compiler's
+# AST (clang-query dumps every function definition in the core), not a regex:
+# an use is a call to allot::contractViolated, which the macro expands to.
+#
+# Until the core reaches the target this reports and exits 0; with
+# ALLOT_ASSERTIONS_GATE=1 it fails below ALLOT_ASSERTIONS_TARGET (default 2.0).
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+target="${ALLOT_ASSERTIONS_TARGET:-2.0}"
+
+mapfile -t sources < <(find "$PWD/src/domain" "$PWD/src/app" -name '*.cpp' | sort)
+# ALLOT_ASSERTIONS_DUMP=FILE keeps the raw AST dump there, to debug the counting.
+dump="${ALLOT_ASSERTIONS_DUMP:-$(mktemp)}"
+[[ -n ${ALLOT_ASSERTIONS_DUMP:-} ]] || trap 'rm -f "$dump"' EXIT
+clang-query -p build/compdb "${sources[@]}" \
+  -c 'set output dump' \
+  -c 'match functionDecl(isDefinition(), unless(isImplicit()), isExpansionInFileMatching("src/(domain|app)/"))' \
+  >"$dump" || { echo "lint:assertions: clang-query failed; the count would be partial" >&2; exit 1; }
+grep -q '^Match #' "$dump" || { echo "lint:assertions: clang-query found no function definitions" >&2; exit 1; }
+
+report="$(awk -v root="$root" -v target="$target" '
+  # Source lines b..e that are code: not blank, not only braces, not comment.
+  function codeLines(file, b, e, col,    i, n, line, code, inBlock) {
+    if (!(file in loaded)) {
+      count = 0
+      while ((getline line < file) > 0) lines[file, ++count] = line
+      close(file)
+      loaded[file] = count
+    }
+    n = 0; inBlock = 0
+    for (i = b; i <= e; i++) {
+      line = lines[file, i]
+      if (i == b && col > 1) line = substr(line, col)
+      # Drop comment text, keeping any code around a block comment.
+      code = ""
+      while (line != "") {
+        if (inBlock) {
+          if (!match(line, /\*\//)) break
+          line = substr(line, RSTART + 2); inBlock = 0
+        } else if (match(line, /\/\*|\/\//)) {
+          code = code substr(line, 1, RSTART - 1)
+          if (substr(line, RSTART, 2) == "//") break
+          line = substr(line, RSTART + 2); inBlock = 1
+        } else { code = code line; break }
+      }
+      sub(/^[ \t]+/, "", code); sub(/[ \t]+$/, "", code)
+      if (code == "" || code ~ /^[{};]+$/) continue
+      n++
+    }
+    return n
+  }
+  function finish(   suffix, key, body) {
+    if (!pending) return
+    pending = 0
+    if (!(bodyBegin > 0)) return
+    key = file ":" startLine
+    if (key in seen) return
+    seen[key] = 1
+    # A lambda (or local class) inside a function is part of that function:
+    # its extent is already inside one seen earlier, and its uses are in the
+    # enclosing dump.
+    for (k = 1; k <= nIntervals[file]; k++)
+      if (startLine > from[file, k] && startLine <= to[file, k]) return
+    nIntervals[file]++
+    from[file, nIntervals[file]] = startLine
+    to[file, nIntervals[file]] = bodyEnd
+    if (codeLines(path, bodyBegin, bodyEnd, bodyCol) <= 5) return
+    perFile[file, "n"]++
+    perFile[file, "x"] += uses
+    files[file] = 1
+    total++; expects += uses
+    if (uses == 0) printf "NONE\t%s:%d\t%s\n", file, startLine, name
+  }
+  # Walk the loc tokens of a dump line, keeping the running line number.
+  function scan(text, which,    rest, tok, got, first) {
+    rest = text; first = ""; firstCol = 0
+    while (match(rest, /(line|col|[^ <>,:]+):[0-9]+(:[0-9]+)?/)) {
+      tok = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
+      split(tok, p, ":")
+      if (tok ~ /^col:/) { if (first == "") { first = cur; firstCol = p[2] } continue }
+      if (tok ~ /^line:/) { cur = p[2]; if (first == "") { first = cur; firstCol = p[3] } continue }
+      curFile = p[1]; cur = p[2]; if (first == "") { first = cur; firstCol = p[3] }
+    }
+    return first
+  }
+  /^(FunctionDecl|CXXMethodDecl|CXXConstructorDecl|CXXDestructorDecl|CXXConversionDecl) / {
+    finish()
+    pending = 1; uses = 0; delete counted; bodyBegin = 0; bodyEnd = 0; cur = 0; curFile = ""
+    head = $0
+    inner = substr(head, index(head, "<") + 1); inner = substr(inner, 1, index(inner, ">") - 1)
+    split(inner, parts, ":"); file = parts[1]
+    cur = 0
+    startLine = scan(inner)
+    rest = substr(head, index(head, ">") + 1)
+    decl = substr(rest, 1, index(rest, "\x27") - 1)
+    scan(decl)
+    name = "?"
+    n = split(decl, words, " ")
+    for (i = 1; i <= n; i++)
+      if (words[i] !~ /^(line|col):/ && words[i] !~ /^(used|referenced|invalid|primary|implicit)$/) { name = words[i]; break }
+    suffix = file; sub(/^.*\/src\//, "src/", suffix); path = root "/" suffix; file = suffix
+    next
+  }
+  pending {
+    line = $0
+    if (line ~ /^[|` ]-CompoundStmt /) {
+      # The body is the last direct CompoundStmt child; keep overwriting.
+      if (match(line, /<[^>]*>/)) {
+        r = substr(line, RSTART + 1, RLENGTH - 2)
+        savedCur = cur; b = scan(r); e = cur
+        bodyBegin = b; bodyEnd = e; bodyCol = firstCol
+      }
+      next
+    }
+    if (match(line, /<[^>]*>/)) scan(substr(line, RSTART + 1, RLENGTH - 2))
+    # A lambda body is dumped under its call operator and its LambdaExpr: the
+    # same node twice, so each node address counts once.
+    if (line ~ /Function 0x[0-9a-f]+ .contractViolated. / && match(line, /DeclRefExpr 0x[0-9a-f]+/)) {
+      node = substr(line, RSTART + 12, RLENGTH - 12)
+      if (!(node in counted)) { counted[node] = 1; uses++ }
+    }
+    next
+  }
+  END {
+    finish()
+    for (f in files) printf "FILE\t%s\t%d\t%d\n", f, perFile[f, "n"], perFile[f, "x"]
+    printf "TOTAL\t%d\t%d\n", total, expects
+  }
+' "$dump")"
+
+echo "assertion density, non-trivial functions in src/domain and src/app"
+echo "-----------------------------------------------------------------"
+printf '%s\n' "$report" | awk -F'\t' '$1 == "FILE" { d = ($3 ? $4 / $3 : 0); printf "  %-34s %4d functions %4d expects  %.2f\n", $2, $3, $4, d }' | sort
+total="$(printf '%s\n' "$report" | awk -F'\t' '$1 == "TOTAL" { print $2 }')"
+expects="$(printf '%s\n' "$report" | awk -F'\t' '$1 == "TOTAL" { print $3 }')"
+density="$(awk -v n="$total" -v x="$expects" 'BEGIN { printf "%.2f", (n ? x / n : 0) }')"
+echo
+echo "functions without an ALLOT_EXPECT:"
+printf '%s\n' "$report" | awk -F'\t' '$1 == "NONE" { printf "  %s  %s\n", $2, $3 }' | sort
+echo
+echo "density: $density ALLOT_EXPECT per non-trivial function ($expects over $total), target $target"
+if awk -v n="$total" -v x="$expects" -v t="$target" 'BEGIN { exit !((n ? x / n : 0) < t) }'; then
+  if [[ ${ALLOT_ASSERTIONS_GATE:-0} == 1 ]]; then
+    echo "lint:assertions: below the target" >&2
+    exit 1
+  fi
+  echo "(report only: set ALLOT_ASSERTIONS_GATE=1 to fail below the target)"
+fi
