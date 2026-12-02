@@ -53,6 +53,20 @@ Item {
     check("caps the segments", capped.slices.filter(function(s) { return s.kind === "project" }).length === Model.MaxProjects
           && capped.slices.some(function(s) { return s.kind === "other" }))
 
+    // A project with its own budget and no use yet is listed at 0% before work
+    // starts, with no segment; one held only by the default budget is not.
+    function budgeted(name, kind) {
+      return { name: name, path: "/w/" + name, weekly: { percent: 0, budget: 10, budgetKind: kind, state: "ok" } }
+    }
+    var fresh = { weekly: { known: true, percent: 30 },
+                  projects: [project("a", 30), budgeted("planned", "own"), budgeted("capped", "default")] }
+    var withFresh = Model.slices(fresh, "weekly")
+    var freshKinds = withFresh.slices.map(function(s) { return s.kind + ":" + (s.name || "") }).join(",")
+    check("a budgeted project with no use is listed at 0%", freshKinds === "project:a,project:planned,left:")
+    check("it takes no segment", withFresh.slices[1].share === 0 && withFresh.slices[1].unused === true
+          && withFresh.slices[1].budget === 10)
+    check("the pie is still whole", near(withFresh.slices.reduce(function(sum, s) { return sum + s.share }, 0), 100))
+
     // The window passes its projects as a Qt list: array-like, not an Array.
     var listLike = { weekly: { known: true, percent: 10 }, projects: { length: 1, 0: project("a", 10) } }
     check("takes array-like project lists", Model.slices(listLike, "weekly").slices[0].name === "a")

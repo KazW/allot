@@ -118,6 +118,11 @@ once per window like budget alerts. Merged projects count as a reserve user
 when the target or any project merged into it is one, the same way a merged
 budget is found.
 
+In the window, D opens the default budget and the reserve (with the reserve
+users, which E also toggles for the selected project) and A adds a folder
+that has no usage yet; the plan row marks where the reserve begins. All of it
+undoes with Ctrl+Z.
+
 Everything is kept in `budgets.json` beside the budgets (`"default"`,
 `"reserve"`, `"reserveUsers"`); files from before read unchanged.
 
@@ -213,10 +218,13 @@ it off.
 | ↑ ↓ / J K | Select a project |
 | Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |
+| A | Add a project with no usage yet (type its folder, or Ctrl+O to pick it) and budget it |
+| D | Default budget, reserve and reserve users |
+| E | Let the selected project use the plan's reserve, or stop it |
 | N | Name the selected project (empty: the folder's name) |
 | M | Merge it into another project |
 | U | Split a merged project back out |
-| Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget, name, or merge change |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget, reserve, name, or merge change |
 | R | Refresh now |
 | C | Connect Claude Code |
 | ? | Show every shortcut |

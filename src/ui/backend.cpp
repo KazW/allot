@@ -6,6 +6,9 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
+#include <QUrl>
 #include <QJsonArray>
 #include <QLocale>
 #include <QMetaObject>
@@ -27,6 +30,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     m_timer.start();
     m_account = m_runtime.provider().accounts().accounts().active();
     refreshIntegration();
+    loadLimits();
     refresh();
 }
 
@@ -132,6 +136,7 @@ void Backend::apply(const QJsonObject &report) {
         windows.append(window.toVariantMap());
     }
     m_windows = windows;
+    loadLimits();
     m_loaded = true;
     emit reportChanged();
 }
@@ -165,6 +170,7 @@ bool Backend::finish(const BudgetEdit &edit) {
         return true;
     m_history.record(edit.before);
     emit historyChanged();
+    loadLimits();
     refresh();
     return true;
 }
@@ -178,6 +184,58 @@ bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
         changed.insert(it.key(), share > 0 ? share : -1);
     }
     return finish(m_runtime.budgets().changeShares(project, changed));
+}
+
+void Backend::loadLimits() {
+    Budgets budgets;
+    if (!m_runtime.budgets().load(budgets).ok())
+        return;
+    const auto shares = [](const Budget &budget) {
+        QVariantMap map;
+        for (auto it = budget.shares.begin(); it != budget.shares.end(); ++it)
+            map.insert(it.key(), it.value());
+        return map;
+    };
+    QStringList users = budgets.reserveUsers();
+    users.sort();
+    const QVariantMap limits{
+        {"default", shares(budgets.defaultBudget())}, {"reserve", shares(budgets.reserve())}, {"reserveUsers", users}};
+    if (limits != m_limits) {
+        m_limits = limits;
+        emit limitsChanged();
+    }
+}
+
+bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &reserveShares) {
+    const auto changes = [](const QVariantMap &shares) {
+        QMap<QString, double> changed;
+        for (auto it = shares.begin(); it != shares.end(); ++it) {
+            const double share = it.value().toDouble();
+            changed.insert(it.key(), share > 0 ? share : -1);
+        }
+        return changed;
+    };
+    return finish(m_runtime.budgets().changeLimits(changes(defaultShares), changes(reserveShares)));
+}
+
+bool Backend::setReserveUser(const QString &project, bool allowed) {
+    return finish(m_runtime.budgets().setReserveUser(project, allowed));
+}
+
+QString Backend::projectFolder(const QString &text) {
+    QString path = text.trimmed();
+    if (path.startsWith("file://"))
+        path = QUrl(path).toLocalFile();
+    if (path == "~" || path.startsWith("~/"))
+        path = QDir::homePath() + path.mid(1);
+    if (path.isEmpty())
+        return {};
+    const QFileInfo info(path);
+    if (!info.isDir()) {
+        emit message(tr("%1 isn't a folder.").arg(path));
+        return {};
+    }
+    return m_runtime.provider().projects().canonical(info.absoluteFilePath());
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }
@@ -204,6 +262,7 @@ void Backend::undo() {
     if (!edit.ok())
         setProblem(edit.error);
     emit historyChanged();
+    loadLimits();
     refresh();
 }
 
@@ -214,6 +273,7 @@ void Backend::redo() {
     if (!edit.ok())
         setProblem(edit.error);
     emit historyChanged();
+    loadLimits();
     refresh();
 }
 

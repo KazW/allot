@@ -89,6 +89,21 @@ BudgetEdit BudgetService::clearReserve() {
     });
 }
 
+BudgetEdit BudgetService::changeLimits(const QMap<QString, double> &defaultShares,
+                                       const QMap<QString, double> &reserveShares) {
+    return edit([&](Budgets &b) {
+        Budget budget = b.defaultBudget();
+        for (auto it = defaultShares.begin(); it != defaultShares.end(); ++it)
+            budget.setShare(it.key(), it.value());
+        b.setDefaultBudget(budget);
+        Budget reserve = b.reserve();
+        for (auto it = reserveShares.begin(); it != reserveShares.end(); ++it)
+            reserve.setShare(it.key(), it.value());
+        b.setReserve(reserve);
+        return QString();
+    });
+}
+
 BudgetEdit BudgetService::setReserveUser(const QString &project, bool allowed) {
     return edit([&](Budgets &b) {
         if (b.merges().contains(project))

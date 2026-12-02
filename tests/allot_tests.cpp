@@ -2657,6 +2657,17 @@ class AllotTests : public QObject {
         QVERIFY(history.redo().ok());
         QVERIFY(loadBudgets(b, path));
         QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        // The window sets both at once: one change, one undo step.
+        BudgetHistory window(service);
+        window.record(service.changeLimits({{"weekly", 8}}, {{"weekly", 20}}).before);
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 8.0);
+        QCOMPARE(b.reserve().share("weekly"), 20.0);
+        QVERIFY(window.undo().ok());
+        QVERIFY(!window.canUndo());
+        QVERIFY(loadBudgets(b, path));
+        QCOMPARE(b.defaultBudget().share("weekly"), 5.0);
+        QVERIFY(!b.reserve().isSet());  // as it was before: only the default came back with the redo
         // Out-of-range values in a hand-edited file are dropped.
         write(path, R"({"default":{"weekly":0,"session":150},"reserve":{"weekly":100,"session":12}})");
         QVERIFY(loadBudgets(b, path));

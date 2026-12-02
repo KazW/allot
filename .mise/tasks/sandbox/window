@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Open the window offscreen in a sandbox, fail on any QML warning; --shot FILE saves a screenshot: mise run sandbox:window -- [--name N] [--bin PATH] [--seed DIR] [--shot FILE]"
+#MISE description="Open the window offscreen in a sandbox, fail on any QML warning; --shot FILE saves a screenshot: mise run sandbox:window -- [--name N] [--bin PATH] [--seed DIR] [--open limits|add|budget] [--shot FILE]"
 #MISE depends=["build"]
 set -euo pipefail
 
@@ -7,10 +7,11 @@ set -euo pipefail
 # seconds (the ALLOT_SCREENSHOT hook in main.cpp grabs it and quits), and any
 # Qt warning or error on stderr fails the task.
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
-shot="" pass=()
+shot="" open="" pass=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
+    --open) open="${2:?--open needs limits, add or budget}"; shift 2 ;;
     --name | --bin | --seed) pass+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
     --) shift; break ;;
     *) echo "sandbox:window: unknown argument $1" >&2; exit 1 ;;
@@ -24,6 +25,8 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 # Typed messages, so a warning is caught whatever its wording.
 export QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 ALLOT_SCREENSHOT="$scratch/shot.png"
+# --open NAME: the window shows that panel (see Backend::screenshotOpen) before the capture.
+[[ -z $open ]] || export ALLOT_SCREENSHOT_OPEN="$open"
 export QT_MESSAGE_PATTERN='QTMSG[%{type}] %{message}'
 limit="${ALLOT_WINDOW_TIMEOUT:-20}"
 status=0

@@ -11,10 +11,16 @@ file="$(transcript "$project" s1 msg_1 30 4000)"
 statusline_input "$project" "$file" 20 10 | allot statusline >/dev/null
 allot budget set "$project" --weekly 30 >/dev/null
 
-status=0
-QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 QT_MESSAGE_PATTERN='QTMSG[%{type}] %{message}' \
-  ALLOT_SCREENSHOT="$sandbox/shot.png" timeout -k 2 30 "$ALLOT_BIN" open 2>"$sandbox/stderr" || status=$?
-((status == 0)) || fail "the window exited $status: $(head -c 400 "$sandbox/stderr")"
-[[ -s $sandbox/shot.png ]] || fail "the window saved no screenshot"
-problems="$(sandbox_qt_problems <"$sandbox/stderr")"
-[[ -z $problems ]] || fail "the window warned: $problems"
+# The default budget, the reserve (reached here) and a reserve user show too,
+# and so does each panel, without a warning.
+echo '{"projects":{"'"$project"'":{"weekly":30},"'"$sandbox"'/work/planned":{"weekly":8}},"default":{"weekly":5},"reserve":{"weekly":10},"reserveUsers":["'"$sandbox"'/work/infra"]}' >"$ALLOT_CONFIG_DIR/budgets.json"
+
+for open in "" limits add budget; do
+  status=0
+  QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 QT_MESSAGE_PATTERN='QTMSG[%{type}] %{message}' \
+    ALLOT_SCREENSHOT_OPEN="$open" ALLOT_SCREENSHOT="$sandbox/shot.png" timeout -k 2 30 "$ALLOT_BIN" open 2>"$sandbox/stderr" || status=$?
+  ((status == 0)) || fail "the window ${open:+with $open }exited $status: $(head -c 400 "$sandbox/stderr")"
+  [[ -s $sandbox/shot.png ]] || fail "the window ${open:+with $open }saved no screenshot"
+  problems="$(sandbox_qt_problems <"$sandbox/stderr")"
+  [[ -z $problems ]] || fail "the window ${open:+with $open }warned: $problems"
+done
