@@ -44,7 +44,9 @@ struct AccountScope {
 std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
                           const Budgets *budgets = nullptr) {
     std::vector<Row> rows;
-    for (const Message &m : reader.messages(scope.provider, since)) {
+    const auto messages = reader.messages(scope.provider, since);
+    rows.reserve(messages.size());
+    for (const Message &m : messages) {
         Row r{m.ts,
               m.project,
               m.project,

@@ -42,7 +42,9 @@ struct AccountScope {
 std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, Weeks::Span span,
                           const Budgets &budgets) {
     std::vector<Row> rows;
-    for (const Message &m : reader.messages(scope.provider, span.start)) {
+    const auto messages = reader.messages(scope.provider, span.start);
+    rows.reserve(messages.size());
+    for (const Message &m : messages) {
         if (m.ts >= span.end || scope.attribution.account(m.session.value_or(""), m.ts) != scope.account)
             continue;
         rows.push_back({budgets.resolve(m.project), m.family.value_or(""), m.model.value_or(""), m.tokens,
@@ -62,6 +64,7 @@ std::vector<Reading> weekReadings(const UsageReader &reader, const AccountScope 
     wanted.window = window.id;
     wanted.since = span.start;
     const auto rList = reader.readings(wanted);
+    readings.reserve(rList.size());
     for (const Reading &r : rList) {
         if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
             continue;

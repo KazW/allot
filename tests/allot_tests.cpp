@@ -494,6 +494,11 @@ class AllotTests : public QObject {
         QCOMPARE(Times::parse(QJsonValue(-1e300)), std::int64_t(0));
         QCOMPARE(Times::parse(QJsonValue(QStringLiteral("1e300"))), std::int64_t(0));
         QCOMPARE(Times::parse(QJsonValue(1700000000)), std::int64_t(1700000000000));
+        // The int64 edge: the last milliseconds that fit, and the first that don't.
+        QCOMPARE(Times::parse(QJsonValue(9.0e18)), std::int64_t(9000000000000000000LL));
+        QCOMPARE(Times::parse(QJsonValue(9.3e18)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(-9.3e18)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(std::numeric_limits<double>::max())), std::int64_t(0));
     }
 
     void readsLimitMessages() {
