@@ -89,13 +89,10 @@ constexpr int Contradictors = 3;
 }
 }
 
-std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength) {
-    // Readings come from outside (plan, transcripts, stored rows): one with a
-    // number that can't be real is skipped, not trusted.
-    readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading &r) { return !r.plausible(); }),
-                   readings.end());
-    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
-    ALLOT_EXPECT(windowLength > 0);
+namespace {
+// One pass over readings already sorted by time: each is judged against the
+// set as it stands.
+std::vector<Reading> credibleOnce(const std::vector<Reading> &readings, std::int64_t windowLength) {
     // Foreign readings only give way when the window has readings of its own:
     // a window known only by early ones keeps them (the first anchors it).
     const auto ownsWindow = [&](const Reading &r) {
@@ -109,6 +106,28 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
         if (!contradicted(readings, i) && !(predatesItsWindow(readings[i], windowLength) && ownsWindow(readings[i])))
             kept.push_back(readings[i]);
     return kept;
+}
+}
+
+std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength) {
+    // Readings come from outside (plan, transcripts, stored rows): one with a
+    // number that can't be real is skipped, not trusted.
+    readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading &r) { return !r.plausible(); }),
+                   readings.end());
+    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+    ALLOT_EXPECT(windowLength > 0);
+    // Setting one reading aside can leave another contradicted (or alone in a
+    // window), so passes repeat until nothing more goes: the result is its own
+    // fixed point, and filtering it again, as the report and the fit both do,
+    // changes nothing. Each pass removes at least one reading or ends the loop.
+    const std::size_t passes = readings.size();
+    for (std::size_t pass = 0; pass < passes; ++pass) {
+        std::vector<Reading> next = credibleOnce(readings, windowLength);
+        if (next.size() == readings.size())
+            break;
+        readings = std::move(next);
+    }
+    return readings;
 }
 
 std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength) {

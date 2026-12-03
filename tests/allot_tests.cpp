@@ -532,6 +532,29 @@ class AllotTests : public QObject {
         QCOMPARE(Calibration::credible(late, Week).size(), late.size());
     }
 
+    // Filtering what was already filtered changes nothing, however the
+    // readings are laid out: the report and the fit each filter, and must keep
+    // the same ones. Here the first 12 is backed by the second until the three
+    // 7s set the second aside.
+    void filteringIsStable() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t t = reset - Week + (10 * Hour);
+        const std::vector<double> levels{12, 12, 7, 7, 7};
+        std::vector<Reading> readings;
+        readings.reserve(levels.size());
+        std::int64_t at = t;
+        for (const double level : levels) {
+            Reading r = reading(at, "weekly", level, reset, "statusline");
+            r.session = QString("s%1").arg(readings.size()).toStdString();
+            readings.push_back(r);
+            at += Minute;
+        }
+        const std::vector<Reading> once = Calibration::credible(readings, Week);
+        const std::vector<Reading> twice = Calibration::credible(once, Week);
+        QCOMPARE(twice.size(), once.size());
+        QCOMPARE(once.size(), 3);
+    }
+
     // The fit on a week whose readings include both of those must find the
     // rate of the week, not a rate dragged down by one step that spans a
     // week of other usage.
