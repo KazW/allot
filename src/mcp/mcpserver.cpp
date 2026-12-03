@@ -5,6 +5,7 @@
 #include "domain/budgets.h"
 #include "domain/week.h"
 #include "infra/paths.h"
+#include "infra/system/heap.h"
 #include "infra/system/zone.h"
 #include "runtime.h"
 #include "qtstd.h"
@@ -325,6 +326,9 @@ int McpServer::run() {
         if (response.isEmpty())
             continue;
         const QByteArray out = QJsonDocument(response).toJson(QJsonDocument::Compact) + "\n";
+        // Before the answer, not after: a client that has its answer may look
+        // at (or wait for) the server's size, and the pages are free by now.
+        releaseFreedMemory();
         if (log.isOpen())
             log.write("< " + out), log.flush();
         // A client that went away shows as the end of its input on the next read.

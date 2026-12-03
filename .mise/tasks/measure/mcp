@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="Measure the MCP server's private memory over many requests on a seeded history: mise run measure:mcp -- [--calls N] [--bin PATH]"
+#MISE depends=["build"]
+set -euo pipefail
+
+# Runs tests/soak/mcp.sh (inside the sandbox of tests/cli/lib.bash) and prints
+# the curve: requests answered against private memory (Pss_Anon + Swap).
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+export ALLOT_BIN="$root/build/app/allot"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --calls) export ALLOT_SOAK_CALLS="${2:?--calls needs a number}"; shift 2 ;;
+    --bin) ALLOT_BIN="$(realpath -- "${2:?--bin needs a path}")"; export ALLOT_BIN; shift 2 ;;
+    --) shift ;;
+    *) echo "measure:mcp: unknown argument $1" >&2; exit 1 ;;
+  esac
+done
+bash "$root/tests/soak/mcp.sh"
