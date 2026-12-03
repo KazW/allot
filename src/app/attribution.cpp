@@ -1,5 +1,7 @@
 #include "app/attribution.h"
 
+#include "domain/contract.h"
+
 #include <algorithm>
 #include <iterator>
 #include <cstdint>
@@ -12,6 +14,9 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
                          const AccountSource &accounts)
     : m_primary(accounts.accounts().primary()), m_provider(provider.id), m_window(provider.primary().id),
       m_length(provider.primary().length) {
+    // A window length divides reset times (owner), and a provider declares a window.
+    ALLOT_EXPECT(!provider.windows.empty());
+    ALLOT_EXPECT(m_length > 0);
     for (const auto &[session, spans] : accounts.sessionSpans())
         for (const SessionSpan &span : spans)
             m_spans[session].push_back({span.since, span.account});
@@ -27,6 +32,11 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
     learnSchedules(reader, source);
     learnBirths();
     learnLimitHits(reader);
+    // Whatever order the records came in, each session's spans are in time order.
+    ALLOT_EXPECT(std::all_of(m_spans.cbegin(), m_spans.cend(), [](const auto &entry) {
+        return std::is_sorted(entry.second.cbegin(), entry.second.cend(),
+                              [](const Seen &x, const Seen &y) { return x.since < y.since; });
+    }));
 }
 
 void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &source) {
@@ -35,6 +45,8 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
     // message names its account by the reset alone. That pins the session to
     // the account at that moment, and the account can't answer anyone until
     // the reset.
+    ALLOT_EXPECT(m_phase.empty());
+    ALLOT_EXPECT(m_length > 0);
     ReadingQuery scheduled;
     scheduled.provider = m_provider;
     scheduled.window = m_window;
@@ -50,6 +62,7 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
 }
 
 void Attribution::learnBirths() {
+    ALLOT_EXPECT(m_born.empty());
     // An account can't have answered before it existed.
     for (const auto &[session, list] : m_spans)
         for (const auto &span : list) {
@@ -59,9 +72,13 @@ void Attribution::learnBirths() {
             if (born == m_born.end() || span.since < born->second)
                 m_born.insert_or_assign(span.account, span.since);
         }
+    // The primary account is the one that was always there.
+    ALLOT_EXPECT(m_born.count(m_primary) == 0);
 }
 
 void Attribution::learnLimitHits(const UsageReader &reader) {
+    // Last of the steps: it needs the schedules, and nothing was exhausted yet.
+    ALLOT_EXPECT(m_exhausted.empty());
     ReadingQuery hits;
     hits.provider = m_provider;
     hits.window = m_window;
@@ -76,15 +93,24 @@ void Attribution::learnLimitHits(const UsageReader &reader) {
     }
     for (auto &[session, list] : m_spans)
         std::stable_sort(list.begin(), list.end(), [](const Seen &x, const Seen &y) { return x.since < y.since; });
+    // An account is only listed as exhausted with a hit to show for it, and no session has an empty list.
+    ALLOT_EXPECT(
+        std::all_of(m_exhausted.cbegin(), m_exhausted.cend(), [](const auto &entry) { return !entry.second.empty(); }));
+    ALLOT_EXPECT(
+        std::all_of(m_spans.cbegin(), m_spans.cend(), [](const auto &entry) { return !entry.second.empty(); }));
 }
 
 std::string Attribution::owner(std::int64_t resetsAt) const {
     const std::int64_t week = m_length;
     const std::int64_t slack = 2LL * 3600 * 1000;
+    // The length divides below.
+    ALLOT_EXPECT(week > 0);
     for (const auto &[holder, start] : m_phase) {
         std::int64_t offset = (resetsAt - start) % week;
         if (offset < 0)
             offset += week;
+        // How far into the week the reset falls.
+        ALLOT_EXPECT(offset >= 0 && offset < week);
         if (offset < slack || week - offset < slack)
             return holder;
     }
@@ -93,11 +119,14 @@ std::string Attribution::owner(std::int64_t resetsAt) const {
 
 bool Attribution::available(const std::string &candidate, std::int64_t ts) const {
     const auto born = m_born.find(candidate);
+    // The primary account has no birth: it existed before any of the records.
+    ALLOT_EXPECT(candidate != m_primary || born == m_born.end());
     if (born != m_born.end() && ts < born->second)
         return false;
     const auto exhausted = m_exhausted.find(candidate);
     if (exhausted == m_exhausted.end())
         return true;
+    ALLOT_EXPECT(!exhausted->second.empty());
     return std::none_of(
         exhausted->second.begin(), exhausted->second.end(),
         [ts](std::pair<std::int64_t, std::int64_t> span) { return ts > span.first && ts < span.second; });
@@ -107,6 +136,10 @@ std::string Attribution::account(const std::string &session, std::int64_t ts) co
     static const std::vector<Seen> none;
     const auto found = m_spans.find(session);
     const std::vector<Seen> &spans = found != m_spans.end() ? found->second : none;
+    // The latest span that has begun is the last one that has, so the list is in time order.
+    ALLOT_EXPECT(
+        std::is_sorted(spans.cbegin(), spans.cend(), [](const Seen &x, const Seen &y) { return x.since < y.since; }));
+    ALLOT_EXPECT(found == m_spans.end() || !spans.empty());
     // The latest account the session was seen running as, unless that
     // account had already hit its weekly limit: then the response came from
     // another one (the switcher moved the session, or it was resumed there).

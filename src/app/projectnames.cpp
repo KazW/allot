@@ -1,5 +1,7 @@
 #include "app/projectnames.h"
 
+#include "domain/contract.h"
+
 #include <string>
 
 namespace {
@@ -21,6 +23,9 @@ std::string ProjectNames::displayName(const std::string &path) const {
         parent = "/";
     else if (slash != std::string::npos)
         parent = path.substr(0, slash);
+    // A leaf is one path component, and a parent is only ever cut from a path with a slash in it.
+    ALLOT_EXPECT(leaf.find('/') == std::string::npos);
+    ALLOT_EXPECT(parent.empty() || slash != std::string::npos);
     if (!parent.empty() && m_workspaces.holdsCheckouts(parent))
         return leafOf(parent) + "/" + leaf;
     return leaf;

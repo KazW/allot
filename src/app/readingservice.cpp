@@ -1,8 +1,13 @@
 #include "app/readingservice.h"
 
+#include "domain/contract.h"
+
 #include <cmath>
+#include <cstddef>
 
 int ReadingService::record(const std::vector<Reading> &readings) {
+    // A reading is stored as its provider's, and found by that name.
+    ALLOT_EXPECT(!m_provider.empty());
     int written = 0;
     for (const Reading &given : readings) {
         Reading r = given;
@@ -24,6 +29,8 @@ int ReadingService::record(const std::vector<Reading> &readings) {
         if (m_store.insertReading(r))
             ++written;
     }
+    // Readings are only ever stored or left out.
+    ALLOT_EXPECT(written >= 0 && static_cast<std::size_t>(written) <= readings.size());
     return written;
 }
 

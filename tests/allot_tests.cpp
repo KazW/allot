@@ -4086,6 +4086,163 @@ class AllotTests : public QObject {
         QVERIFY(status.connected());
     }
 
+    // The preconditions the core states with ALLOT_EXPECT and a caller can
+    // break from outside a function: each aborts, naming the condition. The
+    // data a function is given from outside (readings, transcripts, budgets
+    // read from a file) never reaches one of these.
+    static void expectAbort(const Death &death, const char *condition) {
+        QVERIFY2(death.aborted, condition);
+        QVERIFY2(death.err.find("assertion failed: ") != std::string::npos, death.err.c_str());
+        QVERIFY2(death.err.find(condition) != std::string::npos, death.err.c_str());
+    }
+
+    void addingATallyToItselfAborts() {
+        Tokens tally;
+        tally.input = 5;
+        Tokens &same = tally;
+        expectAbort(runForDeath([&] { tally += same; }), "this != &other");
+        Tokens other;
+        other.input = 2;
+        tally += other;
+        QCOMPARE(tally.input, 7);
+    }
+
+    void aFamilyScaledByAPriceNeedsAPrice() {
+        Fit fit;
+        fit.perUnit["opus"] = 2;
+        Prices unpriced;
+        unpriced.fallback = 0;
+        expectAbort(runForDeath([&] { static_cast<void>(fit.percentFor("sonnet", 10, unpriced)); }),
+                    "prices.fallback > 0");
+        Prices priced;
+        priced.fallback = 1;
+        QCOMPARE(fit.percentFor("sonnet", 10, priced), 20.0);
+    }
+
+    void aCalibrationNeedsAWindowWithALength() {
+        WindowSpec empty;
+        empty.id = "weekly";
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::credible({}, 0)); }), "windowLength > 0");
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::steps({}, 1.0, 0)); }), "windowLength > 0");
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::fit(empty, Prices{}, {}, {}, 1.0)); }),
+                    "window.length > 0");
+        expectAbort(
+            runForDeath([&] { static_cast<void>(Calibration::crossValidate(empty, Prices{}, {}, {}, {1.0, 1.0})); }),
+            "window.length > 0");
+    }
+
+    void aLeastSquaresProblemNeedsATargetForEveryRow() {
+        expectAbort(runForDeath([] { static_cast<void>(Calibration::nnls({{1}, {1}}, {1})); }), "a.size() == y.size()");
+        expectAbort(runForDeath([] { static_cast<void>(Calibration::nnls({{1, 0}, {1}}, {1, 2})); }),
+                    "row.size() == n");
+    }
+
+    // The cost between two times is read from running totals searched by
+    // time, so the samples are ordered before that: the same history in a
+    // different order must give the same fit.
+    void calibrationSamplesNeedNoParticularOrder() {
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        samples.reserve(40);
+        readings.reserve(20);
+        double percent = 0;
+        const std::int64_t reset = 200 * Hour;
+        std::int64_t t = reset - (7LL * 24 * Hour);
+        for (int step = 0; step < 20; ++step) {
+            const double opus = 300000 + (50000.0 * (step % 4));
+            const double sonnet = 200000 + (90000.0 * (step % 3));
+            samples.push_back({t + (Hour / 4), "opus", opus});
+            samples.push_back({t + (Hour / 2), "sonnet", sonnet});
+            percent += (2e-6 * opus) + (1.2e-6 * sonnet);
+            t += Hour;
+            readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
+        }
+        const WindowSpec window = claudeWindow("weekly");
+        const Fit ordered = Calibration::fit(window, Claude.prices, readings, samples, 0.5);
+        QVERIFY(ordered.calibrated);
+        QVERIFY(qAbs(ordered.perUnit.at("opus") - 2e-6) < 2e-8);
+        const std::vector<Sample> backwards(samples.rbegin(), samples.rend());
+        std::vector<Sample> shuffled(samples);
+        for (std::size_t i = 0; i + 1 < shuffled.size(); i += 2)
+            std::swap(shuffled[i], shuffled[shuffled.size() - 1 - i]);
+        for (const std::vector<Sample> &other : {backwards, shuffled}) {
+            const Fit fit = Calibration::fit(window, Claude.prices, readings, other, 0.5);
+            QCOMPARE(fit.perUnit, ordered.perUnit);
+            QCOMPARE(fit.intervals, ordered.intervals);
+            QCOMPARE(fit.calibrated, ordered.calibrated);
+        }
+    }
+
+    void aProviderWindowWithoutALengthStopsTheAttributionAndTheReports() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FakeClock clock(1'000'000'000'000);
+        Message m;
+        m.ts = 1'000'000'000'000 - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.tokens.output = 10;
+        store.responses = {m};
+        provider.declared.windows[1].length = 0;  // the day window
+        expectAbort(
+            runForDeath([&] { static_cast<void>(ReportService(provider, store, cache, names, clock).build({})); }),
+            "w.spec.length > 0");
+        provider.declared.windows[0].length = 0;  // the primary one: the attribution divides by it
+        expectAbort(runForDeath([&] {
+                        static_cast<void>(Attribution(provider.declared, store, provider.plan(), provider.accounts()));
+                    }),
+                    "m_length > 0");
+        expectAbort(runForDeath([&] {
+                        static_cast<void>(
+                            WeekService(provider, store, names, clock).build(Budgets(), {"main", {0, 0}}));
+                    }),
+                    "window.length > 0");
+    }
+
+    // Rows and project totals are two reads; a project that exists in one and
+    // not yet in the other (a rename committed in between) is still listed
+    // under its own path.
+    void aProjectSeenOnlyInTheRowsIsListedUnderItsPath() {
+        struct TotalsBehindTheRows : FakeUsageStore {
+            [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string & /*provider*/) const override {
+                return {};
+            }
+        };
+        TotalsBehindTheRows store;
+        FakeFitCache cache;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const std::int64_t now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/renamed";
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        Budgets budgets;
+        budgets.setName("/p/renamed", "storefront");
+        budgets.setReserveUser("/p/renamed", true);
+        const Report report = ReportService(provider, store, cache, names, clock).build(budgets);
+        QCOMPARE(report.projects.size(), 1);
+        QCOMPARE(report.projects[0].path, std::string("/p/renamed"));
+        QCOMPARE(report.projects[0].name, std::string("storefront"));
+        QVERIFY(report.projects[0].renamed);
+        QVERIFY(report.projects[0].reserveUser);
+    }
+
+    void aReadingServiceStampsAProviderOnWhatItStores() {
+        FakeUsageStore store;
+        expectAbort(runForDeath([&] { static_cast<void>(ReadingService(store, "").record({})); }),
+                    "!m_provider.empty()");
+        QCOMPARE(ReadingService(store, "fake").record({}), 0);
+    }
+
     void anExpectationThatHoldsDoesNothing() {
         const int items = 3;
         ALLOT_EXPECT(items == 3);

@@ -1,5 +1,7 @@
 #include "domain/report.h"
 
+#include "domain/contract.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -46,6 +48,8 @@ std::string_view ProjectUsage::state() const {
     std::string_view worst = "none";
     for (const auto &[id, used] : windows) {
         const std::string_view level = used.state();
+        // severity() reads an unknown word as "none": the vocabulary is closed.
+        ALLOT_EXPECT(level == "none" || level == "ok" || level == "near" || level == "over");
         if (severity(level) > severity(worst))
             worst = level;
     }
@@ -61,6 +65,8 @@ double ProjectUsage::remaining() const {
         if (u.reserveRoom >= 0)
             take(u.reserveRoom);
     }
+    // Either nothing was left to measure (-1) or what is left is not below zero.
+    ALLOT_EXPECT(remaining == -1 || remaining >= 0);
     return remaining;
 }
 
@@ -142,9 +148,11 @@ std::string cleanPath(const std::string &path) {
     std::string joined;
     for (const std::string &part : parts)
         joined += (joined.empty() ? "" : "/") + part;
-    if (absolute)
-        return "/" + joined;
-    return joined.empty() ? "." : joined;
+    std::string clean = absolute ? "/" + joined : (joined.empty() ? "." : joined);
+    // Separators collapsed, and a trailing one only on the root itself.
+    ALLOT_EXPECT(clean.find("//") == std::string::npos);
+    ALLOT_EXPECT(clean.size() == 1 || clean.back() != '/');
+    return clean;
 }
 
 [[nodiscard]] bool within(const std::string &dir, const std::string &path) {
@@ -155,6 +163,8 @@ std::string cleanPath(const std::string &path) {
 
 const ProjectUsage *Report::find(const std::string &directory) const {
     const std::string dir = cleanPath(directory);
+    // Cleaning keeps an empty path empty and never makes one out of a path.
+    ALLOT_EXPECT(dir.empty() == directory.empty());
     const ProjectUsage *best = nullptr;
     std::size_t bestLength = 0;
     const auto consider = [&](const std::string &path, const ProjectUsage &p) {
@@ -171,5 +181,7 @@ const ProjectUsage *Report::find(const std::string &directory) const {
         for (const auto &p : projects)
             if (p.path == target)
                 consider(merged, p);
+    // A path matches only when it is the directory or one of its parents.
+    ALLOT_EXPECT(bestLength <= dir.size());
     return best;
 }

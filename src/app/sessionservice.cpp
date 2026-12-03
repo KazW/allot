@@ -1,6 +1,7 @@
 #include "app/sessionservice.h"
 
 #include "app/calibration.h"
+#include "domain/contract.h"
 
 #include <algorithm>
 #include <iterator>
@@ -26,6 +27,8 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
                 if (const ProjectUsage *p = result.report.find(directory))
                     result.project = *p;
     };
+    // A report has the provider's windows to answer from.
+    ALLOT_EXPECT(!m_provider.info().windows.empty());
     result.report = m_reports.build(budgets, {account});
     locate();
     // A folder with no usage yet is a project too, held to the default
@@ -35,6 +38,9 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
         result.report = m_reports.build(budgets, {account, false, {directories.front()}});
         locate();
     }
+    // The report is of the account asked about, and a project found is one it lists.
+    ALLOT_EXPECT(account.empty() || result.report.account.id == account);
+    ALLOT_EXPECT(!result.project || !result.report.projects.empty());
     return result;
 }
 
@@ -67,6 +73,8 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
             continue;
         readings.push_back(reading);
     }
+    // Readings are only left out.
+    ALLOT_EXPECT(readings.size() <= event.readings.size());
     m_readings.record(readings);
 
     Budgets budgets;
@@ -85,5 +93,10 @@ std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &e
     // Budgets are held against the plan of the account this session runs as.
     const std::string account = m_provider.accounts().currentAccount();
     recordSession(event, account);
-    return view(event, budgets, account);
+    SessionView answer = view(event, budgets, account);
+    // The answer is from the report of the account the session runs as, and
+    // from a prompt that was not turned away over unreadable budgets.
+    ALLOT_EXPECT(account.empty() || answer.report.account.id == account);
+    ALLOT_EXPECT(!answer.report.windows.empty());
+    return answer;
 }
