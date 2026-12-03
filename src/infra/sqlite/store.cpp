@@ -397,6 +397,8 @@ WindowShares SqliteStore::loadShares(const std::string &providerId, const std::s
         if (inTx)
             run(tx, "COMMIT");
     });
+    // Read first, so every return (an empty window included) carries it.
+    shares.generation = shareGeneration(provider);
     QSqlQuery q(m_db);
     prepare(q, "SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
@@ -435,6 +437,10 @@ WindowShares SqliteStore::loadShares(const std::string &providerId, const std::s
     return shares;
 }
 
+std::int64_t SqliteStore::shareGeneration(const QString &provider) const {
+    return meta("share_generation." + provider).toLongLong();
+}
+
 WindowShares SqliteStore::saveShares(const std::string &providerId, const std::string &accountId,
                                      const std::string &windowId, const WindowShares &shares, double reading) {
     const QString provider = toQt(providerId);
@@ -453,6 +459,13 @@ WindowShares SqliteStore::saveShares(const std::string &providerId, const std::s
     failed.failed = true;
     if (!tx.exec("BEGIN IMMEDIATE"))
         return failed;
+    // Shares worked out before a repair of the usage rows carry the old
+    // attribution: the save is refused (not an error), and the next report
+    // saves fresh ones.
+    if (shareGeneration(provider) != shares.generation) {
+        run(tx, "ROLLBACK");
+        return shares;
+    }
     const auto bind = [&](QSqlQuery &q) {
         q.addBindValue(provider);
         q.addBindValue(account);
@@ -626,6 +639,23 @@ int SqliteStore::commit(const ScanBatch &batch) {
         static_cast<void>(m_db.rollback());  // nothing more to undo
         return -1;
     };
+    if (batch.reattributed) {
+        // Shares only grow within a window, so ones held from the old
+        // attribution would outlive the repair: drop them with it.
+        for (const char *table : {"shares", "share_units", "share_windows"}) {
+            QSqlQuery q(m_db);
+            prepare(q, QString("DELETE FROM %1 WHERE provider = ?").arg(table));
+            q.addBindValue(toQt(batch.provider));
+            if (!q.exec())
+                return abandon();
+        }
+        QSqlQuery bump(m_db);
+        prepare(bump, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
+        bump.addBindValue("share_generation." + toQt(batch.provider));
+        bump.addBindValue(QString::number(shareGeneration(toQt(batch.provider)) + 1));
+        if (!bump.exec())
+            return abandon();
+    }
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);
         prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");

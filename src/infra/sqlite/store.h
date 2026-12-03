@@ -48,6 +48,7 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
                             const WindowShares &shares, double reading = -1) override;
 
     bool firstTime(const Alert &alert) override;
+    [[nodiscard]] std::int64_t shareGeneration(const QString &provider) const;
 
     [[nodiscard]] std::int64_t offset(const std::string &path) const override;
     [[nodiscard]] std::map<std::string, std::int64_t> offsets() const override;

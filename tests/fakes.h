@@ -151,7 +151,8 @@ class FakeFitCache : public FitCache {
     QHash<QString, CachedFit> fits;
     QHash<QString, WindowShares> shares;
     int saves = 0;
-    bool failShares = false;  // makes shares unreadable and unsavable, like a broken store
+    std::int64_t generation = 0;  // bumped by a test to stand for a repair of the usage rows
+    bool failShares = false;      // makes shares unreadable and unsavable, like a broken store
 
     static QString keyOf(const std::string &provider, const std::string &account, const std::string &window) {
         return toQt(provider) + "." + toQt(account) + "." + toQt(window);
@@ -170,6 +171,7 @@ class FakeFitCache : public FitCache {
                                           const std::string &window) const override {
         WindowShares found = shares.value(keyOf(provider, account, window));
         found.failed = failShares;
+        found.generation = generation;
         return found;
     }
     WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
@@ -179,6 +181,8 @@ class FakeFitCache : public FitCache {
             failed.failed = true;
             return failed;
         }
+        if (held.generation != generation)
+            return held;
         // The SQLite store's rule: a value only grows, and a window that
         // starts earlier than the stored one is a stale writer's.
         WindowShares &stored = shares[keyOf(provider, account, window)];
