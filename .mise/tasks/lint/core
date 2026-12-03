@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+#MISE description="Check the core (src/domain, src/app) rules that need no judgment: no exceptions, RTTI, new/delete, I/O, preprocessor, unmarked while/do loops, un-nodiscard fallible functions"
+#MISE depends=["lint:compdb"]
+set -euo pipefail
+
+# docs/code-standards.md, section 5.6. Nothing is matched against source text:
+# the keyword, include and name rules read clang's lexer output
+# (-Xclang -dump-raw-tokens, .mise/core-scan.awk), so a `throw` in a comment or a
+# string is not a `throw`; the loop and [[nodiscard]] rules read the AST
+# (clang-query). Every finding is "file:line: rule: message".
+#
+# ALLOT_CORE_FIXTURES=DIR checks the *.cpp and *.h in DIR instead of the core and
+# prints the findings sorted; `mise run test-lint-core` compares them with
+# tests/lint-core/expected.txt. A fixture named *.lex.cpp is only lexed (it may include
+# headers that do not exist); the others are also parsed for the AST rules.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+
+fixtures="${ALLOT_CORE_FIXTURES:-}"
+if [[ -n $fixtures ]]; then
+  mapfile -t files < <(find "$fixtures" \( -name '*.cpp' -o -name '*.h' \) | sort)
+  scope="${fixtures%/}/"
+  query_args=(-- -std=c++17 -x c++)
+  compdb=()
+else
+  mapfile -t files < <(find src/domain src/app \( -name '*.cpp' -o -name '*.h' \) | sort)
+  scope='src/(domain|app)/'
+  query_args=()
+  compdb=(-p build/compdb)
+fi
+mapfile -t sources < <(printf '%s\n' "${files[@]}" | grep '\.cpp$' | grep -v '\.lex\.cpp$' | sed "s#^#$root/#")
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# The AST rules. while/do statements (C2) and functions that return a status
+# (bool, a pointer, std::optional, or Outcome unless the type is [[nodiscard]])
+# without [[nodiscard]] (C7). Overrides take the base's declaration; operators,
+# constructors and lambdas aren't fallible calls anyone ignores.
+# functionDecl(...) up to, not including, its return-type argument.
+fallible="functionDecl(isExpansionInFileMatching(\"$scope\"), unless(isImplicit()), unless(isDeleted()), unless(isDefaulted()), unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(cxxConversionDecl()), unless(matchesName(\"operator[^A-Za-z0-9_]\")), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(ofClass(cxxRecordDecl(isLambda())))), unless(hasAttr(\"attr::WarnUnusedResult\")), "
+clang-query "${compdb[@]}" "${sources[@]}" \
+  -c 'set output diag' \
+  -c "match stmt(anyOf(whileStmt(), doStmt()), isExpansionInFileMatching(\"$scope\")).bind(\"loop\")" \
+  -c "match $fallible returns(booleanType())).bind(\"fallible\")" \
+  -c "match $fallible returns(pointerType())).bind(\"fallible\")" \
+  -c "match $fallible returns(qualType(hasDeclaration(recordDecl(hasName(\"Outcome\"), unless(hasAttr(\"attr::WarnUnusedResult\"))))))).bind(\"fallible\")" \
+  -c "match $fallible returns(qualType(hasDeclaration(classTemplateSpecializationDecl(hasName(\"::std::optional\")))))).bind(\"fallible\")" \
+  "${query_args[@]}" >"$work/query" 2>"$work/query.err" ||
+  { cat "$work/query" "$work/query.err" >&2; echo "lint:core: clang-query failed; the check would be partial" >&2; exit 1; }
+
+# "path:line:col: note: "loop" binds here" -> repository-relative path and line.
+{ grep -E ': note: "(loop|fallible)" binds here' "$work/query" || true; } |
+  sed -E 's#^([^:]+):([0-9]+):[0-9]+: note: "([a-z]+)" binds here#\1\t\2\t\3#' |
+  awk -F'\t' -v root="$root" '{ f = $1; sub(/^(\.\.\/)+/, "", f); if (index(f, root "/") == 1) f = substr(f, length(root) + 2); print f "\t" $2 "\t" $3 }' |
+  sort -u >"$work/hits"
+awk -F'\t' '$3 == "loop" { print $1 "\t" $2 }' "$work/hits" >"$work/loops"
+awk -F'\t' '$3 == "fallible" { printf "%s:%d: C7: a function returning a status needs [[nodiscard]]\n", $1, $2 }' "$work/hits" >"$work/findings"
+
+# The lexer rules. contract.cpp is the one core file that writes: the message
+# of a violated assertion, to stderr, just before abort (D2).
+for f in "${files[@]}"; do
+  io=0
+  [[ -z $fixtures && $f == src/domain/contract.cpp ]] && io=1
+  clang -fsyntax-only -x c++ -Xclang -dump-raw-tokens "$root/$f" 2>&1 |
+    awk -v file="$f" -v io="$io" -v loops="$work/loops" -f .mise/core-scan.awk
+done >>"$work/findings"
+
+sort -u "$work/findings" >"$work/sorted"
+if [[ -n $fixtures ]]; then cat "$work/sorted"; exit 0; fi
+if [[ -s $work/sorted ]]; then
+  cat "$work/sorted" >&2
+  echo "lint:core: $(wc -l <"$work/sorted") finding(s); the rules are docs/code-standards.md section 3" >&2
+  exit 1
+fi
+echo "lint:core: ${#files[@]} core files pass the machine-checked rules"
