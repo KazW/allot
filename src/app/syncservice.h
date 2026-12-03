@@ -4,8 +4,8 @@
 #include "domain/provider.h"
 #include "domain/scan_ledger.h"
 
-#include <QString>
 #include <cstdint>
+#include <string>
 
 // Brings allot's record up to date with what a provider's agent and the
 // plan's own polling have written since it last looked.
@@ -21,7 +21,7 @@ class SyncService {
     ScanResult refresh(const ScanProgress &progress = {});
     // Reads one unit of the agent's record (a transcript), when its path is
     // already known.
-    void scanUnit(const QString &unit);
+    void scanUnit(const std::string &unit);
     // Takes in the plan's readings from the polling source.
     int importReadings();
     // The same, but only when the source's record changed since the time in

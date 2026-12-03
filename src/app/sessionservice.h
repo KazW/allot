@@ -10,6 +10,8 @@
 #include "domain/usage_store.h"
 
 #include <optional>
+#include <string>
+#include <vector>
 
 // What allot does when the agent calls it for a running session: notes which
 // account the session runs as (so its responses are charged to that
@@ -36,8 +38,8 @@ class SessionService {
     std::optional<SessionView> promptSubmitted(const SessionEvent &event);
 
   private:
-    void recordSession(const SessionEvent &event, const QString &account);
-    [[nodiscard]] SessionView view(const SessionEvent &event, const Budgets &budgets, const QString &account) const;
+    void recordSession(const SessionEvent &event, const std::string &account);
+    [[nodiscard]] SessionView view(const SessionEvent &event, const Budgets &budgets, const std::string &account) const;
 
     const Provider &m_provider;
     SyncService &m_sync;

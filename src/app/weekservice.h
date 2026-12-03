@@ -8,10 +8,10 @@
 #include "domain/week.h"
 #include "domain/week_report.h"
 
-#include <QString>
+#include <string>
 
 struct WeekQuery {
-    QString account;  // empty: the one this process runs as
+    std::string account;  // empty: the one this process runs as
     WeekRequest week;
 };
 

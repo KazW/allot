@@ -4,11 +4,8 @@
 #include "domain/window.h"
 #include "domain/reading.h"
 
-#include <QHash>
-#include <QJsonObject>
-#include <QString>
-#include <QVector>
 #include <cstdint>
+#include <vector>
 
 namespace Calibration {
 // The fewest steps a fit needs before it replaces the price-ratio prior.
@@ -22,10 +19,10 @@ constexpr int MinimumIntervals = 6;
 // weeks' rates say nothing about this one. A step that rose far more
 // than local usage explains was mostly someone else (another app, another
 // machine), so it's dropped and the fit runs again.
-Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
-        const QVector<Sample> &samples, double minStep);
+Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
+        const std::vector<Sample> &samples, double minStep);
 // Non-negative least squares for A x = y, small and dense; exposed for tests.
-QVector<double> nnls(const QVector<QVector<double>> &a, const QVector<double> &y);
+std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y);
 
 // A rise of the official percentage: from the moment one level was first
 // reached to the moment a higher one was. Readings at or below the level
@@ -36,7 +33,7 @@ struct Step {
     double delta = 0;
     std::int64_t resetsAt = 0;
 };
-QVector<Step> steps(QVector<Reading> readings, double minStep, std::int64_t windowLength);
+std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength);
 
 // Leave-one-out within one window: each step predicted by a fit of the
 // window's other steps. Anthropic changes a plan's allotment from week to
@@ -53,6 +50,6 @@ struct StepLimits {
     double minStep;
     double minimum;
 };
-QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
-                             const QVector<Sample> &samples, const StepLimits &limits);
+std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
+                                 const std::vector<Sample> &samples, const StepLimits &limits);
 }

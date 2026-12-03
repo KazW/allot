@@ -1,20 +1,23 @@
 #include "app/attribution.h"
-#include "qtstd.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 
 Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader, const PlanSource &source,
                          const AccountSource &accounts)
-    : m_primary(toQt(accounts.accounts().primary())), m_provider(toQt(provider.id)),
-      m_window(toQt(provider.primary().id)), m_length(provider.primary().length) {
+    : m_primary(accounts.accounts().primary()), m_provider(provider.id), m_window(provider.primary().id),
+      m_length(provider.primary().length) {
     for (const auto &[session, spans] : accounts.sessionSpans())
         for (const SessionSpan &span : spans)
-            m_spans[toQt(session)].append({span.since, toQt(span.account)});
+            m_spans[session].push_back({span.since, span.account});
     for (const auto &account : accounts.accounts().all())
-        m_accounts.append(toQt(account.id));
-    for (const SessionAccount &s : reader.sessionAccounts(toStd(m_provider)))
-        m_spans[toQt(s.session)].append({s.since, toQt(s.account)});
+        m_accounts.push_back(account.id);
+    for (const SessionAccount &s : reader.sessionAccounts(m_provider))
+        m_spans[s.session].push_back({s.since, s.account});
     learnSchedules(reader, source);
     learnBirths();
     learnLimitHits(reader);
@@ -27,79 +30,87 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
     // the account at that moment, and the account can't answer anyone until
     // the reset.
     ReadingQuery scheduled;
-    scheduled.provider = toStd(m_provider);
-    scheduled.window = toStd(m_window);
+    scheduled.provider = m_provider;
+    scheduled.window = m_window;
     scheduled.withAccount = true;
     scheduled.withReset = true;
     for (const Reading &r : reader.readings(scheduled))
-        m_phase.insert(toQt(r.account), r.resetsAt);
+        m_phase.insert_or_assign(r.account, r.resetsAt);
     // The schedule stays right even when the source's numbers for an account
     // are stale (a lapsed token), so it's read from its record directly.
     for (const auto &[account, reset] : source.scheduleResets())
-        if (!m_phase.contains(toQt(account)))
-            m_phase.insert(toQt(account), reset);
+        m_phase.emplace(account, reset);
 }
 
 void Attribution::learnBirths() {
     // An account can't have answered before it existed.
-    for (const auto &list : std::as_const(m_spans))
-        for (const auto &span : list)
-            if (span.account != m_primary && (!m_born.contains(span.account) || span.since < m_born[span.account]))
-                m_born[span.account] = span.since;
+    for (const auto &[session, list] : m_spans)
+        for (const auto &span : list) {
+            if (span.account == m_primary)
+                continue;
+            const auto born = m_born.find(span.account);
+            if (born == m_born.end() || span.since < born->second)
+                m_born.insert_or_assign(span.account, span.since);
+        }
 }
 
 void Attribution::learnLimitHits(const UsageReader &reader) {
     ReadingQuery hits;
-    hits.provider = toStd(m_provider);
-    hits.window = toStd(m_window);
+    hits.provider = m_provider;
+    hits.window = m_window;
     hits.source = std::string(Sources::LimitHit);
     hits.atLeast = 100;
     for (const Reading &hit : reader.readings(hits)) {
-        const QString account = owner(hit.resetsAt);
-        if (account.isEmpty())
+        const std::string account = owner(hit.resetsAt);
+        if (account.empty())
             continue;
-        m_spans[toQt(hit.session)].append({hit.ts, account});
-        m_exhausted[account].append({hit.ts, hit.resetsAt});
+        m_spans[hit.session].push_back({hit.ts, account});
+        m_exhausted[account].emplace_back(hit.ts, hit.resetsAt);
     }
-    for (auto &list : m_spans)
-        std::sort(list.begin(), list.end(), [](const Seen &x, const Seen &y) { return x.since < y.since; });
+    for (auto &[session, list] : m_spans)
+        std::stable_sort(list.begin(), list.end(), [](const Seen &x, const Seen &y) { return x.since < y.since; });
 }
 
-QString Attribution::owner(std::int64_t resetsAt) const {
+std::string Attribution::owner(std::int64_t resetsAt) const {
     const std::int64_t week = m_length;
     const std::int64_t slack = 2LL * 3600 * 1000;
-    for (auto it = m_phase.begin(); it != m_phase.end(); ++it) {
-        std::int64_t offset = (resetsAt - it.value()) % week;
+    for (const auto &[account, phase] : m_phase) {
+        std::int64_t offset = (resetsAt - phase) % week;
         if (offset < 0)
             offset += week;
         if (offset < slack || week - offset < slack)
-            return it.key();
+            return account;
     }
     return {};
 }
 
-bool Attribution::available(const QString &account, std::int64_t ts) const {
-    if (m_born.contains(account) && ts < m_born.value(account))
+bool Attribution::available(const std::string &account, std::int64_t ts) const {
+    const auto born = m_born.find(account);
+    if (born != m_born.end() && ts < born->second)
         return false;
-    const auto exhausted = m_exhausted.value(account);
-    return std::none_of(exhausted.begin(), exhausted.end(), [ts](const QPair<std::int64_t, std::int64_t> &span) {
-        return ts > span.first && ts < span.second;
-    });
+    const auto exhausted = m_exhausted.find(account);
+    if (exhausted == m_exhausted.end())
+        return true;
+    return std::none_of(
+        exhausted->second.begin(), exhausted->second.end(),
+        [ts](const std::pair<std::int64_t, std::int64_t> &span) { return ts > span.first && ts < span.second; });
 }
 
-QString Attribution::account(const QString &session, std::int64_t ts) const {
-    const QVector<Seen> spans = m_spans.value(session);
+std::string Attribution::account(const std::string &session, std::int64_t ts) const {
+    static const std::vector<Seen> none;
+    const auto found = m_spans.find(session);
+    const std::vector<Seen> &spans = found != m_spans.end() ? found->second : none;
     // The latest account the session was seen running as, unless that
     // account had already hit its weekly limit: then the response came from
     // another one (the switcher moved the session, or it was resumed there).
-    QString best;
+    std::string best;
     for (const auto &span : spans)
         if (span.since <= ts && available(span.account, ts))
             best = span.account;
-    if (!best.isEmpty())
+    if (!best.empty())
         return best;
-    if (!spans.isEmpty() && available(spans.first().account, ts))
-        return spans.first().account;
+    if (!spans.empty() && available(spans.front().account, ts))
+        return spans.front().account;
     if (available(m_primary, ts))
         return m_primary;
     for (const auto &account : m_accounts)
@@ -110,5 +121,5 @@ QString Attribution::account(const QString &session, std::int64_t ts) const {
     for (const auto &span : spans)
         if (span.since <= ts)
             best = span.account;
-    return !best.isEmpty() ? best : m_primary;
+    return !best.empty() ? best : m_primary;
 }

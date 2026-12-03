@@ -9,6 +9,7 @@
 #include "runtime.h"
 #include "qtstd.h"
 #include "reportjson.h"
+#include "rulingtext.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -160,17 +161,17 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         }
         if (!week->current()) {
             const WeekReport past =
-                runtime.weeks().build(budgets, {toQt(runtime.provider().accounts().currentAccount()), *week});
+                runtime.weeks().build(budgets, {runtime.provider().accounts().currentAccount(), *week});
             *isError = !past.ok();
             return past.ok() ? weekReportJson(past) : QJsonObject{{"error", toQt(past.error)}};
         }
     }
     ReportRequest request;
-    request.account = toQt(runtime.provider().accounts().currentAccount());
+    request.account = runtime.provider().accounts().currentAccount();
     // A folder with no usage yet is held to the default budget and the reserve.
     if (name == "budget_status" && (budgets.defaultBudget().isSet() || budgets.reserve().isSet()))
         request.directories = {
-            toQt(runtime.provider().projects().canonical(toStd(arguments.value("directory").toString(m_directory))))};
+            runtime.provider().projects().canonical(toStd(arguments.value("directory").toString(m_directory)))};
     const Report report = runtime.reports().build(budgets, request);
 
     if (name == "budget_status") {
@@ -195,11 +196,11 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         bool blocked = false;
         for (const Ruling &r : BudgetRules::judge(m_info, report, *p)) {
             blocked = blocked || r.blocked;
-            rules.append(QJsonObject{{"rule", r.rule},
-                                     {"window", r.window},
+            rules.append(QJsonObject{{"rule", rulingRule(r)},
+                                     {"window", toQt(r.window)},
                                      {"blocked", r.blocked},
-                                     {"measure", r.measure},
-                                     {"advice", r.advice}});
+                                     {"measure", rulingMeasure(r)},
+                                     {"advice", rulingAdvice(r)}});
         }
         out.insert("rules", rules);
         out.insert("blocked", blocked);

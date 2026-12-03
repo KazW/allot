@@ -2,9 +2,7 @@
 
 #include "app/attribution.h"
 #include "app/calibration.h"
-#include "qtstd.h"
 
-#include <QHash>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -18,7 +16,7 @@ constexpr std::int64_t ResetSlack = 2LL * 3600 * 1000;
 constexpr std::int64_t FirstMonday = 4 * Day;
 
 struct Row {
-    QString project, family, model;
+    std::string project, family, model;
     Tokens tokens;
     double units;
     std::int64_t ts;
@@ -34,20 +32,20 @@ Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, std::
 
 // Whose usage is wanted: one account's, of one provider.
 struct AccountScope {
-    const QString &provider;
-    const QString &account;
+    const std::string &provider;
+    const std::string &account;
     const Attribution &attribution;
 };
 
 // The week's responses from this account, each under the project it counts for now.
-QVector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, const Weeks::Span &span,
-                      const Budgets &budgets) {
-    QVector<Row> rows;
-    for (const Message &m : reader.messages(toStd(scope.provider), span.start)) {
-        if (m.ts >= span.end || scope.attribution.account(toQt(m.session), m.ts) != scope.account)
+std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, const Weeks::Span &span,
+                          const Budgets &budgets) {
+    std::vector<Row> rows;
+    for (const Message &m : reader.messages(scope.provider, span.start)) {
+        if (m.ts >= span.end || scope.attribution.account(m.session.value_or(""), m.ts) != scope.account)
             continue;
-        rows.append(
-            {toQt(budgets.resolve(m.project)), toQt(m.family), toQt(m.model), m.tokens, m.tokens.units(), m.ts});
+        rows.push_back({budgets.resolve(m.project), m.family.value_or(""), m.model.value_or(""), m.tokens,
+                        m.tokens.units(), m.ts});
     }
     return rows;
 }
@@ -55,55 +53,55 @@ QVector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, cons
 // The week's readings are the ones of the reset that closed it. The plan's
 // level at its end is the highest one: a status line can repeat an older,
 // lower header.
-QVector<Reading> weekReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
-                              const Weeks::Span &span) {
-    QVector<Reading> readings;
+std::vector<Reading> weekReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
+                                  const Weeks::Span &span) {
+    std::vector<Reading> readings;
     ReadingQuery wanted;
-    wanted.provider = toStd(scope.provider);
+    wanted.provider = scope.provider;
     wanted.window = window.id;
     wanted.since = span.start;
     for (const Reading &r : reader.readings(wanted)) {
         if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
             continue;
-        QString owner = toQt(r.account);
-        if (owner.isEmpty() && r.source == Sources::LimitHit)
+        std::string owner = r.account;
+        if (owner.empty() && r.source == Sources::LimitHit)
             owner = scope.attribution.owner(r.resetsAt);
-        if (owner.isEmpty())
-            owner = scope.attribution.account(toQt(r.session), r.ts);
+        if (owner.empty())
+            owner = scope.attribution.account(r.session, r.ts);
         if (owner == scope.account)
-            readings.append(r);
+            readings.push_back(r);
     }
     return readings;
 }
 
 // The responses that count against the window, as samples for the fit.
-QVector<Sample> countedSamples(const QVector<Row> &rows, const WindowSpec &window) {
-    QVector<Sample> samples;
+std::vector<Sample> countedSamples(const std::vector<Row> &rows, const WindowSpec &window) {
+    std::vector<Sample> samples;
     for (const Row &r : rows)
-        if (window.counts(toStd(r.family)))
-            samples.append({r.ts, toStd(r.family), r.units});
+        if (window.counts(r.family))
+            samples.push_back({r.ts, r.family, r.units});
     return samples;
 }
 
 // What the week's responses add up to, per project, before scaling.
 struct WeekTally {
-    QHash<QString, WeekProject> projects;
-    QHash<QString, double> estimate;  // each project's percentage points, unscaled
+    std::map<std::string, WeekProject> projects;
+    std::map<std::string, double> estimate;  // each project's percentage points, unscaled
     double local = 0;
 };
 
-WeekTally tallyRows(WeekReport &report, const QVector<Row> &rows, const WindowSpec &window, const Fit &fit,
+WeekTally tallyRows(WeekReport &report, const std::vector<Row> &rows, const WindowSpec &window, const Fit &fit,
                     const Prices &prices) {
     WeekTally t;
     for (const Row &r : rows) {
         WeekProject &p = t.projects[r.project];
-        p.path = toStd(r.project);
+        p.path = r.project;
         p.tokens += r.tokens;
-        p.byModel[toStd(r.model)] += r.tokens;
+        p.byModel[r.model] += r.tokens;
         report.tokens += r.tokens;
-        if (!window.counts(toStd(r.family)))
+        if (!window.counts(r.family))
             continue;
-        const double pct = fit.percentFor(toStd(r.family), r.units, prices);
+        const double pct = fit.percentFor(r.family, r.units, prices);
         t.estimate[r.project] += pct;
         t.local += pct;
     }
@@ -131,15 +129,17 @@ double splitPercent(WeekReport &report, double local) {
 // Each project's display name, merges, scaled percent and share of the tokens.
 void nameAndScale(WeekTally &tally, const Budgets &budgets, const ProjectNames &names, double scale,
                   std::int64_t totalTokens) {
-    for (auto it = tally.projects.begin(); it != tally.projects.end(); ++it) {
-        std::string name = budgets.name(toStd(it.key()));
+    for (auto &[path, project] : tally.projects) {
+        std::string name = budgets.name(path);
         if (name.empty())
-            name = toStd(names.displayName(it.key()));
-        it->name = name;
-        it->merged = budgets.mergedInto(toStd(it.key()));
-        it->percent = scale < 0 ? -1 : tally.estimate.value(it.key()) * scale;
-        it->tokenShare =
-            totalTokens > 0 ? 100.0 * static_cast<double>(it->tokens.total()) / static_cast<double>(totalTokens) : 0;
+            name = names.displayName(path);
+        project.name = name;
+        project.merged = budgets.mergedInto(path);
+        const auto estimate = tally.estimate.find(path);
+        project.percent = scale < 0 ? -1 : (estimate != tally.estimate.end() ? estimate->second : 0.0) * scale;
+        project.tokenShare =
+            totalTokens > 0 ? 100.0 * static_cast<double>(project.tokens.total()) / static_cast<double>(totalTokens)
+                            : 0;
     }
 }
 
@@ -164,11 +164,11 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
         report.error = window.name() + " has no schedule of its own, so it has no weeks to step back through.";
         return report;
     }
-    const QString account = query.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : query.account;
+    const std::string account = query.account.empty() ? m_provider.accounts().currentAccount() : query.account;
     const Accounts accounts = m_provider.accounts().accounts();
-    report.account = accounts.get(toStd(account));
+    report.account = accounts.get(account);
     if (report.account.id.empty())
-        report.account = {toStd(account), toStd(account), {}, {}, false};
+        report.account = {account, account, {}, {}, false};
 
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t phase = attribution.phase(account) > 0 ? attribution.phase(account) : FirstMonday;
@@ -184,10 +184,10 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     const std::int64_t first = m_reader.firstMessageAt(m_provider.info().id);
     report.hasEarlier = first > 0 && first < span.start;
 
-    const AccountScope scope{toQt(m_provider.info().id), account, attribution};
-    const QVector<Row> rows = weekRows(m_reader, scope, span, budgets);
-    const QVector<Reading> readings = weekReadings(m_reader, scope, window, span);
-    report.known = !readings.isEmpty();
+    const AccountScope scope{m_provider.info().id, account, attribution};
+    const std::vector<Row> rows = weekRows(m_reader, scope, span, budgets);
+    const std::vector<Reading> readings = weekReadings(m_reader, scope, window, span);
+    report.known = !readings.empty();
     for (const Reading &r : readings)
         report.percent = std::max(report.percent, r.percent);
 
@@ -200,7 +200,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     WeekTally tally = tallyRows(report, rows, window, fit, m_provider.info().prices);
     const double scale = splitPercent(report, tally.local);
     nameAndScale(tally, budgets, m_names, scale, report.tokens.total());
-    for (const WeekProject &project : std::as_const(tally.projects))
+    for (const auto &[path, project] : tally.projects)
         report.projects.push_back(project);
     sortProjects(report.projects);
     return report;

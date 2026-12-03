@@ -2,7 +2,7 @@
 
 #include "domain/workspace_probe.h"
 
-#include <QString>
+#include <string>
 
 // What a project is called when nobody named it.
 class ProjectNames {
@@ -10,7 +10,7 @@ class ProjectNames {
     explicit ProjectNames(const WorkspaceProbe &workspaces) : m_workspaces(workspaces) {}
 
     // The folder's name, or for a checkout in a worktree workspace "<name>/<folder>".
-    [[nodiscard]] QString displayName(const QString &path) const;
+    [[nodiscard]] std::string displayName(const std::string &path) const;
 
   private:
     const WorkspaceProbe &m_workspaces;

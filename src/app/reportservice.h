@@ -9,25 +9,24 @@
 #include "domain/report.h"
 #include "domain/usage_store.h"
 
-#include <QString>
-#include <QStringList>
-#include <QVector>
+#include <string>
+#include <vector>
 
 struct ReportRequest {
-    QString account;     // empty: the one this process runs as
-    bool refit = false;  // fit the calibration again even when a recent one is cached
+    std::string account;  // empty: the one this process runs as
+    bool refit = false;   // fit the calibration again even when a recent one is cached
     // Project paths to hold to the budgets even when allot has seen no usage
     // there: a folder that isn't inside a known project is listed (at 0%)
     // under the default budget, so a first prompt is capped too.
     // NOLINTNEXTLINE(readability-redundant-member-init): without it, braces that stop at refit warn
-    QStringList directories = {};
+    std::vector<std::string> directories = {};
 };
 
 // The steps of one window of one account are fitted from these: the
 // readings, and the samples of cost behind them.
 struct CalibrationData {
-    QVector<Reading> readings;
-    QVector<Sample> samples;
+    std::vector<Reading> readings;
+    std::vector<Sample> samples;
 };
 
 // Builds the reports: each project's share of the plan.
@@ -43,7 +42,7 @@ class ReportService {
     [[nodiscard]] Report build(const Budgets &budgets, const ReportRequest &request = {}) const;
     // Steps of one window of one account, with the samples behind them; for
     // `allot calibration --check`.
-    [[nodiscard]] CalibrationData calibrationData(const QString &account, const WindowSpec &window) const;
+    [[nodiscard]] CalibrationData calibrationData(const std::string &account, const WindowSpec &window) const;
 
   private:
     const Provider &m_provider;
