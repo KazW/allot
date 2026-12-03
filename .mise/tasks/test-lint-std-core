@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Test lint:std-core: it fails when the compiler fails without printing anything (missing, crashing, silent exit)"
+set -euo pipefail
+
+# A check that passes because its tool broke is worse than no check: each
+# stand-in compiler below fails in a way that leaves no diagnostic to match.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
+
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+
+printf '#!/bin/sh\nexit 1\n' >"$dir/silent-failure"
+printf '#!/bin/sh\nkill -SEGV $$\n' >"$dir/crashes"
+chmod +x "$dir/silent-failure" "$dir/crashes"
+
+expect_failure() {
+  local what="$1" compiler="$2"
+  if CXX="$compiler" "$root/.mise/tasks/lint/std-core" >"$dir/out" 2>&1; then
+    echo "test-lint-std-core: lint:std-core passed with a compiler that $what" >&2
+    exit 1
+  fi
+}
+
+expect_failure "exits 1 and prints nothing" "$dir/silent-failure"
+expect_failure "crashes" "$dir/crashes"
+expect_failure "does not exist" "$dir/no-such-compiler"
+# And with the real compiler it still passes.
+"$root/.mise/tasks/lint/std-core" >/dev/null
+echo "test-lint-std-core: ok"
