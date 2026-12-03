@@ -1,9 +1,10 @@
 # allot, for agents
 
-allot measures each project's share of an AI coding agent's plan (today
-Claude Code's) and holds projects to budgets. It's a C++17 / Qt 6 Quick app built the way Omarchy's own
-apps are (qmake6 + make, one binary), plus a CLI, an MCP server, a Claude Code
-hook and status line, a daemon, and an Omarchy bar widget. Read
+allot measures each project's share of an AI coding agent's plan (Claude
+Code's and Antigravity's) and holds projects to budgets. It's a C++17 / Qt 6
+Quick app built the way Omarchy's own apps are (qmake6 + make, one binary),
+plus a CLI, an MCP server, budget hooks (and a Claude Code status line), a
+daemon, and an Omarchy bar widget. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) first: its rules apply to agents too.
 
 ## Agents run only mise tasks
@@ -58,9 +59,10 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     provider: `claude/` (its windows and prices, transcripts, accounts, plan
     record, hook input, `claude` CLI setup) and `agy/` (Antigravity's `agy`:
     its transcripts and project links, `agy usage --json` through a cache that
-    only the daemon refreshes, one account; `allot agy setup` adds its hook, MCP server and
-    skill to agy's own config, see docs/antigravity.md). `agy` is offered only once `ALLOT_AGY_DIR`
-    (default `~/.gemini`) has its folder or `ALLOT_AGY_BIN` (default `agy` on
+    only the daemon refreshes, one account; `allot agy setup` adds its
+    `PreInvocation` hook, MCP server and skill to agy's own config, with no
+    status line; see docs/antigravity.md). `agy` is offered only once
+    `ALLOT_AGY_DIR` (default `~/.gemini`) has its folder or `ALLOT_AGY_BIN` (default `agy` on
     PATH) can run; the sandbox sets both so it never is.
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
     server, the QML window and its `Backend`). They parse and format; the

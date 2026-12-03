@@ -1,14 +1,16 @@
 # Antigravity as a second provider
 
-Status: design. Step 2 of the PR order is built (the adapters in `src/infra/agy/`,
-offered once `agy` looks installed) and so is step 4, `allot agy setup | remove
-| status` (the `PreInvocation` hook, the MCP server and the skill; no status
-line); the window and bar (step 3) are not. Written against `agy` 1.5.22 and `master`
-at 21c937a. Everything below marked "verified" was run or read on a real
-install; "unverified" is an assumption. There is no live `agy` probe: v1 is
-built against fixtures, each unverified point is written down as an assumption
-(section 6), and the code tolerates either answer. A probe can come later if a
-test cannot settle something.
+Status: built. All four steps of the PR order (section 5) are merged: the
+`Runtime(providerId)` refactor, the adapters in `src/infra/agy/` (offered once
+`agy` looks installed), the window and bar, and `allot agy setup | remove |
+status` (the `PreInvocation` hook, the MCP server and the skill; no status
+line). Written against `agy` 1.5.22. Everything below marked "verified" was
+run or read on a real install; "unverified" is an assumption. There is no live
+`agy` probe: v1 is built against fixtures, each unverified point is written
+down as an assumption (section 6) and the code tolerates either answer (the
+hook payload fields in `src/infra/agy/hook.h` and `transcriptPath` in
+`setup.cpp` are marked as such in the code). A probe can come later if a test
+cannot settle something.
 
 Decisions for v1 (provisional, the user can override them): scope is the `agy`
 CLI only; an over-budget project is blocked at the start of the next prompt;
@@ -23,8 +25,8 @@ groups, each with a 5-hour and a weekly window:
 
 The aim is a `src/infra/agy/` that implements `Provider`, so the services, the
 window, the bar, the CLI and the MCP server show and budget it like Claude
-Code. Section 5 lists the one place that needs more than an adapter: the
-runtime, the window and the CLI assume a single provider today.
+Code. Section 5 lists the one place that needed more than an adapter: the
+runtime, the window and the CLI used to assume a single provider.
 
 ## 1. Usage: reading what was spent
 
@@ -480,7 +482,7 @@ Outside the folder:
   `src/infra/agy`, `runtime.*` and `src/i18n`, and forbid includes of
   `infra/agy/`, like Claude's.
 
-Suggested PR order: (1) `Runtime(providerId)`, `--provider`, daemon loop over
+PR order, all merged: (1) `Runtime(providerId)`, `--provider`, daemon loop over
 providers, with no second provider yet (pure refactor, tests prove nothing
 changes); (2) the adapters and windows, hidden until an `agy` install is found;
 (3) the window and bar; (4) `allot agy setup` (hook, MCP, skill).
