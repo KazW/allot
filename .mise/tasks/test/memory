@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#MISE description="Gate private memory: the MCP server over many requests and the daemon over many ticks must not grow or sit large"
+#MISE depends=["build"]
+set -euo pipefail
+
+# allot's MCP server lives as long as an agent session and the daemon as long
+# as the login, and each request or tick reads weeks of history into memory. A
+# process that keeps what it read (an unbounded cache, objects built per call
+# and never freed, the heap's high-water mark) grows into hundreds of
+# megabytes over days; this fails the build when that comes back.
+#
+# Private memory is Pss_Anon + Swap from /proc/PID/smaps_rollup, sampled by
+# tests/soak/mcp.sh and tests/soak/daemon-memory.sh over a seeded history
+# (30 projects, 45,000 messages, five weeks). Measured with the fix, then a
+# bound with room for a bigger machine's libraries and allocator noise:
+#
+#                                  measured     gate
+#   fresh MCP server               10.8 MB      16 MB   (NVIDIA's GL driver, which libglvnd loads, is
+#                                                         5 MB of it; a machine without one is lower)
+#   MCP growth after warm-up       0.2 MB        3 MB   (over 400 requests)
+#   MCP, biggest sample over start 1.4 MB        6 MB   (without the fix: 8 to 100 MB)
+#   idle daemon                    11.6 MB       20 MB   (without the fix: 140 to 190 MB at 180,000 messages)
+#   daemon growth after warm-up    0.02 MB       3 MB   (over 6 ticks)
+#
+# Sizes mean nothing under a sanitizer's allocator: test:sanitize runs the same
+# soaks without bounds, for leaks. Lower a bound when the numbers improve; raise
+# one only with the reason written here.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+export ALLOT_BIN="$root/build/app/allot"
+
+echo "test:memory: MCP server"
+ALLOT_SOAK_PROJECTS=30 ALLOT_SOAK_MESSAGES=1500 ALLOT_SOAK_CALLS=400 ALLOT_SOAK_SAMPLES=4 \
+  ALLOT_SOAK_FRESH_KB=16384 ALLOT_SOAK_BOUND_KB=3072 ALLOT_SOAK_IDLE_KB=6144 bash "$root/tests/soak/mcp.sh"
+echo "test:memory: daemon"
+ALLOT_SOAK_PROJECTS=30 ALLOT_SOAK_MESSAGES=1500 ALLOT_SOAK_TICKS=6 \
+  ALLOT_SOAK_IDLE_KB=20480 ALLOT_SOAK_BOUND_KB=3072 bash "$root/tests/soak/daemon-memory.sh"
+echo "test:memory: ok"
