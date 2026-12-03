@@ -397,6 +397,8 @@ WindowShares SqliteStore::loadShares(const std::string &providerId, const std::s
         if (inTx)
             run(tx, "COMMIT");
     });
+    // Read first, so every return (an empty window included) carries it.
+    shares.generation = shareGeneration(provider);
     QSqlQuery q(m_db);
     prepare(q, "SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
     q.addBindValue(provider);
@@ -432,7 +434,6 @@ WindowShares SqliteStore::loadShares(const std::string &providerId, const std::s
     else
         shares.failed = true;
     shares.failed = shares.failed || q.lastError().isValid();
-    shares.generation = shareGeneration(provider);
     return shares;
 }
 

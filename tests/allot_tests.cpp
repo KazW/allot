@@ -424,6 +424,9 @@ class AllotTests : public QObject {
         const WindowShares held = store.saveShares("claude", "main", "weekly", rebuilt);
         QCOMPARE(held.projects.at("/home/u/code").percent, 3.0);
         QCOMPARE(held.projects.at("/home/u/code/app").percent, 9.0);
+        const WindowShares reloaded = store.loadShares("claude", "main", "weekly");  // it was stored
+        QCOMPARE(reloaded.projects.at("/home/u/code").percent, 3.0);
+        QCOMPARE(reloaded.projects.at("/home/u/code/app").percent, 9.0);
     }
 
     void aFolderWithAnUnreadableFileStaysSuspectUntilItIsRepaired() {
