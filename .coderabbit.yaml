@@ -41,9 +41,11 @@ reviews:
       instructions: >-
         This is the core, held to docs/code-standards.md section 3.
         Enforced by tooling today: C++17 and the standard library only, no
-        Qt header or Q-type (decision 1, C14; lint:std-core, lint:layers).
-        Files in .mise/std-core-pending are mid-migration and may keep Qt,
-        but must not gain more Qt, and no file may be added to that list.
+        Qt header or Q-type (decision 1, C14). lint:std-core compiles every
+        core file and header with no Qt on the include path, so there is no
+        migration list any more: any Qt in the core is a defect, and a
+        conversion belongs at the port, in the adapter (src/qtstd.h). Also
+        lint:layers.
         Function size (C4) is a clang-tidy error: at most 60 lines, 50
         statements, 15 branches, nesting 4 and 5 parameters
         (src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
@@ -84,9 +86,11 @@ reviews:
       instructions: >-
         This is the core, held to docs/code-standards.md section 3.
         Enforced by tooling today: C++17 and the standard library only, no
-        Qt header or Q-type (decision 1, C14; lint:std-core, lint:layers).
-        Files in .mise/std-core-pending are mid-migration and may keep Qt,
-        but must not gain more Qt, and no file may be added to that list.
+        Qt header or Q-type (decision 1, C14). lint:std-core compiles every
+        core file and header with no Qt on the include path, so there is no
+        migration list any more: any Qt in the core is a defect, and a
+        conversion belongs at the port, in the adapter (src/qtstd.h). Also
+        lint:layers.
         Function size (C4) is a clang-tidy error: at most 60 lines, 50
         statements, 15 branches, nesting 4 and 5 parameters
         (src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy

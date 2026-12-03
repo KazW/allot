@@ -21,6 +21,10 @@ struct WindowShares {
     std::map<std::string, ProjectShare> projects;
     // Set by a store that couldn't read them; not part of the shares.
     bool failed = false;
+    // The store's share generation when these were loaded, not part of the
+    // shares: a repair of the usage rows bumps it, and a save made from an
+    // older one is refused, so shares worked out before a repair don't come back.
+    std::int64_t generation = 0;
     bool operator==(const WindowShares &other) const { return start == other.start && projects == other.projects; }
 };
 

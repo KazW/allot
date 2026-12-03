@@ -1,45 +1,45 @@
 #!/usr/bin/env bash
-#MISE description="Check the core (src/domain, src/app) is moving to the standard library: no Qt header or Q type in a file that has been migrated"
+#MISE description="Check the core (src/domain, src/app) builds with the C++17 standard library alone: every file and header compiled with no Qt on the include path"
 set -euo pipefail
 
 # The core uses only the C++17 standard library (docs/code-standards.md,
-# section 3). The migration is a series of slices, so this is a ratchet:
-# .mise/std-core-pending lists the core files that still use Qt. A file not
-# on the list must be free of Qt; a file on the list that no longer uses Qt
-# must come off it. The list only ever shrinks, and the last slice deletes it.
+# section 3). Rather than grep for Qt names, this compiles each core source,
+# and each core header on its own, the way a build of the core by itself
+# would: only src/ on the include path, no Qt flags, no include paths from
+# the environment. A file that includes a Qt header, or a header that leans
+# on one a neighbour pulled in, fails to compile. -fsyntax-only skips code
+# generation, so it is quick.
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 
-list=.mise/std-core-pending
-# A Qt include, a Q-prefixed name (QString, Q_OBJECT, Qt::), or one of Qt's
-# lower-case helpers and typedefs (qint64, qMax, qsizetype).
-pattern='#[[:space:]]*include[[:space:]]*<[Qq]|\bQ[A-Za-z_][A-Za-z0-9_]*\b|\bq(int|uint|real|sizetype|longlong|ulonglong|[A-Z]|object_cast|variant_cast)[A-Za-z0-9_]*\b'
+cxx="${CXX:-c++}"
+jobs="${ALLOT_JOBS:-4}"
 
-status=0
-while IFS= read -r f; do
-  uses=0
-  grep -qE "$pattern" "$f" && uses=1
-  listed=0
-  grep -qxF "$f" "$list" && listed=1
-  if (( uses == 1 && listed == 0 )); then
-    echo "$f uses Qt but is not on $list; the core is std-only, convert it at the port:" >&2
-    grep -nE "$pattern" "$f" | head -5 >&2
-    status=1
-  elif (( uses == 0 && listed == 1 )); then
-    echo "$f no longer uses Qt: remove it from $list" >&2
-    status=1
+check() {
+  # A pipeline's status is its last command's unless pipefail is on: the
+  # compiler's own exit status must decide, whatever it prints (or doesn't).
+  set -o pipefail
+  local file="$1"
+  if [[ $file == *.h ]]; then
+    printf '#include "%s"\n' "${file#src/}" | env -u CPATH -u CPLUS_INCLUDE_PATH -u C_INCLUDE_PATH \
+      "$cxx" -std=c++17 -fsyntax-only -Wall -Wextra -Werror -Isrc -x c++ - 2>&1 | sed "s#^#$file: #"
+  else
+    env -u CPATH -u CPLUS_INCLUDE_PATH -u C_INCLUDE_PATH \
+      "$cxx" -std=c++17 -fsyntax-only -Wall -Wextra -Werror -Isrc "$file" 2>&1
   fi
-done < <(find src/domain src/app -type f \( -name '*.h' -o -name '*.cpp' \) | sort)
-# A list entry for a file that is gone is stale too.
-while IFS= read -r f; do
-  [[ -f $f ]] || { echo "$list names $f, which doesn't exist" >&2; status=1; }
-done < "$list"
-# Nothing may be added to the list: compare with master when it is known (a
-# shallow checkout without it skips this).
-if base=$(git show "origin/master:$list" 2>/dev/null); then
-  while IFS= read -r f; do
-    grep -qxF "$f" <<< "$base" || { echo "$f is new on $list; migrated files stay on the standard library" >&2; status=1; }
-  done < "$list"
+}
+export -f check
+export cxx
+
+files=$(find src/domain src/app -type f \( -name '*.h' -o -name '*.cpp' \) | sort)
+# A worker reports its file as failed when the compiler exits non-zero (a
+# missing or crashing compiler prints nothing to match) or prints anything at
+# all (-Werror makes every diagnostic an error).
+# shellcheck disable=SC2016 # $1 is for the inner bash, which gets the file name
+failed=$(printf '%s\n' "$files" | xargs -P "$jobs" -I{} bash -c 'out=$(check "$1"); rc=$?; if (( rc != 0 )) || [[ -n $out ]]; then echo "$1: the compiler exited with status $rc"; [[ -z $out ]] || echo "$out"; fi' _ {} 2>&1)
+if [[ -n $failed ]]; then
+  echo "lint:std-core: the core must build with the standard library alone (no Qt header or type, docs/code-standards.md section 3); convert it at the port:" >&2
+  echo "$failed" >&2
+  exit 1
 fi
-(( status == 0 )) && echo "lint:std-core: $(wc -l < "$list") core files still use Qt (see $list)"
-exit "$status"
+echo "lint:std-core: $(printf '%s\n' "$files" | wc -l) core files build without Qt"

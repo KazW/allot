@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -35,6 +36,24 @@ QString Scanner::decodeFolder(const QString &folder) {
     return path.startsWith('/') ? path : "/" + path;
 }
 
+QString Scanner::folderKey(const QString &directory) {
+    QString key = directory;
+    for (QChar &c : key) {
+        const char16_t u = c.unicode();
+        const bool alnum = (u >= u'a' && u <= u'z') || (u >= u'A' && u <= u'Z') || (u >= u'0' && u <= u'9');
+        if (!alnum)
+            c = QLatin1Char('-');
+    }
+    return key;
+}
+
+bool Scanner::pathFitsFolder(const QString &path, const QString &folder) {
+    const QString key = folderKey(path);
+    return key == folder || folder.startsWith(key + "--claude-worktrees-");
+}
+
+QString Scanner::folderPrefix(const QString &folder) const { return m_root + "/" + folder + "/"; }
+
 QString Scanner::folderOf(const QString &path) const { return QDir(m_root).relativeFilePath(path).section('/', 0, 0); }
 
 QString Scanner::projectFor(const UsageCursor &cursor, const QString &folder) {
@@ -51,7 +70,11 @@ void Scanner::rememberProject(UsageCursor &cursor, const QString &folder, const 
     // folder name; the ledger moves the stored ones over, and so do the ones
     // of this batch.
     const QString provisional = decodeFolder(folder);
-    batch.projects.push_back({toStd(folder), toStd(path), toStd(provisional)});
+    const ProjectLink link{toStd(folder), toStd(path), toStd(provisional)};
+    if (m_withhold == link.folder)
+        m_deferred.insert_or_assign(link.folder, link);
+    else
+        batch.projects.push_back(link);
     for (Message &m : batch.messages)
         if (m.project == toStd(provisional))
             m.project = toStd(path);
@@ -122,6 +145,17 @@ bool Scanner::parseLine(const QByteArray &line, Message &message, QString *cwd) 
 }
 
 ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
+    // A folder whose stored path is wrong is repaired by a full scan, which
+    // reads all of its files; one file alone would fix the path and strand
+    // the rest.
+    const QString folder = folderOf(toQt(unit));
+    const auto known = cursor.projects.find(toStd(folder));
+    if (known != cursor.projects.end() && !pathFitsFolder(toQt(known->second), folder))
+        return {};
+    return scanFile(unit, cursor, sink);
+}
+
+ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const QFileInfo info(toQt(unit));
     if (!info.isFile() || !info.absoluteFilePath().startsWith(m_root + "/"))
@@ -136,15 +170,23 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
         return result;
 
     QFile file(info.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly) || !file.seek(offset))
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(offset)) {
+        m_skipped.insert(toStd(folderOf(info.absoluteFilePath())));  // its folder cannot be called repaired
         return result;
+    }
 
     // Restored if the batch is refused: what it learned of folders goes with
     // it. Copied only when a folder is learned (the first transcript of a
     // folder), not for every transcript.
     std::optional<std::map<std::string, std::string>> projectsBefore;
     const QString folder = folderOf(info.absoluteFilePath());
-    QString cwd = cursor.projects.count(toStd(folder)) > 0 ? QStringLiteral("known") : QString();
+    // Settled once a cwd that encodes to the folder has been seen (or was in an
+    // earlier scan): the agent cds around during a session, so a cwd that does
+    // not encode to the folder says nothing about it. A stored path equal to
+    // the decoded name may be only that guess, so such a folder keeps looking.
+    const auto stored = cursor.projects.find(toStd(folder));
+    bool settled = stored != cursor.projects.end() && toQt(stored->second) != decodeFolder(folder)
+                   && pathFitsFolder(toQt(stored->second), folder);
 
     ScanBatch batch;
     batch.path = toStd(info.absoluteFilePath());
@@ -170,12 +212,13 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
             continue;
         }
         Message m;
-        const bool billable = parseLine(line, m, &cwd);
-        if (!cwd.isEmpty() && cwd != "known") {
+        QString cwd;
+        const bool billable = parseLine(line, m, settled ? nullptr : &cwd);
+        if (!cwd.isEmpty() && folderKey(cwd) == folder) {
             if (!projectsBefore)
                 projectsBefore = cursor.projects;
             rememberProject(cursor, folder, canonicalProject(cwd), batch);
-            cwd = "known";
+            settled = true;
         }
         if (!billable)
             continue;
@@ -183,14 +226,35 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
         batch.messages.push_back(m);
     }
     batch.offset = position;
-    const int stored = sink(batch);
-    if (stored < 0) {
+    if (m_repair.count(toStd(folder)) > 0 && m_withhold != toStd(folder)) {
+        // The folder's last file: no cwd named it, or the link has been
+        // waiting; either way its stored path is replaced now.
+        if (!projectsBefore)
+            projectsBefore = cursor.projects;
+        if (cursor.projects.count(toStd(folder)) == 0)
+            rememberProject(cursor, folder, decodeFolder(folder), batch);
+        const auto waiting = m_deferred.find(toStd(folder));
+        if (waiting != m_deferred.end()) {
+            batch.projects.push_back(waiting->second);
+            m_deferred.erase(waiting);
+        }
+        // A file that could not be opened still holds rows under the old
+        // path: the folder stays suspect, and the next scan repairs it whole.
+        batch.reattributed = m_skipped.count(toStd(folder)) == 0;
+        if (m_skipped.count(toStd(folder)) > 0)
+            batch.projects.erase(
+                std::remove_if(batch.projects.begin(), batch.projects.end(),
+                               [&folder](const ProjectLink &link) { return link.folder == toStd(folder); }),
+                batch.projects.end());
+    }
+    const int written = sink(batch);
+    if (written < 0) {
         if (projectsBefore)
             cursor.projects = std::move(*projectsBefore);
         result.failed = true;  // not stored, so not read: the next scan starts at the same line
         return result;
     }
-    result.messages = stored;
+    result.messages = written;
     cursor.positions.insert_or_assign(batch.path, batch.offset);
     result.files = position > offset ? 1 : 0;
     result.bytes = position - offset;
@@ -202,6 +266,23 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         QString path;
         std::int64_t size = 0;
     };
+    m_repair.clear();
+    m_deferred.clear();
+    m_skipped.clear();
+    m_withhold.clear();
+    // Folders stored under a path that cannot be theirs are forgotten and
+    // their files read from the top: the rows already written for them are
+    // replaced one by one (a response has one row), so only those move.
+    for (const auto &[folder, path] : cursor.projects)
+        if (!pathFitsFolder(toQt(path), toQt(folder)))
+            m_repair.insert(folder);
+    for (const std::string &folder : m_repair) {
+        cursor.projects.erase(folder);
+        const std::string prefix = toStd(folderPrefix(toQt(folder)));
+        for (auto at = cursor.positions.lower_bound(prefix);
+             at != cursor.positions.end() && at->first.compare(0, prefix.size(), prefix) == 0;)
+            at = cursor.positions.erase(at);
+    }
     const std::map<std::string, std::int64_t> offsets = cursor.positions;
 
     // Only files that grew (or shrank) are opened, so an idle scan is one
@@ -220,10 +301,17 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         total += size > offset ? size - offset : size;
     }
 
+    std::map<std::string, qsizetype> lastOf;
+    for (qsizetype i = 0; i < pending.size(); ++i)
+        lastOf[toStd(folderOf(pending[i].path))] = i;
     ScanResult result;
     std::int64_t done = 0;
-    for (const auto &file : pending) {
-        const ScanResult one = scanUnit(toStd(file.path), cursor, sink);
+    qsizetype index = 0;
+    for (const auto &file : std::as_const(pending)) {
+        const std::string folder = toStd(folderOf(file.path));
+        m_withhold = m_repair.count(folder) > 0 && lastOf[folder] != index ? folder : std::string();
+        ++index;
+        const ScanResult one = scanFile(toStd(file.path), cursor, sink);
         result.files += one.files;
         result.bytes += one.bytes;
         result.messages += one.messages;
@@ -235,5 +323,7 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         if (progress)
             progress(done, total);
     }
+    m_withhold.clear();
+    m_repair.clear();
     return result;
 }
