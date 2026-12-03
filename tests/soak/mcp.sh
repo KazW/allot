@@ -45,6 +45,12 @@ grow="$(ls "$ALLOT_CLAUDE_DIR"/projects/*proj0/history.jsonl)"
 
 coproc SERVER { cd "$sandbox/work/proj0" && exec "$ALLOT_BIN" mcp; }
 server="$SERVER_PID"
+# A failure ends the server too: one that hangs would not notice its stdin closing.
+fail() {
+  kill "$server" 2>/dev/null || true
+  echo "  $*" >&2
+  exit 1
+}
 
 # Private memory in KB: anonymous pages resident plus those swapped out.
 private_kb() { awk '/^(Pss_Anon|Swap):/ { kb += $2 } END { print kb }' "/proc/$server/smaps_rollup"; }
