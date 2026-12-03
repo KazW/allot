@@ -299,9 +299,10 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(2).toString(), QString("/work/app"));
 
         // Only the appended line is read next time, and a half-written line waits.
-        // moc drops the slots after a raw string with an unbalanced quote, so this one is escaped.
-        // NOLINTNEXTLINE(modernize-raw-string-literal)
-        const QByteArray half = "{\"type\":\"assist";
+        // A half-written line. Built without a raw literal: moc loses its place at a raw
+        // string with an unbalanced quote and drops the slots after it.
+        QByteArray half = "{'type':'assist";
+        half.replace('\'', '"');
         write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + half, true);
         const ScanResult second = scanner.scanAll();
         QCOMPARE(second.messages, 1);
@@ -1104,7 +1105,7 @@ class AllotTests : public QObject {
         Budgets later;
         QVERIFY(loadBudgets(later, dir.filePath("budgets.json")));
         later.unmerge("/work/z");
-        later.merge("/work/z", "/work/target");  // z now joined last: order a, z
+        QVERIFY(later.merge("/work/z", "/work/target"));  // z now joined last: order a, z
         QCOMPARE(later.effective("/work/target").share("weekly"), 25.0);
         readBudgetsJson(later, saved);
         QCOMPARE(later.effective("/work/target").share("weekly"), 40.0);
@@ -2910,7 +2911,7 @@ class AllotTests : public QObject {
 
         // Merged projects are held by the budget that governs them, and a
         // default only where none does.
-        budgets.merge("/p/b", "/p/a");
+        QVERIFY(budgets.merge("/p/b", "/p/a"));
         r = w.reports.build(budgets);
         QVERIFY(!r.find("/p/a")->usage("fake.week").budgetDefault);
         budgets.unmerge("/p/b");

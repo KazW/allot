@@ -69,7 +69,7 @@ namespace {
 // when the window is available (a followed budget on a window the plan hasn't
 // reported, or reports at 0% on a plan that dropped it, would only add a
 // column of dashes).
-bool budgeted(const WindowUsage &u, const WindowState &window) {
+[[nodiscard]] bool budgeted(const WindowUsage &u, const WindowState &window) {
     return u.budget >= 0 && (u.budgetFollows.empty() || window.available());
 }
 }
@@ -126,6 +126,8 @@ std::string cleanPath(const std::string &path) {
     const bool absolute = path.front() == '/';
     std::vector<std::string> parts;
     std::size_t at = 0;
+    // loop bound: `at` moves past one separator each pass, so it passes path.size() after at most path.size() + 1
+    // passes.
     while (at <= path.size()) {
         const std::size_t slash = std::min(path.find('/', at), path.size());
         const std::string part = path.substr(at, slash - at);
@@ -145,7 +147,7 @@ std::string cleanPath(const std::string &path) {
     return joined.empty() ? "." : joined;
 }
 
-bool within(const std::string &dir, const std::string &path) {
+[[nodiscard]] bool within(const std::string &dir, const std::string &path) {
     return dir == path
            || (dir.size() > path.size() && dir.compare(0, path.size(), path) == 0 && dir[path.size()] == '/');
 }

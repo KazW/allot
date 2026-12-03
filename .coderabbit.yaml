@@ -51,15 +51,23 @@ reviews:
         (src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
         also errors on recursion and goto (C1), malloc (C3), non-const
         globals (C6), unused return values and macro use (C7, C8), unsafe
-        casts (C9), and a switch without a default (C15). Not gated yet, so
-        check them in review: no throw, try or catch, errors are values
-        (C11); no I/O, clock, process, thread, random or logging, the core
-        asks a port (C14); every fallible function is [[nodiscard]], returns
-        Outcome or an optional, and its result is used (C7); no
-        preprocessor beyond #include, #pragma once and ALLOT_EXPECT (C8,
-        D2); no new/delete or smart pointers, and no allocation inside a
-        per-sample loop, reserve up front (C3, D1); every while/do loop has
-        a "loop bound:" comment (C2); no RTTI (C12). ALLOT_EXPECT is only
+        casts (C9), and a switch without a default (C15). lint:core
+        (docs/code-standards.md 5.6) errors on throw, try and catch (C11),
+        dynamic_cast and typeid (C12), I/O, clock, process, thread, random
+        and logging headers and calls, so the core asks a port (C14), new,
+        delete, smart pointers and malloc (C3), a preprocessor directive
+        beyond #include, #pragma once and the ALLOT_EXPECT definition (C8),
+        a while/do loop with no "loop bound:" comment (C2), and a function
+        returning bool, a pointer, std::optional or Outcome that is not
+        [[nodiscard]] (C7); Outcome is itself [[nodiscard]], and
+        cppcoreguidelines-owning-memory and bugprone-unused-return-value
+        (for Outcome and std::optional) are on in the core. Not gated, so
+        check them in review: a "loop bound:" comment names a bound that
+        really holds (C2); a fallible function returns Outcome or an
+        optional, never an error out-parameter (C7); no allocation inside a
+        per-sample loop, reserve up front (C3, D1); no custom template
+        without a marker comment naming the reason, no std::function in a
+        hot path (C13). ALLOT_EXPECT is only
         for program-state invariants, preconditions and postconditions;
         data from outside the process (user input, transcripts, files)
         returns Outcome and never reaches an assertion (section 5.4). An
@@ -88,15 +96,23 @@ reviews:
         (src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
         also errors on recursion and goto (C1), malloc (C3), non-const
         globals (C6), unused return values and macro use (C7, C8), unsafe
-        casts (C9), and a switch without a default (C15). Not gated yet, so
-        check them in review: no throw, try or catch, errors are values
-        (C11); no I/O, clock, process, thread, random or logging, the core
-        asks a port (C14); every fallible function is [[nodiscard]], returns
-        Outcome or an optional, and its result is used (C7); no
-        preprocessor beyond #include, #pragma once and ALLOT_EXPECT (C8,
-        D2); no new/delete or smart pointers, and no allocation inside a
-        per-sample loop, reserve up front (C3, D1); every while/do loop has
-        a "loop bound:" comment (C2); no RTTI (C12). ALLOT_EXPECT is only
+        casts (C9), and a switch without a default (C15). lint:core
+        (docs/code-standards.md 5.6) errors on throw, try and catch (C11),
+        dynamic_cast and typeid (C12), I/O, clock, process, thread, random
+        and logging headers and calls, so the core asks a port (C14), new,
+        delete, smart pointers and malloc (C3), a preprocessor directive
+        beyond #include, #pragma once and the ALLOT_EXPECT definition (C8),
+        a while/do loop with no "loop bound:" comment (C2), and a function
+        returning bool, a pointer, std::optional or Outcome that is not
+        [[nodiscard]] (C7); Outcome is itself [[nodiscard]], and
+        cppcoreguidelines-owning-memory and bugprone-unused-return-value
+        (for Outcome and std::optional) are on in the core. Not gated, so
+        check them in review: a "loop bound:" comment names a bound that
+        really holds (C2); a fallible function returns Outcome or an
+        optional, never an error out-parameter (C7); no allocation inside a
+        per-sample loop, reserve up front (C3, D1); no custom template
+        without a marker comment naming the reason, no std::function in a
+        hot path (C13). ALLOT_EXPECT is only
         for program-state invariants, preconditions and postconditions;
         data from outside the process (user input, transcripts, files)
         returns Outcome and never reaches an assertion (section 5.4). An

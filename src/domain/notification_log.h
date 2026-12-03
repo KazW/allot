@@ -22,5 +22,5 @@ class NotificationLog {
     NotificationLog &operator=(NotificationLog &&) = delete;
     virtual ~NotificationLog() = default;
     // Marks the alert as sent. True when it hadn't been before.
-    virtual bool firstTime(const Alert &alert) = 0;
+    [[nodiscard]] virtual bool firstTime(const Alert &alert) = 0;
 };

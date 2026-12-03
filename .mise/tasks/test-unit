@@ -15,4 +15,17 @@ trap 'rm -rf "$sandbox"' EXIT
 source "$root/tests/sandbox.bash"
 sandbox_setup "$sandbox"
 sandbox_verify
+# Every slot declared in the test class must be one QTest knows. moc silently
+# drops slots after source it can't parse (a raw string with an unbalanced
+# quote did once, hiding tests), so compare the declared names with what the
+# binary lists before running anything.
+declared="$(awk '/^  private Q_SLOTS:/ { in_slots = 1; next } in_slots && /^};/ { exit }
+  in_slots && /^    void [A-Za-z0-9_]+\(\)/ { sub(/^    void /, ""); sub(/\(.*/, ""); print }' \
+  "$root/tests/allot_tests.cpp" | { grep -v '_data$' || true; } | sort)"
+registered="$(QT_QPA_PLATFORM=offscreen ./allot_tests -functions | sed 's/()$//' | { grep -v '_data$' || true; } | sort)"
+if [[ "$declared" != "$registered" ]]; then
+    echo "test-unit: the slots declared in tests/allot_tests.cpp and the ones QTest runs differ (< declared, > registered):" >&2
+    diff <(echo "$declared") <(echo "$registered") >&2 || true
+    exit 1
+fi
 QT_QPA_PLATFORM=offscreen ./allot_tests
