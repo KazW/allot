@@ -7,3 +7,4 @@ mise run test-cli
 mise run test-release
 mise run test-assertions
 mise run test-lint-core
+mise run test-lint-std-core

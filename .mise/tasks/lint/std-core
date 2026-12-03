@@ -16,6 +16,9 @@ cxx="${CXX:-c++}"
 jobs="${ALLOT_JOBS:-4}"
 
 check() {
+  # A pipeline's status is its last command's unless pipefail is on: the
+  # compiler's own exit status must decide, whatever it prints (or doesn't).
+  set -o pipefail
   local file="$1"
   if [[ $file == *.h ]]; then
     printf '#include "%s"\n' "${file#src/}" | env -u CPATH -u CPLUS_INCLUDE_PATH -u C_INCLUDE_PATH \
@@ -29,8 +32,11 @@ export -f check
 export cxx
 
 files=$(find src/domain src/app -type f \( -name '*.h' -o -name '*.cpp' \) | sort)
+# A worker reports its file as failed when the compiler exits non-zero (a
+# missing or crashing compiler prints nothing to match) or prints anything at
+# all (-Werror makes every diagnostic an error).
 # shellcheck disable=SC2016 # $1 is for the inner bash, which gets the file name
-failed=$(printf '%s\n' "$files" | xargs -P "$jobs" -I{} bash -c 'out=$(check "$1") || { echo "$out"; exit 1; }; [[ -z $out ]] || echo "$out"' _ {} 2>&1 || true)
+failed=$(printf '%s\n' "$files" | xargs -P "$jobs" -I{} bash -c 'out=$(check "$1"); rc=$?; if (( rc != 0 )) || [[ -n $out ]]; then echo "$1: the compiler exited with status $rc"; [[ -z $out ]] || echo "$out"; fi' _ {} 2>&1)
 if [[ -n $failed ]]; then
   echo "lint:std-core: the core must build with the standard library alone (no Qt header or type, docs/code-standards.md section 3); convert it at the port:" >&2
   echo "$failed" >&2
