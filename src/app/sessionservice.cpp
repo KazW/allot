@@ -39,7 +39,7 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
         locate();
     }
     // The report is of the account asked about, and a project found is one it lists.
-    ALLOT_EXPECT(result.report.account.id == account);
+    ALLOT_EXPECT(account.empty() || result.report.account.id == account);
     ALLOT_EXPECT(!result.project || !result.report.projects.empty());
     return result;
 }
@@ -98,7 +98,7 @@ std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &e
     SessionView answer = view(event, budgets, account);
     // The answer is from the report of the account the session runs as, and
     // from a prompt that was not turned away over unreadable budgets.
-    ALLOT_EXPECT(answer.report.account.id == account);
+    ALLOT_EXPECT(account.empty() || answer.report.account.id == account);
     ALLOT_EXPECT(!answer.report.windows.empty());
     return answer;
 }

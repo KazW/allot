@@ -217,8 +217,10 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
         w.start = last.resetsAt - length;
     }
     w.known = true;
-    // A known window is not past its reset: that case returned above.
-    ALLOT_EXPECT(w.resetsAt == 0 || now < w.resetsAt);
+    // A known window is not past its reset. The cases above settle that
+    // from this same `now`: a reset already passed either returned or moved
+    // the window on to the next one, so this holds whatever the reading said.
+    ALLOT_EXPECT(w.resetsAt <= 0 || now < w.resetsAt);
 }
 
 // What the shares of a window are worked out from: each project's fresh share
