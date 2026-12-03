@@ -109,7 +109,7 @@ class Budgets {
     // of window ids that follows the primary window like a budget does. Once
     // a window's usage reaches 100 minus it, only reserve users may go on.
     [[nodiscard]] const Budget &reserve() const { return m_reserve; }
-    void setReserve(const Budget &reserve) { m_reserve = reserve; }
+    void setReserve(const Budget &held) { m_reserve = held; }
     // The projects marked as reserve users, as set (merges aside).
     [[nodiscard]] const std::vector<std::string> &reserveUsers() const { return m_reserveUsers; }
     // A merged project is one when it, the project it ended up in, or any
@@ -120,7 +120,7 @@ class Budgets {
 
     // The display name set for a project, or empty for its folder name.
     [[nodiscard]] std::string name(const std::string &project) const;
-    void setName(const std::string &project, const std::string &name);
+    void setName(const std::string &project, const std::string &display);
     [[nodiscard]] const std::map<std::string, std::string> &names() const { return m_names; }
 
     // Merges: FROM's usage, history and budget count under INTO.
@@ -135,9 +135,9 @@ class Budgets {
     bool merge(const std::string &from, const std::string &into, MergeRefusal *why = nullptr);
     void unmerge(const std::string &from);
 
-    // Replaces everything with `data`, dropping what can't hold: shares out of
+    // Replaces everything with `loaded`, dropping what can't hold: shares out of
     // range, a merge that would close a loop, an empty or blank name.
-    void load(const BudgetsData &data);
+    void load(const BudgetsData &loaded);
     [[nodiscard]] BudgetsData data() const;
     bool operator==(const Budgets &other) const;
 

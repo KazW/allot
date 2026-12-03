@@ -1,6 +1,7 @@
 #include "app/sessionservice.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cstdint>
 
 void SessionService::recordSession(const SessionEvent &event, const std::string &account) {
@@ -13,8 +14,8 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
     SessionView result;
     std::vector<std::string> directories;
     directories.reserve(event.directories.size());
-    for (const std::string &directory : event.directories)
-        directories.push_back(m_provider.projects().canonical(directory));
+    std::transform(event.directories.cbegin(), event.directories.cend(), std::back_inserter(directories),
+                   [this](const std::string &directory) { return m_provider.projects().canonical(directory); });
     // The transcript's folder names the project exactly; the working
     // directories are the fallback.
     const auto locate = [&] {

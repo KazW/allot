@@ -31,7 +31,7 @@ class Accounts {
     Accounts(std::vector<Account> accounts, std::string active)
         : m_accounts(std::move(accounts)), m_active(std::move(active)) {}
 
-    [[nodiscard]] std::vector<Account> all() const { return m_accounts; }
+    [[nodiscard]] const std::vector<Account> &all() const { return m_accounts; }
     [[nodiscard]] Account get(const std::string &id) const;
     [[nodiscard]] std::string primary() const;
     // The account new sessions start as.

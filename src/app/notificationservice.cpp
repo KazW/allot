@@ -5,7 +5,8 @@
 
 int NotificationService::notifyBudgets(const Budgets &budgets) {
     int sent = 0;
-    for (const Account &account : m_provider.accounts().accounts().all()) {
+    const auto all = m_provider.accounts().accounts().all();
+    for (const Account &account : all) {
         const Report report = m_reports.build(budgets, {account.id, true});
         // The plan-wide reserve, once per window run and level, like a budget.
         for (const WindowState &window : report.windows) {

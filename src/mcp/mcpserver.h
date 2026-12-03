@@ -22,8 +22,8 @@ class McpServer {
 
   private:
     QJsonObject dispatch(const QJsonObject &request);
-    [[nodiscard]] QJsonObject result(const QJsonValue &id, const QJsonObject &result) const;
-    [[nodiscard]] QJsonObject error(const QJsonValue &id, int code, const QString &message) const;
+    [[nodiscard]] static QJsonObject result(const QJsonValue &id, const QJsonObject &payload);
+    [[nodiscard]] static QJsonObject error(const QJsonValue &id, int code, const QString &message);
     QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
     [[nodiscard]] QJsonObject skillEntry() const;
 

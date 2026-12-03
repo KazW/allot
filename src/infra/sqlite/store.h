@@ -24,7 +24,7 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     SqliteStore &operator=(SqliteStore &&) = delete;
 
     [[nodiscard]] bool ok() const { return m_error.isEmpty(); }
-    [[nodiscard]] QString error() const { return m_error; }
+    [[nodiscard]] const QString &error() const { return m_error; }
     QSqlDatabase &db() { return m_db; }
 
     [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override;

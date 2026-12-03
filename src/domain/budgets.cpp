@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <cstddef>
 #include <map>
 #include <string>
@@ -40,33 +41,31 @@ Budget validShares(const Budget &from, bool (*valid)(double)) {
 }
 }  // namespace
 
-void Budgets::load(const BudgetsData &data) {
+void Budgets::load(const BudgetsData &loaded) {
     m_budgets.clear();
     m_names.clear();
     m_merges.clear();
     m_order.clear();
     m_reserveUsers.clear();
-    m_default = validShares(data.defaultBudget, Budget::validShare);
-    m_reserve = validShares(data.reserve, Budget::validReserve);
-    for (const std::string &user : data.reserveUsers)
-        if (!user.empty() && !contains(m_reserveUsers, user))
-            m_reserveUsers.push_back(user);
-    for (const auto &[project, name] : data.names)
-        if (!trimmed(name).empty())
-            m_names.insert_or_assign(project, trimmed(name));
+    m_default = validShares(loaded.defaultBudget, Budget::validShare);
+    m_reserve = validShares(loaded.reserve, Budget::validReserve);
+    std::copy_if(loaded.reserveUsers.begin(), loaded.reserveUsers.end(), std::back_inserter(m_reserveUsers),
+                 [&](const std::string &user) { return !user.empty() && !contains(m_reserveUsers, user); });
+    for (const auto &[project, label] : loaded.names)
+        if (!trimmed(label).empty())
+            m_names.insert_or_assign(project, trimmed(label));
     // A hand-edited file could hold a loop; drop the link that closes it so
     // resolve() always ends.
-    for (const auto &[from, into] : data.merges)
+    for (const auto &[from, into] : loaded.merges)
         if (!into.empty() && from != into && resolve(into) != from)
             m_merges.insert_or_assign(from, into);
     // Files from before the order was kept list merges alphabetically.
-    for (const std::string &from : data.mergeOrder)
-        if (m_merges.count(from) > 0 && !contains(m_order, from))
-            m_order.push_back(from);
+    std::copy_if(loaded.mergeOrder.begin(), loaded.mergeOrder.end(), std::back_inserter(m_order),
+                 [&](const std::string &from) { return m_merges.count(from) > 0 && !contains(m_order, from); });
     for (const auto &entry : m_merges)  // the map is ordered: alphabetical
         if (!contains(m_order, entry.first))
             m_order.push_back(entry.first);
-    for (const auto &[project, budget] : data.projects) {
+    for (const auto &[project, budget] : loaded.projects) {
         const Budget kept = validShares(budget, [](double v) { return v >= 0; });
         if (kept.isSet())
             m_budgets.insert_or_assign(project, kept);
@@ -104,11 +103,11 @@ std::string Budgets::name(const std::string &project) const {
     return found != m_names.end() ? found->second : std::string();
 }
 
-void Budgets::setName(const std::string &project, const std::string &name) {
-    if (trimmed(name).empty())
+void Budgets::setName(const std::string &project, const std::string &display) {
+    if (trimmed(display).empty())
         m_names.erase(project);
     else
-        m_names.insert_or_assign(project, trimmed(name));
+        m_names.insert_or_assign(project, trimmed(display));
 }
 
 void Budgets::unmerge(const std::string &from) {
@@ -157,10 +156,10 @@ std::string Budgets::governing(const std::string &project) const {
     std::string root = resolve(project);
     if (get(root).isSet())
         return root;
-    for (const std::string &member : mergedInto(root))
-        if (get(member).isSet())
-            return member;
-    return {};
+    const std::vector<std::string> members = mergedInto(root);
+    const auto held =
+        std::find_if(members.begin(), members.end(), [&](const std::string &m) { return get(m).isSet(); });
+    return held != members.end() ? *held : std::string();
 }
 
 Budget Budgets::effective(const std::string &project) const {

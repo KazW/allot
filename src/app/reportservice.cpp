@@ -11,6 +11,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <iterator>
+#include <numeric>
 
 namespace {
 // A store that can't save or read shares leaves the report as accurate as it
@@ -25,15 +27,16 @@ void reportShareFailure(bool saving) {
 }
 
 struct Row {
-    std::int64_t ts;
+    std::int64_t ts = 0;
     std::string origin, project, family, model;  // origin: the project before any merge
     Tokens tokens;
-    double units;
+    double units = 0;
     std::string session;
 };
 
 // Whose usage is wanted: one account's, of one provider.
 struct AccountScope {
+    AccountScope() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const std::string &provider;
     const std::string &account;
     const Attribution &attribution;
@@ -68,7 +71,9 @@ std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope 
     query.provider = scope.provider;
     query.window = window;
     query.since = since;
-    for (const Reading &r : reader.readings(query)) {
+    const auto rList = reader.readings(query);
+    kept.reserve(rList.size());
+    for (const Reading &r : rList) {
         // A limit message belongs to the account whose schedule its reset
         // matches, whoever the session was before.
         std::string owner = r.account;
@@ -84,6 +89,7 @@ std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope 
 
 // What a window's fit is made from.
 struct FitInputs {
+    FitInputs() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const std::string &provider;
     const std::string &account;
     const WindowSpec &window;
@@ -183,6 +189,7 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
 // (`computed`, before merges), its unit counts by family, the fit that prices
 // them, the scale, and the plan's reading (-1 when there is none).
 struct ShareBasis {
+    ShareBasis() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const std::map<std::string, double> &computed;
     const std::map<std::string, std::map<std::string, double>> &units;
     const Fit &fit;
@@ -249,9 +256,9 @@ std::map<std::string, double> liftToFresh(const std::set<std::string> &keys, con
             lifting += gap;
         }
     }
-    double total = 0;
-    for (const std::string &key : keys)
-        total += valueOf(a.base, key) + (valueOf(a.added, key) * factor);
+    const double total = std::accumulate(keys.cbegin(), keys.cend(), 0.0, [&](double sum, const std::string &key) {
+        return sum + (valueOf(a.base, key) + (valueOf(a.added, key) * factor));
+    });
     const double room = std::max(0.0, plan - total);
     const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
     for (auto &entry : lift)
@@ -278,10 +285,9 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
     if (same)
         out.projects = before.projects;
     std::set<std::string> keys;
-    for (const auto &entry : out.projects)
-        keys.insert(entry.first);
-    for (const auto &entry : computed)
-        keys.insert(entry.first);
+    const auto keyOf = [](const auto &entry) { return entry.first; };
+    std::transform(out.projects.cbegin(), out.projects.cend(), std::inserter(keys, keys.end()), keyOf);
+    std::transform(computed.cbegin(), computed.cend(), std::inserter(keys, keys.end()), keyOf);
     const Allocation a = allocate(keys, out, basis);
     double factor = 1;
     // Nothing retained: the first report gets its normal allocation.
@@ -349,10 +355,10 @@ struct BuildContext {
     const Budgets &budgets;
     const ReportRequest &request;
     const Attribution &attribution;
-    const std::vector<Row> *rows;
+    const std::vector<Row> *rows = nullptr;
     std::string account;
     std::string primaryId;
-    std::int64_t now;
+    std::int64_t now = 0;
 };
 
 // One window's rows, folded: each project's estimated cost, the unit counts
@@ -398,6 +404,7 @@ void addTotals(const BuildContext &ctx, Projects &projects) {
 // A budget can name a project that hasn't run yet; so can a merge or a name.
 void addKnownProjects(const Budgets &budgets, Projects &projects) {
     std::vector<std::string> known;
+    known.reserve(budgets.merges().size() + budgets.names().size() + budgets.all().size());
     for (const auto &[from, into] : budgets.merges())
         known.push_back(into);
     for (const auto &[project, name] : budgets.names())
@@ -420,6 +427,7 @@ void addDirectories(const BuildContext &ctx, Projects &projects) {
                        && directory[path.size()] == '/');
         };
         std::vector<std::string> merged;
+        merged.reserve(ctx.budgets.merges().size());
         for (const auto &[from, into] : ctx.budgets.merges())
             merged.push_back(from);
         const bool inside =
@@ -586,8 +594,8 @@ double heldPercent(const Budgets &budgets, const WindowShares &held, const std::
 // when it has no fixed run) and the scale.
 struct Division {
     const Tally &tally;
-    const WindowShares *held;
-    double scale;
+    const WindowShares *held = nullptr;
+    double scale = 0;
 };
 
 // Gives each project its percent, reserve and budget in the window; returns

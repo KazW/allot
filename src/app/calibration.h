@@ -51,5 +51,5 @@ struct StepLimits {
     double minimum;
 };
 std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
-                                 const std::vector<Sample> &samples, const StepLimits &limits);
+                                 const std::vector<Sample> &samples, StepLimits limits);
 }

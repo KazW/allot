@@ -54,13 +54,13 @@ class Theme : public QObject {
     [[nodiscard]] QString muted() const { return color("muted", m_dark ? "#34343a" : "#c8c8c4"); }
     [[nodiscard]] QString warning() const { return color("yellow", "#e5c07b"); }
     [[nodiscard]] QString danger() const { return color("red", "#e06c75"); }
-    [[nodiscard]] QString fontFamily() const { return m_font; }
+    [[nodiscard]] const QString &fontFamily() const { return m_font; }
     [[nodiscard]] QVariantMap colors() const;
 
     // Every "#rrggbb" key in a colors.toml, and its mode = "light"/"dark".
     static QHash<QString, QString> readColors(const QString &path, bool *dark = nullptr);
 
-  signals:
+  Q_SIGNALS:
     void changed();
 
   private:

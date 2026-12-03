@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <numeric>
 
 Scanner::Scanner(const QString &projectsDir) : m_root(QDir(projectsDir).absolutePath()) {}
 
@@ -99,10 +100,12 @@ bool Scanner::parseLine(const QByteArray &line, Message &message, QString *cwd) 
 
     // Agentic turns report each underlying API call in iterations[] and may
     // leave the top-level counts at zero, so the iterations win when present.
-    Tokens tokens;
     const QJsonArray iterations = usage.value("iterations").toArray();
-    for (const auto &iteration : iterations)
-        tokens += tokensOf(iteration.toObject());
+    Tokens tokens =
+        std::accumulate(iterations.begin(), iterations.end(), Tokens{}, [](Tokens sum, const QJsonValue &iteration) {
+            sum += tokensOf(iteration.toObject());
+            return sum;
+        });
     if (tokens.total() == 0)
         tokens = tokensOf(usage);
     if (tokens.total() == 0)
@@ -197,7 +200,7 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
 ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress) {
     struct Pending {
         QString path;
-        std::int64_t size;
+        std::int64_t size = 0;
     };
     const std::map<std::string, std::int64_t> offsets = cursor.positions;
 

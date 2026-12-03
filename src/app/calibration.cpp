@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <numeric>
 
 namespace Calibration {
 std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y) {
@@ -177,7 +179,7 @@ std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, cons
 }
 
 std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
-                                 const std::vector<Sample> &samples, const StepLimits &limits) {
+                                 const std::vector<Sample> &samples, StepLimits limits) {
     const Usage usage(samples, prices);
     const std::vector<Step> all = steps(readings, limits.minStep, window.length);
     std::vector<Check> checks;
@@ -193,9 +195,7 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
                 || (all[i].from < all[held].to && all[i].to > all[held].from))
                 continue;
             const std::vector<double> row = usage.row(all[i]);
-            double local = 0;
-            for (const double v : row)
-                local += v;
+            const double local = std::accumulate(row.cbegin(), row.cend(), 0.0);
             if (local > 0) {
                 rows.push_back(row);
                 deltas.push_back(all[i].delta);
@@ -223,20 +223,19 @@ Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Readin
 
     // Only the latest window's steps: the allotment changes between weeks.
     std::vector<Step> all;
-    std::int64_t latestReset = 0;
-    for (const Step &step : steps(readings, minStep, window.length))
-        latestReset = std::max(latestReset, step.resetsAt);
-    for (const Step &step : steps(readings, minStep, window.length))
-        if (std::llabs(step.resetsAt - latestReset) <= 2LL * 3600 * 1000)
-            all.push_back(step);
+    const auto windowSteps = steps(readings, minStep, window.length);
+    const std::int64_t latestReset =
+        std::accumulate(windowSteps.cbegin(), windowSteps.cend(), std::int64_t{0},
+                        [](std::int64_t latest, const Step &step) { return std::max(latest, step.resetsAt); });
+    std::copy_if(windowSteps.cbegin(), windowSteps.cend(), std::back_inserter(all), [latestReset](const Step &step) {
+        return std::llabs(step.resetsAt - latestReset) <= 2LL * 3600 * 1000;
+    });
 
     std::vector<std::vector<double>> rows;
     std::vector<double> deltas;
     for (const auto &step : all) {
         const std::vector<double> row = usage.row(step);
-        double local = 0;
-        for (const double v : row)
-            local += v;
+        const double local = std::accumulate(row.cbegin(), row.cend(), 0.0);
         if (local <= 0)
             continue;  // Nothing local to attribute; it was all elsewhere.
         rows.push_back(row);

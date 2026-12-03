@@ -4,7 +4,8 @@
 
 int ReadingService::record(const std::vector<Reading> &readings) {
     int written = 0;
-    for (Reading r : readings) {
+    for (const Reading &given : readings) {
+        Reading r = given;
         // A reading with numbers that can't be real is dropped: it would only
         // mislead the calibration.
         if (!r.plausible())

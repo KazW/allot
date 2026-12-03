@@ -37,7 +37,7 @@ class Runtime {
     // Opens allot's database, which the services need. False, with the reason
     // in error(), when it can't be.
     [[nodiscard]] bool open();
-    [[nodiscard]] QString error() const { return m_error; }
+    [[nodiscard]] const QString &error() const { return m_error; }
 
     // The provider the services work for, and what it declares.
     Provider &provider() { return *m_providers.front(); }

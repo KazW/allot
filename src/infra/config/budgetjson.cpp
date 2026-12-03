@@ -4,6 +4,8 @@
 
 #include <QJsonArray>
 #include <QJsonValue>
+#include <algorithm>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -25,8 +27,8 @@ std::map<std::string, std::string> readStrings(const QJsonObject &object) {
 std::vector<std::string> readList(const QJsonArray &array) {
     std::vector<std::string> out;
     out.reserve(static_cast<std::size_t>(array.size()));
-    for (const auto &v : array)
-        out.push_back(toStd(v.toString()));
+    std::transform(array.begin(), array.end(), std::back_inserter(out),
+                   [](const QJsonValue &v) { return toStd(v.toString()); });
     return out;
 }
 

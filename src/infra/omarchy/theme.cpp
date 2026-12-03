@@ -9,13 +9,14 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <chrono>
 #include <cmath>
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &fontCommand)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
     m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
+    m_debounce.setInterval(std::chrono::milliseconds{80});
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
@@ -28,7 +29,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
                     ? QStandardPaths::findExecutable("hyprctl")
                     : QString();
     m_roundingTimeout.setSingleShot(true);
-    m_roundingTimeout.setInterval(500);
+    m_roundingTimeout.setInterval(std::chrono::milliseconds{500});
     connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
     connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this] { m_roundingTimeout.stop(); });
     connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
@@ -38,10 +39,10 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
             return;
         if (value.toInt() != m_radius) {
             m_radius = value.toInt();
-            emit changed();
+            Q_EMIT changed();
         }
     });
-    m_roundingPoll.setInterval(1000);
+    m_roundingPoll.setInterval(std::chrono::seconds{1});
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
     if (!m_hyprctl.isEmpty())
         m_roundingPoll.start();
@@ -55,7 +56,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
         const QString font = QString::fromUtf8(m_fontProcess.readAllStandardOutput()).trimmed();
         if (code == 0 && status == QProcess::NormalExit && !font.isEmpty() && font != m_font) {
             m_font = font;
-            emit changed();
+            Q_EMIT changed();
         }
     });
     reload();
@@ -118,7 +119,9 @@ QString Theme::color(const char *key, const char *fallback) const {
 QString Theme::accentForeground() const {
     const QColor c(accent());
     const auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
-    const double luminance = (.2126 * linear(c.redF())) + (.7152 * linear(c.greenF())) + (.0722 * linear(c.blueF()));
+    const double luminance = (.2126 * linear(static_cast<double>(c.redF())))
+                             + (.7152 * linear(static_cast<double>(c.greenF())))
+                             + (.0722 * linear(static_cast<double>(c.blueF())));
     return luminance > .179 ? "black" : "white";
 }
 
@@ -142,11 +145,11 @@ void Theme::reload() {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    bool dark = true;
-    const auto colors = readColors(m_directory + "/theme/colors.toml", &dark);
-    if (colors != m_colors || dark != m_dark) {
-        m_colors = colors;
-        m_dark = dark;
-        emit changed();
+    bool isDark = true;
+    const auto palette = readColors(m_directory + "/theme/colors.toml", &isDark);
+    if (palette != m_colors || isDark != m_dark) {
+        m_colors = palette;
+        m_dark = isDark;
+        Q_EMIT changed();
     }
 }

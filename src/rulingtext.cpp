@@ -51,7 +51,7 @@ QString rulingAdvice(const Ruling &r) {
 
 QString rulingSentence(const ProjectUsage &project, const std::vector<Ruling> &rulings, bool blocked) {
     struct Wording {
-        Ruling::Rule rule;
+        Ruling::Rule rule = Ruling::Rule::Own;
         QString blockedText, nearText;  // %1 the measures, %2 the project
     };
     static const std::vector<Wording> wordings{
