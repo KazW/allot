@@ -1,7 +1,9 @@
 #pragma once
 
+#include "domain/report.h"
 #include "domain/window.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
@@ -27,6 +29,8 @@ class McpServer {
     [[nodiscard]] static QJsonObject error(const QJsonValue &id, int code, const QString &message);
     QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
     [[nodiscard]] QJsonObject skillEntry() const;
+    [[nodiscard]] QJsonObject budgetStatus(const Report &report, const QString &directory) const;
+    [[nodiscard]] QJsonArray toolList() const;
 
     QString m_providerId;  // the provider whose budgets the tools report
     ProviderInfo m_info;   // what the texts say about the agent and its limits

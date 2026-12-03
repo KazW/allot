@@ -188,47 +188,63 @@ bool setUp(const ClaudeSetup &claude, const QString &binary, bool replaceStatusL
     return !changed || writeSettings(settings, error);
 }
 
-bool takeDown(const ClaudeSetup &claude, QString *error, QStringList *done) {
-    const SetupStatus before = claude.status();
+bool removeMcp(QString *error, QStringList *done) {
     const Accounts accounts = ClaudeAccounts().accounts();
     const QStringList missing = accountsWithoutMcp();
-    for (const auto &account : accounts.all()) {
+    const auto &all = accounts.all();
+    return std::all_of(all.begin(), all.end(), [&](const auto &account) {
         if (missing.contains(toQt(account.id)))
-            continue;
+            return true;
         if (!runClaude({"mcp", "remove", "--scope", "user", "allot"}, error,
                        account.id == accounts.primary() ? QString() : toQt(account.home)))
             return false;
         done->append(QStringLiteral("Removed the allot MCP server from %1").arg(toQt(account.label)));
+        return true;
+    });
+}
+
+// The hook groups without allot's hook; a group left with no hooks goes.
+QJsonArray groupsWithoutAllot(const QJsonArray &groupList) {
+    QJsonArray kept;
+    for (const auto &group : groupList) {
+        QJsonArray inner;
+        const auto hookList = group.toObject().value("hooks").toArray();
+        for (const auto &hook : hookList)
+            if (!isAllot(hook.toObject().value("command").toString(), " hook"))
+                inner.append(hook);
+        if (!inner.isEmpty()) {
+            QJsonObject g = group.toObject();
+            g.insert("hooks", inner);
+            kept.append(g);
+        }
     }
+    return kept;
+}
+
+void removeHook(QJsonObject *settings) {
+    QJsonObject hooks = settings->value("hooks").toObject();
+    const QJsonArray kept = groupsWithoutAllot(hooks.value("UserPromptSubmit").toArray());
+    if (kept.isEmpty())
+        hooks.remove("UserPromptSubmit");
+    else
+        hooks.insert("UserPromptSubmit", kept);
+    if (hooks.isEmpty())
+        settings->remove("hooks");
+    else
+        settings->insert("hooks", hooks);
+}
+
+bool takeDown(const ClaudeSetup &claude, QString *error, QStringList *done) {
+    const SetupStatus before = claude.status();
+    if (!removeMcp(error, done))
+        return false;
     bool ok = true;
     QJsonObject settings = readJson(ClaudePaths::settings(), &ok, error);
     if (!ok)
         return false;
     bool changed = false;
     if (partDone(before, "hook")) {
-        QJsonObject hooks = settings.value("hooks").toObject();
-        QJsonArray kept;
-        const auto groupList = hooks.value("UserPromptSubmit").toArray();
-        for (const auto &group : groupList) {
-            QJsonArray inner;
-            const auto hookList = group.toObject().value("hooks").toArray();
-            for (const auto &hook : hookList)
-                if (!isAllot(hook.toObject().value("command").toString(), " hook"))
-                    inner.append(hook);
-            if (!inner.isEmpty()) {
-                QJsonObject g = group.toObject();
-                g.insert("hooks", inner);
-                kept.append(g);
-            }
-        }
-        if (kept.isEmpty())
-            hooks.remove("UserPromptSubmit");
-        else
-            hooks.insert("UserPromptSubmit", kept);
-        if (hooks.isEmpty())
-            settings.remove("hooks");
-        else
-            settings.insert("hooks", hooks);
+        removeHook(&settings);
         changed = true;
         done->append("Removed the budget hook");
     }

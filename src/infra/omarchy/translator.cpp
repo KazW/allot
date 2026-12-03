@@ -12,6 +12,7 @@
 #include <QLocale>
 #include <QRegularExpression>
 #include <utility>
+#include <vector>
 
 Translator::Translator(const QString &languageFile, QString catalogDirectory, QObject *parent)
     : QTranslator(parent),
@@ -35,56 +36,122 @@ QString Translator::readLanguage(const QString &path) {
     return valid.match(code).hasMatch() ? code : "en";
 }
 
+namespace {
+
+// The digits of a count the plural rules ask about.
+struct PluralCounts {
+    long long n = 0;
+    long long n10 = 0;
+    long long n100 = 0;
+    bool millions = false;
+    bool teens = false;
+};
+
+// The languages sharing one rule, as space-separated codes, and the rule.
+struct PluralRule {
+    const char *codes;
+    const char *(*category)(const PluralCounts &);
+};
+
+const char *noPlural(const PluralCounts & /*counts*/) { return "other"; }
+
+const char *zeroOrOne(const PluralCounts &c) { return c.n <= 1 ? "one" : "other"; }
+
+const char *frenchPlural(const PluralCounts &c) { return c.n <= 1 ? "one" : c.millions ? "many" : "other"; }
+
+const char *romancePlural(const PluralCounts &c) { return c.n == 1 ? "one" : c.millions ? "many" : "other"; }
+
+const char *filipinoPlural(const PluralCounts &c) { return (c.n10 == 4 || c.n10 == 6 || c.n10 == 9) ? "other" : "one"; }
+
+const char *icelandicPlural(const PluralCounts &c) { return c.n10 == 1 && c.n100 != 11 ? "one" : "other"; }
+
+const char *czechPlural(const PluralCounts &c) { return c.n == 1 ? "one" : c.n >= 2 && c.n <= 4 ? "few" : "other"; }
+
+const char *polishPlural(const PluralCounts &c) {
+    return c.n == 1 ? "one" : c.n10 >= 2 && c.n10 <= 4 && !c.teens ? "few" : "many";
+}
+
+const char *russianPlural(const PluralCounts &c) {
+    return c.n10 == 1 && c.n100 != 11 ? "one" : c.n10 >= 2 && c.n10 <= 4 && !c.teens ? "few" : "many";
+}
+
+const char *croatianPlural(const PluralCounts &c) {
+    return c.n10 == 1 && c.n100 != 11 ? "one" : c.n10 >= 2 && c.n10 <= 4 && !c.teens ? "few" : "other";
+}
+
+const char *slovenianPlural(const PluralCounts &c) {
+    return c.n100 == 1 ? "one" : c.n100 == 2 ? "two" : c.n100 >= 3 && c.n100 <= 4 ? "few" : "other";
+}
+
+const char *lithuanianPlural(const PluralCounts &c) {
+    return c.n100 >= 11 && c.n100 <= 19 ? "other" : c.n10 == 1 ? "one" : c.n10 >= 2 ? "few" : "other";
+}
+
+const char *latvianPlural(const PluralCounts &c) {
+    return c.n10 == 0 || (c.n100 >= 11 && c.n100 <= 19) ? "zero" : c.n10 == 1 ? "one" : "other";
+}
+
+const char *romanianPlural(const PluralCounts &c) {
+    return c.n == 1 ? "one" : c.n == 0 || (c.n100 >= 1 && c.n100 <= 19) ? "few" : "other";
+}
+
+const char *arabicPlural(const PluralCounts &c) {
+    if (c.n <= 2)
+        return c.n == 0 ? "zero" : c.n == 1 ? "one" : "two";
+    return c.n100 >= 3 && c.n100 <= 10 ? "few" : c.n100 >= 11 ? "many" : "other";
+}
+
+const char *hebrewPlural(const PluralCounts &c) { return c.n == 1 ? "one" : c.n == 2 ? "two" : "other"; }
+
+const char *irishPlural(const PluralCounts &c) {
+    return c.n == 1                ? "one"
+           : c.n == 2              ? "two"
+           : c.n >= 3 && c.n <= 6  ? "few"
+           : c.n >= 7 && c.n <= 10 ? "many"
+                                   : "other";
+}
+
+const std::vector<PluralRule> &pluralRules() {
+    static const std::vector<PluralRule> rules{
+        {"ja ko zh-CN zh-TW th vi id ms", noPlural},
+        {"hi bn fa si", zeroOrOne},
+        {"fr pt-BR", frenchPlural},
+        {"ca es-MX it pt", romancePlural},
+        {"fil", filipinoPlural},
+        {"is", icelandicPlural},
+        {"cs sk", czechPlural},
+        {"pl", polishPlural},
+        {"ru uk", russianPlural},
+        {"hr sr", croatianPlural},
+        {"sl", slovenianPlural},
+        {"lt", lithuanianPlural},
+        {"lv", latvianPlural},
+        {"ro", romanianPlural},
+        {"ar", arabicPlural},
+        {"he", hebrewPlural},
+        {"ga", irishPlural},
+    };
+    return rules;
+}
+
+}  // namespace
+
 // CLDR cardinal plural categories for whole counts, for Omarchy's languages
 // (the same rules as Omarchy's shell/Commons/Plural.js).
 QString Translator::pluralCategory(const QString &language, long long count) {
-    const long long n = count < 0 ? -count : count;
-    const long long n10 = n % 10;
-    const long long n100 = n % 100;
-    const bool millions = n != 0 && n % 1000000 == 0;
-    const bool teens = n100 >= 12 && n100 <= 14;
-    const QString &code = language;
-    const auto in = [&](std::initializer_list<const char *> codes) {
-        return std::any_of(codes.begin(), codes.end(), [&](const char *c) { return code == QLatin1String(c); });
-    };
-    if (in({"ja", "ko", "zh-CN", "zh-TW", "th", "vi", "id", "ms"}))
-        return "other";
-    if (in({"hi", "bn", "fa", "si"}))
-        return n <= 1 ? "one" : "other";
-    if (in({"fr", "pt-BR"}))
-        return n <= 1 ? "one" : millions ? "many" : "other";
-    if (in({"ca", "es-MX", "it", "pt"}))
-        return n == 1 ? "one" : millions ? "many" : "other";
-    if (code == "fil")
-        return (n10 == 4 || n10 == 6 || n10 == 9) ? "other" : "one";
-    if (code == "is")
-        return n10 == 1 && n100 != 11 ? "one" : "other";
-    if (in({"cs", "sk"}))
-        return n == 1 ? "one" : n >= 2 && n <= 4 ? "few" : "other";
-    if (code == "pl")
-        return n == 1 ? "one" : n10 >= 2 && n10 <= 4 && !teens ? "few" : "many";
-    if (in({"ru", "uk"}))
-        return n10 == 1 && n100 != 11 ? "one" : n10 >= 2 && n10 <= 4 && !teens ? "few" : "many";
-    if (in({"hr", "sr"}))
-        return n10 == 1 && n100 != 11 ? "one" : n10 >= 2 && n10 <= 4 && !teens ? "few" : "other";
-    if (code == "sl")
-        return n100 == 1 ? "one" : n100 == 2 ? "two" : n100 >= 3 && n100 <= 4 ? "few" : "other";
-    if (code == "lt")
-        return n100 >= 11 && n100 <= 19 ? "other" : n10 == 1 ? "one" : n10 >= 2 ? "few" : "other";
-    if (code == "lv")
-        return n10 == 0 || (n100 >= 11 && n100 <= 19) ? "zero" : n10 == 1 ? "one" : "other";
-    if (code == "ro")
-        return n == 1 ? "one" : n == 0 || (n100 >= 1 && n100 <= 19) ? "few" : "other";
-    if (code == "ar") {
-        if (n <= 2)
-            return n == 0 ? "zero" : n == 1 ? "one" : "two";
-        return n100 >= 3 && n100 <= 10 ? "few" : n100 >= 11 ? "many" : "other";
-    }
-    if (code == "he")
-        return n == 1 ? "one" : n == 2 ? "two" : "other";
-    if (code == "ga")
-        return n == 1 ? "one" : n == 2 ? "two" : n >= 3 && n <= 6 ? "few" : n >= 7 && n <= 10 ? "many" : "other";
-    return n == 1 ? "one" : "other";
+    PluralCounts c;
+    c.n = count < 0 ? -count : count;
+    c.n10 = c.n % 10;
+    c.n100 = c.n % 100;
+    c.millions = c.n != 0 && c.n % 1000000 == 0;
+    c.teens = c.n100 >= 12 && c.n100 <= 14;
+    const auto &rules = pluralRules();
+    const auto rule = std::find_if(rules.begin(), rules.end(), [&language](PluralRule r) {
+        return QString::fromLatin1(r.codes).split(' ').contains(language);
+    });
+    if (rule != rules.end())
+        return rule->category(c);
+    return c.n == 1 ? "one" : "other";
 }
 
 // The locale Omarchy formats this language with, from its registry, so the

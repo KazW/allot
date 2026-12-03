@@ -27,9 +27,14 @@ data. Never run `mise run run`: it opens the window on the user's real data.
 ## Layout
 
 - `src/`: everything in the binary, as a hexagon (ports and adapters). The
-  dependency rule points inward: `domain` imports nothing but Qt's value
-  types, `app` imports `domain`, and the adapters import both.
-  `mise run lint:layers` enforces it.
+  dependency rule points inward: `domain` and `app` (the core) are
+  C++17 and the standard library only, with no Qt (`mise run lint:std-core`),
+  `app` imports `domain`, and the adapters import both. The core builds as the
+  `allot-core` static library (`core/core.pro`, `-fno-exceptions -fno-rtti`);
+  the edge sources the app and the tests share are listed in `edges.pri`, and
+  the binary is `build/app/allot`. `mise run lint:layers` enforces the layers.
+  Functions in all of `src/` stay within the C4 limits (60 lines, 5
+  parameters, nesting 4, cognitive complexity 25; `src/.clang-tidy`).
   - `domain/`: value types (usage, readings, budgets, the report, the fit),
     the pure rules on them, and the ports: abstract classes. Storage and
     system ports are `UsageReader`, `UsageWriter`, `FitCache`,
