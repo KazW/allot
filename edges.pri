@@ -45,6 +45,7 @@ HEADERS += \
     $$PWD/src/infra/notify/notificationtext.h \
     $$PWD/src/infra/time.h \
     $$PWD/src/infra/system/clock.h \
+    $$PWD/src/infra/system/heap.h \
     $$PWD/src/infra/system/zone.h \
     $$PWD/src/infra/workspace/gitworkspace.h \
     $$PWD/src/infra/claude/projects.h \
@@ -88,6 +89,7 @@ SOURCES += \
     $$PWD/src/infra/notify/notificationtext.cpp \
     $$PWD/src/infra/time.cpp \
     $$PWD/src/infra/system/clock.cpp \
+    $$PWD/src/infra/system/heap.cpp \
     $$PWD/src/infra/system/zone.cpp \
     $$PWD/src/infra/workspace/gitworkspace.cpp \
     $$PWD/src/infra/claude/projects.cpp \
