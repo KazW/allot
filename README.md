@@ -1,11 +1,12 @@
 # allot
 
-Each project's share of your Claude plan, and a budget for it that Claude
-Code respects.
+Each project's share of your AI coding plan (Claude Code, and Antigravity's
+`agy`), and a budget for it that the agent respects.
 
 ![allot](docs/screenshot.png)
 
-Claude's plan has a weekly limit, a separate weekly allowance for Fable, and
+The numbers below are Claude's; Antigravity is covered under
+[More than one provider](#more-than-one-provider). Claude's plan has a weekly limit, a separate weekly allowance for Fable, and
 on some plans a 5-hour limit. Anthropic reports how much of each you've used,
 but not *which project* used it. allot works that out per project folder from
 Claude Code's transcripts, shows the plan as a donut with a segment per project,
@@ -13,6 +14,11 @@ lets you give each project a budget (a share of any of those limits), and
 stops new prompts in a project once it's spent.
 
 ## How it measures
+
+This is how Claude is measured. Antigravity's `agy` is read the same way
+from its own transcripts (token counts exact, percentages calibrated per
+window), but its plan readings come from `agy usage --json`, which only the
+daemon polls, instead of a status line.
 
 - **Tokens are exact.** Every API response is in the transcripts
   (`~/.claude/projects`) with its input, output, cache-write (5 m and 1 h) and
@@ -39,6 +45,8 @@ stops new prompts in a project once it's spent.
   projects by API price ratios, and the window says it's calibrating.
 
 ## Accounts
+
+(Claude only: Antigravity is read as one account.)
 
 Omarchy's account switcher runs several Claude accounts (say, a personal Max
 plan and a work Pro plan) over the same transcripts. allot attributes each
@@ -265,7 +273,7 @@ it off.
 | U | Split a merged project back out |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo a budget, reserve, name, or merge change |
 | R | Refresh now |
-| C | Connect Claude Code |
+| C | Connect the selected provider: Claude Code (MCP server, budget hook, status line) or Antigravity (`allot agy setup`: hook, MCP server, skill) |
 | ? | Show every shortcut |
 | Q | Quit |
 
@@ -290,4 +298,6 @@ allot claude setup
 | Path | What |
 | --- | --- |
 | `~/.config/allot/budgets.json` | Budgets, by project path |
-| `~/.local/state/allot/allot.db` | Responses, plan readings, calibration (SQLite) |
+| `~/.local/state/allot/allot.db` | Responses, plan readings, calibration (SQLite), one set of rows per provider |
+| `~/.local/state/allot/agy-usage.json` | The last `agy usage --json` answer, refreshed by the daemon |
+| `~/.gemini/antigravity-cli` | Antigravity's transcripts, which allot reads (`ALLOT_AGY_DIR` moves `~/.gemini`) |
