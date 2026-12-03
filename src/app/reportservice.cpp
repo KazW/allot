@@ -387,6 +387,7 @@ struct Tally {
 Report startReport(const BuildContext &ctx) {
     Report report;
     report.now = ctx.now;
+    report.provider = ctx.provider.info().id;
     report.account = ctx.provider.accounts().accounts().get(ctx.account);
     if (report.account.id.empty())
         report.account = {ctx.account, ctx.account, {}, {}, false};

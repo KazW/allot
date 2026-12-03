@@ -80,8 +80,9 @@ QByteArray skillFor(const ProviderInfo &info, QString text) {
 }
 }
 
-McpServer::McpServer(QString directory)
-    : m_info(Runtime().info()), m_directory(std::move(directory)), m_instructions(instructions(m_info)) {
+McpServer::McpServer(QString directory, QString providerId)
+    : m_providerId(std::move(providerId)), m_info(Runtime(m_providerId).info()), m_directory(std::move(directory)),
+      m_instructions(instructions(m_info)) {
     QFile skill(":/skill/budget/SKILL.md");
     if (skill.open(QIODevice::ReadOnly))
         m_skill = skillFor(m_info, QString::fromUtf8(skill.readAll()));
@@ -133,7 +134,7 @@ QJsonObject text(const QJsonObject &payload, bool isError = false) {
 
 QJsonObject McpServer::callTool(const QString &name, const QJsonObject &arguments, bool *isError) {
     *isError = false;
-    Runtime runtime;
+    Runtime runtime(m_providerId);
     if (!runtime.open()) {
         *isError = true;
         return {{"error", runtime.error()}};

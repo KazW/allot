@@ -56,8 +56,10 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     server, the QML window and its `Backend`). They parse and format; the
     decisions are the services'.
   - `runtime.h`: the composition root, one per thread, that builds the
-    adapters and services. `main.cpp` sends CLI commands to `cli/` and
-    everything else to the window.
+    adapters and services. `Runtime(providerId)` builds them around one
+    provider (Claude by default); the daemon makes one per provider, and the
+    CLI commands that act on one provider (and `mcp`) take `--provider ID`.
+    `main.cpp` sends CLI commands to `cli/` and everything else to the window.
   - Includes are relative to `src/` (`#include "domain/usage.h"`).
   - New behavior goes in a service against ports; give each new port a fake
     in `tests/fakes.h` and test the service on it. `FakeProvider` declares

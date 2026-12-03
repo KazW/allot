@@ -96,6 +96,7 @@ struct ProjectUsage {
 
 struct Report {
     std::int64_t now = 0;
+    std::string provider;              // the id of the provider the report is about
     Account account;                   // whose plan this is
     std::vector<WindowState> windows;  // as the provider declares them
     std::vector<ProjectUsage> projects;

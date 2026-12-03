@@ -2,9 +2,36 @@
 #include "qtstd.h"
 #include <algorithm>
 
-Runtime::Runtime() { m_providers.push_back(std::make_unique<ClaudeProvider>()); }
+namespace {
+Runtime::Providers builtIn() {
+    Runtime::Providers providers;
+    providers.push_back(std::make_unique<ClaudeProvider>());
+    return providers;
+}
+}
+
+Runtime::Runtime(const QString &providerId) : Runtime(builtIn(), providerId) {}
+
+Runtime::Runtime(Providers providers, const QString &providerId) : m_providers(std::move(providers)) {
+    const auto chosen = std::find_if(m_providers.cbegin(), m_providers.cend(),
+                                     [&providerId](const auto &each) { return each->info().id == providerId; });
+    if (chosen != m_providers.cend())
+        m_selected = static_cast<std::size_t>(chosen - m_providers.cbegin());
+}
 
 QStringList Runtime::providerIds() { return {toQt(ClaudeProvider::describe().id)}; }
+
+QString Runtime::defaultProviderId() { return toQt(ClaudeProvider::describe().id); }
+
+bool Runtime::knows(const QString &id) { return providerIds().contains(id); }
+
+QStringList Runtime::ids() const {
+    QStringList list;
+    list.reserve(static_cast<qsizetype>(m_providers.size()));
+    for (const auto &each : m_providers)
+        list << toQt(each->info().id);
+    return list;
+}
 
 Provider *Runtime::provider(const QString &id) {
     const auto found = std::find_if(m_providers.cbegin(), m_providers.cend(),
@@ -19,13 +46,13 @@ bool Runtime::open() {
         m_store.reset();
         return false;
     }
-    Provider &first = *m_providers.front();
-    m_reports = std::make_unique<ReportService>(first, *m_store, *m_store, m_names, m_clock);
-    m_weeks = std::make_unique<WeekService>(first, *m_store, m_names, m_clock);
-    m_readings = std::make_unique<ReadingService>(*m_store, first.info().id);
-    m_sync = std::make_unique<SyncService>(first, *m_store, *m_readings);
-    m_alerts = std::make_unique<NotificationService>(first, *m_reports, *m_store, m_notifier);
+    Provider &chosen = provider();
+    m_reports = std::make_unique<ReportService>(chosen, *m_store, *m_store, m_names, m_clock);
+    m_weeks = std::make_unique<WeekService>(chosen, *m_store, m_names, m_clock);
+    m_readings = std::make_unique<ReadingService>(*m_store, chosen.info().id);
+    m_sync = std::make_unique<SyncService>(chosen, *m_store, *m_readings);
+    m_alerts = std::make_unique<NotificationService>(chosen, *m_reports, *m_store, m_notifier);
     m_sessions = std::make_unique<SessionService>(
-        first, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets}, *m_store, m_clock);
+        chosen, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets}, *m_store, m_clock);
     return true;
 }
