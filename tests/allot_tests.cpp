@@ -4137,14 +4137,38 @@ class AllotTests : public QObject {
                     "row.size() == n");
     }
 
+    // The cost between two times is read from running totals searched by
+    // time, so the samples are ordered before that: the same history in a
+    // different order must give the same fit.
     void calibrationSamplesNeedNoParticularOrder() {
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        double percent = 0;
+        const std::int64_t reset = 200 * Hour;
+        std::int64_t t = reset - (7LL * 24 * Hour);
+        for (int step = 0; step < 20; ++step) {
+            const double opus = 300000 + (50000.0 * (step % 4));
+            const double sonnet = 200000 + (90000.0 * (step % 3));
+            samples.push_back({t + (Hour / 4), "opus", opus});
+            samples.push_back({t + (Hour / 2), "sonnet", sonnet});
+            percent += (2e-6 * opus) + (1.2e-6 * sonnet);
+            t += Hour;
+            readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
+        }
         const WindowSpec window = claudeWindow("weekly");
-        const std::vector<Sample> forward{{Hour, "opus", 1e6}, {2 * Hour, "opus", 1e6}};
-        const std::vector<Sample> backwards{forward.back(), forward.front()};
-        const Fit a = Calibration::fit(window, Claude.prices, {}, forward, 1.0);
-        const Fit b = Calibration::fit(window, Claude.prices, {}, backwards, 1.0);
-        QCOMPARE(a.perUnit, b.perUnit);
-        QCOMPARE(a.intervals, b.intervals);
+        const Fit ordered = Calibration::fit(window, Claude.prices, readings, samples, 0.5);
+        QVERIFY(ordered.calibrated);
+        QVERIFY(qAbs(ordered.perUnit.at("opus") - 2e-6) < 2e-8);
+        const std::vector<Sample> backwards(samples.rbegin(), samples.rend());
+        std::vector<Sample> shuffled(samples);
+        for (std::size_t i = 0; i + 1 < shuffled.size(); i += 2)
+            std::swap(shuffled[i], shuffled[shuffled.size() - 1 - i]);
+        for (const std::vector<Sample> &other : {backwards, shuffled}) {
+            const Fit fit = Calibration::fit(window, Claude.prices, readings, other, 0.5);
+            QCOMPARE(fit.perUnit, ordered.perUnit);
+            QCOMPARE(fit.intervals, ordered.intervals);
+            QCOMPARE(fit.calibrated, ordered.calibrated);
+        }
     }
 
     void aProviderWindowWithoutALengthStopsTheAttributionAndTheReports() {
