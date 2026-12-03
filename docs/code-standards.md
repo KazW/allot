@@ -395,9 +395,9 @@ lands. Every pull request that turns on a standard rule also updates
 
 1. Move the core to `std::` in slices, each its own always-green pull
    request with no behaviour change, with the conversion in each adapter.
-   `lint:std-core` ratchets: `.mise/std-core-pending` lists the core files
-   that still use Qt, a slice removes the files it cleans, and nothing may
-   be added. Step 2 makes the ban structural and deletes the list.
+   `lint:std-core` compiles every core file and header with no Qt on the
+   include path, which is what keeps the core std-only; the migration list
+   is gone.
    1. Integers: `qint64` becomes `std::int64_t` everywhere, `lint:std-core`
       and the mapping table above.
    2. Time and the week rules: `Weeks`, `WeekRequest`, `Clock`.
@@ -411,8 +411,10 @@ lands. Every pull request that turns on a standard rule also updates
       JSON they build moves to the adapters.
    6. Services: calibration, attribution, budget rules and history, week,
       reading, sync, session, notification, report.
-   7. Remove Qt from the core's include path (step 2); the pending list is
-      empty by now and is deleted.
+   7. Remove Qt from the core's include path: `lint:std-core` builds each core
+      file and header without it, and the pending list is deleted. Done. The
+      separate `allot-core` library (step 2) now only has to add
+      `-fno-exceptions -fno-rtti` and the core `.clang-tidy`.
 2. Build `src/domain` and `src/app` as the `allot-core` static library with
    `-fno-exceptions -fno-rtti` and no Qt include path; add `lint:core` and the
    core `.clang-tidy` files; turn the 60-line, parameter, nesting and
