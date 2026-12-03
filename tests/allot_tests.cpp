@@ -4143,6 +4143,8 @@ class AllotTests : public QObject {
     void calibrationSamplesNeedNoParticularOrder() {
         std::vector<Sample> samples;
         std::vector<Reading> readings;
+        samples.reserve(40);
+        readings.reserve(20);
         double percent = 0;
         const std::int64_t reset = 200 * Hour;
         std::int64_t t = reset - (7LL * 24 * Hour);
