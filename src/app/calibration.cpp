@@ -41,7 +41,10 @@ bool movedMaterially(const Fit &before, const Fit &after) {
 }
 
 std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y) {
+    // One target for each row, and every row as wide as the first.
+    ALLOT_EXPECT(a.size() == y.size());
     const std::size_t n = a.empty() ? 0 : a.front().size();
+    ALLOT_EXPECT(std::all_of(a.cbegin(), a.cend(), [n](const std::vector<double> &row) { return row.size() == n; }));
     // Normal equations, then cyclic coordinate descent clamped at zero: with
     // a handful of model families this converges quickly and needs no
     // linear-algebra library.
@@ -70,6 +73,8 @@ std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::v
         if (change < 1e-12)
             break;
     }
+    // One scale for each column, none of them negative: that is the clamp.
+    ALLOT_EXPECT(std::all_of(x.cbegin(), x.cend(), [](double scale) { return scale >= 0; }));
     return x;
 }
 
@@ -88,6 +93,9 @@ constexpr int Contradictors = 3;
 // from another origin, within ContradictionSpan, all far below it. A single
 // one near it, or too few, and it may be right.
 [[nodiscard]] bool contradicted(const std::vector<Reading> &sorted, std::size_t at) {
+    // `at` is a reading of the list, and the ones after it are the later ones.
+    ALLOT_EXPECT(at < sorted.size());
+    ALLOT_EXPECT(at == 0 || sorted[at - 1].ts <= sorted[at].ts);
     const Reading &r = sorted[at];
     if (r.source == Sources::LimitHit)
         return false;
@@ -108,6 +116,9 @@ namespace {
 // One pass over readings already sorted by time: each is judged against the
 // set as it stands.
 std::vector<Reading> credibleOnce(const std::vector<Reading> &readings, std::int64_t windowLength) {
+    ALLOT_EXPECT(windowLength > 0);
+    ALLOT_EXPECT(std::is_sorted(readings.cbegin(), readings.cend(),
+                                [](const Reading &a, const Reading &b) { return a.ts < b.ts; }));
     // Foreign readings only give way when the window has readings of its own:
     // a window known only by early ones keeps them (the first anchors it).
     const auto ownsWindow = [&](const Reading &r) {
@@ -120,6 +131,10 @@ std::vector<Reading> credibleOnce(const std::vector<Reading> &readings, std::int
     for (std::size_t i = 0; i < readings.size(); ++i)
         if (!contradicted(readings, i) && !(predatesItsWindow(readings[i], windowLength) && ownsWindow(readings[i])))
             kept.push_back(readings[i]);
+    // Readings are only ever set aside, so what is kept is in time order still.
+    ALLOT_EXPECT(kept.size() <= readings.size());
+    ALLOT_EXPECT(
+        std::is_sorted(kept.cbegin(), kept.cend(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; }));
     return kept;
 }
 }
@@ -142,6 +157,10 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
             break;
         readings = std::move(next);
     }
+    // What is left is plausible, in time order.
+    ALLOT_EXPECT(std::all_of(readings.cbegin(), readings.cend(), [](const Reading &r) { return r.plausible(); }));
+    ALLOT_EXPECT(std::is_sorted(readings.cbegin(), readings.cend(),
+                                [](const Reading &a, const Reading &b) { return a.ts < b.ts; }));
     return readings;
 }
 
@@ -187,6 +206,8 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
             anchorAt = r.ts;
         }
     }
+    // A reading closes at most one step.
+    ALLOT_EXPECT(out.size() <= readings.size());
     return out;
 }
 
@@ -199,6 +220,10 @@ struct Usage {
     const Prices &m_prices;
 
     Usage(const std::vector<Sample> &samples, const Prices &prices) : m_prices(prices) {
+        // at() searches the times, so the responses must be oldest first (the
+        // order the store hands them over in).
+        ALLOT_EXPECT(std::is_sorted(samples.cbegin(), samples.cend(),
+                                    [](const Sample &a, const Sample &b) { return a.ts < b.ts; }));
         for (const auto &s : samples)
             if (std::find(families.begin(), families.end(), s.family) == families.end())
                 families.push_back(s.family);
@@ -216,6 +241,12 @@ struct Usage {
             for (std::size_t f = 0; f < families.size(); ++f)
                 cumulative[f].push_back(running[f]);
         }
+        // A running total for every family at every sample, and each family once.
+        ALLOT_EXPECT(times.size() == samples.size());
+        ALLOT_EXPECT(std::all_of(cumulative.cbegin(), cumulative.cend(), [&samples](const std::vector<double> &column) {
+            return column.size() == samples.size();
+        }));
+        ALLOT_EXPECT(std::adjacent_find(families.begin(), families.end()) == families.end());
     }
     [[nodiscard]] double at(std::int64_t t, std::size_t f) const {
         const auto after = static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), t) - times.begin());
@@ -244,9 +275,12 @@ double dot(const std::vector<double> &a, const std::vector<double> &b) {
 // Scales each row and its target by one over the square root of the row's
 // cost: weighted least squares with a variance that grows with the cost.
 void weighByCost(std::vector<std::vector<double>> &rows, std::vector<double> &targets) {
+    ALLOT_EXPECT(rows.size() == targets.size());
     for (std::size_t r = 0; r < rows.size(); ++r) {
         const double cost = std::accumulate(rows[r].cbegin(), rows[r].cend(), 0.0);
         const double weight = cost > 0 ? 1.0 / std::sqrt(cost) : 1.0;
+        // A weight keeps the row's sign and never zeroes it out.
+        ALLOT_EXPECT(weight > 0);
         std::transform(rows[r].cbegin(), rows[r].cend(), rows[r].begin(),
                        [weight](double cell) { return cell * weight; });
         targets[r] *= weight;
@@ -258,6 +292,9 @@ void weighByCost(std::vector<std::vector<double>> &rows, std::vector<double> &ta
 // machine), so it's dropped and the fit runs again.
 std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, const std::vector<double> &deltas,
                               int *kept, int *outliers, double *rmse) {
+    // The results go somewhere, and every row has its delta.
+    ALLOT_EXPECT(kept != nullptr && outliers != nullptr && rmse != nullptr);
+    ALLOT_EXPECT(rows.size() == deltas.size());
     // A step's noise grows with the usage in it (its ends are a status line's
     // seconds or a poll's minutes off, and a point is the finest reading), so
     // rows are weighted by one over their cost, which makes a single column's
@@ -291,12 +328,15 @@ std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, cons
     if (*outliers > 0)
         x = solve(keptRows, keptDeltas, rmse);
     *kept = static_cast<int>(keptRows.size());
+    // Every step is either kept or an outlier, never both and never neither.
+    ALLOT_EXPECT(static_cast<std::size_t>(*kept) + static_cast<std::size_t>(*outliers) == rows.size());
     return x;
 }
 }
 
 std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
                                  const std::vector<Sample> &samples, StepLimits limits) {
+    ALLOT_EXPECT(window.length > 0);
     const Usage usage(samples, prices);
     const std::vector<Step> all = steps(readings, limits.minStep, window.length);
     std::vector<Check> checks;
@@ -318,6 +358,8 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
                 deltas.push_back(all[i].delta);
             }
         }
+        // The held-out step is never among the ones that train the fit.
+        ALLOT_EXPECT(rows.size() < all.size());
         Check check{all[held], -1, 0};
         if (!rows.empty()) {
             int kept = 0;
@@ -329,11 +371,14 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
         }
         checks.push_back(check);
     }
+    // At most one check for each step.
+    ALLOT_EXPECT(checks.size() <= all.size());
     return checks;
 }
 
 Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
         const std::vector<Sample> &samples, double minStep) {
+    ALLOT_EXPECT(window.length > 0);
     Fit result;
     result.window = window.id;
     const Usage usage(samples, prices);
@@ -376,6 +421,10 @@ Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Readin
         for (const auto &family : usage.families)
             result.perUnit.insert_or_assign(family, prices.of(family));
     }
+    // A rate for each family the samples name, and no negative one.
+    ALLOT_EXPECT(result.perUnit.size() == usage.families.size());
+    ALLOT_EXPECT(std::all_of(result.perUnit.cbegin(), result.perUnit.cend(),
+                             [](const auto &entry) { return entry.second >= 0; }));
     return result;
 }
 }
