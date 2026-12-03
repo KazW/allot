@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check that the app and the tests build with the memory checks on"
+#MISE description="Check that the core library, the app and the tests build with the memory checks on"
 set -euo pipefail
 
 # qmake writes the flags into the Makefile, so reading that is enough: no
@@ -9,12 +9,14 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 
-for target in allot.pro tests/allot_tests.pro; do
-  mkdir -p "$dir/$target"
-  (cd "$dir/$target" && qmake6 "$root/$target" >/dev/null)
+# The sub-projects' Makefiles are written by qmake_all (allot.pro is only the
+# list); the core library, the app and the tests each get the checks.
+mkdir -p "$dir"
+(cd "$dir" && qmake6 "$root/allot.pro" >/dev/null && make --no-print-directory qmake_all >/dev/null)
+for target in core/Makefile app/Makefile tests/Makefile.allot_tests; do
   for flag in QT_FORCE_ASSERTS _GLIBCXX_ASSERTIONS -fstack-protector-strong \
     -fstack-clash-protection -D_FORTIFY_SOURCE=3 -fno-omit-frame-pointer; do
-    grep -qF -- "$flag" "$dir/$target/Makefile" || {
+    grep -qF -- "$flag" "$dir/$target" || {
       echo "lint:hardening: $target builds without $flag" >&2
       exit 1
     }

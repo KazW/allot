@@ -8,22 +8,20 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 # make doesn't notice a changed flag, so the directory is named for a hash of
 # what sets them: a change there starts from scratch, anything else stays
 # incremental. Directories for older flags are removed.
-key=$(cat "$root/warnings.pri" "$root/hardening.pri" "$root/allot.pro" "$root/tests/allot_tests.pro" | sha256sum | cut -c1-12)
+key=$(cat "$root/warnings.pri" "$root/hardening.pri" "$root/edges.pri" "$root/allot.pro" "$root/core/core.pro" "$root/app/app.pro" "$root/tests/allot_tests.pro" | sha256sum | cut -c1-12)
 out="$root/build/werror-$key"
 mkdir -p "$root/build"
 find "$root/build" -maxdepth 1 -name 'werror*' ! -name "werror-$key" -exec find {} -delete \;
-mkdir -p "$out/app" "$out/tests"
+mkdir -p "$out"
 
-# allot.pro includes the build directory for version.h, which the build task
+# app.pro includes the build directory for version.h, which the build task
 # generates; any content will do for a compile check.
-[[ -f $out/app/version.h ]] || echo '#define ALLOT_VERSION "lint"' >"$out/app/version.h"
+[[ -f $out/version.h ]] || echo '#define ALLOT_VERSION "lint"' >"$out/version.h"
 
-for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
-  dir="$out/${target%%:*}"
-  (
-    cd "$dir"
-    qmake6 ALLOT_WERROR=1 "$root/${target#*:}" >/dev/null
-    make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
-  )
-done
+# The core library (-fno-exceptions -fno-rtti), the app and the tests.
+(
+  cd "$out"
+  qmake6 ALLOT_WERROR=1 "$root/allot.pro" >/dev/null
+  make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+)
 echo "lint:cpp: no compiler warnings"

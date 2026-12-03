@@ -153,16 +153,41 @@ dropping any that is noisy on Qt headers:
 ```
 
 Set the stack limits from a first run and ratchet them down. The core library
-adds `-fno-exceptions -fno-rtti`, and the test and sanitizer builds add
+adds `-fno-exceptions -fno-rtti` (5.2), and the test and sanitizer builds add
 `-D_GLIBCXX_ASSERTIONS`.
 
 ### 5.2 The core as a separate build unit
 
 `src/domain` and `src/app` build into a static library (`allot-core`) with its
-own qmake project: `CONFIG -= qt`, `-fno-exceptions -fno-rtti`, and no Qt
-include path, so a stray Qt include fails to compile instead of failing a grep.
-The application and the tests link it. `lint:layers` keeps its other rules
-(nothing outside `runtime.*` includes `infra/claude/`, and so on).
+own qmake project, `core/core.pro`: `QT =`, `CONFIG -= qt`,
+`-fno-exceptions -fno-rtti`, the `hardening.pri` flags, and no Qt include path
+(`warnings.pri` leaves Qt's include root out for it), so a stray Qt include
+fails to compile instead of failing a grep, and a `throw`, `try` or `typeid` in
+the core fails to compile too, as does a `dynamic_cast` to a polymorphic
+class. GCC still accepts a `dynamic_cast` to an unambiguous base, so
+`lint:core` is what bans `dynamic_cast` completely. The root `allot.pro` lists three
+projects in order: `core/core.pro`, `app/app.pro` and `tests/allot_tests.pro`;
+the app and the tests link `liballot-core.a`, and the shipped artifact is still
+the one `allot` binary (`build/app/allot`). Every build task (`build`,
+`test`, `lint:cpp`, `lint:compdb`, `test:sanitize`) goes through `allot.pro`,
+so the core is built with the same extra flags (`-Werror`, the sanitizers) as
+the rest, and `lint:hardening` checks that the core's Makefile has the memory
+checks too. The edge sources both binaries share are in `edges.pri`.
+`lint:layers` keeps its other rules (nothing outside `runtime.*` includes
+`infra/claude/`, and so on).
+
+Allocation failure with `-fno-exceptions`: `main` installs
+`std::set_new_handler([] { std::abort(); })` before anything else. The
+library's `operator new` calls the handler on failure, so a failed allocation,
+in the core or anywhere else, aborts at the point of failure (a core dump
+for `coredumpctl`) and never throws `std::bad_alloc` through core frames, which
+carry no handling for it. The other library throws that remain
+(`std::length_error` from an oversized `reserve`, `std::out_of_range` from
+`at()`) are not caught anywhere either, so they end in `std::terminate` and an
+abort; the core avoids them by construction (checked indexing and sizes, C2,
+C9), and `_GLIBCXX_ASSERTIONS` aborts on a violated precondition. The unit tests
+do not install the handler: a test that exhausted memory would be a failure
+either way.
 
 ### 5.3 clang-tidy, clazy, cppcheck
 
@@ -377,8 +402,8 @@ Not machine-checked, and why:
   templates, `std::function` in a hot path, a capturing lambda that outlives
   the call), stay with review.
 - C12's downcasting `static_cast` is `cppcoreguidelines-pro-type-static-cast-downcast`.
-  `-fno-rtti` and `-fno-exceptions` arrive with the `allot-core` library
-  (section 8, step 2).
+  `-fno-rtti` and `-fno-exceptions` are the `allot-core` library's compiler
+  flags (5.2).
 - C7 "the result is used" is the compiler (`-Wunused-result`, from
   `[[nodiscard]]`) and clang-tidy's `bugprone-unused-return-value` with the
   project's result types (`Outcome`, `std::optional`; a deliberate ignore is
@@ -513,12 +538,14 @@ lands. Every pull request that turns on a standard rule also updates
       reading, sync, session, notification, report.
    7. Remove Qt from the core's include path: `lint:std-core` builds each core
       file and header without it, and the pending list is deleted. Done. The
-      separate `allot-core` library (step 2) now only has to add
-      `-fno-exceptions -fno-rtti` and the core `.clang-tidy`.
+      separate `allot-core` library (step 2) added `-fno-exceptions
+      -fno-rtti`.
 2. Build `src/domain` and `src/app` as the `allot-core` static library with
    `-fno-exceptions -fno-rtti` and no Qt include path; add the
    core `.clang-tidy` files; turn the 60-line, parameter, nesting and
-   complexity limits on for the core.
+   complexity limits on for the core. The library is done (5.2: `core/core.pro`,
+   linked into the app and the tests, enforced by the compiler); the core
+   `.clang-tidy` files and the size limits are still to come.
 3. Add `ALLOT_EXPECT`, `contract.h`, the death-test helper, and
    `lint:assertions`; add assertions function by function (by area, one or
    two PRs) until the average reaches 2.0, then make the script fail CI. The

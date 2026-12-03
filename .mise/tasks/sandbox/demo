@@ -10,7 +10,7 @@ set -euo pipefail
 # builds a new sandbox (readings from an earlier run would mix with these);
 # build/ is disposable, so old ones can simply be deleted.
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
-bin="$root/build/allot" shot=""
+bin="$root/build/app/allot" shot=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
