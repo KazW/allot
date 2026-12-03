@@ -16,7 +16,7 @@ public. Made-up names (`storefront`, `api`) work fine in examples.
 
 - Nothing is pushed to `master` directly. Work on a branch and open a pull
   request.
-- The `ci` check (`mise run ci`: lint, every test, and the sanitizer run) has to pass.
+- The `ci` check (`mise run ci`: lint, every test, the memory gate, and the sanitizer run) has to pass.
 - A pull request needs one approving review. Pushing new commits to it
   dismisses earlier approvals, so it's reviewed as it will land.
 - CodeRabbit reviews against `docs/code-standards.md`, configured in
@@ -69,6 +69,8 @@ mise run test      # Qt unit tests and the CLI tests
 mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
+mise run test:memory   # the memory gate: the MCP server and the daemon must not grow or sit large
+mise run hooks:install # opt in: run that gate before every git push
 mise run measure:mcp -- --calls 1000   # the MCP server's private memory over 1000 requests
 mise run sandbox -- status   # run build/app/allot on throwaway data (see AGENTS.md)
 mise run install   # build the Arch package and install it with pacman

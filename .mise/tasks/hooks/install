@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Opt in: install a git pre-push hook that runs the memory gate (mise run test:memory) before every push"
+set -euo pipefail
+
+# The hook lives in the repository's common hooks directory, so every worktree
+# of the clone gets it. ALLOT_SKIP_MEMORY_GATE=1 skips it for one push.
+dir="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+mkdir -p "$dir"
+hook="$dir/pre-push"
+if [[ -e $hook ]] && ! grep -q "allot memory gate" "$hook"; then
+  echo "hooks:install: $hook exists and isn't ours; add 'mise run test:memory' to it by hand" >&2
+  exit 1
+fi
+cat >"$hook" <<'HOOK'
+#!/usr/bin/env bash
+# allot memory gate: installed by `mise run hooks:install`.
+[[ -z ${ALLOT_SKIP_MEMORY_GATE:-} ]] || exit 0
+exec mise run test:memory
+HOOK
+chmod +x "$hook"
+echo "hooks:install: pre-push runs mise run test:memory ($hook)"
