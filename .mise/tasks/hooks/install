@@ -6,7 +6,7 @@ set -euo pipefail
 # of the clone gets it. ALLOT_SKIP_MEMORY_GATE=1 skips it for one push.
 dir="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 # Git ignores the default directory when core.hooksPath is set, so install there.
-if configured="$(git config --get core.hooksPath)" && [[ -n $configured ]]; then
+if configured="$(git config --type=path --get core.hooksPath)" && [[ -n $configured ]]; then
   case "$configured" in
     /*) dir="$configured" ;;
     *) dir="$(git rev-parse --show-toplevel)/$configured" ;;
