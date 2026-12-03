@@ -656,7 +656,7 @@ Panel {
         // The hollow center and the outside are not a segment.
         function sliceAt(x, y) {
           return Model.sliceAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: geometry.outer, inner: geometry.inner,
-                                 pull: geometry.pull, slices: root.plan.slices, known: root.plan.known })
+                                 pull: geometry.pull, slices: root.plan.slices, known: root.plan.known, focused: root.focusSlice })
         }
 
         // What the pointer is on, or the whole plan when it's on nothing.

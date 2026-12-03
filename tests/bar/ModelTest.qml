@@ -94,15 +94,20 @@ Item {
     check("no readings paints one empty ring", fills === 1 && arcs.length === 2)
 
     // Hit testing: the segments only, not the hollow center or the outside.
-    var hit = function(x, y, known) {
+    var hit = function(x, y, known, focused) {
       return Model.sliceAt({ cx: 100, cy: 100, x: x, y: y, outer: ring.outer, inner: ring.inner, pull: ring.pull,
-                             slices: three, known: known !== false })
+                             slices: three, known: known !== false, focused: focused === undefined ? -1 : focused })
     }
     var mid = (ring.outer + ring.inner) / 2
     check("a point on the ring finds its segment", hit(100 + mid, 100) === 0 && hit(100 - mid, 100) === 2 && hit(100 + mid * 0.7, 100 + mid * 0.72) === 0)
     check("a point in the hollow center is no segment", hit(100, 100) === -1 && hit(100 + ring.inner - 2, 100) === -1)
     check("a point outside the ring is no segment", hit(100 + ring.outer + ring.pull + 2, 100) === -1)
     check("the ring's edges are inside", hit(100 + ring.inner + 1, 100) === 0 && hit(100 + ring.outer, 100) === 0)
+    // A focused segment is drawn pulled out, so its radii shift; the others keep theirs.
+    check("a pulled-out segment is hit where it is drawn, not in its old hollow",
+          hit(100 - ring.inner - 1, 100, true, 2) === -1 && hit(100 - ring.inner - ring.pull - 1, 100, true, 2) === 2
+          && hit(100 - ring.outer - ring.pull + 1, 100, true, 2) === 2 && hit(100 - ring.outer - ring.pull - 1, 100, true, 2) === -1)
+    check("an unfocused segment ends where it is drawn", hit(100 - ring.outer - ring.pull + 1, 100) === -1)
     check("a plan with no readings has no segment", hit(100 + mid, 100, false) === -1)
 
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')

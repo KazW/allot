@@ -144,20 +144,23 @@ function ring(size) {
 
 // The segment under (x, y) in a ring centered at (cx, cy), or -1 for the
 // hollow center, the outside, or a plan with no readings. Segments run
-// clockwise from twelve o'clock; the focused one reaches out by `pull`.
-//   o: { cx, cy, x, y, outer, inner, pull, slices, known }
+// clockwise from twelve o'clock; the focused one (o.focused, -1 for none) is
+// drawn pulled out by `pull`, so its radii shift with it.
+//   o: { cx, cy, x, y, outer, inner, pull, slices, known, focused }
 function sliceAt(o) {
   var dx = o.x - o.cx, dy = o.y - o.cy
   var distance = Math.sqrt(dx * dx + dy * dy)
-  if (!o.known || distance > o.outer + o.pull || distance < o.inner) return -1
+  if (!o.known) return -1
   // Clockwise from twelve o'clock, as a percentage of the turn.
   var turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
   var end = 0
+  var index = o.slices.length - 1
   for (var i = 0; i < o.slices.length; i++) {
     end += o.slices[i].share
-    if (turn < end) return i
+    if (turn < end) { index = i; break }
   }
-  return o.slices.length - 1
+  var pulled = index === o.focused ? o.pull : 0
+  return distance >= o.inner + pulled && distance <= o.outer + pulled ? index : -1
 }
 
 // Paints the donut from slices() onto a 2D canvas context for the bar panel.

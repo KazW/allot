@@ -27,6 +27,11 @@ Item {
     ]
   }, "weekly")
   readonly property var colorsOf: ["#82FB9C", "#829dd4", "#FFD60A", "#e68e0d", "#bc8cff", "#4ec9b0"]
+  function detail(slice) {
+    var text = (slice.kind === "left" ? "" : "~") + slice.percent + "%"
+    if (slice.budget !== null) text += " / " + slice.budget + "% budget"
+    return slice.state === "over" ? text + " · over" : text
+  }
   readonly property var slice: focused >= 0 ? plan.slices[focused] : null
 
   Rectangle { anchors.fill: parent; color: "#1a1b26" }
@@ -57,7 +62,7 @@ Item {
         elide: Text.ElideRight
         font.pixelSize: 14
         color: root.slice && root.slice.state === "over" ? "#f7768e" : "#c0caf5"
-        text: root.slice ? root.slice.name : root.plan.used + "% used"
+        text: root.slice ? (root.slice.name || root.slice.kind) : root.plan.used + "% used"
       }
       Text {
         width: parent.width
@@ -65,7 +70,7 @@ Item {
         wrapMode: Text.WordWrap
         font.pixelSize: 12
         color: "#7a8099"
-        text: root.slice ? "~" + root.slice.percent + "% / " + root.slice.budget + "% budget · over" : (100 - root.plan.used) + "% left · resets Fri 09:00"
+        text: root.slice ? root.detail(root.slice) : (100 - root.plan.used) + "% left · resets Fri 09:00"
       }
     }
   }
@@ -75,8 +80,8 @@ Item {
     id: grabTimer
     interval: 400
     onTriggered: root.grabToImage(function(result) {
-      result.saveToFile(root.argument("--out"))
-      Qt.quit()
+      if (result.saveToFile(root.argument("--out"))) Qt.quit()
+      else { console.error("could not save " + root.argument("--out")); Qt.exit(1) }
     })
   }
 }
