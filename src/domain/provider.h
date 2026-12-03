@@ -12,6 +12,11 @@
 // composition root build it; nothing else changes.
 class Provider {
   public:
+    Provider() = default;
+    Provider(const Provider &) = delete;
+    Provider &operator=(const Provider &) = delete;
+    Provider(Provider &&) = delete;
+    Provider &operator=(Provider &&) = delete;
     virtual ~Provider() = default;
     [[nodiscard]] virtual const ProviderInfo &info() const = 0;
     [[nodiscard]] virtual const AccountSource &accounts() const = 0;

@@ -17,20 +17,23 @@
 #include <QLocale>
 #include <QMetaObject>
 #include <QPointer>
-#include <QtConcurrent>
+#include <QtConcurrent/QtConcurrentRun>
+#include <chrono>
 #include <cstdint>
+#include <algorithm>
+#include <iterator>
 
 Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
         m_busy = false;
-        emit busyChanged();
+        Q_EMIT busyChanged();
         apply(m_watcher.result());
         if (m_again) {
             m_again = false;
             refresh();
         }
     });
-    m_timer.setInterval(20000);
+    m_timer.setInterval(std::chrono::seconds{20});
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
     m_account = toQt(m_runtime.provider().accounts().accounts().active());
@@ -42,19 +45,19 @@ Backend::Backend(QObject *parent) : QObject(parent) {
 QVariantList Backend::accounts() const {
     const Accounts a = m_runtime.provider().accounts().accounts();
     QVariantList list;
-    for (const auto &account : a.all()) {
-        QVariantMap o = accountJson(account).toVariantMap();
-        o.insert("active", account.id == a.active());
+    for (const auto &entry : a.all()) {
+        QVariantMap o = accountJson(entry).toVariantMap();
+        o.insert("active", entry.id == a.active());
         list.append(o);
     }
     return list;
 }
 
-void Backend::setAccount(const QString &account) {
-    if (account == m_account)
+void Backend::setAccount(const QString &id) {
+    if (id == m_account)
         return;
-    m_account = account;
-    emit accountChanged();
+    m_account = id;
+    Q_EMIT accountChanged();
     refresh();
 }
 
@@ -73,7 +76,7 @@ void Backend::earlierWeek() {
     if (m_week < 0 && !m_weekInfo.value("hasEarlier").toBool())
         return;
     --m_week;
-    emit weekChanged();
+    Q_EMIT weekChanged();
     refresh();
 }
 
@@ -81,7 +84,7 @@ void Backend::laterWeek() {
     if (m_week >= 0)
         return;
     ++m_week;
-    emit weekChanged();
+    Q_EMIT weekChanged();
     refresh();
 }
 
@@ -92,14 +95,14 @@ void Backend::refresh() {
     }
     m_busy = true;
     m_progress = 0;
-    emit busyChanged();
+    Q_EMIT busyChanged();
     const QPointer<Backend> self(this);
-    const QString account = m_account;
-    const int week = m_week;
+    const QString selected = m_account;
+    const int weekIndex = m_week;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
     // reports progress back.
-    m_watcher.setFuture(QtConcurrent::run([self, account, week]() -> QJsonObject {
+    m_watcher.setFuture(QtConcurrent::run([self, selected, weekIndex]() -> QJsonObject {
         Runtime runtime;
         if (!runtime.open())
             return {{"error", runtime.error()}};
@@ -110,7 +113,7 @@ void Backend::refresh() {
                     Backend *backend = self.data();
                     if (backend && total > 0) {
                         backend->m_progress = static_cast<double>(done) / static_cast<double>(total);
-                        emit backend->busyChanged();
+                        Q_EMIT backend->busyChanged();
                     }
                 },
                 Qt::QueuedConnection);
@@ -118,11 +121,11 @@ void Backend::refresh() {
         Budgets budgets;
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
             return {{"error", toQt(loaded.error)}};
-        if (week < 0) {
-            const WeekReport past = runtime.weeks().build(budgets, {account, {week, 0}});
+        if (weekIndex < 0) {
+            const WeekReport past = runtime.weeks().build(budgets, {selected, {weekIndex, 0}});
             return past.ok() ? QJsonObject{{"past", weekReportJson(past)}} : QJsonObject{{"error", toQt(past.error)}};
         }
-        return reportJson(runtime.reports().build(budgets, {account}));
+        return reportJson(runtime.reports().build(budgets, {selected}));
     }));
     refreshIntegration();
 }
@@ -140,14 +143,17 @@ void Backend::apply(const QJsonObject &report) {
     if (!m_weekInfo.isEmpty()) {
         m_weekInfo.clear();
     }
-    QVariantList projects;
+    QVariantList projectList;
     // Projects that did nothing this week and have no budget stay out of the
     // list; they'd only push the active ones down.
-    for (const auto &value : report.value("projects").toArray()) {
+    const auto valueList = report.value("projects").toArray();
+    projectList.reserve(valueList.size());
+    for (const auto &value : valueList) {
         const QJsonObject p = value.toObject();
         bool active = false;
         bool budgeted = false;
-        for (const auto &declared : report.value("windows").toArray()) {
+        const auto declaredList = report.value("windows").toArray();
+        for (const auto &declared : declaredList) {
             const QJsonObject usage = p.value(declared.toObject().value("id").toString()).toObject();
             if (declared.toObject().value("primary").toBool())
                 active = usage.value("tokens").toObject().value("total").toDouble() > 0;
@@ -156,29 +162,33 @@ void Backend::apply(const QJsonObject &report) {
                 budgeted || (!usage.value("budget").isNull() && usage.value("budgetKind").toString() != "default");
         }
         if (active || budgeted)
-            projects.append(p.toVariantMap());
+            projectList.append(p.toVariantMap());
     }
-    m_projects = projects;
+    m_projects = projectList;
     // Each window's own record, with what the provider says it is.
-    QVariantList windows;
-    for (const auto &value : report.value("windows").toArray()) {
+    QVariantList windowRecords;
+    const auto windowList = report.value("windows").toArray();
+    windowRecords.reserve(windowList.size());
+    for (const auto &value : windowList) {
         const QJsonObject declared = value.toObject();
         QJsonObject window = report.value(declared.value("id").toString()).toObject();
         for (auto it = declared.begin(); it != declared.end(); ++it)
             window.insert(it.key(), it.value());
-        windows.append(window.toVariantMap());
+        windowRecords.append(window.toVariantMap());
     }
-    m_windows = windows;
+    m_windows = windowRecords;
     loadLimits();
     m_loaded = true;
-    emit reportChanged();
+    Q_EMIT reportChanged();
 }
 
 void Backend::applyPast(const QJsonObject &past) {
     const QString id = past.value("window").toString();
     const bool known = past.value("known").toBool();
-    QVariantList projects;
-    for (const auto &value : past.value("projects").toArray()) {
+    QVariantList projectList;
+    const auto valueList = past.value("projects").toArray();
+    projectList.reserve(valueList.size());
+    for (const auto &value : valueList) {
         const QJsonObject p = value.toObject();
         // A week without readings has no share of the plan: each project shows
         // its share of the week's tokens instead, drawn as the whole window.
@@ -188,21 +198,21 @@ void Backend::applyPast(const QJsonObject &past) {
                                 {"budgetFollows", QJsonValue()},
                                 {"state", "none"},
                                 {"tokens", p.value("tokens")}};
-        projects.append(QJsonObject{
+        projectList.append(QJsonObject{
             {"path", p.value("path")},
             {"name", p.value("name")},
             {"merged", p.value("merged")},
             {"byModel", p.value("byModel")},
             {id, usage}}.toVariantMap());
     }
-    m_projects = projects;
+    m_projects = projectList;
     const QJsonObject window{
         {"id", id},
         {"label", past.value("label")},
         {"primary", true},
         {"listed", true},
         {"known", true},
-        {"percent", known ? past.value("percent") : QJsonValue(projects.isEmpty() ? 0 : 100)},
+        {"percent", known ? past.value("percent") : QJsonValue(projectList.isEmpty() ? 0 : 100)},
         {"elsewhere", past.value("elsewhere")},
         {"resetsAt", QJsonValue()},
         {"calibration", QJsonObject{{"calibrated", past.value("calibrated")}, {"steps", 0}, {"error", 0}}}};
@@ -214,14 +224,14 @@ void Backend::applyPast(const QJsonObject &past) {
                   {"known", known},
                   {"calibrated", past.value("calibrated").toBool()}};
     m_loaded = true;
-    emit reportChanged();
+    Q_EMIT reportChanged();
 }
 
-void Backend::setProblem(const QString &problem) {
-    if (problem == m_problem)
+void Backend::setProblem(const QString &text) {
+    if (text == m_problem)
         return;
-    m_problem = problem;
-    emit problemChanged();
+    m_problem = text;
+    Q_EMIT problemChanged();
 }
 
 QVariantMap Backend::provider() const {
@@ -230,10 +240,10 @@ QVariantMap Backend::provider() const {
 }
 
 void Backend::refreshIntegration() {
-    const QVariantMap integration = setupStatusJson(m_runtime.provider().integration().status()).toVariantMap();
-    if (integration != m_integration) {
-        m_integration = integration;
-        emit integrationChanged();
+    const QVariantMap current = setupStatusJson(m_runtime.provider().integration().status()).toVariantMap();
+    if (current != m_integration) {
+        m_integration = current;
+        Q_EMIT integrationChanged();
     }
 }
 
@@ -245,7 +255,7 @@ bool Backend::finish(const BudgetEdit &edit) {
     if (!edit.changed)
         return true;
     m_history.record(edit.before);
-    emit historyChanged();
+    Q_EMIT historyChanged();
     loadLimits();
     refresh();
     return true;
@@ -273,14 +283,15 @@ void Backend::loadLimits() {
         return map;
     };
     QStringList users;
+    users.reserve(static_cast<qsizetype>(budgets.reserveUsers().size()));
     for (const std::string &user : budgets.reserveUsers())
         users << toQt(user);
     users.sort();
-    const QVariantMap limits{
+    const QVariantMap limitMap{
         {"default", shares(budgets.defaultBudget())}, {"reserve", shares(budgets.reserve())}, {"reserveUsers", users}};
-    if (limits != m_limits) {
-        m_limits = limits;
-        emit limitsChanged();
+    if (limitMap != m_limits) {
+        m_limits = limitMap;
+        Q_EMIT limitsChanged();
     }
 }
 
@@ -310,7 +321,7 @@ QString Backend::projectFolder(const QString &text) {
         return {};
     const QFileInfo info(path);
     if (!info.isDir()) {
-        emit message(tr("%1 isn't a folder.").arg(path));
+        Q_EMIT message(tr("%1 isn't a folder.").arg(path));
         return {};
     }
     return toQt(m_runtime.provider().projects().canonical(toStd(info.absoluteFilePath())));
@@ -326,7 +337,7 @@ bool Backend::merge(const QString &from, const QString &into) {
     const MergeEdit merged = m_runtime.budgets().merge(toStd(from), toStd(into));
     const bool ok = finish(merged.edit);
     if (ok && merged.bothBudgeted)
-        emit message(
+        Q_EMIT message(
             tr("Both projects had budgets: the target's applies, and the other's comes back if you split them."));
     return ok;
 }
@@ -339,7 +350,7 @@ void Backend::undo() {
     const BudgetEdit edit = m_history.undo();
     if (!edit.ok())
         setProblem(budgetErrorText(edit.error));
-    emit historyChanged();
+    Q_EMIT historyChanged();
     loadLimits();
     refresh();
 }
@@ -350,7 +361,7 @@ void Backend::redo() {
     const BudgetEdit edit = m_history.redo();
     if (!edit.ok())
         setProblem(budgetErrorText(edit.error));
-    emit historyChanged();
+    Q_EMIT historyChanged();
     loadLimits();
     refresh();
 }
@@ -361,8 +372,8 @@ void Backend::connectAgent() {
     if (!result.ok())
         setProblem(toQt(result.error));
     else
-        emit message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
-                         .arg(m_runtime.info().name));
+        Q_EMIT message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
+                           .arg(m_runtime.info().name));
     refreshIntegration();
 }
 

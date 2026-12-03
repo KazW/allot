@@ -201,12 +201,54 @@ un-disable a parent's `-check` except by listing the check again after it.
 `new` happens there. `lint:tidy` already requires a reason comment for every
 `-name` in the root `Checks:`; extend that to every `.clang-tidy` under `src/`.
 
-clazy runs as `clazy-standalone` over the compilation database, at level 1 plus
-the level 2 checks that are quiet on this code (settle the list on the first
-run, write each exclusion down with its reason). cppcheck runs as
-`cppcheck --std=c++17 --enable=warning,style,performance,portability
---inline-suppr --error-exitcode=1 --library=qt` over `src/`. Both need a
-package in the Arch CI image and in the contributor setup (CONTRIBUTING.md).
+clazy runs as `clazy-standalone` over the compilation database
+(`lint:clazy`). Any warning fails the task. The set:
+
+- Levels 0, 1 and 2, all of them. Level 2 is not quiet on this code, but every
+  hit it found was a real defect or a mechanical fix, so none is left out
+  except the one below.
+- From the manual level, the checks that find a defect or a missed
+  optimisation without guessing: `assert-with-side-effects`,
+  `container-inside-loop`, `ifndef-define-typo`, `isempty-vs-count`,
+  `qbytearray-conversion-to-c-style`, `qhash-with-char-pointer-key`,
+  `qrequiredresult-candidates`, `qstring-varargs`, `qt-keywords` (`Q_EMIT`,
+  `Q_SIGNALS`, `Q_SLOTS`: the keyword macros are not ours to claim),
+  `qvariant-template-instantiation`, `raw-environment-function`,
+  `reserve-candidates` (C3: containers `reserve` up front),
+  `sanitize-inline-keyword`, `signal-with-return-value`, `thread-with-slots`,
+  `tr-non-literal`, `unexpected-flag-enumerator-value`, `unneeded-cast`,
+  `unused-result-check`, `use-arrow-operator-instead-of-data`,
+  `use-chrono-in-qtimer`, `used-qunused-variable`.
+
+Left out, each with its reason (these are check exclusions, not deviations
+from the standard, because the check measures something the standard does not
+ask for):
+
+| Check | Reason |
+| --- | --- |
+| `qstring-allocations` (level 2) | It wants every `QString` built from a literal wrapped in `QStringLiteral`, `QLatin1String` or `u"..."_s`: about 1,500 call sites, most of them test data and the `tr()` and JSON keys of the adapters. The cost it removes is one small allocation per call on a cold path, the rewrite buries the text, and the core is leaving `QString` for `std::string` anyway. It also crashes on some of our sources ("Can't calculate source location") |
+| `detaching-member` (manual) | Its own documentation says it "reports too many false positives": it flags every `operator[]`, `begin()` and `find()` on a container member, including the ones that write (`hash[key] += x`), which have to detach. The two read-only hits it found were fixed (`.value()`) before it was left out |
+| `-Wno-variadic-macro-arguments-omitted` | Not a clazy check: clang's pedantic complaint about Qt's own `QSKIP("reason")` in the tests. GCC, which builds allot, accepts it |
+
+cppcheck 2.22 comes from mise (`conda:cppcheck`), so the version is the same
+everywhere. `lint:cppcheck` runs
+
+```
+cppcheck src --std=c++17 --library=qt -I src -D<Qt module macros> \
+  --enable=warning,style,performance,portability --inline-suppr \
+  --error-exitcode=1 --cppcheck-build-dir=build/cppcheck
+```
+
+with `--inconclusive` off, so only findings cppcheck is sure of count. Qt's
+own headers are not parsed (cppcheck can't read them without the compiler's
+predefined macros), so `--library=qt` supplies the Qt types and macros and a
+few `-D` flags the module macros; `src/` is the whole scope, and moc and qrc
+output is not under it, so nothing is suppressed. No `--suppress`, and no
+`cppcheck-suppress` comment in the tree.
+
+clazy is a clang plugin built against the system LLVM and Qt, so it is a
+system package (`clazy`) like clang-tidy; the CI image installs it. cppcheck
+needs nothing but mise.
 
 ### 5.4 Assertions
 
@@ -424,7 +466,8 @@ lands. Every pull request that turns on a standard rule also updates
    (`ALLOT_ASSERTIONS_GATE=1` in the task, the task in `lint`) once the core
    reaches the target. Today's density is 0.00 over 88 functions.
 4. Add `lint:clazy` and `lint:cppcheck` to `mise run lint`, the CI image and
-   CONTRIBUTING.md; fix or document what they find.
+   CONTRIBUTING.md; fix or document what they find. Done: 5.3 lists the checks
+   and what is left out.
 5. Turn the function-size and complexity limits on for the edges; split the
    functions over them. Add the extra compiler flags (5.1) alongside.
 6. MISRA checker and rule-number mapping: pending the maintainer's purchase

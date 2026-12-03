@@ -80,9 +80,11 @@ std::map<std::string, std::int64_t> ClaudePlan::scheduleResets() const {
     QFile record(ClaudePaths::omarchyUsage());
     if (!record.open(QIODevice::ReadOnly))
         return resets;
-    for (const auto &value : QJsonDocument::fromJson(record.readAll()).object().value("accounts").toArray()) {
+    const auto valueList = QJsonDocument::fromJson(record.readAll()).object().value("accounts").toArray();
+    for (const auto &value : valueList) {
         const QJsonObject a = value.toObject();
-        for (const auto &limit : a.value("limits").toArray())
+        const auto limitList = a.value("limits").toArray();
+        for (const auto &limit : limitList)
             if (limit.toObject().value("label").toString().startsWith("Weekly")) {
                 const std::int64_t reset = Times::parse(limit.toObject().value("resetsAt"));
                 const std::string id = toStd(a.value("id").toString());

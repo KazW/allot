@@ -235,13 +235,14 @@ it off.
 ## Build
 
 Qt 6 and GCC come from Omarchy's packages (the installed binary links the
-system Qt); mise pins the tools the tasks use.
+system Qt); mise pins the tools the tasks use. `mise run lint` also needs `clang` (clang-tidy, clang-format) and `clazy`
+from the system packages, which have to match the system LLVM and Qt.
 
 ```sh
 mise run doctor     # check the system build dependencies
 mise run build      # build/allot
 mise run test       # Qt Test unit suite, then the shell suite in tests/cli
-mise run lint       # compiler warnings, clang-tidy, clang-format, qmllint, actionlint, shellcheck
+mise run lint       # compiler warnings, clang-tidy, clazy, cppcheck, clang-format, qmllint, actionlint, shellcheck
 mise run install    # makepkg -fsi: the binary, launcher entry, icon, and user service
 systemctl --user enable --now allot
 allot claude setup

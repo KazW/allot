@@ -39,6 +39,11 @@ struct ReadingQuery {
 // plan's readings said. The windows and reports only read.
 class UsageReader {
   public:
+    UsageReader() = default;
+    UsageReader(const UsageReader &) = delete;
+    UsageReader &operator=(const UsageReader &) = delete;
+    UsageReader(UsageReader &&) = delete;
+    UsageReader &operator=(UsageReader &&) = delete;
     virtual ~UsageReader() = default;
     // Every response since a time, oldest first. Message::id isn't filled.
     [[nodiscard]] virtual std::vector<Message> messages(const std::string &provider, std::int64_t since) const = 0;
@@ -57,6 +62,11 @@ class UsageReader {
 // The write side: what the status line, the hook and the importers record.
 class UsageWriter {
   public:
+    UsageWriter() = default;
+    UsageWriter(const UsageWriter &) = delete;
+    UsageWriter &operator=(const UsageWriter &) = delete;
+    UsageWriter(UsageWriter &&) = delete;
+    UsageWriter &operator=(UsageWriter &&) = delete;
     virtual ~UsageWriter() = default;
     // True when the reading was new.
     virtual bool insertReading(const Reading &reading) = 0;

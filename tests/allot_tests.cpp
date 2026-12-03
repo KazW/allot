@@ -5,11 +5,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlQuery>
-#include <QtConcurrent>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
-#include <QtTest>
+#include <QTest>
 #include <unistd.h>
 #include <cstdint>
 #include <limits>
@@ -227,7 +227,10 @@ struct PlanWorld {
 class AllotTests : public QObject {
     Q_OBJECT
 
-  private slots:
+  public:
+    explicit AllotTests(QObject *parent = nullptr) : QObject(parent) {}
+
+  private Q_SLOTS:
     void parsesAssistantResponses() {
         Message m;
         QString cwd;
@@ -331,6 +334,8 @@ class AllotTests : public QObject {
     void calibrationRecoversTheScale() {
         QVector<Sample> samples;
         QVector<Reading> readings;
+        samples.reserve(40);
+        readings.reserve(20);
         double percent = 0;
         const std::int64_t reset = 200 * Hour;
         std::int64_t t = reset - (7LL * 24 * Hour);  // The window opens at 0%.
@@ -1052,53 +1057,68 @@ class AllotTests : public QObject {
                                                 {"id", 1},
                                                 {"method", "initialize"},
                                                 {"params", QJsonObject{{"protocolVersion", "2025-06-18"}}}});
-        QCOMPARE(init["result"].toObject()["protocolVersion"].toString(), QString("2025-06-18"));
-        QVERIFY(init["result"].toObject()["capabilities"].toObject()["extensions"].toObject().contains(
-            "io.modelcontextprotocol/skills"));
+        QCOMPARE(init["result"].toObject().value("protocolVersion").toString(), QString("2025-06-18"));
+        QVERIFY(init["result"]
+                    .toObject()
+                    .value("capabilities")
+                    .toObject()
+                    .value("extensions")
+                    .toObject()
+                    .contains("io.modelcontextprotocol/skills"));
         QVERIFY(server.handle({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}).isEmpty());
 
         const QJsonObject tools = server.handle({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/list"}});
-        QCOMPARE(tools["result"].toObject()["tools"].toArray().size(), 2);
+        QCOMPARE(tools["result"].toObject().value("tools").toArray().size(), 2);
 
         const QJsonObject skills = server.handle({{"jsonrpc", "2.0"}, {"id", 3}, {"method", "skills/list"}});
-        const QJsonObject skill = skills["result"].toObject()["skills"].toArray().first().toObject();
+        const QJsonObject skill = skills["result"].toObject().value("skills").toArray().first().toObject();
         QCOMPARE(skill["uri"].toString(), QString("skill://budget/SKILL.md"));
-        QCOMPARE(skill["frontmatter"].toObject()["name"].toString(), QString("budget"));
+        QCOMPARE(skill["frontmatter"].toObject().value("name").toString(), QString("budget"));
 
         const QJsonObject read = server.handle({{"jsonrpc", "2.0"},
                                                 {"id", 4},
                                                 {"method", "resources/read"},
                                                 {"params", QJsonObject{{"uri", "skill://budget/SKILL.md"}}}});
-        const QString text = read["result"].toObject()["contents"].toArray().first().toObject()["text"].toString();
+        const QString text =
+            read["result"].toObject().value("contents").toArray().first().toObject().value("text").toString();
         QVERIFY(text.startsWith("---\nname: budget\n"));
         // The listed digest is the served file's.
         const QString digest = "sha256:" + QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha256).toHex();
-        QCOMPARE(skill["resources"].toArray().first().toObject()["digest"].toString(), digest);
+        QCOMPARE(skill["resources"].toArray().first().toObject().value("digest").toString(), digest);
 
         // A 2026-07-28 request gets the stateless result envelope.
         const QJsonObject meta{{"io.modelcontextprotocol/protocolVersion", "2026-07-28"}};
-        const QJsonObject stateless = server
-                                          .handle({{"jsonrpc", "2.0"},
-                                                   {"id", 7},
-                                                   {"method", "tools/list"},
-                                                   {"params", QJsonObject{{"_meta", meta}}}})["result"]
-                                          .toObject();
+        const QJsonObject stateless =
+            server
+                .handle(
+                    {{"jsonrpc", "2.0"}, {"id", 7}, {"method", "tools/list"}, {"params", QJsonObject{{"_meta", meta}}}})
+                .value("result")
+                .toObject();
         QCOMPARE(stateless["resultType"].toString(), QString("complete"));
-        QCOMPARE(stateless["_meta"].toObject()["io.modelcontextprotocol/serverInfo"].toObject()["name"].toString(),
+        QCOMPARE(stateless["_meta"]
+                     .toObject()
+                     .value("io.modelcontextprotocol/serverInfo")
+                     .toObject()
+                     .value("name")
+                     .toString(),
                  QString("allot"));
         QCOMPARE(server
                      .handle({{"jsonrpc", "2.0"},
                               {"id", 8},
                               {"method", "skills/list"},
-                              {"params", QJsonObject{{"_meta", meta}}}})["result"]
-                     .toObject()["cacheScope"]
+                              {"params", QJsonObject{{"_meta", meta}}}})
+                     .value("result")
+                     .toObject()
+                     .value("cacheScope")
                      .toString(),
                  QString("public"));
-        QVERIFY(!server.handle({{"jsonrpc", "2.0"}, {"id", 9}, {"method", "tools/list"}})["result"].toObject().contains(
-            "resultType"));
+        QVERIFY(!server.handle({{"jsonrpc", "2.0"}, {"id", 9}, {"method", "tools/list"}})
+                     .value("result")
+                     .toObject()
+                     .contains("resultType"));
 
         const QJsonObject unknown = server.handle({{"jsonrpc", "2.0"}, {"id", 5}, {"method", "nope"}});
-        QCOMPARE(unknown["error"].toObject()["code"].toInt(), -32601);
+        QCOMPARE(unknown["error"].toObject().value("code").toInt(), -32601);
     }
 
     void themeFallsBack() {
@@ -1157,7 +1177,8 @@ class AllotTests : public QObject {
     }
 
     void shippedCatalogsAreValid() {
-        for (const auto &name : QDir(":/i18n").entryList()) {
+        const auto nameList = QDir(":/i18n").entryList();
+        for (const auto &name : nameList) {
             QFile file(":/i18n/" + name);
             QVERIFY(file.open(QIODevice::ReadOnly));
             QJsonParseError error;
@@ -2436,7 +2457,8 @@ class AllotTests : public QObject {
         QVERIFY(dir.isValid());
         SqliteStore store(dir.filePath("allot.db"));
         QVERIFY(store.ok());
-        for (const QString &provider : QStringList{"claude", "other"}) {
+        const auto providerList = QStringList{"claude", "other"};
+        for (const QString &provider : providerList) {
             ScanBatch batch;
             batch.provider = toStd(provider);
             batch.path = toStd("/t/" + provider);
