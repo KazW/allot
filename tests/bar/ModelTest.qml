@@ -108,6 +108,17 @@ Item {
           hit(100 - ring.inner - 1, 100, true, 2) === -1 && hit(100 - ring.inner - ring.pull - 1, 100, true, 2) === 2
           && hit(100 - ring.outer - ring.pull + 1, 100, true, 2) === 2 && hit(100 - ring.outer - ring.pull - 1, 100, true, 2) === -1)
     check("an unfocused segment ends where it is drawn", hit(100 - ring.outer - ring.pull + 1, 100) === -1)
+    // Hovering: a point in the band a segment is pulled out of must not toggle its focus.
+    var hover = function(x, y, focused) {
+      return Model.hoverAt({ cx: 100, cy: 100, x: x, y: y, outer: ring.outer, inner: ring.inner, pull: ring.pull,
+                             slices: three, known: true, focused: focused })
+    }
+    var band = 100 - ring.inner - ring.pull / 2
+    check("a point in the inner band never flips the focus",
+          hover(band, 100, -1) === -1 && hover(band, 100, 2) === -1
+          && hover(100 - ring.inner - ring.pull - 1, 100, -1) === 2 && hover(100 - ring.inner - ring.pull - 1, 100, 2) === 2)
+    check("hovering keeps the focused segment while the pointer is in its drawn area",
+          hover(100 - ring.outer - ring.pull + 1, 100, 2) === 2 && hover(100 - ring.outer - ring.pull + 1, 100, -1) === -1)
     check("a plan with no readings has no segment", hit(100 + mid, 100, false) === -1)
 
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')

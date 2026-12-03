@@ -163,6 +163,23 @@ function sliceAt(o) {
   return distance >= o.inner + pulled && distance <= o.outer + pulled ? index : -1
 }
 
+// The segment the pointer selects: the one under it as drawn now (with the
+// focused segment pulled out) when that's the focused one, else the one under
+// it that would still be under it once pulled out. Without this, a point
+// near a segment's inner edge would focus it, pulling it out from under the
+// point, which would unfocus it, and so on with each movement.
+//   o: as for sliceAt()
+function hoverAt(o) {
+  var at = function(focused) {
+    return sliceAt({ cx: o.cx, cy: o.cy, x: o.x, y: o.y, outer: o.outer, inner: o.inner, pull: o.pull,
+                     slices: o.slices, known: o.known, focused: focused })
+  }
+  var focused = o.focused === undefined ? -1 : o.focused
+  if (focused >= 0 && at(focused) === focused) return focused
+  var candidate = at(-1)
+  return candidate >= 0 && at(candidate) === candidate ? candidate : -1
+}
+
 // Paints the donut from slices() onto a 2D canvas context for the bar panel.
 //   o: { cx, cy, outer, inner, pull, slices, focused, dim, color(i), over, known, empty }
 // Channels are cut between segments, the focused one is pulled out (with dim,

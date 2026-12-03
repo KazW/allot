@@ -649,13 +649,13 @@ Panel {
           anchors.fill: parent
           hoverEnabled: true
           onExited: root.focusSlice = -1
-          onPositionChanged: function(mouse) { root.focusSlice = canvas.sliceAt(mouse.x, mouse.y) }
+          onPositionChanged: function(mouse) { root.focusSlice = canvas.hoverAt(mouse.x, mouse.y) }
           onClicked: root.openApp()
         }
 
         // The hollow center and the outside are not a segment.
-        function sliceAt(x, y) {
-          return Model.sliceAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: geometry.outer, inner: geometry.inner,
+        function hoverAt(x, y) {
+          return Model.hoverAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: geometry.outer, inner: geometry.inner,
                                  pull: geometry.pull, slices: root.plan.slices, known: root.plan.known, focused: root.focusSlice })
         }
 

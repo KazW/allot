@@ -74,7 +74,7 @@ Item {
     }
 
     function sliceAt(x, y) {
-        return Model.sliceAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: outer, inner: inner,
+        return Model.hoverAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: outer, inner: inner,
                                pull: pull, slices: slices, known: known, focused: focused })
     }
 
