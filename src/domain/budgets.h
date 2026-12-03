@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,7 +58,7 @@ struct BudgetsData {
 };
 
 // Why a merge was refused.
-enum class MergeRefusal : std::uint8_t { None, Itself, Loop };
+enum class MergeRefusal : std::uint8_t { Itself, Loop };
 
 // The budgets, names and merges, keyed by project path, as the budgets file
 // (~/.config/allot/budgets.json) holds them:
@@ -130,9 +131,9 @@ class Budgets {
     // Every project merged into target, directly or through a chain, in the
     // order they joined it (a chain joins when its last link was made).
     [[nodiscard]] std::vector<std::string> mergedInto(const std::string &target) const;
-    // Refuses merging a project into itself and merges that would loop; why
-    // says which. A refusal leaves everything unchanged.
-    [[nodiscard]] bool merge(const std::string &from, const std::string &into, MergeRefusal *why = nullptr);
+    // Refuses merging a project into itself and merges that would loop,
+    // returning why; nothing on success. A refusal leaves everything unchanged.
+    [[nodiscard]] std::optional<MergeRefusal> merge(const std::string &from, const std::string &into);
     void unmerge(const std::string &from);
 
     // Replaces everything with `loaded`, dropping what can't hold: shares out of

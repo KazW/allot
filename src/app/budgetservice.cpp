@@ -123,9 +123,8 @@ MergeEdit BudgetService::merge(const std::string &from, const std::string &into)
     MergeEdit result;
     result.edit = edit([&](Budgets &b) -> BudgetError {
         result.bothBudgeted = b.get(from).isSet() && b.effective(into).isSet();
-        MergeRefusal refusal = MergeRefusal::None;
-        if (!b.merge(from, into, &refusal))
-            return {refusal == MergeRefusal::Itself ? BudgetError::Kind::MergeItself : BudgetError::Kind::MergeLoop,
+        if (const std::optional<MergeRefusal> refusal = b.merge(from, into))
+            return {*refusal == MergeRefusal::Itself ? BudgetError::Kind::MergeItself : BudgetError::Kind::MergeLoop,
                     from,
                     into,
                     {}};
