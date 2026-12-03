@@ -255,7 +255,7 @@ Format: a JSON object whose keys are hook *names*; each holds events.
 {
   "allot": {
     "PreInvocation": [
-      {"type": "command", "command": "allot hook", "timeout": 10}
+      {"type": "command", "command": "allot hook --provider agy", "timeout": 10}
     ]
   }
 }
@@ -313,7 +313,7 @@ Supported. `agy mcp add [flags] <name> <command> [args...]` (stdio, or an
 http URL; `-e KEY=value`) writes `~/.gemini/config/mcp_config.json`:
 
 ```json
-{"mcpServers":{"allot":{"command":"/usr/bin/allot","args":["mcp"],
+{"mcpServers":{"allot":{"command":"/usr/bin/allot","args":["mcp","--provider","agy"],
  "disabled":false,"env":{}}}}
 ```
 
