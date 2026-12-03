@@ -6,12 +6,14 @@
 
 namespace Times {
 namespace {
-// Seconds or milliseconds to milliseconds; 0 (unknown) for a number that is
-// not finite or too large for a time, instead of converting it out of range.
+// Seconds or milliseconds to milliseconds; 0 (unknown) when the result is not
+// finite or doesn't fit an int64 (checked after the scaling, so a value just
+// under the seconds/milliseconds cut-off can't overflow either).
 std::int64_t millis(double v) {
-    if (!std::isfinite(v) || std::abs(v) > 1e17)
+    const double ms = v < 1e11 ? v * 1000.0 : v;
+    if (!std::isfinite(ms) || std::abs(ms) > 9.2e18)
         return 0;
-    return static_cast<std::int64_t>(v < 1e11 ? v * 1000.0 : v);
+    return static_cast<std::int64_t>(ms);
 }
 }  // namespace
 

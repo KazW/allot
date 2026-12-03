@@ -111,6 +111,8 @@ struct Usage {
                 families.push_back(s.family);
         std::sort(families.begin(), families.end());
         cumulative.resize(families.size());
+        for (auto &column : cumulative)
+            column.reserve(samples.size());
         std::vector<double> running(families.size(), 0);
         times.reserve(samples.size());
         for (const auto &s : samples) {
