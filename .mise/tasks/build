@@ -30,7 +30,9 @@ if [[ $(cat flags.key 2>/dev/null || true) != "$key" ]]; then
   printf '%s\n' "$key" >flags.key
 fi
 # -Werror only where ALLOT_WERROR=1 (CI and lint); a package build never sets it.
+# -r rewrites the child Makefiles too (the flag key above only sees a changed
+# project file, and a plain qmake run leaves existing child Makefiles alone).
 # sub-app builds the core library first and leaves the tests alone.
-qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/allot.pro" >/dev/null
+qmake6 -r "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/allot.pro" >/dev/null
 make -j"${ALLOT_JOBS:-4}" --no-print-directory sub-app >/dev/null
 echo "Built $root/build/app/allot"

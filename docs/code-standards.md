@@ -162,8 +162,10 @@ adds `-fno-exceptions -fno-rtti` (5.2), and the test and sanitizer builds add
 own qmake project, `core/core.pro`: `QT =`, `CONFIG -= qt`,
 `-fno-exceptions -fno-rtti`, the `hardening.pri` flags, and no Qt include path
 (`warnings.pri` leaves Qt's include root out for it), so a stray Qt include
-fails to compile instead of failing a grep, and a `throw`, `try`, `dynamic_cast`
-or `typeid` in the core fails to compile too. The root `allot.pro` lists three
+fails to compile instead of failing a grep, and a `throw`, `try` or `typeid` in
+the core fails to compile too, as does a `dynamic_cast` to a polymorphic
+class. GCC still accepts a `dynamic_cast` to an unambiguous base, so
+`lint:core` is what bans `dynamic_cast` completely. The root `allot.pro` lists three
 projects in order: `core/core.pro`, `app/app.pro` and `tests/allot_tests.pro`;
 the app and the tests link `liballot-core.a`, and the shipped artifact is still
 the one `allot` binary (`build/app/allot`). Every build task (`build`,
