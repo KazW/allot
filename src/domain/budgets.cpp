@@ -173,24 +173,19 @@ Budget Budgets::effective(const std::string &project) const {
     return from.empty() ? Budget{} : get(from);
 }
 
-bool Budgets::merge(const std::string &from, const std::string &into, MergeRefusal *why) {
-    const auto refuse = [&](MergeRefusal reason) {
-        if (why)
-            *why = reason;
-        return false;
-    };
+std::optional<MergeRefusal> Budgets::merge(const std::string &from, const std::string &into) {
     if (from == into)
-        return refuse(MergeRefusal::Itself);
+        return MergeRefusal::Itself;
     // Walk INTO's chain: reaching FROM anywhere along it would close a loop.
     bool loops = false;
     for (auto at = m_merges.find(into); at != m_merges.end() && !loops; at = m_merges.find(at->second))
         loops = at->second == from;
     if (loops)
-        return refuse(MergeRefusal::Loop);
+        return MergeRefusal::Loop;
     m_merges.insert_or_assign(from, into);
     removeAll(m_order, from);
     m_order.push_back(from);
-    return true;
+    return std::nullopt;
 }
 
 Budgets::Applied Budgets::applied(const std::string &project) const {
