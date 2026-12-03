@@ -33,6 +33,7 @@
 #include "domain/week.h"
 #include "death.h"
 #include "fakes.h"
+#include "infra/agy/hook.h"
 #include "infra/agy/models.h"
 #include "infra/agy/plan.h"
 #include "infra/agy/projects.h"
@@ -192,6 +193,11 @@ void write(const QString &path, const QByteArray &contents, bool append = false)
     QFile file(path);
     QVERIFY(file.open(append ? QIODevice::Append : QIODevice::WriteOnly));
     file.write(contents);
+}
+
+QByteArray readFile(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 // In the same anonymous namespace as the helpers: nothing else names it.
@@ -2168,13 +2174,129 @@ class AllotTests : public QObject {
                                R"("cwd":"/work/app/docs","transcriptPath":"/t/transcript.jsonl",)"
                                R"("hookEventName":"PreInvocation","invocationNum":1})");
         QCOMPARE(event.session, std::string("r1"));
-        QCOMPARE(event.transcript, std::string("/t/transcript.jsonl"));
+        QVERIFY(event.transcript.empty());  // not a file here, so not scanned
         QCOMPARE(event.directories, (std::vector<std::string>{"/work/app/docs", "/work/app", "/work/other"}));
+        const AgyWorld world;
+        write(world.transcript("c1"), AgyWorld::step(0, "gemini-4-neon-high", 1, 1, 1));
+        const QString file = world.transcript("c1");
+        QCOMPARE(setup.sessionEvent(toStd("{\"transcriptPath\":\"" + file + "\"}")).transcript, toStd(file));
         QVERIFY(event.readings.empty());
         QCOMPARE(setup.sessionEvent(R"({"conversationId":"c1"})").session, std::string("c1"));
         QVERIFY(setup.sessionEvent("garbage").session.empty());
         QVERIFY(!setup.status().connected());
-        QVERIFY(!AgySetup().connect({}).ok());
+    }
+
+    void agyReadsWhichCallOpensATurn() {
+        const auto call = [](const char *json) { return AgyHook::parse(QJsonDocument::fromJson(json).object()); };
+        const AgyHook::Call first = call(R"({"conversationId":"c","lastUserInput":"hi","invocationNum":1})");
+        QCOMPARE(first.invocation, std::int64_t{1});
+        QCOMPARE(call(R"({"conversationId":"c","invocationNum":"4"})").invocation, std::int64_t{4});
+        QCOMPARE(call(R"({"conversationId":"c","invocationNum":"x"})").invocation, std::int64_t{-1});
+        QCOMPARE(call(R"({"conversationId":"c"})").invocation, std::int64_t{-1});
+        QVERIFY(first.input != call(R"({"conversationId":"c","lastUserInput":"other"})").input);
+        QVERIFY(call(R"({"conversationId":"c","rootConversationId":"r"})").subagent);
+        QVERIFY(!call(R"({"conversationId":"c","rootConversationId":"c"})").subagent);
+
+        using AgyHook::Phase;
+        const auto phase = [&](const AgyHook::Call &c, const std::optional<AgyHook::Mark> &m = std::nullopt) {
+            return AgyHook::phaseOf(c, m);
+        };
+        // No note: 0 or 1 opens a turn, a later number does not, none does.
+        QVERIFY(phase(call(R"({"conversationId":"c","invocationNum":0})")) == Phase::First);
+        QVERIFY(phase(first) == Phase::First);
+        QVERIFY(phase(call(R"({"conversationId":"c","invocationNum":2})")) == Phase::Later);
+        QVERIFY(phase(call(R"({"conversationId":"c"})")) == Phase::First);
+        QVERIFY(phase(call(R"({})")) == Phase::Later);
+        // A subagent never opens one.
+        QVERIFY(phase(call(R"({"conversationId":"c","rootConversationId":"r","invocationNum":1})")) == Phase::Later);
+        // With a note: another prompt, or a counter that did not rise, opens one.
+        const AgyHook::Mark noted =
+            AgyHook::markOf(call(R"({"conversationId":"c","lastUserInput":"hi","invocationNum":3})"), true);
+        QVERIFY(phase(call(R"({"conversationId":"c","lastUserInput":"new","invocationNum":4})"), noted)
+                == Phase::First);
+        QVERIFY(phase(call(R"({"conversationId":"c","lastUserInput":"hi","invocationNum":3})"), noted) == Phase::First);
+        QVERIFY(phase(call(R"({"conversationId":"c","lastUserInput":"hi","invocationNum":4})"), noted) == Phase::Later);
+        QVERIFY(phase(call(R"({"conversationId":"c","lastUserInput":"hi"})"), noted) == Phase::Later);
+    }
+
+    void agyAnswersTheHookInItsOwnFormat() {
+        using AgyHook::Phase;
+        const HookVerdict over{"over its budget", ""};
+        const HookVerdict near{"", "near its budget"};
+        const HookVerdict none;
+        const auto parsed = [](const AgyHook::Answer &a) {
+            return QJsonDocument::fromJson(QByteArray::fromStdString(a.json)).object();
+        };
+
+        const QJsonObject stop = parsed(AgyHook::answer(Phase::First, false, over));
+        QCOMPARE(stop.value("terminationBehavior").toString(), QString("terminate"));
+        QCOMPARE(stop.value("injectSteps")
+                     .toArray()
+                     .at(0)
+                     .toObject()
+                     .value("errorMessage")
+                     .toObject()
+                     .value("userMessage")
+                     .toString(),
+                 QString("allot: over its budget"));
+        const AgyHook::Answer advice = AgyHook::answer(Phase::First, false, near);
+        QVERIFY(advice.warned);
+        QVERIFY(!parsed(advice).contains("terminationBehavior"));
+        QVERIFY(parsed(advice).value("injectSteps").toArray().at(0).toObject().contains("systemMessage"));
+        QVERIFY(AgyHook::answer(Phase::First, false, none).json.empty());
+        QVERIFY(!AgyHook::answer(Phase::First, false, none).warned);
+
+        // In a turn already running: one warning, never a stop.
+        const AgyHook::Answer warning = AgyHook::answer(Phase::Later, false, over);
+        QVERIFY(warning.warned);
+        QVERIFY(!parsed(warning).contains("terminationBehavior"));
+        QVERIFY(AgyHook::answer(Phase::Later, true, over).json.empty());
+        QVERIFY(AgyHook::answer(Phase::Later, true, over).warned);
+        QVERIFY(AgyHook::answer(Phase::Later, false, none).json.empty());
+        QVERIFY(!AgyHook::answer(Phase::Later, false, none).warned);
+    }
+
+    void agyKeepsANotePerConversation() {
+        const QTemporaryDir dir;
+        const AgyHook::Marks marks(dir.filePath("turns"));
+        QVERIFY(!marks.find("c1"));
+        QVERIFY(marks.save("c1", {"digest", 7, true}));
+        const AgyHook::Mark got = marks.find("c1").value_or(AgyHook::Mark{"missing", 0, false});
+        QCOMPARE(got.input, std::string("digest"));
+        QCOMPARE(got.invocation, std::int64_t{7});
+        QVERIFY(got.warned);
+        QVERIFY(!marks.find("c2"));
+        // A note nobody wrote is not one.
+        write(dir.filePath("turns") + "/junk.json", "not json");
+        QVERIFY(marks.save("c2", {"d", -1, false}));
+        QVERIFY(marks.find("c2"));
+    }
+
+    void agySetsItselfUpWithoutTouchingOthers() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_AGY_DIR", dir.filePath("gemini"));
+        env.set("HOME", dir.filePath("home"));
+        QDir().mkpath(dir.filePath("gemini/config"));
+        write(dir.filePath("gemini/config/mcp_config.json"), R"({"mcpServers":{"docs":{"command":"d"}},"x":1})");
+        AgySetup setup;
+        QVERIFY(!setup.status().connected());
+        const SetupResult first = setup.connect({"/usr/bin/allot", false});
+        QVERIFY2(first.ok(), first.error.c_str());
+        QCOMPARE(first.done.size(), std::size_t{3});
+        QVERIFY(setup.status().connected());
+        QVERIFY(setup.connect({"/usr/bin/allot", false}).done.empty());
+        const QJsonObject config =
+            QJsonDocument::fromJson(readFile(dir.filePath("gemini/config/mcp_config.json"))).object();
+        QCOMPARE(config.value("x").toInt(), 1);
+        QVERIFY(config.value("mcpServers").toObject().contains("docs"));
+        QVERIFY(config.value("mcpServers").toObject().contains("allot"));
+        QCOMPARE(setup.disconnect().done.size(), std::size_t{3});
+        QVERIFY(!setup.status().connected());
+        QVERIFY(setup.disconnect().done.empty());
+        const QJsonObject kept =
+            QJsonDocument::fromJson(readFile(dir.filePath("gemini/config/mcp_config.json"))).object();
+        QCOMPARE(kept.value("mcpServers").toObject().keys(), QStringList{"docs"});
     }
 
     // The fit never sees an official percentage fall in Claude's plans; agy

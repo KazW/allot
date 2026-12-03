@@ -145,6 +145,27 @@ It keeps a one-time backup of `settings.json` as `settings.json.allot-backup`,
 and won't replace a status line you already have unless asked
 (`--replace-statusline`). `allot claude remove` undoes all of it.
 
+### Antigravity
+
+When Antigravity's `agy` is installed, `allot agy setup` adds allot to it
+(only entries, never replacing a file; each file is written atomically, and
+the first time a file that exists is changed a copy is kept beside it as
+`<file>.allot-backup`):
+
+- the **budget hook**, `allot` in `~/.gemini/config/hooks.json`
+  (`PreInvocation`). `agy` calls it before every model call, so allot blocks
+  only the first call of a turn (when the project is over its budget or the
+  reserve is reached) and never stops a turn that is already running: later
+  calls get one short warning;
+- the **MCP server**, `allot` in `~/.gemini/config/mcp_config.json`
+  (`allot mcp --provider agy`);
+- the **budget skill**, in `~/.agents/skills/allot-budget`.
+
+Other hooks, servers and settings in those files are left as they are (the
+files are rewritten with their keys sorted). `allot agy remove` takes out
+exactly what setup added, and `allot agy status` shows each part. There is no
+status line.
+
 Every command takes `--json`, exits 0 or 1, and writes errors to stderr:
 
 ```sh

@@ -973,32 +973,26 @@ int hook(const QString &providerId) {
     // Never stop someone's work because allot itself broke: any failure here
     // lets the prompt through.
     Runtime runtime(providerId);
-    const SessionEvent event = runtime.provider().integration().sessionEvent(readStdin().toStdString());
-    if (!runtime.open())
-        return 0;
-    const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
-    if (!session || !session->project)
-        return 0;
-    const ProjectUsage *p = &*session->project;
-
-    const std::vector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
-    const QString blocked = rulingSentence(*p, rulings, true);
-    if (!blocked.isEmpty()) {
-        out() << QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", "allot: " + blocked}})
-                     .toJson(QJsonDocument::Compact)
-              << Qt::endl;
-        return 0;
+    Integration &integration = runtime.provider().integration();
+    const std::string payload = readStdin().toStdString();
+    const SessionEvent event = integration.sessionEvent(payload);
+    // However it goes, the agent hears from hookReply exactly once, so it can
+    // count this call toward the turn it belongs to: a call skipped because
+    // allot failed would leave a later one looking like the turn's first. A
+    // failure, or a folder allot knows no project in, has an empty verdict.
+    HookVerdict verdict;
+    if (runtime.open()) {
+        const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
+        if (session && session->project) {
+            const ProjectUsage *p = &*session->project;
+            const std::vector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
+            verdict.blocked = toStd(rulingSentence(*p, rulings, true));
+            verdict.nearing = toStd(rulingSentence(*p, rulings, false));
+        }
     }
-    const QString near = rulingSentence(*p, rulings, false);
-    if (!near.isEmpty()) {
-        const QString context = QStringLiteral("allot: %1. Prefer the cheaper approach and tell the user before "
-                                               "large work.")
-                                    .arg(near);
-        out() << QJsonDocument(QJsonObject{{"hookSpecificOutput", QJsonObject{{"hookEventName", "UserPromptSubmit"},
-                                                                              {"additionalContext", context}}}})
-                     .toJson(QJsonDocument::Compact)
-              << Qt::endl;
-    }
+    const std::string reply = integration.hookReply(payload, verdict);
+    if (!reply.empty())
+        out() << toQt(reply) << Qt::endl;
     return 0;
 }
 

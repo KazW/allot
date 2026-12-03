@@ -8,6 +8,14 @@
 namespace AgyPaths {
 // agy's config root: ALLOT_AGY_DIR, ~/.gemini.
 QString dir();
+// <dir>/config: the hooks and MCP servers agy reads at startup.
+QString config();
+// <dir>/config/hooks.json and <dir>/config/mcp_config.json.
+QString hooks();
+QString mcpConfig();
+// ~/.agents/skills/allot-budget: the folder agy discovers allot's skill in
+// (the cross-tool skills folder, not under <dir>).
+QString skillFolder();
 // <dir>/antigravity-cli, where the CLI keeps what it records.
 QString cli();
 // One folder per conversation, each with its transcript.
