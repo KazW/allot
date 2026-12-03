@@ -27,7 +27,7 @@
 #   allot builds with.
 # -cppcoreguidelines-owning-memory: Qt's parent-child ownership deletes
 #   `new QObject(parent)`; the check only understands gsl::owner and smart
-#   pointers.
+#   pointers. The core's own .clang-tidy files turn it back on (C3).
 # -bugprone-easily-swappable-parameters: fires on any two parameters of one
 #   type (project and account are both QString); the fix, a type per
 #   argument, is out of scale for this app.

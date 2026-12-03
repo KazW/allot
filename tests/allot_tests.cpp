@@ -947,7 +947,7 @@ class AllotTests : public QObject {
         Budgets later;
         QVERIFY(loadBudgets(later, dir.filePath("budgets.json")));
         later.unmerge("/work/z");
-        later.merge("/work/z", "/work/target");  // z now joined last: order a, z
+        QVERIFY(later.merge("/work/z", "/work/target"));  // z now joined last: order a, z
         QCOMPARE(later.effective("/work/target").share("weekly"), 25.0);
         later.fromJson(saved);
         QCOMPARE(later.effective("/work/target").share("weekly"), 40.0);
@@ -2740,7 +2740,7 @@ class AllotTests : public QObject {
 
         // Merged projects are held by the budget that governs them, and a
         // default only where none does.
-        budgets.merge("/p/b", "/p/a");
+        QVERIFY(budgets.merge("/p/b", "/p/a"));
         r = w.reports.build(budgets);
         QVERIFY(!r.find("/p/a")->usage("fake.week").budgetDefault);
         budgets.unmerge("/p/b");

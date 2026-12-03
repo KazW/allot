@@ -1,0 +1,49 @@
+tests/lint-core/exceptions.lex.cpp:2: C11: no exception header (<exception>): errors are values
+tests/lint-core/exceptions.lex.cpp:3: C11: no exception header (<stdexcept>): errors are values
+tests/lint-core/exceptions.lex.cpp:4: C12: no RTTI header (<typeinfo>)
+tests/lint-core/exceptions.lex.cpp:5: C11: no `throw`: errors are values (Outcome or an optional)
+tests/lint-core/exceptions.lex.cpp:6: C11: no `catch`: errors are values (Outcome or an optional)
+tests/lint-core/exceptions.lex.cpp:6: C11: no `try`: errors are values (Outcome or an optional)
+tests/lint-core/exceptions.lex.cpp:9: C12: no RTTI (`dynamic_cast`): polymorphism only through port interfaces
+tests/lint-core/exceptions.lex.cpp:9: C12: no RTTI (`typeid`): polymorphism only through port interfaces
+tests/lint-core/io.lex.cpp:10: C14: no Qt I/O, thread, timer or umbrella header (<QFile>): the core asks a port
+tests/lint-core/io.lex.cpp:11: C14: no Qt I/O, thread, timer or umbrella header (<QtCore/QProcess>): the core asks a port
+tests/lint-core/io.lex.cpp:12: C14: no Qt I/O, thread, timer or umbrella header (<QtCore>): the core asks a port
+tests/lint-core/io.lex.cpp:14: C14: no I/O, clock, process, thread or random facility (`cout`): the core asks a port
+tests/lint-core/io.lex.cpp:14: C14: no I/O, clock, process, thread or random facility (`fopen`): the core asks a port
+tests/lint-core/io.lex.cpp:14: C14: no I/O, clock, process, thread or random facility (`printf`): the core asks a port
+tests/lint-core/io.lex.cpp:15: C14: no clock read (`::now()`): ask the Clock port
+tests/lint-core/io.lex.cpp:16: C14: no I/O, clock, process, thread or random facility (`qDebug`): the core asks a port
+tests/lint-core/io.lex.cpp:17: C14: no I/O, clock, process, thread or random facility (`std::time`): the core asks a port
+tests/lint-core/io.lex.cpp:18: C14: no I/O, clock, process, thread or random header (<filesystem>): the core asks a port
+tests/lint-core/io.lex.cpp:2: C14: no I/O, clock, process, thread or random header (<cstdio>): the core asks a port
+tests/lint-core/io.lex.cpp:3: C14: no I/O, clock, process, thread or random header (<fstream>): the core asks a port
+tests/lint-core/io.lex.cpp:4: C14: no I/O, clock, process, thread or random header (<iostream>): the core asks a port
+tests/lint-core/io.lex.cpp:5: C14: no I/O, clock, process, thread or random header (<filesystem>): the core asks a port
+tests/lint-core/io.lex.cpp:6: C14: no I/O, clock, process, thread or random header (<thread>): the core asks a port
+tests/lint-core/io.lex.cpp:7: C14: no I/O, clock, process, thread or random header (<random>): the core asks a port
+tests/lint-core/io.lex.cpp:8: C14: no I/O, clock, process, thread or random header (<ctime>): the core asks a port
+tests/lint-core/io.lex.cpp:9: C14: no I/O, clock, process, thread or random header (<sys/stat.h>): the core asks a port
+tests/lint-core/loops.cpp:11: C2: a while/do loop needs a `// loop bound: ...` comment naming its bound
+tests/lint-core/loops.cpp:5: C2: a while/do loop needs a `// loop bound: ...` comment naming its bound
+tests/lint-core/loops.cpp:6: C2: a while/do loop needs a `// loop bound: ...` comment naming its bound
+tests/lint-core/memory.lex.cpp:6: C3: no `new`: owning containers, ports are references
+tests/lint-core/memory.lex.cpp:7: C3: no `delete`: owning containers, ports are references
+tests/lint-core/memory.lex.cpp:8: C3: no `make_unique`: owning containers, ports are references
+tests/lint-core/memory.lex.cpp:9: C3: no `shared_ptr`: owning containers, ports are references
+tests/lint-core/nodiscard.cpp:15: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/nodiscard.cpp:23: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/nodiscard.cpp:26: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/nodiscard.cpp:5: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/nodiscard.cpp:7: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/nodiscard.cpp:8: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/nodiscard.cpp:9: C7: a function returning a status needs [[nodiscard]]
+tests/lint-core/preprocessor.lex.cpp:10: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#else)
+tests/lint-core/preprocessor.lex.cpp:11: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#endif)
+tests/lint-core/preprocessor.lex.cpp:12: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#undef)
+tests/lint-core/preprocessor.lex.cpp:13: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#define)
+tests/lint-core/preprocessor.lex.cpp:3: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#pragma)
+tests/lint-core/preprocessor.lex.cpp:4: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#define)
+tests/lint-core/preprocessor.lex.cpp:6: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#ifdef)
+tests/lint-core/preprocessor.lex.cpp:8: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#endif)
+tests/lint-core/preprocessor.lex.cpp:9: C8: no preprocessor beyond #include, #pragma once and the ALLOT_EXPECT definition (#if)

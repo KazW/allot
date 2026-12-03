@@ -765,7 +765,8 @@ int calibration(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
-    c.runtime.budgets().load(c.budgets);
+    // An unreadable budgets file leaves the defaults; the calibration doesn't need it.
+    static_cast<void>(c.runtime.budgets().load(c.budgets));
     c.runtime.sync().importReadings();
     const QString account = accountArg(c.runtime.provider().accounts(), args);
     if (args.contains("--check"))

@@ -57,7 +57,8 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     m_readings.record(readings);
 
     Budgets budgets;
-    m_budgets.load(budgets);
+    // A budgets file that can't be read leaves the defaults, which is what a status line shows.
+    static_cast<void>(m_budgets.load(budgets));
     return view(event, budgets, account);
 }
 
