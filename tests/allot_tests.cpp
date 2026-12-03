@@ -4028,6 +4028,101 @@ class AllotTests : public QObject {
         QVERIFY(status.connected());
     }
 
+    // The preconditions the core states with ALLOT_EXPECT and a caller can
+    // break from outside a function: each aborts, naming the condition. The
+    // data a function is given from outside (readings, transcripts, budgets
+    // read from a file) never reaches one of these.
+    static void expectAbort(const Death &death, const char *condition) {
+        QVERIFY2(death.aborted, condition);
+        QVERIFY2(death.err.find("assertion failed: ") != std::string::npos, death.err.c_str());
+        QVERIFY2(death.err.find(condition) != std::string::npos, death.err.c_str());
+    }
+
+    void addingATallyToItselfAborts() {
+        Tokens tally;
+        tally.input = 5;
+        Tokens &same = tally;
+        expectAbort(runForDeath([&] { tally += same; }), "this != &other");
+        Tokens other;
+        other.input = 2;
+        tally += other;
+        QCOMPARE(tally.input, 7);
+    }
+
+    void aFamilyScaledByAPriceNeedsAPrice() {
+        Fit fit;
+        fit.perUnit["opus"] = 2;
+        Prices unpriced;
+        unpriced.fallback = 0;
+        expectAbort(runForDeath([&] { static_cast<void>(fit.percentFor("sonnet", 10, unpriced)); }),
+                    "prices.fallback > 0");
+        Prices priced;
+        priced.fallback = 1;
+        QCOMPARE(fit.percentFor("sonnet", 10, priced), 20.0);
+    }
+
+    void aCalibrationNeedsAWindowWithALength() {
+        WindowSpec empty;
+        empty.id = "weekly";
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::credible({}, 0)); }), "windowLength > 0");
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::steps({}, 1.0, 0)); }), "windowLength > 0");
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::fit(empty, Prices{}, {}, {}, 1.0)); }),
+                    "window.length > 0");
+        expectAbort(
+            runForDeath([&] { static_cast<void>(Calibration::crossValidate(empty, Prices{}, {}, {}, {1.0, 1.0})); }),
+            "window.length > 0");
+    }
+
+    void aLeastSquaresProblemNeedsATargetForEveryRow() {
+        expectAbort(runForDeath([] { static_cast<void>(Calibration::nnls({{1}, {1}}, {1})); }), "a.size() == y.size()");
+        expectAbort(runForDeath([] { static_cast<void>(Calibration::nnls({{1, 0}, {1}}, {1, 2})); }),
+                    "row.size() == n");
+    }
+
+    void calibrationSamplesMustComeOldestFirst() {
+        const WindowSpec window = claudeWindow("weekly");
+        const std::vector<Sample> backwards{{2 * Hour, "opus", 1}, {Hour, "opus", 1}};
+        expectAbort(
+            runForDeath([&] { static_cast<void>(Calibration::fit(window, Claude.prices, {}, backwards, 1.0)); }),
+            "std::is_sorted(samples.cbegin(), samples.cend(),");
+    }
+
+    void aProviderWindowWithoutALengthStopsTheAttributionAndTheReports() {
+        FakeUsageStore store;
+        FakeFitCache cache;
+        FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FakeClock clock(1'000'000'000'000);
+        Message m;
+        m.ts = 1'000'000'000'000 - Hour;
+        m.project = "/p/a";
+        m.session = "s1";
+        m.tokens.output = 10;
+        store.responses = {m};
+        provider.declared.windows[1].length = 0;  // the day window
+        expectAbort(
+            runForDeath([&] { static_cast<void>(ReportService(provider, store, cache, names, clock).build({})); }),
+            "w.spec.length > 0");
+        provider.declared.windows[0].length = 0;  // the primary one: the attribution divides by it
+        expectAbort(runForDeath([&] {
+                        static_cast<void>(Attribution(provider.declared, store, provider.plan(), provider.accounts()));
+                    }),
+                    "m_length > 0");
+        expectAbort(runForDeath([&] {
+                        static_cast<void>(
+                            WeekService(provider, store, names, clock).build(Budgets(), {"main", {0, 0}}));
+                    }),
+                    "window.length > 0");
+    }
+
+    void aReadingServiceStampsAProviderOnWhatItStores() {
+        FakeUsageStore store;
+        expectAbort(runForDeath([&] { static_cast<void>(ReadingService(store, "").record({})); }),
+                    "!m_provider.empty()");
+        QCOMPARE(ReadingService(store, "fake").record({}), 0);
+    }
+
     void anExpectationThatHoldsDoesNothing() {
         const int items = 3;
         ALLOT_EXPECT(items == 3);
