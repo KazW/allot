@@ -976,19 +976,19 @@ int hook(const QString &providerId) {
     Integration &integration = runtime.provider().integration();
     const std::string payload = readStdin().toStdString();
     const SessionEvent event = integration.sessionEvent(payload);
-    if (!runtime.open())
-        return 0;
-    const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
-    if (!session)
-        return 0;
-    // A folder allot knows no project in has nothing to hold it to, but the
-    // agent may still count this call toward the turn it belongs to.
+    // However it goes, the agent hears from hookReply exactly once, so it can
+    // count this call toward the turn it belongs to: a call skipped because
+    // allot failed would leave a later one looking like the turn's first. A
+    // failure, or a folder allot knows no project in, has an empty verdict.
     HookVerdict verdict;
-    if (session->project) {
-        const ProjectUsage *p = &*session->project;
-        const std::vector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
-        verdict.blocked = toStd(rulingSentence(*p, rulings, true));
-        verdict.nearing = toStd(rulingSentence(*p, rulings, false));
+    if (runtime.open()) {
+        const std::optional<SessionView> session = runtime.sessions().promptSubmitted(event);
+        if (session && session->project) {
+            const ProjectUsage *p = &*session->project;
+            const std::vector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
+            verdict.blocked = toStd(rulingSentence(*p, rulings, true));
+            verdict.nearing = toStd(rulingSentence(*p, rulings, false));
+        }
     }
     const std::string reply = integration.hookReply(payload, verdict);
     if (!reply.empty())

@@ -34,9 +34,19 @@ QString quoted(const QString &path) {
     return "'" + QString(path).replace("'", "'\\''") + "'";
 }
 
+// Whether a command line starts with allot's own executable (by name, wherever
+// it lives), quoted or not as setup writes it.
+bool runsAllot(const QString &executable) {
+    QString path = executable.trimmed();
+    if (path.size() > 1 && path.startsWith('\'') && path.endsWith('\''))
+        path = path.mid(1, path.size() - 2).replace("'\\''", "'");
+    return QFileInfo(path).fileName() == QLatin1String("allot");
+}
+
 bool isAllotHook(const QJsonValue &entry) {
+    const QString suffix = QStringLiteral(" hook --provider agy");
     const QString command = entry.toObject().value("command").toString().trimmed();
-    return command.contains("allot") && command.endsWith(" hook --provider agy");
+    return command.endsWith(suffix) && runsAllot(command.chopped(suffix.size()));
 }
 
 QJsonArray hookEntries(const QJsonObject &hooks) { return hooks.value(HookKey).toObject().value(HookEvent).toArray(); }
@@ -49,7 +59,8 @@ bool hasHook(const QJsonObject &hooks) {
 // Ours when it runs `allot mcp --provider agy`, whatever the path to allot.
 bool isAllotServer(const QJsonObject &server) {
     const QJsonArray args = server.value("args").toArray();
-    return args.size() == 3 && args.at(0) == "mcp" && args.at(1) == "--provider" && args.at(2) == "agy";
+    return runsAllot(server.value("command").toString()) && args.size() == 3 && args.at(0) == "mcp"
+           && args.at(1) == "--provider" && args.at(2) == "agy";
 }
 
 QJsonObject servers(const QJsonObject &config) { return config.value("mcpServers").toObject(); }
@@ -135,6 +146,10 @@ QString planFrom(Plan *plan) {
             .arg(AgyPaths::hooks(), HookKey);
     plan->hook = !hasHook(hooks.object);
 
+    const QJsonValue listed = config.object.value("mcpServers");
+    if (!listed.isUndefined() && !listed.isObject())
+        return QStringLiteral("%1 has an \"mcpServers\" entry that isn't an object, so allot left it alone")
+            .arg(AgyPaths::mcpConfig());
     const QJsonObject all = servers(config.object);
     if (all.contains(ServerKey) && !hasServer(config.object))
         return QStringLiteral("agy already has an MCP server named allot that isn't allot's. Remove it from %1 "
@@ -299,7 +314,11 @@ std::string AgySetup::hookReply(const std::string &payload, const HookVerdict &v
         call.conversation.empty() ? std::nullopt : marks.find(call.conversation);
     const AgyHook::Phase phase = AgyHook::phaseOf(call, previous);
     const AgyHook::Answer reply = AgyHook::answer(phase, previous && previous->warned, verdict);
-    if (!call.conversation.empty())
-        static_cast<void>(marks.save(call.conversation, AgyHook::markOf(call, reply.warned)));
-    return reply.json;
+    if (call.conversation.empty())
+        return reply.json;
+    // Without invocationNum the notes are all that tells a turn's first call
+    // from its later ones: when one can't be kept, a later call would look
+    // like a first and could end a turn that is running, so nothing is said.
+    const bool kept = marks.save(call.conversation, AgyHook::markOf(call, reply.warned));
+    return kept || call.invocation >= 0 ? reply.json : std::string();
 }

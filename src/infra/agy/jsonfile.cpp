@@ -38,8 +38,11 @@ bool store(const QString &path, const QJsonObject &object, QString *error) {
         return true;
     }
     const QString backup = path + ".allot-backup";
-    if (QFile::exists(path) && !QFile::exists(backup))
-        static_cast<void>(QFile::copy(path, backup));
+    // Without the promised copy of what was there, nothing is written.
+    if (QFile::exists(path) && !QFile::exists(backup) && !QFile::copy(path, backup)) {
+        *error = QStringLiteral("Can't keep a backup of %1, so allot left it alone").arg(path);
+        return false;
+    }
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(object).toJson(QJsonDocument::Indented)) < 0

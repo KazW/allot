@@ -82,6 +82,28 @@ if allot agy setup 2>"$sandbox/err" >/dev/null; then fail "wrote over a hooks fi
 grep -q "isn't readable JSON" "$sandbox/err" || fail "refusal doesn't say why: $(cat "$sandbox/err")"
 expect "the file was left alone" "$(cat "$hooks")" "{"
 
+# Ownership is the executable and its arguments, not the word allot in them: a
+# foreign entry under allot's own key and event, or a server with allot's
+# arguments but another command, is neither reported nor removed.
+cat >"$hooks" <<'J'
+{"allot":{"PreInvocation":[{"type":"command","command":"/opt/allot-audit hook --provider agy"}]}}
+J
+echo '{"mcpServers":{"allot":{"command":"/opt/other","args":["mcp","--provider","agy"]}}}' >"$servers"
+cp "$hooks" "$sandbox/hooks.foreign"
+if allot agy status >/dev/null; then fail "a foreign command was taken for allot's"; fi
+expect "foreign hook is not the hook" "$(allot agy status --json | jq -c '[.hook, .server]')" "[false,false]"
+allot agy remove >/dev/null || fail "remove failed beside foreign entries"
+expect "foreign hook survives remove" "$(jq -S -c . "$hooks")" "$(jq -S -c . "$sandbox/hooks.foreign")"
+expect "foreign server survives remove" "$(jq -r .mcpServers.allot.command "$servers")" /opt/other
+# An mcpServers that is not an object is not overwritten.
+echo '{"mcpServers":["mine"]}' >"$servers"
+if allot agy setup 2>"$sandbox/err" >/dev/null; then fail "overwrote a non-object mcpServers"; fi
+grep -q "isn't an object" "$sandbox/err" || fail "refusal doesn't say why: $(cat "$sandbox/err")"
+expect "the array stays" "$(jq -c .mcpServers "$servers")" '["mine"]'
+expect "nothing was added before refusing" "$(jq -S -c . "$hooks")" "$(jq -S -c . "$sandbox/hooks.foreign")"
+mv "$hooks" "$sandbox/hooks.moved"
+mv "$servers" "$sandbox/servers.moved"
+
 # A fresh install: setup creates the files, remove leaves none behind.
 rm -f "$hooks" "$hooks.allot-backup" "$servers" "$servers.allot-backup"
 allot agy setup >/dev/null || fail "setup on a fresh install failed"
@@ -146,6 +168,26 @@ expect "and warned once" "$(call c3 6 "joined mid-turn")" ""
 # A subagent runs inside its parent's turn: it is warned, never stopped.
 out="$(call sub1 1 "work" c1)"
 warns "$out" || fail "a subagent's first call must not block: $out"
+
+# A call allot could not answer (unreadable budgets) still counts toward its
+# turn: here the second prompt began during the failure, so once allot has
+# recovered its next call is a later one, warned and not blocked.
+echo '{' >"$ALLOT_CONFIG_DIR/budgets.json"
+expect "unreadable budgets pass" "$(call c6 - "p1")" ""
+expect "and the new prompt too" "$(call c6 - "p2")" ""
+echo '{"projects":{},"reserve":{"agy.gemini.weekly":10}}' >"$ALLOT_CONFIG_DIR/budgets.json"
+out="$(call c6 - "p2")"
+if blocks "$out"; then fail "a turn that began during a failure was blocked once allot recovered: $out"; fi
+warns "$out" || fail "that turn should be warned once: $out"
+
+# When the notes can't be kept and invocationNum is missing, nothing is said
+# (a later call would look like a first); with invocationNum the notes aren't needed.
+mv "$ALLOT_STATE_DIR/agy-turns" "$sandbox/turns.saved"
+echo "not a folder" >"$ALLOT_STATE_DIR/agy-turns"
+expect "no notes, no invocationNum: silent" "$(call c7 - "go")" ""
+blocks "$(call c7 1 "go")" || fail "with invocationNum the first call still blocks without notes"
+mv "$ALLOT_STATE_DIR/agy-turns" "$sandbox/turns.file"
+mv "$sandbox/turns.saved" "$ALLOT_STATE_DIR/agy-turns"
 
 # A reserve user goes on.
 echo '{"projects":{},"reserve":{"agy.gemini.weekly":10},"reserveUsers":["'"$sandbox/work/app"'"]}' >"$ALLOT_CONFIG_DIR/budgets.json"
