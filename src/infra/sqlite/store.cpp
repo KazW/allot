@@ -432,7 +432,12 @@ WindowShares SqliteStore::loadShares(const std::string &providerId, const std::s
     else
         shares.failed = true;
     shares.failed = shares.failed || q.lastError().isValid();
+    shares.generation = shareGeneration(provider);
     return shares;
+}
+
+std::int64_t SqliteStore::shareGeneration(const QString &provider) const {
+    return meta("share_generation." + provider).toLongLong();
 }
 
 WindowShares SqliteStore::saveShares(const std::string &providerId, const std::string &accountId,
@@ -453,6 +458,13 @@ WindowShares SqliteStore::saveShares(const std::string &providerId, const std::s
     failed.failed = true;
     if (!tx.exec("BEGIN IMMEDIATE"))
         return failed;
+    // Shares worked out before a repair of the usage rows carry the old
+    // attribution: the save is refused (not an error), and the next report
+    // saves fresh ones.
+    if (shareGeneration(provider) != shares.generation) {
+        run(tx, "ROLLBACK");
+        return shares;
+    }
     const auto bind = [&](QSqlQuery &q) {
         q.addBindValue(provider);
         q.addBindValue(account);
@@ -636,6 +648,12 @@ int SqliteStore::commit(const ScanBatch &batch) {
             if (!q.exec())
                 return abandon();
         }
+        QSqlQuery bump(m_db);
+        prepare(bump, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
+        bump.addBindValue("share_generation." + toQt(batch.provider));
+        bump.addBindValue(QString::number(shareGeneration(toQt(batch.provider)) + 1));
+        if (!bump.exec())
+            return abandon();
     }
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);

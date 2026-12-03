@@ -410,7 +410,14 @@ class AllotTests : public QObject {
         // corrected rows (and a smaller share can be held again); the other provider's stay.
         QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
         QCOMPARE(store.loadShares("other", "main", "weekly").projects.at("/home/u/code").percent, 12.0);
-        WindowShares rebuilt;
+        // A report that loaded its shares before the repair can't save them after it.
+        WindowShares stale = store.loadShares("claude", "main", "weekly");
+        stale.generation -= 1;
+        stale.start = 1'000'000;
+        stale.projects["/home/u/code"].percent = 12;
+        QVERIFY(!store.saveShares("claude", "main", "weekly", stale).failed);
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        WindowShares rebuilt = store.loadShares("claude", "main", "weekly");
         rebuilt.start = 1'000'000;
         rebuilt.projects["/home/u/code"].percent = 3;
         rebuilt.projects["/home/u/code/app"].percent = 9;

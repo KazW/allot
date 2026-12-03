@@ -537,6 +537,7 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
         computed.insert_or_assign(origin, cost * scale);
     WindowShares held = holdShares(
         t.before, w.start, {computed, t.units, w.fit, ctx.provider.info().prices, scale, w.known ? w.current : -1});
+    held.generation = t.before.generation;
     // Report what was stored: another report may have spent the room
     // the reading leaves first, and what is saved is what later reports
     // will see.
