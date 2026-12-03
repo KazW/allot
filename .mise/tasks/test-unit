@@ -3,10 +3,12 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-mkdir -p "$root/build/tests"
-cd "$root/build/tests"
-qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/tests/allot_tests.pro" >/dev/null
-make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+mkdir -p "$root/build"
+cd "$root/build"
+# sub-tests-allot_tests-pro (qmake names it after the project file) builds the core library first and leaves the app alone.
+qmake6 -r "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/allot.pro" >/dev/null
+make -j"${ALLOT_JOBS:-4}" --no-print-directory sub-tests-allot_tests-pro >/dev/null
+cd tests
 # The tests read the account and plan files by their usual paths unless told
 # otherwise: run them in the sandbox so they never see the user's real ones.
 sandbox="$(mktemp -d)"

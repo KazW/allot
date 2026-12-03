@@ -4,4 +4,4 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-exec "$root/build/allot" open "$@"
+exec "$root/build/app/allot" open "$@"

@@ -71,7 +71,7 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     working); any other provider prefixes its ids (`codex.weekly`).
   - Adding a provider: write `src/infra/<name>/` implementing `Provider` (its
     `describe()` declares the windows), build it in `Runtime`, and add it to
-    `core.pri`. Domain, services and UI don't change. `mise run lint:layers`
+    `edges.pri`. Domain, services and UI don't change. `mise run lint:layers`
     fails if anything but `runtime.*` includes `infra/claude/`, or if
     "claude" or "fable" appears (any case, comments too) outside
     `src/infra/claude`, `runtime.*`, `src/i18n` and the SQLite migration.

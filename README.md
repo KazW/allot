@@ -243,7 +243,7 @@ from the system packages, which have to match the system LLVM and Qt.
 
 ```sh
 mise run doctor     # check the system build dependencies
-mise run build      # build/allot
+mise run build      # build/app/allot
 mise run test       # Qt Test unit suite, then the shell suite in tests/cli
 mise run lint       # compiler warnings, clang-tidy, clazy, cppcheck, clang-format, qmllint, actionlint, shellcheck
 mise run install    # makepkg -fsi: the binary, launcher entry, icon, and user service

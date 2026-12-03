@@ -64,12 +64,12 @@ qt6-wayland`), and so do clang-tidy and clang-format (`clang`) and clazy
 Qt); cppcheck is pinned by mise. Tasks are scripts in `.mise/tasks/`:
 
 ```bash
-mise run build     # build/allot
+mise run build     # build/app/allot (and the allot-core library it links)
 mise run test      # Qt unit tests and the CLI tests
 mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
-mise run sandbox -- status   # run build/allot on throwaway data (see AGENTS.md)
+mise run sandbox -- status   # run build/app/allot on throwaway data (see AGENTS.md)
 mise run install   # build the Arch package and install it with pacman
 ```
 
@@ -77,7 +77,7 @@ mise run install   # build the Arch package and install it with pacman
 
 | Task | Checks |
 | --- | --- |
-| `lint:cpp` | builds the app and tests with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion ...` and `-Werror` (`ALLOT_WERROR=1`; package builds never use it) |
+| `lint:cpp` | builds the core library, the app and the tests with `-Wall -Wextra -Wpedantic -Wshadow -Wconversion ...` and `-Werror` (`ALLOT_WERROR=1`; package builds never use it) |
 | `lint:tidy` | clang-tidy, per `.clang-tidy`, every finding an error |
 | `lint:clazy` | clazy's Qt checks (levels 0 to 2 and a set of manual ones, see `docs/code-standards.md`), every finding an error |
 | `lint:cppcheck` | cppcheck (warning, style, performance, portability) over `src/`, every finding an error |
@@ -89,6 +89,7 @@ mise run install   # build the Arch package and install it with pacman
 | `lint:core` | the core rules that need no judgment, from the token stream and the AST: no `throw`/`try`/`catch`, RTTI, `new`/`delete`, I/O or clock headers and calls, preprocessor beyond `#include`, `#pragma once` and `ALLOT_EXPECT`; a `while`/`do` has a `// loop bound:` comment; a function returning a status is `[[nodiscard]]` (`mise run test-lint-core` proves each fires; the list is in `docs/code-standards.md` 5.6) |
 | `lint:assertions` | the core (`src/domain`, `src/app`) averages at least 2 `ALLOT_EXPECT` per non-trivial function, counted from the AST (`docs/code-standards.md` 5.4; `mise run test-assertions` proves the counting); an assertion is for a program-state invariant, never for data from outside |
 | `lint:std-core` | `src/domain` and `src/app` build with the C++17 standard library alone: each file and header is compiled with no Qt on the include path; a compiler that fails for any reason fails the check (`mise run test-lint-std-core` proves it) |
+| `lint:cpp` (core) | the core is its own static library (`core/core.pro`) compiled with `-fno-exceptions -fno-rtti` and no Qt include path; the app (`app/app.pro`) and the tests link it, and `allot.pro` builds the three in order |
 
 A check that misfires on a Qt idiom gets a `NOLINT(check): D<n>, reason` on
 that line (`// cppcheck-suppress id // D<n>` for cppcheck), where `D<n>` is an existing deviation in section 6 of

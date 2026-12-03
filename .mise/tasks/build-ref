@@ -12,6 +12,12 @@ git -C "$root" archive "$sha" | tar -x -C "$src/src"
 cd "$src/obj"
 printf '#define ALLOT_VERSION "ref-%s"\n' "$sha" >version.h
 qmake6 ALLOT_WERROR=0 "$src/src/allot.pro" >/dev/null
-make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
-cp allot "$src/allot"
+# Refs from before the core became a library have the app as the top project.
+if grep -q '^sub-app:' Makefile; then
+  make -j"${ALLOT_JOBS:-4}" --no-print-directory sub-app >/dev/null
+  cp app/allot "$src/allot"
+else
+  make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+  cp allot "$src/allot"
+fi
 echo "Built $src/allot"

@@ -7,22 +7,21 @@ flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-fr
 # make doesn't notice a changed flag, so the directory is named for a hash of
 # what sets them (as in lint:cpp): a change there starts from scratch. The
 # directories for older flags are removed.
-key=$(cat "$root/core.pri" "$root/warnings.pri" "$root/allot.pro" "$root/tests/allot_tests.pro" <(echo "$flags") | sha256sum | cut -c1-12)
+key=$(cat "$root/edges.pri" "$root/warnings.pri" "$root/allot.pro" "$root/core/core.pro" "$root/app/app.pro" "$root/tests/allot_tests.pro" <(echo "$flags") | sha256sum | cut -c1-12)
 out="$root/build/sanitize-$key"
 mkdir -p "$root/build"
 find "$root/build" -maxdepth 1 -name 'sanitize-*' ! -name "sanitize-$key" -exec find {} -delete \;
-mkdir -p "$out/app" "$out/tests"
+mkdir -p "$out"
 
-# allot.pro includes the build directory for version.h.
-[[ -f $out/app/version.h ]] || echo '#define ALLOT_VERSION "sanitize"' >"$out/app/version.h"
+# app.pro includes the build directory for version.h.
+[[ -f $out/version.h ]] || echo '#define ALLOT_VERSION "sanitize"' >"$out/version.h"
 
-for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
-  (
-    cd "$out/${target%%:*}"
-    qmake6 "QMAKE_CXXFLAGS+=$flags" "QMAKE_LFLAGS+=$flags" "$root/${target#*:}" >/dev/null
-    make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
-  )
-done
+# The command-line flags reach the core library, the app and the tests alike.
+(
+  cd "$out"
+  qmake6 "QMAKE_CXXFLAGS+=$flags" "QMAKE_LFLAGS+=$flags" "$root/allot.pro" >/dev/null
+  make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
+)
 
 # Any report stops the process (and so fails the run). Leaks count, except the
 # ones in tests/sanitizer.supp.
