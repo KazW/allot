@@ -4176,6 +4176,34 @@ class AllotTests : public QObject {
                     "window.length > 0");
     }
 
+    // Rows and project totals are two reads; a project that exists in one and
+    // not yet in the other (a rename committed in between) is still listed
+    // under its own path.
+    void aProjectSeenOnlyInTheRowsIsListedUnderItsPath() {
+        struct TotalsBehindTheRows : FakeUsageStore {
+            [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string & /*provider*/) const override {
+                return {};
+            }
+        };
+        TotalsBehindTheRows store;
+        FakeFitCache cache;
+        const FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const std::int64_t now = 1'000'000'000'000;
+        const FakeClock clock(now);
+        Message m;
+        m.ts = now - Hour;
+        m.project = "/p/renamed";
+        m.session = "s1";
+        m.family = "any";
+        m.tokens.output = 1000;
+        store.responses = {m};
+        const Report report = ReportService(provider, store, cache, names, clock).build(Budgets());
+        QCOMPARE(report.projects.size(), 1);
+        QCOMPARE(report.projects[0].path, std::string("/p/renamed"));
+    }
+
     void aReadingServiceStampsAProviderOnWhatItStores() {
         FakeUsageStore store;
         expectAbort(runForDeath([&] { static_cast<void>(ReadingService(store, "").record({})); }),

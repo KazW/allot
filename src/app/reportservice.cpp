@@ -592,7 +592,10 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         t.local += pct;
         if (r.ts > w.readingAt)
             t.sinceReading += pct;
+        // Rows and totals are separate reads: a project that a rename or scan
+        // committed in between has rows here and no total, so it starts here.
         ProjectUsage &p = projects[r.project];
+        p.path = r.project;
         p.windows[w.spec.id].tokens += r.tokens;
         if (w.spec.primary)
             p.primaryByModel[r.model] += r.tokens;
