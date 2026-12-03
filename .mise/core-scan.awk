@@ -56,7 +56,9 @@ function headerAt(i,    s, j) {
 function checkInclude(i, h,    name) {
   if (h == "") return
   name = h
-  if (name ~ /^"/) return
+  # A quoted name is spelled with escaped quotes in the dump (\"name\").
+  gsub(/\\/, "", name)
+  if (substr(name, 1, 1) == "\"") name = substr(name, 2, length(name) - 2)
   if (!io && name ~ /^(iostream|istream|ostream|fstream|cstdio|stdio\.h|filesystem|thread|mutex|shared_mutex|condition_variable|future|random|ctime|time\.h|unistd\.h|fcntl\.h|dirent\.h|csignal|signal\.h|syncstream|sys\/.*)$/) {
     report(i, "C14", "no I/O, clock, process, thread or random header (<" name ">): the core asks a port")
     return

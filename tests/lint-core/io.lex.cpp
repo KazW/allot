@@ -15,3 +15,4 @@ void a() { std::printf("x"); std::fopen("f", "r"); std::cout << 1; }
 auto b() { return std::chrono::system_clock::now(); }
 void c() { qDebug(); }
 long d() { return std::time(nullptr); }
+#include "filesystem"

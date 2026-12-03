@@ -15,6 +15,7 @@ tests/lint-core/io.lex.cpp:14: C14: no I/O, clock, process, thread or random fac
 tests/lint-core/io.lex.cpp:15: C14: no clock read (`::now()`): ask the Clock port
 tests/lint-core/io.lex.cpp:16: C14: no I/O, clock, process, thread or random facility (`qDebug`): the core asks a port
 tests/lint-core/io.lex.cpp:17: C14: no I/O, clock, process, thread or random facility (`std::time`): the core asks a port
+tests/lint-core/io.lex.cpp:18: C14: no I/O, clock, process, thread or random header (<filesystem>): the core asks a port
 tests/lint-core/io.lex.cpp:2: C14: no I/O, clock, process, thread or random header (<cstdio>): the core asks a port
 tests/lint-core/io.lex.cpp:3: C14: no I/O, clock, process, thread or random header (<fstream>): the core asks a port
 tests/lint-core/io.lex.cpp:4: C14: no I/O, clock, process, thread or random header (<iostream>): the core asks a port

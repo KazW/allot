@@ -19,7 +19,7 @@ cd "$root"
 fixtures="${ALLOT_CORE_FIXTURES:-}"
 if [[ -n $fixtures ]]; then
   mapfile -t files < <(find "$fixtures" \( -name '*.cpp' -o -name '*.h' \) | sort)
-  scope='tests/lint-core/'
+  scope="${fixtures%/}/"
   query_args=(-- -std=c++17 -x c++)
   compdb=()
 else
@@ -50,7 +50,7 @@ clang-query "${compdb[@]}" "${sources[@]}" \
   { cat "$work/query" "$work/query.err" >&2; echo "lint:core: clang-query failed; the check would be partial" >&2; exit 1; }
 
 # "path:line:col: note: "loop" binds here" -> repository-relative path and line.
-grep -E ': note: "(loop|fallible)" binds here' "$work/query" |
+{ grep -E ': note: "(loop|fallible)" binds here' "$work/query" || true; } |
   sed -E 's#^([^:]+):([0-9]+):[0-9]+: note: "([a-z]+)" binds here#\1\t\2\t\3#' |
   awk -F'\t' -v root="$root" '{ f = $1; sub(/^(\.\.\/)+/, "", f); if (index(f, root "/") == 1) f = substr(f, length(root) + 2); print f "\t" $2 "\t" $3 }' |
   sort -u >"$work/hits"
