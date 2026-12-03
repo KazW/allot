@@ -706,6 +706,70 @@ class AllotTests : public QObject {
         QCOMPARE(again.get("/work/b").share("daily"), 5.0);
     }
 
+    // budgets.json can't be damaged by a save: a file with every key comes back
+    // byte for byte, as the Qt-based writer before the std-only core wrote it
+    // (its text is Qt's indented JSON, keys sorted). That writer read only the
+    // keys it knows, so a key from a newer version was dropped on save; it
+    // still is, and this pins that.
+    void savedBudgetsKeepEveryKnownKeyAndDropUnknownOnes() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("budgets.json");
+        const QByteArray known = R"({
+    "default": {
+        "session": 50,
+        "weekly": 20
+    },
+    "mergeOrder": [
+        "/work/old-b",
+        "/work/old-a"
+    ],
+    "merges": {
+        "/work/old-a": "/work/a",
+        "/work/old-b": "/work/a"
+    },
+    "names": {
+        "/work/a": "Alpha",
+        "/work/b": "Beta"
+    },
+    "projects": {
+        "/work/a": {
+            "session": 40,
+            "weekly": 25
+        },
+        "/work/b": {
+            "weekly": 10
+        }
+    },
+    "reserve": {
+        "session": 5,
+        "weekly": 10
+    },
+    "reserveUsers": [
+        "/work/a",
+        "/work/b"
+    ]
+}
+)";
+        write(path, known);
+        Budgets budgets;
+        QVERIFY(loadBudgets(budgets, path));
+        QVERIFY(saveBudgets(budgets, path));
+        QFile saved(path);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), known);
+
+        // A key this version doesn't know is not carried over (as before).
+        QByteArray future = known;
+        future.replace("{\n    \"default\"", "{\n    \"futureKey\": {\"x\": 1},\n    \"default\"");
+        write(path, future);
+        Budgets again;
+        QVERIFY(loadBudgets(again, path));
+        QVERIFY(saveBudgets(again, path));
+        QFile resaved(path);
+        QVERIFY(resaved.open(QIODevice::ReadOnly));
+        QCOMPARE(resaved.readAll(), known);
+    }
+
     void budgetsRoundTripAtomically() {
         const QTemporaryDir dir;
         Budgets budgets;

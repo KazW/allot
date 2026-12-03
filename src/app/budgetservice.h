@@ -48,41 +48,41 @@ class BudgetService {
   public:
     explicit BudgetService(BudgetStore &store) : m_store(store) {}
 
-    Outcome load(Budgets &budgets) const { return m_store.load(budgets); }
+    [[nodiscard]] Outcome load(Budgets &budgets) const { return m_store.load(budgets); }
     // Replaces a project's whole budget; an empty one removes it. A merged
     // project's budget is the target's, so it is refused there.
-    BudgetEdit setBudget(const std::string &project, const Budget &budget);
+    [[nodiscard]] BudgetEdit setBudget(const std::string &project, const Budget &budget);
     // Changes only the given windows' shares of a project's budget (a negative
     // share removes that window's), keeping its shares in every other window.
-    BudgetEdit changeShares(const std::string &project, const ShareChanges &shares);
-    BudgetEdit clearBudget(const std::string &project);
+    [[nodiscard]] BudgetEdit changeShares(const std::string &project, const ShareChanges &shares);
+    [[nodiscard]] BudgetEdit clearBudget(const std::string &project);
     // The default budget, held by every project without a budget of its own,
     // changes like a project's: only the given windows' shares (a negative
     // one removes that window's), and clearDefault removes it whole.
-    BudgetEdit changeDefault(const ShareChanges &shares);
-    BudgetEdit clearDefault();
+    [[nodiscard]] BudgetEdit changeDefault(const ShareChanges &shares);
+    [[nodiscard]] BudgetEdit clearDefault();
     // The plan-wide reserve, the same way: percent of a window held back.
-    BudgetEdit changeReserve(const ShareChanges &shares);
-    BudgetEdit clearReserve();
+    [[nodiscard]] BudgetEdit changeReserve(const ShareChanges &shares);
+    [[nodiscard]] BudgetEdit clearReserve();
     // Both at once, as one change (one undo step): the window edits them together.
-    BudgetEdit changeLimits(const ShareChanges &defaultShares, const ShareChanges &reserveShares);
+    [[nodiscard]] BudgetEdit changeLimits(const ShareChanges &defaultShares, const ShareChanges &reserveShares);
     // Marks a project as one that may use the reserve, or takes the mark
     // away. A merged project is the target's, so it is refused there.
-    BudgetEdit setReserveUser(const std::string &project, bool allowed);
+    [[nodiscard]] BudgetEdit setReserveUser(const std::string &project, bool allowed);
     // An empty name goes back to the folder name. A merged project is named
     // through its target.
-    BudgetEdit rename(const std::string &project, const std::string &name);
+    [[nodiscard]] BudgetEdit rename(const std::string &project, const std::string &name);
     // FROM's usage, history and budget count under INTO; INTO's budget wins
     // when both have one.
-    MergeEdit merge(const std::string &from, const std::string &into);
-    BudgetEdit unmerge(const std::string &from);
+    [[nodiscard]] MergeEdit merge(const std::string &from, const std::string &into);
+    [[nodiscard]] BudgetEdit unmerge(const std::string &from);
     // Puts back the budgets of an earlier BudgetEdit::before (undo and redo).
-    BudgetEdit restore(const Budgets &snapshot);
+    [[nodiscard]] BudgetEdit restore(const Budgets &snapshot);
 
   private:
     // Loads, runs the change (which returns an error, or nothing), and stores
     // the result when it differs.
-    BudgetEdit edit(const std::function<BudgetError(Budgets &)> &change);
+    [[nodiscard]] BudgetEdit edit(const std::function<BudgetError(Budgets &)> &change);
 
     BudgetStore &m_store;
 };
