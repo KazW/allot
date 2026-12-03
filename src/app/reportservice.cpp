@@ -523,21 +523,25 @@ void addDirectories(const BuildContext &ctx, Projects &projects) {
     ALLOT_EXPECT(projects.size() <= before + ctx.request.directories.size());
 }
 
+// A project's name, merges and reserve mark, from the budgets and the folder.
+void describeProject(const BuildContext &ctx, const std::string &path, ProjectUsage &project) {
+    project.path = path;
+    project.reserveUser = ctx.budgets.isReserveUser(path);
+    project.renamed = !ctx.budgets.name(path).empty();
+    project.name = project.renamed ? ctx.budgets.name(path) : ctx.names.displayName(path);
+    project.merged = ctx.budgets.mergedInto(path);
+    // What is merged here resolves here.
+    ALLOT_EXPECT(std::all_of(project.merged.cbegin(), project.merged.cend(),
+                             [&ctx, &path](const std::string &from) { return ctx.budgets.resolve(from) == path; }));
+}
+
 Projects collectProjects(const BuildContext &ctx) {
     Projects projects;
     addTotals(ctx, projects);
     addKnownProjects(ctx.budgets, projects);
     addDirectories(ctx, projects);
-    for (auto &[path, project] : projects) {
-        project.reserveUser = ctx.budgets.isReserveUser(path);
-        project.renamed = !ctx.budgets.name(path).empty();
-        project.name = project.renamed ? ctx.budgets.name(path) : ctx.names.displayName(path);
-        project.merged = ctx.budgets.mergedInto(path);
-        // What is merged here resolves here.
-        ALLOT_EXPECT(std::all_of(
-            project.merged.cbegin(), project.merged.cend(),
-            [&ctx, &root = project.path](const std::string &from) { return ctx.budgets.resolve(from) == root; }));
-    }
+    for (auto &[path, project] : projects)
+        describeProject(ctx, path, project);
     ALLOT_EXPECT(keyedByPath(projects));
     return projects;
 }
@@ -593,9 +597,11 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         if (r.ts > w.readingAt)
             t.sinceReading += pct;
         // Rows and totals are separate reads: a project that a rename or scan
-        // committed in between has rows here and no total, so it starts here.
+        // committed in between has rows here and no total, so it starts here,
+        // named and marked like any other.
         ProjectUsage &p = projects[r.project];
-        p.path = r.project;
+        if (p.path.empty())
+            describeProject(ctx, r.project, p);
         p.windows[w.spec.id].tokens += r.tokens;
         if (w.spec.primary)
             p.primaryByModel[r.model] += r.tokens;

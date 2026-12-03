@@ -4199,9 +4199,15 @@ class AllotTests : public QObject {
         m.family = "any";
         m.tokens.output = 1000;
         store.responses = {m};
-        const Report report = ReportService(provider, store, cache, names, clock).build(Budgets());
+        Budgets budgets;
+        budgets.setName("/p/renamed", "storefront");
+        budgets.setReserveUser("/p/renamed", true);
+        const Report report = ReportService(provider, store, cache, names, clock).build(budgets);
         QCOMPARE(report.projects.size(), 1);
         QCOMPARE(report.projects[0].path, std::string("/p/renamed"));
+        QCOMPARE(report.projects[0].name, std::string("storefront"));
+        QVERIFY(report.projects[0].renamed);
+        QVERIFY(report.projects[0].reserveUser);
     }
 
     void aReadingServiceStampsAProviderOnWhatItStores() {
