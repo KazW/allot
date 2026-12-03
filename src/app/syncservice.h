@@ -22,6 +22,10 @@ class SyncService {
     // Reads one unit of the agent's record (a transcript), when its path is
     // already known.
     void scanUnit(const std::string &unit);
+    // Asks the plan source to fetch the limits when it must (for the ones that
+    // poll a command); the reads below then see them. Only the daemon does
+    // this: reports and the hook read what is already there.
+    void pollPlan() const;
     // Takes in the plan's readings from the polling source.
     int importReadings();
     // The same, but only when the source's record changed since the time in

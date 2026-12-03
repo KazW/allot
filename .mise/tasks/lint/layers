@@ -46,6 +46,13 @@ if [[ -n $hits ]]; then
   echo "$hits" >&2
   status=1
 fi
+hits=$(grep -rnE --include='*.h' --include='*.cpp' '^[[:space:]]*#[[:space:]]*include[[:space:]]*["<][[:space:]]*infra/agy/' src \
+  | grep -vE '^src/(infra/agy/|runtime\.)' || true)
+if [[ -n $hits ]]; then
+  echo "Only src/infra/agy and the composition root (src/runtime.*) may include src/infra/agy:" >&2
+  echo "$hits" >&2
+  status=1
+fi
 
 # The same rule for vocabulary: the names of the one real provider and its
 # models appear in its adapter, the root, the translations and the SQLite
@@ -55,9 +62,18 @@ fi
 # adapter, and the fix is to ask the provider's declaration for it instead.
 hits=$(grep -rniE --include='*.h' --include='*.cpp' --include='*.qml' --include='*.js' --include='*.md' \
   'claude|fable' src \
-  | grep -vE '^src/(infra/claude/|runtime\.|i18n/|infra/sqlite/store\.cpp)' || true)
+  | grep -vE '^src/(infra/claude/|infra/agy/|runtime\.|i18n/|infra/sqlite/store\.cpp)' || true)
 if [[ -n $hits ]]; then
-  echo "Claude and Fable are named only in src/infra/claude, src/runtime.*, src/i18n and the SQLite migration:" >&2
+  echo "Claude and Fable are named only in src/infra/claude, src/infra/agy (whose third-party quota group is the Claude and GPT models), src/runtime.*, src/i18n and the SQLite migration:" >&2
+  echo "$hits" >&2
+  status=1
+fi
+# And agy's: Antigravity, its CLI and the Gemini models.
+hits=$(grep -rniwE --include='*.h' --include='*.cpp' --include='*.qml' --include='*.js' --include='*.md' \
+  'agy|antigravity|gemini' src \
+  | grep -vE '^src/(infra/agy/|runtime\.|i18n/)' || true)
+if [[ -n $hits ]]; then
+  echo "agy, Antigravity and Gemini are named only in src/infra/agy, src/runtime.* and src/i18n:" >&2
   echo "$hits" >&2
   status=1
 fi

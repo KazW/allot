@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "infra/agy/paths.h"
 #include "qtstd.h"
 #include <algorithm>
 
@@ -6,6 +7,8 @@ namespace {
 Runtime::Providers builtIn() {
     Runtime::Providers providers;
     providers.push_back(std::make_unique<ClaudeProvider>());
+    if (AgyPaths::installed())
+        providers.push_back(std::make_unique<AgyProvider>());
     return providers;
 }
 }
@@ -19,7 +22,13 @@ Runtime::Runtime(Providers providers, const QString &providerId) : m_providers(s
         m_selected = static_cast<std::size_t>(chosen - m_providers.cbegin());
 }
 
-QStringList Runtime::providerIds() { return {toQt(ClaudeProvider::describe().id)}; }
+// Claude Code is always there; agy is offered once it looks installed.
+QStringList Runtime::providerIds() {
+    QStringList ids{toQt(ClaudeProvider::describe().id)};
+    if (AgyPaths::installed())
+        ids << toQt(AgyProvider::describe().id);
+    return ids;
+}
 
 QString Runtime::defaultProviderId() { return toQt(ClaudeProvider::describe().id); }
 

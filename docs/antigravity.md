@@ -1,6 +1,8 @@
 # Antigravity as a second provider
 
-Status: design, nothing implemented. Written against `agy` 1.5.22 and `master`
+Status: design. Step 2 of the PR order is built (the adapters in `src/infra/agy/`,
+offered once `agy` looks installed, with no setup and no window or bar yet);
+the rest is not. Written against `agy` 1.5.22 and `master`
 at 21c937a. Everything below marked "verified" was run or read on a real
 install; "unverified" is an assumption. There is no live `agy` probe: v1 is
 built against fixtures, each unverified point is written down as an assumption
@@ -411,7 +413,7 @@ accounts are out of scope (section 6).
 
 Outside the folder:
 
-- **`core.pri`**: add the new sources. **`runtime.*`**: build `AgyProvider` in
+- **`edges.pri`**: add the new sources. **`runtime.*`**: build `AgyProvider` in
   `providers()`.
 - **Runtime serves one provider.** `Runtime` exposes `provider()`, `info()`
   and every service as "the first provider's", the CLI's `status`, `budget`

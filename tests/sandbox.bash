@@ -15,7 +15,7 @@
 SANDBOX_PATH_VARS=(
   HOME XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_RUNTIME_DIR
   ALLOT_CLAUDE_DIR ALLOT_STATE_DIR ALLOT_CONFIG_DIR ALLOT_OMARCHY_USAGE
-  ALLOT_ACCOUNTS ALLOT_CLAUDE_BIN ALLOT_PLUGIN_SOURCE ALLOT_MCP_LOG
+  ALLOT_ACCOUNTS ALLOT_CLAUDE_BIN ALLOT_PLUGIN_SOURCE ALLOT_MCP_LOG ALLOT_AGY_DIR ALLOT_AGY_BIN
 )
 
 # Variables that redirect allot to the user's session or Claude account when
@@ -120,6 +120,10 @@ sandbox_setup() {
   export ALLOT_OMARCHY_USAGE="$root/omarchy-claude.json"
   export ALLOT_ACCOUNTS="$root/accounts.json"
   export ALLOT_CLAUDE_BIN="$root/no-claude"
+  # agy is not installed in the sandbox (no folder, no binary), so allot offers
+  # only Claude; a test that wants agy makes the folder and points the binary at a stub.
+  export ALLOT_AGY_DIR="$HOME/.gemini"
+  export ALLOT_AGY_BIN="$root/no-agy"
   export ALLOT_PLUGIN_SOURCE="$root/plugin-source"
   export ALLOT_MCP_LOG="$root/mcp.log"
   unset "${SANDBOX_UNSET_VARS[@]}"

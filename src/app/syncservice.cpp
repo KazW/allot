@@ -37,6 +37,8 @@ void SyncService::scanUnit(const std::string &unit) {
     m_provider.usage().scanUnit(unit, at, sink());
 }
 
+void SyncService::pollPlan() const { m_provider.plan().refresh(); }
+
 int SyncService::importReadings() {
     return m_readings.import(m_provider.plan(), m_provider.accounts().accounts().primary());
 }

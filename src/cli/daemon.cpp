@@ -47,6 +47,7 @@ void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
         QTextStream(stderr) << "allot daemon: " << runtime.error() << Qt::endl;
         return;
     }
+    runtime.sync().pollPlan();
     runtime.sync().scan();
     runtime.sync().importReadingsChangedSince(omarchyModified);
 
