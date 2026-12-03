@@ -151,6 +151,7 @@ class FakeFitCache : public FitCache {
     QHash<QString, CachedFit> fits;
     QHash<QString, WindowShares> shares;
     int saves = 0;
+    int clears = 0;
     std::int64_t generation = 0;  // bumped by a test to stand for a repair of the usage rows
     bool failShares = false;      // makes shares unreadable and unsavable, like a broken store
 
@@ -173,6 +174,12 @@ class FakeFitCache : public FitCache {
         found.failed = failShares;
         found.generation = generation;
         return found;
+    }
+    [[nodiscard]] bool clearShares(const std::string & /*provider*/) override {
+        shares.clear();
+        ++generation;
+        ++clears;
+        return true;
     }
     WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                             const WindowShares &held, double reading = -1) override {

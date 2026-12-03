@@ -28,6 +28,18 @@ bool predatesItsWindow(const Reading &r, std::int64_t windowLength) {
     return r.source != Sources::LimitHit && r.resetsAt > 0 && r.ts + ResetSkew < r.resetsAt - windowLength;
 }
 
+bool movedMaterially(const Fit &before, const Fit &after) {
+    if (!before.calibrated || !after.calibrated)
+        return false;
+    return std::any_of(after.perUnit.cbegin(), after.perUnit.cend(), [&before](const auto &entry) {
+        const auto earlier = before.perUnit.find(entry.first);
+        if (earlier == before.perUnit.end() || earlier->second <= 0 || entry.second <= 0)
+            return false;
+        const double ratio = entry.second / earlier->second;
+        return ratio >= MaterialChange || ratio <= 1 / MaterialChange;
+    });
+}
+
 std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y) {
     const std::size_t n = a.empty() ? 0 : a.front().size();
     // Normal equations, then cyclic coordinate descent clamped at zero: with

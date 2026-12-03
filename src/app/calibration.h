@@ -21,6 +21,12 @@ constexpr int MinimumIntervals = 6;
 // machine), so it's dropped and the fit runs again.
 Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
         const std::vector<Sample> &samples, double minStep);
+// Whether a refit moved the rate of a window that was calibrated before by
+// at least this factor, either way. Anthropic's allotment drifts by less than
+// that within a week, so a bigger move means the earlier fit, and the shares
+// worked out from it, were wrong.
+constexpr double MaterialChange = 2.0;
+[[nodiscard]] bool movedMaterially(const Fit &before, const Fit &after);
 // Non-negative least squares for A x = y, small and dense; exposed for tests.
 std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y);
 

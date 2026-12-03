@@ -116,6 +116,14 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
         if (window.counts(r.family))
             samples.push_back({r.ts, r.family, r.units});
     const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
+    // Shares only grow, so ones held from a fit that was far off would stay
+    // far off for the week. Within a window's run the rate drifts by less than
+    // a factor of two, so a bigger move means the earlier fit was wrong: the
+    // shares worked out from it are dropped and rebuilt from this one.
+    const bool wrong =
+        cached.at > 0 && now - cached.at <= window.length && Calibration::movedMaterially(cached.fit, fit);
+    if (wrong && !cache.clearShares(provider))
+        reportShareFailure(false);
     cache.save(provider, account, window.id, {fit, now});
     return fit;
 }

@@ -686,6 +686,72 @@ class AllotTests : public QObject {
         QCOMPARE(once.size(), 3);
     }
 
+    // Clearing the shares drops the provider's, starts a new generation so a
+    // report that loaded before can't save back, and leaves other providers alone.
+    void theStoreClearsSharesAndStartsANewGeneration() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        WindowShares held;
+        held.start = 1'000'000;
+        held.projects["/p/a"].percent = 12;
+        QVERIFY(!store.saveShares("claude", "main", "weekly", held).failed);
+        QVERIFY(!store.saveShares("other", "main", "weekly", held).failed);
+        const WindowShares loaded = store.loadShares("claude", "main", "weekly");
+        QVERIFY(store.clearShares("claude"));
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        QCOMPARE(store.loadShares("claude", "main", "weekly").generation, loaded.generation + 1);
+        QCOMPARE(store.loadShares("other", "main", "weekly").projects.at("/p/a").percent, 12.0);
+        static_cast<void>(store.saveShares("claude", "main", "weekly", loaded));
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+    }
+
+    // A refit that moves a calibrated rate by a factor of two or more says the
+    // earlier fit was wrong; a drift, or a fit that wasn't calibrated, doesn't.
+    void aMaterialChangeOfTheRateIsTold() {
+        const auto fitOf = [](double opus, bool calibrated) {
+            Fit f;
+            f.calibrated = calibrated;
+            f.perUnit = {{"opus", opus}, {"sonnet", opus * 0.6}};
+            return f;
+        };
+        QVERIFY(Calibration::movedMaterially(fitOf(1e-8, true), fitOf(2e-7, true)));
+        QVERIFY(Calibration::movedMaterially(fitOf(2e-7, true), fitOf(1e-7, true)));
+        QVERIFY(!Calibration::movedMaterially(fitOf(2e-7, true), fitOf(2.6e-7, true)));
+        QVERIFY(!Calibration::movedMaterially(fitOf(2e-7, true), fitOf(1.2e-7, true)));
+        QVERIFY(!Calibration::movedMaterially(fitOf(1e-8, false), fitOf(2e-7, true)));
+        QVERIFY(!Calibration::movedMaterially(fitOf(1e-8, true), fitOf(2e-7, false)));
+        QVERIFY(!Calibration::movedMaterially(Fit(), fitOf(2e-7, true)));
+    }
+
+    // Shares held from a fit that turns out to be wrong would stay for the
+    // week (a share never falls). When the refit moves the rate materially the
+    // retained shares are cleared, and the report rebuilds them from the new fit.
+    void aMaterialRefitClearsTheRetainedShares() {
+        PlanWeek w;
+        FakeClock clock(w.start + (3 * Hour));
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        for (int k = 1; k <= 8; ++k)
+            w.step(k, "/p/a", 3, 2);
+        clock.set(w.start + (18 * Hour));
+        static_cast<void>(reports.build(budgets));
+        QCOMPARE(w.cache.clears, 0);
+        // Plant a fit from a week of bad readings: a tenth of the true rate.
+        CachedFit bad = w.cache.load("fake", "main", "fake.week");
+        QVERIFY(bad.fit.calibrated);
+        for (auto &entry : bad.fit.perUnit)
+            entry.second /= 10;
+        bad.at = clock.now() - Hour;
+        w.cache.save("fake", "main", "fake.week", bad);
+        clock.set(clock.now() + (10 * Minute));
+        static_cast<void>(reports.build(budgets));
+        QCOMPARE(w.cache.clears, 1);
+        // The next refit agrees with the one just made: nothing more is cleared.
+        clock.set(clock.now() + (10 * Minute));
+        static_cast<void>(reports.build(budgets));
+        QCOMPARE(w.cache.clears, 1);
+    }
+
     // The fit on a week whose readings include both of those must find the
     // rate of the week, not a rate dragged down by one step that spans a
     // week of other usage.
