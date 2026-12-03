@@ -401,8 +401,8 @@ ApplicationWindow {
                         : backend.integration.otherStatusLine
                           ? qsTr("%1 has another status line, so allot can't read the plan's usage. Run `allot %2 setup --replace-statusline` to swap it.")
                                 .arg(backend.provider.name).arg(backend.provider.id)
-                          : qsTr("%1 isn't connected: no plan readings, no budget hook, no MCP server. Press C to connect.")
-                                .arg(backend.provider.name)
+                          : qsTr("%1 isn't connected (not set up: %2). Press C to connect.")
+                                .arg(backend.provider.name).arg(backend.setupMissing)
                 }
             }
 

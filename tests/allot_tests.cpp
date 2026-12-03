@@ -24,6 +24,7 @@
 #include "app/projectnames.h"
 #include "app/readingservice.h"
 #include "infra/time.h"
+#include "setuptext.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
@@ -5064,6 +5065,21 @@ class AllotTests : public QObject {
         QCOMPARE(report.projects[0].name, std::string("storefront"));
         QVERIFY(report.projects[0].renamed);
         QVERIFY(report.projects[0].reserveUser);
+    }
+
+    void setupTextNamesExactlyTheProvidersParts() {
+        FakeProvider fake;
+        fake.setup.current = {{{"tools", "Tools", "on", true, false, {}},
+                               {"hook", "Budget hook", "installed", true, false, {}},
+                               {"statusLine", "Status line", "none", false, true, {}}}};
+        const SetupStatus status = fake.integration().status();
+        QCOMPARE(setuptext::partList(status, true), QLocale().createSeparatedList({"tools", "budget hook"}));
+        QCOMPARE(setuptext::partList(status, false), QString("status line"));
+        QCOMPARE(setuptext::allParts(status), QLocale().createSeparatedList({"tools", "budget hook", "status line"}));
+        QVERIFY(fake.integration().connect({"allot", false}).ok());
+        const QString now = setuptext::partList(fake.integration().status(), true);
+        QCOMPARE(now, QString("tools"));
+        QVERIFY(!now.contains("status line"));
     }
 
     void aReadingServiceStampsAProviderOnWhatItStores() {

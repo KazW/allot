@@ -10,6 +10,7 @@
 #include "mcp/mcpserver.h"
 #include "runtime.h"
 #include "qtstd.h"
+#include "setuptext.h"
 #include "budgettext.h"
 #include "infra/config/budgetjson.h"
 #include "qtjson.h"
@@ -183,8 +184,9 @@ void providerHint() {
 }
 
 void usage() {
-    const Runtime runtime;
+    Runtime runtime;
     const ProviderInfo &info = runtime.info();
+    const SetupStatus setup = runtime.provider().integration().status();
     // A left column of 39 characters, then what the line does.
     const auto line = [](const QString &command, const QString &what = {}) {
         return what.isEmpty() ? "  allot " + command + "\n" : ("  allot " + command).leftJustified(39) + what + "\n";
@@ -226,14 +228,15 @@ void usage() {
         + line("calibration [--check] [--json] [--account ID]") + pad
         + "How the percentages are estimated; --check tests\n" + pad
         + "them against the limits the account actually hit\n" + line(p + " setup [--replace-statusline]") + pad
-        + "Register the MCP server, hook, and status line\n" + line(p + " remove", "Undo " + p + " setup")
+        + "Set up: " + setuptext::allParts(setup) + "\n" + line(p + " remove", "Undo " + p + " setup")
         + line("bar install | remove", "Put allot's widget on the Omarchy bar, or take it off")
         + line(p + " status [--json]", "Whether " + toQt(info.name) + " is connected")
         + line("daemon", "Background service (systemctl --user enable --now allot)")
         + "\n"
           "Run by "
-        + toQt(info.name) + ", not by hand:\n" + line("statusline", "Status line: records the plan's readings")
-        + line("hook", "UserPromptSubmit hook: blocks prompts over budget")
+        + toQt(info.name) + ", not by hand:\n"
+        + (setup.part("statusLine") ? line("statusline", "Status line: records the plan's readings") : QString())
+        + line("hook", "Budget hook: blocks prompts over budget")
         + line("mcp", "MCP server with the budget tools and skill");
     out() << text;
     providerHint();

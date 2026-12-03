@@ -52,6 +52,7 @@ HEADERS += \
     $$PWD/src/runtime.h \
     $$PWD/src/qtstd.h \
     $$PWD/src/qtjson.h \
+    $$PWD/src/setuptext.h \
     $$PWD/src/budgettext.h \
     $$PWD/src/rulingtext.h \
     $$PWD/src/skilltext.h \

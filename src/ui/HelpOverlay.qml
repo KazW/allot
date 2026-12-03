@@ -27,7 +27,7 @@ Rectangle {
         ["Ctrl+Shift+Z", qsTr("Redo")],
         ["Tab", qsTr("Next account")],
         ["R", qsTr("Refresh now")],
-        ["C", qsTr("Connect %1 (MCP server, hook, status line)").arg(backend.provider.name)],
+        ["C", qsTr("Connect %1 (%2)").arg(backend.provider.name).arg(backend.setupParts)],
         ["?", qsTr("Show or hide this help")],
         ["Q", qsTr("Quit")]
     ]
