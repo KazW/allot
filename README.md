@@ -186,6 +186,17 @@ allot accounts                   # the Claude accounts, * marks the one new sess
 allot claude setup | remove | status
 ```
 
+## More than one provider
+
+With a second provider installed (Antigravity), P in the window cycles
+between them, each with its own donut, windows, accounts and budgets (the
+budget editor shows the selected provider's windows, and a project's budgets
+for each are kept side by side in `budgets.json`). The bar shows the provider
+closest to its limit, the highest used share of its primary window, lists the
+other in its tooltip, and has a tab for each in its panel; clicking through
+opens the window on the one shown. `allot providers` lists what is on offer
+and `allot open --provider ID` opens the window on one.
+
 ## Donut or bars
 
 The window opens on a donut of the plan with a segment per project, and a
@@ -224,6 +235,7 @@ over its budget.
 | ←/→ | Weekly, 5-hour, or Fable window |
 | ↑/↓ | Step through the segments |
 | A | Next account (or click its tab) |
+| P / Shift+P | Next / previous provider (or click its tab), when more than one is available |
 | V | Switch between the pie and per-project bars |
 | Enter | Open allot |
 | R | Refresh |
@@ -241,6 +253,7 @@ it off.
 | Key | Action |
 | --- | --- |
 | ↑ ↓ / J K | Select a project |
+| P / Shift+P | Next / previous provider, when more than one is available: each has its own donut, windows and budgets |
 | [ ] | A week back / forward: past weeks show usage only |
 | Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |

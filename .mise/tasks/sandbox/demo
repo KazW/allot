@@ -84,6 +84,46 @@ sandbox_emit "$ALLOT_CLAUDE_DIR/.claude.json" 644 <<'J'
 J
 "$bin" claude status >/dev/null || { echo "sandbox:demo: the demo isn't connected" >&2; exit 1; }
 
+# Antigravity, the second provider: the same folders worked in with Gemini (its conversations, which project each belongs
+# to, and a stub that answers `agy usage --json`), 70% of the week and 40% of the 5-hour window used, so the bar's
+# widget shows this one as closest to its limit and the window offers P. Its own budgets sit under its window ids.
+command -v sqlite3 >/dev/null || { echo "sandbox:demo: needs the sqlite3 command for the Antigravity data" >&2; exit 1; }
+agy_cli="$ALLOT_AGY_DIR/antigravity-cli"
+sandbox_mkdir "$agy_cli/brain"
+sandbox_dest "$agy_cli/conversation_summaries.db"
+{
+  echo "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER);"
+  for entry in storefront:9 api:7 docs-site:4 inkwell:3; do echo "INSERT INTO conversation_summaries VALUES('${entry%%:*}', '[\"file:///home/demo/${entry%%:*}\"]', '', 0);"; done
+} | sqlite3 "$agy_cli/conversation_summaries.db"
+step=0
+for entry in storefront:9 api:7 docs-site:4 inkwell:3; do
+  folder="$agy_cli/brain/${entry%%:*}/.system_generated/logs"
+  sandbox_mkdir "$folder"
+  sandbox_dest "$folder/transcript.jsonl"
+  for ((n = 0; n < ${entry#*:}; n++)); do
+    step=$((step + 1))
+    jq -nc --argjson step "$step" --arg at "$(iso "@$((start + 3600 * (step * 2 + 1)))")" \
+      '{step_index:$step, source:"MODEL", type:"PLANNER_RESPONSE", status:"DONE", created_at:$at,
+        model:"gemini-4-neon-high", input_tokens:3000, cache_read_tokens:60000, output_tokens:12000}' >>"$folder/transcript.jsonl"
+  done
+done
+sandbox_emit "$SANDBOX_ROOT/agy" 755 <<J
+#!/bin/sh
+cat <<'X'
+{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+ {"name":"Gemini Models","buckets":[
+  {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.3,"reset_time":"$reset"},
+  {"id":"gemini-5h","window":"5h","remaining_fraction":0.6,"reset_time":"$(iso '+2 hours')"}]},
+ {"name":"Claude and GPT models","buckets":[
+  {"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}
+X
+J
+export ALLOT_AGY_BIN="$SANDBOX_ROOT/agy"
+ALLOT_TICK_LIMIT=1 "$bin" daemon >/dev/null
+budgets="$ALLOT_CONFIG_DIR/budgets.json"
+merged="$(jq '.projects["/home/demo/storefront"]["agy.gemini.weekly"] = 35 | .projects["/home/demo/api"]["agy.gemini.weekly"] = 20' "$budgets")"
+sandbox_emit "$budgets" 644 <<<"$merged"
+
 args=(--name "$name" --bin "$bin")
 [[ -z $shot ]] || args+=(--shot "$shot")
 exec bash "$root/.mise/tasks/sandbox/window" "${args[@]}"

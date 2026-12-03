@@ -20,7 +20,7 @@ inline QJsonObject accountJson(const Account &account) {
 // "connected", and each part's id as a key with whether it is done; for a
 // replaceable part also "other<Id>": what is there instead, or null.
 inline QJsonObject setupStatusJson(const SetupStatus &status) {
-    QJsonObject o{{"connected", status.connected()}};
+    QJsonObject o{{"connected", status.connected()}, {"available", status.available}};
     for (const SetupPart &p : status.parts) {
         const QString id = toQt(p.id);
         o.insert(id, p.done);

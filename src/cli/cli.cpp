@@ -173,6 +173,15 @@ struct Context {
     Budgets budgets;
 };
 
+// With one provider there is nothing to choose.
+void providerHint() {
+    if (Runtime::providerIds().size() > 1)
+        out() << "\nstatus, accounts, budget, reserve, project, scan, calibration, statusline, hook and mcp take\n"
+                 "--provider ID (one of "
+              << Runtime::providerIds().join(", ") << "; default " << Runtime::defaultProviderId()
+              << "), as does open; `allot providers [--json]` lists them\n";
+}
+
 void usage() {
     const Runtime runtime;
     const ProviderInfo &info = runtime.info();
@@ -227,11 +236,7 @@ void usage() {
         + line("hook", "UserPromptSubmit hook: blocks prompts over budget")
         + line("mcp", "MCP server with the budget tools and skill");
     out() << text;
-    // With one provider there is nothing to choose.
-    if (Runtime::providerIds().size() > 1)
-        out() << "\nstatus, accounts, budget, reserve, project, scan, calibration, statusline, hook and mcp take\n"
-                 "--provider ID (one of "
-              << Runtime::providerIds().join(", ") << "; default " << Runtime::defaultProviderId() << ")\n";
+    providerHint();
     out() << Qt::flush;
 }
 
@@ -836,6 +841,29 @@ int accounts(const QString &providerId, const QStringList &args) {
     return 0;
 }
 
+// The providers on offer, for the bar and scripts: the default first.
+int providers(const QStringList &args) {
+    QJsonArray list;
+    const QStringList ids = Runtime::providerIds();
+    for (const QString &id : ids) {
+        const Runtime runtime(id);
+        const ProviderInfo &info = runtime.info();
+        list.append(QJsonObject{{"id", toQt(info.id)},
+                                {"name", toQt(info.name)},
+                                {"planName", toQt(info.planName)},
+                                {"primary", toQt(info.primary().id)}});
+    }
+    if (args.contains("--json")) {
+        printJson({{"providers", list}});
+        return 0;
+    }
+    for (const auto &value : std::as_const(list))
+        out() << value.toObject().value("id").toString().leftJustified(8) << value.toObject().value("name").toString()
+              << "\n";
+    out() << Qt::flush;
+    return 0;
+}
+
 int calibration(const QString &providerId, const QStringList &args) {
     Context c(providerId);
     if (!c.runtime.open())
@@ -1099,9 +1127,9 @@ QString tokens(std::int64_t count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status",      "accounts",   "budget", "reserve",  "project", "scan",
-                                      "calibration", "statusline", "hook",   "mcp",      "bar",     "daemon",
-                                      "help",        "--help",     "-h",     "--version"};
+    static const QStringList commands{"status",      "accounts",   "budget", "reserve", "project",  "scan",
+                                      "calibration", "statusline", "hook",   "mcp",     "bar",      "daemon",
+                                      "providers",   "help",       "--help", "-h",      "--version"};
     return !args.isEmpty() && (commands.contains(args.first()) || Runtime::providerIds().contains(args.first()));
 }
 
@@ -1165,6 +1193,8 @@ int run(const QStringList &args) {
         return *code;
     if (Runtime::providerIds().contains(command))
         return providerCommand(command, rest);
+    if (command == "providers")
+        return providers(rest);
     if (command == "bar")
         return barCommand(rest);
     if (command == "--version") {

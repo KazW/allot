@@ -17,6 +17,7 @@
 #include "cli/cli.h"
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
+#include "runtime.h"
 #include "ui/backend.h"
 #include "version.h"
 
@@ -54,9 +55,14 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend, c
     // ALLOT_SCREENSHOT_WEEK=N also steps back N weeks first, a step every
     // 1.5 seconds so each one's report has arrived before the next.
     const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
-    for (int step = 1; step <= weeksBack; ++step)
-        QTimer::singleShot(1500 * step, &backend, [&backend] { backend.earlierWeek(); });
-    QTimer::singleShot(3000 + (1500 * weeksBack), context, [window] {
+    // ALLOT_SCREENSHOT_PROVIDER=ID shows that provider first (what P does), before any week steps.
+    const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
+    const int first = provider.isEmpty() ? 1 : 2;
+    for (int step = 0; step < weeksBack; ++step)
+        QTimer::singleShot(1500 * (first + step), &backend, [&backend] { backend.earlierWeek(); });
+    if (!provider.isEmpty())
+        QTimer::singleShot(1500, &backend, [&backend, provider] { backend.selectProvider(provider); });
+    QTimer::singleShot(3000 + (1500 * weeksBack) + (provider.isEmpty() ? 0 : 1500), context, [window] {
         QSaveFile file(qEnvironmentVariable("ALLOT_SCREENSHOT"));
         bool saved = window != nullptr && file.open(QIODevice::WriteOnly);
         saved = saved && window->grabWindow().save(&file, "PNG");
@@ -98,7 +104,10 @@ int main(int argc, char *argv[]) {
     QGuiApplication::installTranslator(&translator);
 
     Theme theme;
-    Backend backend;
+    // `allot open --provider ID` (the bar's click) shows that provider; an unknown id is the default.
+    const qsizetype providerAt = args.indexOf("--provider");
+    const QString wanted = providerAt >= 0 ? args.value(providerAt + 1) : QString();
+    Backend backend(Runtime::knows(wanted) ? wanted : QString());
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
