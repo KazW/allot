@@ -1579,6 +1579,8 @@ class AllotTests : public QObject {
         qputenv("ALLOT_STATE_DIR", dir.filePath("state").toUtf8());
         qputenv("ALLOT_CONFIG_DIR", dir.filePath("config").toUtf8());
         qputenv("ALLOT_CLAUDE_DIR", dir.filePath("claude").toUtf8());
+        qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
+        qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("usage.json").toUtf8());
         for (const QString &id : {QString("claude"), QString("fake")}) {
             Runtime::Providers held;
             held.push_back(std::make_unique<ClaudeProvider>());
@@ -1595,6 +1597,8 @@ class AllotTests : public QObject {
         qunsetenv("ALLOT_STATE_DIR");
         qunsetenv("ALLOT_CONFIG_DIR");
         qunsetenv("ALLOT_CLAUDE_DIR");
+        qunsetenv("ALLOT_ACCOUNTS");
+        qunsetenv("ALLOT_OMARCHY_USAGE");
     }
 
     void mcpServesToolsAndTheSkill() {
