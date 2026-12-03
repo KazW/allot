@@ -561,7 +561,7 @@ lands. Every pull request that turns on a standard rule also updates
 3. Add `ALLOT_EXPECT`, `contract.h`, the death-test helper, and
    `lint:assertions`; add assertions function by function (by area, one or
    two PRs) until the average reaches 2.0, then make the script fail CI. Done:
-   the core is at 2.2 over 92 functions, and the gate is on (`lint:assertions`
+   the core is at 2.2 over 93 functions, and the gate is on (`lint:assertions`
    is part of `lint`). An assertion states what the function relies on of its
    own callers or of its own state; what comes from outside (transcripts,
    readings, files, the database, the clock, the user) is checked at the edge
