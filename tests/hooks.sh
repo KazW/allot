@@ -39,6 +39,9 @@ cp "$root/omarchy-plugin/Model.js" "$root/omarchy-plugin/Panel.qml" omarchy-plug
 printf '#!/usr/bin/env bash\n[[ ! -e "%s/fail-lint" ]]\n' "$repo" >.mise/tasks/lint/_default
 printf '#!/usr/bin/env bash\n[[ ! -e "%s/fail-test" ]]\n' "$repo" >.mise/tasks/test/_default
 chmod +x .mise/tasks/lint/_default .mise/tasks/test/_default
+# The real memory gate would build and run allot; the pre-push cases below add a
+# stand-in for it and check the hook runs it only when the task exists.
+rm -f .mise/tasks/test/memory
 git add -A
 git -c core.hooksPath=/dev/null commit -q -m "chore: baseline"
 base="$(git rev-parse HEAD)"

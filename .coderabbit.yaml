@@ -34,6 +34,16 @@ reviews:
         cppcheck-suppress (and any other suppression) that does not name a
         numbered deviation (D<n>) that already exists in section 6 of
         docs/code-standards.md; a new deviation needs its own pull request.
+        The MCP server and the daemon are long-lived and handle a request or
+        tick at a time: flag anything that makes them keep memory per
+        request or tick, such as a cache or history with no bound or
+        eviction, an object built per call and never freed, a QObject
+        parented to a long-lived object per call, or a growing container,
+        log or connection list. A loop that finishes a unit of work calls
+        releaseFreedMemory() (src/infra/system/heap.h). lint is not what
+        catches this: mise run test:memory is (docs/code-standards.md
+        5.5), and its bounds in .mise/tasks/test/memory may be lowered but
+        not raised without a written reason.
         clang-tidy, clazy and cppcheck all gate CI (lint:tidy, lint:clazy,
         lint:cppcheck): any finding fails, and a suppression of any of them
         needs a numbered deviation.

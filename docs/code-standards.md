@@ -348,10 +348,26 @@ whose preconditions are plainly unstated.
 
 ### 5.5 Dynamic checking
 
-`mise run test:sanitize` runs the tests and a daemon soak under ASan and UBSan
-and is part of CI. TSan for the daemon's threads is a later step. These cover
+`mise run test:sanitize` runs the tests and daemon and MCP server soaks under
+ASan and UBSan and is part of CI. TSan for the daemon's threads is a later step. These cover
 the part of CERT and Power of Ten (bounds, lifetime, overflow) that no static
 check proves.
+
+`mise run test:memory` gates private memory (Pss_Anon plus Swap) and is part
+of CI. The MCP server lives as long as an agent session and the daemon as long
+as the login, and each request or tick reads weeks of history; the gate runs
+both over a seeded history and fails if a fresh process is bigger than its
+ceiling, if it holds more than a bound over its start, or if it grows after
+warm-up. The bounds and what they were measured at are in the task's header
+(`.mise/tasks/test/memory`). It exists because a freed heap is not a returned
+one: glibc kept every request's rows, and processes sat at 100 to 190 MB.
+`mise run measure:mcp` prints the curve, and `mise run hooks:install` is an
+opt-in pre-push hook. A change that makes a long-lived process keep what a
+request or tick built (a cache with no bound or eviction, a per-call object
+that is never freed, an ever-growing list or log) is a defect even if the
+gate still passes on its data: review for it (C3), and call
+`releaseFreedMemory()` (`src/infra/system/heap.h`) when a long-lived loop
+finishes a unit of work.
 
 ### 5.6 `lint:core`
 
