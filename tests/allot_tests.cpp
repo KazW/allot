@@ -51,6 +51,7 @@
 #include "reportjson.h"
 #include "infra/workspace/gitworkspace.h"
 #include "mcp/mcpserver.h"
+#include "runtime.h"
 
 // The memory checks of hardening.pri must reach the compiler, in every build.
 #if !defined(QT_FORCE_ASSERTS) || !defined(_GLIBCXX_ASSERTIONS)
@@ -1541,6 +1542,63 @@ class AllotTests : public QObject {
         QVERIFY(budgetErrorText(itself.edit.error).contains("itself"));
         const MergeEdit loop = service.merge("/p/b", "/p/a");
         QVERIFY(budgetErrorText(loop.edit.error).contains("loop"));
+    }
+
+    // Claude is the one built-in provider and the default; a runtime built
+    // around providers of its own can hold a second one and be addressed by id.
+    void runtimeSelectsTheProviderItIsToldTo() {
+        QCOMPARE(Runtime::providerIds(), QStringList{"claude"});
+        QCOMPARE(Runtime::defaultProviderId(), QString("claude"));
+        QVERIFY(Runtime::knows("claude"));
+        QVERIFY(!Runtime::knows("fake"));
+        QCOMPARE(Runtime().info().id, std::string("claude"));
+        QCOMPARE(Runtime("nonesuch").info().id, std::string("claude"));
+
+        Runtime::Providers held;
+        held.push_back(std::make_unique<ClaudeProvider>());
+        held.push_back(std::make_unique<FakeProvider>());
+        const Runtime fake(std::move(held), "fake");
+        QCOMPARE(fake.ids(), (QStringList{"claude", "fake"}));
+        QCOMPARE(fake.info().id, std::string("fake"));
+        QCOMPARE(fake.provider().info().name, std::string("Fake Agent"));
+
+        Runtime::Providers again;
+        again.push_back(std::make_unique<ClaudeProvider>());
+        again.push_back(std::make_unique<FakeProvider>());
+        Runtime byDefault(std::move(again), "");
+        QCOMPARE(byDefault.info().id, std::string("claude"));
+        QVERIFY(byDefault.provider("fake") != nullptr);
+        QCOMPARE(byDefault.provider("fake")->info().id, std::string("fake"));
+        QVERIFY(byDefault.provider("nonesuch") == nullptr);
+    }
+
+    // The services of a runtime work for the provider it selected, and the
+    // report says whose it is.
+    void runtimeServicesWorkForTheSelectedProvider() {
+        const QTemporaryDir dir;
+        qputenv("ALLOT_STATE_DIR", dir.filePath("state").toUtf8());
+        qputenv("ALLOT_CONFIG_DIR", dir.filePath("config").toUtf8());
+        qputenv("ALLOT_CLAUDE_DIR", dir.filePath("claude").toUtf8());
+        qputenv("ALLOT_ACCOUNTS", dir.filePath("accounts.json").toUtf8());
+        qputenv("ALLOT_OMARCHY_USAGE", dir.filePath("usage.json").toUtf8());
+        for (const QString &id : {QString("claude"), QString("fake")}) {
+            Runtime::Providers held;
+            held.push_back(std::make_unique<ClaudeProvider>());
+            held.push_back(std::make_unique<FakeProvider>());
+            Runtime runtime(std::move(held), id);
+            QVERIFY2(runtime.open(), qPrintable(runtime.error()));
+            const Report report = runtime.reports().build(Budgets{}, {});
+            QCOMPARE(report.provider, toStd(id));
+            QCOMPARE(reportJson(report).value("provider").toString(), id);
+            QCOMPARE(report.windows.front().spec.id, runtime.info().windows.front().id);
+            QCOMPARE(report.windows.size(), runtime.info().windows.size());
+            QCOMPARE(runtime.weeks().build(Budgets{}, {}).provider, toStd(id));
+        }
+        qunsetenv("ALLOT_STATE_DIR");
+        qunsetenv("ALLOT_CONFIG_DIR");
+        qunsetenv("ALLOT_CLAUDE_DIR");
+        qunsetenv("ALLOT_ACCOUNTS");
+        qunsetenv("ALLOT_OMARCHY_USAGE");
     }
 
     void mcpServesToolsAndTheSkill() {

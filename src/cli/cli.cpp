@@ -168,6 +168,7 @@ QString parseShares(const ProviderInfo &provider, const QStringList &args, bool 
 
 // Opens the store and budgets and builds the report; nullopt-style via ok.
 struct Context {
+    explicit Context(const QString &providerId) : runtime(providerId) {}
     Runtime runtime;
     Budgets budgets;
 };
@@ -225,7 +226,13 @@ void usage() {
         + toQt(info.name) + ", not by hand:\n" + line("statusline", "Status line: records the plan's readings")
         + line("hook", "UserPromptSubmit hook: blocks prompts over budget")
         + line("mcp", "MCP server with the budget tools and skill");
-    out() << text << Qt::flush;
+    out() << text;
+    // With one provider there is nothing to choose.
+    if (Runtime::providerIds().size() > 1)
+        out() << "\nstatus, accounts, budget, reserve, project, scan, calibration, statusline, hook and mcp take\n"
+                 "--provider ID (one of "
+              << Runtime::providerIds().join(", ") << "; default " << Runtime::defaultProviderId() << ")\n";
+    out() << Qt::flush;
 }
 
 void printProject(const Report &r, const ProjectUsage &p) {
@@ -321,7 +328,7 @@ void printWeek(const WeekReport &w) {
     out() << Qt::flush;
 }
 
-int status(const QStringList &args) {
+int status(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const bool all = args.contains("--all");
     QString directory = QDir::currentPath();
@@ -340,7 +347,7 @@ int status(const QStringList &args) {
             directory = args[i];
         }
     }
-    Context c;
+    Context c(providerId);
     if (!c.runtime.open())
         return fail(c.runtime.error(), json);
     if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
@@ -430,10 +437,10 @@ int defaultBudget(Runtime &runtime, const QStringList &args, bool json) {
     return 0;
 }
 
-int budget(const QStringList &args) {
+int budget(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
-    Runtime runtime;
+    Runtime runtime(providerId);
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(toQt(loaded.error), json);
@@ -510,10 +517,10 @@ int budget(const QStringList &args) {
 
 // `allot reserve [list] | set [--ID N ...] | clear | allow DIR | disallow DIR`:
 // the part of the plan held back for the projects marked as reserve users.
-int reserve(const QStringList &args) {
+int reserve(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.isEmpty() || args.first().startsWith("--") ? QStringLiteral("list") : args.first();
-    Runtime runtime;
+    Runtime runtime(providerId);
     BudgetEdit edit;
     QString project;
     if (action == "set") {
@@ -574,10 +581,10 @@ int reserve(const QStringList &args) {
     return 0;
 }
 
-int project(const QStringList &args) {
+int project(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
-    Runtime runtime;
+    Runtime runtime(providerId);
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(toQt(loaded.error), json);
@@ -680,9 +687,9 @@ int project(const QStringList &args) {
     return fail("Unknown project action " + action + "; use rename, merge, unmerge, or list", json);
 }
 
-int scan(const QStringList &args) {
+int scan(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
-    Runtime runtime;
+    Runtime runtime(providerId);
     if (!runtime.open())
         return fail(runtime.error(), json);
     const ScanResult r = runtime.sync().scan([&](std::int64_t done, std::int64_t total) {
@@ -744,8 +751,8 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
     return 0;
 }
 
-int accounts(const QStringList &args) {
-    Runtime runtime;
+int accounts(const QString &providerId, const QStringList &args) {
+    Runtime runtime(providerId);
     const Accounts a = runtime.provider().accounts().accounts();
     if (args.contains("--json")) {
         QJsonArray list;
@@ -764,8 +771,8 @@ int accounts(const QStringList &args) {
     return 0;
 }
 
-int calibration(const QStringList &args) {
-    Context c;
+int calibration(const QString &providerId, const QStringList &args) {
+    Context c(providerId);
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
     // Unreadable budgets fail open: calibration doesn't use them.
@@ -799,8 +806,8 @@ int calibration(const QStringList &args) {
     return 0;
 }
 
-int statusLine() {
-    Runtime runtime;
+int statusLine(const QString &providerId) {
+    Runtime runtime(providerId);
     const SessionEvent event = runtime.provider().integration().sessionEvent(readStdin().toStdString());
     if (!runtime.open()) {
         out() << "allot: " << runtime.error() << Qt::endl;
@@ -855,10 +862,10 @@ int statusLine() {
     return 0;
 }
 
-int hook() {
+int hook(const QString &providerId) {
     // Never stop someone's work because allot itself broke: any failure here
     // lets the prompt through.
-    Runtime runtime;
+    Runtime runtime(providerId);
     const SessionEvent event = runtime.provider().integration().sessionEvent(readStdin().toStdString());
     if (!runtime.open())
         return 0;
@@ -1011,29 +1018,57 @@ bool handles(const QStringList &args) {
     return !args.isEmpty() && (commands.contains(args.first()) || Runtime::providerIds().contains(args.first()));
 }
 
+namespace {
+// Takes `--provider ID` out of a command's arguments and returns the id, the
+// default one when it isn't given. A missing or unknown id sets problem to a
+// message that says which ids there are.
+QString takeProvider(QStringList &args, QString &problem) {
+    const qsizetype at = args.indexOf("--provider");
+    if (at < 0)
+        return Runtime::defaultProviderId();
+    // A following option isn't the id: leave it for the command (--json says how to report the error).
+    const bool given = at + 1 < args.size() && !args[at + 1].startsWith("--");
+    const QString id = given ? args[at + 1] : QString();
+    args.remove(at, given ? 2 : 1);
+    if (!Runtime::knows(id))
+        problem = "--provider takes " + Runtime::providerIds().join(", ") + (id.isEmpty() ? "" : "; not " + id);
+    return id;
+}
+}
+
 int run(const QStringList &args) {
     const QString command = args.value(0);
-    const QStringList rest = args.mid(1);
+    QStringList rest = args.mid(1);
+    // The commands that act on one provider say which with --provider.
+    static const QStringList perProvider{"status",   "budget",      "reserve",    "project", "scan",
+                                         "accounts", "calibration", "statusline", "hook",    "mcp"};
+    QString providerId = Runtime::defaultProviderId();
+    if (perProvider.contains(command)) {
+        QString problem;
+        providerId = takeProvider(rest, problem);
+        if (!problem.isEmpty())
+            return fail(problem, rest.contains("--json"));
+    }
     if (command == "status")
-        return status(rest);
+        return status(providerId, rest);
     if (command == "budget")
-        return budget(rest);
+        return budget(providerId, rest);
     if (command == "reserve")
-        return reserve(rest);
+        return reserve(providerId, rest);
     if (command == "project")
-        return project(rest);
+        return project(providerId, rest);
     if (command == "scan")
-        return scan(rest);
+        return scan(providerId, rest);
     if (command == "calibration")
-        return calibration(rest);
+        return calibration(providerId, rest);
     if (command == "accounts")
-        return accounts(rest);
+        return accounts(providerId, rest);
     if (command == "statusline")
-        return statusLine();
+        return statusLine(providerId);
     if (command == "hook")
-        return hook();
+        return hook(providerId);
     if (command == "mcp")
-        return McpServer(QDir::currentPath()).run();
+        return McpServer(QDir::currentPath(), providerId).run();
     if (Runtime::providerIds().contains(command))
         return providerCommand(command, rest);
     if (command == "bar")
