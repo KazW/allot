@@ -2,6 +2,8 @@
 
 #include "domain/integration.h"
 
+#include <QString>
+
 // Connects allot to Claude Code: the MCP server at user scope, the
 // UserPromptSubmit hook that enforces budgets, and the status line that
 // records the plan's readings.

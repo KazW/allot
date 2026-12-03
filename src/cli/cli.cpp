@@ -11,6 +11,7 @@
 #include "runtime.h"
 #include "qtstd.h"
 #include "qtjson.h"
+#include "reportjson.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -219,22 +220,22 @@ void usage() {
 }
 
 void printProject(const Report &r, const ProjectUsage &p) {
-    out() << p.name << "  " << p.path << "\n";
+    out() << toQt(p.name) << "  " << toQt(p.path) << "\n";
     qsizetype labelWidth = 0;
     for (const WindowState &w : r.windows)
         labelWidth = std::max(labelWidth, toQt(w.spec.label).size());
     for (const WindowState &w : r.windows) {
         if (!p.lists(w))
             continue;
-        const WindowUsage u = p.usage(toQt(w.spec.id));
+        const WindowUsage u = p.usage(w.spec.id);
         out() << "  " << toQt(w.spec.label).leftJustified(labelWidth) << "  " << est(u.percent) << " of plan";
         if (u.budget >= 0) {
             out() << " · " << (u.budgetDefault ? "default " : "") << "budget " << pct(u.budget);
-            if (const WindowState *followed = u.budgetFollows.isEmpty() ? nullptr : r.window(u.budgetFollows))
+            if (const WindowState *followed = u.budgetFollows.empty() ? nullptr : r.window(u.budgetFollows))
                 out() << " (follows " << toQt(followed->spec.label) << ")";
-            out() << "  " << u.state();
+            out() << "  " << toQt(u.state());
         }
-        if (!u.reserve.isEmpty())
+        if (!u.reserve.empty())
             out() << (u.budget >= 0 ? "" : "  ") << " · "
                   << (u.reserve == "reached" ? "plan reserve reached: blocked" : "near the plan's reserve");
         out() << "\n";
@@ -242,7 +243,7 @@ void printProject(const Report &r, const ProjectUsage &p) {
     if (p.reserveUser
         && std::any_of(r.windows.begin(), r.windows.end(), [](const WindowState &w) { return w.reserve >= 0; }))
         out() << "  reserve user: may go on into the plan's reserve\n";
-    const Tokens &t = p.usage(toQt(r.primary().spec.id)).tokens;
+    const Tokens &t = p.usage(r.primary().spec.id).tokens;
     out() << "  this week " << tokens(t.output) << " out · " << tokens(t.input) << " in · "
           << tokens(t.cacheWrite5m + t.cacheWrite1h) << " cache write · " << tokens(t.cacheRead) << " cache read\n";
 }
@@ -250,17 +251,18 @@ void printProject(const Report &r, const ProjectUsage &p) {
 void printPlan(const Report &r, const ProviderInfo &provider) {
     out() << "Account   " << toQt(r.account.label)
           << (r.account.plan.empty() ? QString() : " (" + toQt(r.account.plan) + ")") << "\n";
-    const QVector<const WindowState *> shown = r.shownWindows();
+    const std::vector<const WindowState *> shown = r.shownWindows();
     out() << "Plan     ";
     for (const WindowState *w : shown)
-        out() << (w == shown.first() ? " " : "   ") << toQt(w->spec.label) << " " << pct(w->current) << " (resets "
+        out() << (w == shown.front() ? " " : "   ") << toQt(w->spec.label) << " " << pct(w->current) << " (resets "
               << when(w->resetsAt) << ")";
     out() << "\n";
     QStringList reserves;
     for (const WindowState *w : shown)
         if (w->reserve >= 0)
             reserves << toQt(w->spec.label) + " " + pct(w->reserve) + " (held back above " + pct(w->reserveLine())
-                            + ", " + (w->reserveState() == "none" ? QStringLiteral("no reading") : w->reserveState())
+                            + ", "
+                            + (w->reserveState() == "none" ? QStringLiteral("no reading") : toQt(w->reserveState()))
                             + ")";
     if (!reserves.isEmpty())
         out() << "Reserve   " << reserves.join("  ") << "\n";
@@ -297,14 +299,14 @@ void printWeek(const WeekReport &w) {
             << "Plan      the plan's percentage isn't known for this week (no readings of it); shares are of the week's tokens\n";
     out() << "Usage only: budgets have no history.\n";
     for (const WeekProject &p : w.projects) {
-        out() << "\n" << p.name << "  " << p.path << "\n";
+        out() << "\n" << toQt(p.name) << "  " << toQt(p.path) << "\n";
         out() << "  " << (w.known ? est(p.percent) + " of plan" : pct(p.tokenShare) + " of tokens") << "\n";
-        for (auto it = p.byModel.begin(); it != p.byModel.end(); ++it)
-            out() << "  " << it.key() << "  " << tokens(it.value().output) << " out · " << tokens(it.value().input)
-                  << " in · " << tokens(it.value().cacheWrite5m + it.value().cacheWrite1h) << " cache write · "
-                  << tokens(it.value().cacheRead) << " cache read\n";
+        for (const auto &[model, used] : p.byModel)
+            out() << "  " << toQt(model) << "  " << tokens(used.output) << " out · " << tokens(used.input) << " in · "
+                  << tokens(used.cacheWrite5m + used.cacheWrite1h) << " cache write · " << tokens(used.cacheRead)
+                  << " cache read\n";
     }
-    if (w.projects.isEmpty())
+    if (w.projects.empty())
         out() << "\nNo usage recorded in this week.\n";
     out() << Qt::flush;
 }
@@ -338,9 +340,9 @@ int status(const QStringList &args) {
         const WeekReport w =
             c.runtime.weeks().build(c.budgets, {accountArg(c.runtime.provider().accounts(), args), *week});
         if (!w.ok())
-            return fail(w.error, json);
+            return fail(toQt(w.error), json);
         if (json)
-            printJson(w.toJson());
+            printJson(weekReportJson(w));
         else
             printWeek(w);
         return 0;
@@ -352,7 +354,7 @@ int status(const QStringList &args) {
     const Report r = c.runtime.reports().build(c.budgets, request);
     if (all) {
         if (json) {
-            printJson(r.toJson());
+            printJson(reportJson(r));
             return 0;
         }
         printPlan(r, c.runtime.info());
@@ -365,14 +367,14 @@ int status(const QStringList &args) {
         out() << Qt::flush;
         return 0;
     }
-    const ProjectUsage *p = r.find(QDir(directory).absolutePath());
+    const ProjectUsage *p = r.find(toStd(QDir(directory).absolutePath()));
     if (!p)
-        p = r.find(projectPath(c.runtime.provider().projects(), directory));
+        p = r.find(toStd(projectPath(c.runtime.provider().projects(), directory)));
     if (json) {
-        QJsonObject o = r.windowsJson();
+        QJsonObject o = windowsJson(r);
         o.insert("directory", QDir(directory).absolutePath());
         o.insert("account", accountJson(r.account));
-        o.insert("project", p ? r.projectJson(*p) : QJsonValue());
+        o.insert("project", p ? projectJson(r, *p) : QJsonValue());
         printJson(o);
         return 0;
     }
@@ -755,7 +757,8 @@ int calibration(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
-    c.runtime.budgets().load(c.budgets);
+    // An unreadable budgets file leaves the defaults; the calibration doesn't need it.
+    static_cast<void>(c.runtime.budgets().load(c.budgets));
     c.runtime.sync().importReadings();
     const QString account = accountArg(c.runtime.provider().accounts(), args);
     if (args.contains("--check"))
@@ -807,12 +810,12 @@ int statusLine() {
                 s += dim + "/" + pct(u.budget) + reset;
             return s + dim + " " + label + reset;
         };
-        line += p->name;
+        line += toQt(p->name);
         // A window that only counts some models shows only where it's
         // budgeted; it would crowd every other project's line.
         for (const WindowState &w : r.windows)
             if (p->listsCompactly(w))
-                line += (w.spec.primary ? " " : "  ") + part(p->usage(toQt(w.spec.id)), toQt(w.spec.shortLabel));
+                line += (w.spec.primary ? " " : "  ") + part(p->usage(w.spec.id), toQt(w.spec.shortLabel));
     }
     if (r.primary().current >= 0) {
         line += dim + "  · plan";
@@ -823,7 +826,7 @@ int statusLine() {
     // The reserve: held back (dim), near, or reached; the project's own
     // standing says whether it is blocked by it or may use it.
     for (const WindowState *w : r.shownWindows()) {
-        const QString state = w->reserveState();
+        const QString state = toQt(w->reserveState());
         if (state == "none")
             continue;
         const bool user = p != nullptr && p->reserveUser;

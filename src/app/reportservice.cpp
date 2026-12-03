@@ -5,6 +5,7 @@
 #include "domain/window.h"
 #include "qtstd.h"
 
+#include <string_view>
 #include <QJsonDocument>
 #include <QSet>
 #include <algorithm>
@@ -372,7 +373,7 @@ Report startReport(const BuildContext &ctx) {
         WindowState state;
         state.spec = spec;
         state.spec.primary = spec.id == ctx.primaryId;
-        report.windows.append(state);
+        report.windows.push_back(state);
     }
     return report;
 }
@@ -382,7 +383,7 @@ void addTotals(const BuildContext &ctx, Projects &projects) {
         // A merged project's history counts under the project it was merged into.
         const QString path = ctx.budgets.resolve(toQt(t.project));
         ProjectUsage &p = projects[path];
-        p.path = path;
+        p.path = toStd(path);
         p.total += t.tokens;
         p.lastActive = std::max(p.lastActive, t.lastActive);
     }
@@ -398,7 +399,7 @@ void addKnownProjects(const Budgets &budgets, Projects &projects) {
     for (const QString &path : std::as_const(known)) {
         const QString root = budgets.resolve(path);
         if (!projects.contains(root))
-            projects[root].path = root;
+            projects[root].path = toStd(root);
     }
 }
 
@@ -409,10 +410,10 @@ void addDirectories(const BuildContext &ctx, Projects &projects) {
         const auto covers = [&](const QString &path) { return directory == path || directory.startsWith(path + "/"); };
         const QStringList merged = ctx.budgets.merges().keys();
         const bool inside =
-            std::any_of(projects.begin(), projects.end(), [&](const ProjectUsage &p) { return covers(p.path); })
+            std::any_of(projects.begin(), projects.end(), [&](const ProjectUsage &p) { return covers(toQt(p.path)); })
             || std::any_of(merged.begin(), merged.end(), covers);
         if (!inside)
-            projects[directory].path = directory;
+            projects[directory].path = toStd(directory);
     }
 }
 
@@ -424,8 +425,9 @@ Projects collectProjects(const BuildContext &ctx) {
     for (auto it = projects.begin(); it != projects.end(); ++it) {
         it->reserveUser = ctx.budgets.isReserveUser(it.key());
         it->renamed = !ctx.budgets.name(it.key()).isEmpty();
-        it->name = it->renamed ? ctx.budgets.name(it.key()) : ctx.names.displayName(it.key());
-        it->merged = ctx.budgets.mergedInto(it.key());
+        it->name = toStd(it->renamed ? ctx.budgets.name(it.key()) : ctx.names.displayName(it.key()));
+        for (const QString &merged : ctx.budgets.mergedInto(it.key()))
+            it->merged.push_back(toStd(merged));
     }
     return projects;
 }
@@ -476,9 +478,9 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         if (r.ts > w.readingAt)
             t.sinceReading += pct;
         ProjectUsage &p = projects[r.project];
-        p.windows[toQt(w.spec.id)].tokens += r.tokens;
+        p.windows[w.spec.id].tokens += r.tokens;
         if (w.spec.primary)
-            p.primaryByModel[r.model] += r.tokens;
+            p.primaryByModel[toStd(r.model)] += r.tokens;
     }
     return t;
 }
@@ -535,7 +537,7 @@ void applyReserve(const BuildContext &ctx, WindowState &w) {
     w.reserve = reserve.effective(toQt(w.spec.id), ctx.primaryId);
     if (reserve.follows(toQt(w.spec.id), ctx.primaryId)) {
         if (w.available())
-            w.reserveFollows = ctx.primaryId;
+            w.reserveFollows = toStd(ctx.primaryId);
         else
             w.reserve = -1;
     }
@@ -550,7 +552,7 @@ void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &p
     if (b.follows(toQt(w.spec.id), ctx.primaryId)) {
         // A followed share holds only where the account has the window.
         if (w.available())
-            u.budgetFollows = ctx.primaryId;
+            u.budgetFollows = toStd(ctx.primaryId);
         else
             u.budget = -1;
     }
@@ -580,14 +582,14 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     const Tally &t = d.tally;
     const WindowShares *held = d.held;
     const double scale = d.scale;
-    const QString reserveState = w.reserveState();
+    const std::string_view reserveState = w.reserveState();
     double given = 0;
     for (auto it = projects.begin(); it != projects.end(); ++it) {
-        WindowUsage &u = it->windows[toQt(w.spec.id)];
+        WindowUsage &u = it->windows[w.spec.id];
         u.percent = held ? heldPercent(ctx.budgets, *held, it.key())
                          : (scale < 0 ? -1 : valueOf(t.estimate, toStd(it.key())) * scale);
         if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
-            u.reserve = reserveState == "ok" ? QString() : reserveState;
+            u.reserve = reserveState == "ok" ? std::string() : std::string(reserveState);
             u.reserveRoom = std::max(0.0, w.reserveLine() - w.current);
         }
         given += std::max(0.0, u.percent);
@@ -617,7 +619,7 @@ void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
     }
 }
 
-void sortProjects(Report &report, const QString &primary) {
+void sortProjects(Report &report, const std::string &primary) {
     std::sort(report.projects.begin(), report.projects.end(), [&](const ProjectUsage &a, const ProjectUsage &b) {
         // Share of the plan first (it weighs models by price); raw cost when
         // there is no reading to share out yet.
@@ -627,7 +629,9 @@ void sortProjects(Report &report, const QString &primary) {
             return x.percent > y.percent;
         if (x.tokens.units() != y.tokens.units())
             return x.tokens.units() > y.tokens.units();
-        return a.lastActive > b.lastActive;
+        if (a.lastActive != b.lastActive)
+            return a.lastActive > b.lastActive;
+        return a.path < b.path;  // a stable order for projects that tie
     });
 }
 }
@@ -650,10 +654,11 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     // chain resolves in one step.
     const auto links = budgets.merges();
     for (auto it = links.begin(); it != links.end(); ++it)
-        report.merges.insert(it.key(), budgets.resolve(it.key()));
+        report.merges.insert_or_assign(toStd(it.key()), toStd(budgets.resolve(it.key())));
     for (WindowState &window : report.windows)
         buildWindow(ctx, window, projects);
-    report.projects = projects.values().toVector();
-    sortProjects(report, ctx.primaryId);
+    for (const ProjectUsage &project : std::as_const(projects))
+        report.projects.push_back(project);
+    sortProjects(report, toStd(ctx.primaryId));
     return report;
 }

@@ -97,9 +97,9 @@ WeekTally tallyRows(WeekReport &report, const QVector<Row> &rows, const WindowSp
     WeekTally t;
     for (const Row &r : rows) {
         WeekProject &p = t.projects[r.project];
-        p.path = r.project;
+        p.path = toStd(r.project);
         p.tokens += r.tokens;
-        p.byModel[r.model] += r.tokens;
+        p.byModel[toStd(r.model)] += r.tokens;
         report.tokens += r.tokens;
         if (!window.counts(toStd(r.family)))
             continue;
@@ -132,17 +132,19 @@ double splitPercent(WeekReport &report, double local) {
 void nameAndScale(WeekTally &tally, const Budgets &budgets, const ProjectNames &names, double scale,
                   std::int64_t totalTokens) {
     for (auto it = tally.projects.begin(); it != tally.projects.end(); ++it) {
-        it->name = budgets.name(it.key());
-        if (it->name.isEmpty())
-            it->name = names.displayName(it.key());
-        it->merged = budgets.mergedInto(it.key());
+        QString name = budgets.name(it.key());
+        if (name.isEmpty())
+            name = names.displayName(it.key());
+        it->name = toStd(name);
+        for (const QString &merged : budgets.mergedInto(it.key()))
+            it->merged.push_back(toStd(merged));
         it->percent = scale < 0 ? -1 : tally.estimate.value(it.key()) * scale;
         it->tokenShare =
             totalTokens > 0 ? 100.0 * static_cast<double>(it->tokens.total()) / static_cast<double>(totalTokens) : 0;
     }
 }
 
-void sortProjects(QVector<WeekProject> &projects) {
+void sortProjects(std::vector<WeekProject> &projects) {
     std::sort(projects.begin(), projects.end(), [](const WeekProject &a, const WeekProject &b) {
         if (a.percent != b.percent)
             return a.percent > b.percent;
@@ -160,7 +162,7 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     report.window = window;
     report.window.primary = true;
     if (window.reset != WindowSpec::Reset::Scheduled) {
-        report.error = toQt(window.name()) + " has no schedule of its own, so it has no weeks to step back through.";
+        report.error = window.name() + " has no schedule of its own, so it has no weeks to step back through.";
         return report;
     }
     const QString account = query.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : query.account;
@@ -199,7 +201,8 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     WeekTally tally = tallyRows(report, rows, window, fit, m_provider.info().prices);
     const double scale = splitPercent(report, tally.local);
     nameAndScale(tally, budgets, m_names, scale, report.tokens.total());
-    report.projects = tally.projects.values().toVector();
+    for (const WeekProject &project : std::as_const(tally.projects))
+        report.projects.push_back(project);
     sortProjects(report.projects);
     return report;
 }
