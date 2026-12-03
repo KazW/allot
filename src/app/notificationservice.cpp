@@ -1,5 +1,7 @@
 #include "app/notificationservice.h"
 
+#include "domain/contract.h"
+
 #include <string>
 #include <string_view>
 
@@ -32,6 +34,8 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                 if (state != "near" && state != "over")
                     continue;
                 const int level = state == "over" ? 2 : 1;
+                // The state is only near or over for a window with a budget and an estimate.
+                ALLOT_EXPECT(usage.budget >= 0 && usage.percent >= 0);
                 if (!m_log.firstTime(
                         {account.id + ":" + p.path, window.spec.id, window.resetsAt, level, m_provider.info().id}))
                     continue;

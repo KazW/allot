@@ -1,4 +1,7 @@
 #include "app/syncservice.h"
+
+#include "domain/contract.h"
+
 #include <cstdint>
 #include <string>
 
@@ -7,6 +10,9 @@ UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.p
 // Everything a provider's source finds is stored as that provider's.
 BatchSink SyncService::sink() {
     return [this](const ScanBatch &found) {
+        // A source leaves the provider to this service, and a provider has an id.
+        ALLOT_EXPECT(found.provider.empty() || found.provider == m_provider.info().id);
+        ALLOT_EXPECT(!m_provider.info().id.empty());
         ScanBatch batch = found;
         batch.provider = m_provider.info().id;
         for (Reading &reading : batch.readings)
