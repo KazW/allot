@@ -7,7 +7,9 @@
 #include <QByteArray>
 #include <QFile>
 #include <QString>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 // Reads agy's transcripts (<brain>/<conversation>/.system_generated/logs/
@@ -38,6 +40,13 @@ class AgyScanner : public UsageSource {
         QByteArray last;
         QString model;
     };
+    // The project a scan has charged a conversation to so far.
+    struct Charge {
+        std::string project;
+        bool asked = false;  // the summaries were consulted (or the cursor already knew)
+    };
+    std::optional<std::map<std::string, std::string>> attribute(ScanBatch &batch, const QString &conversation,
+                                                                Charge &charge, UsageCursor &cursor);
     // Reads lines until a batch is full or the file has no more complete ones.
     static ScanBatch readBatch(QFile &file, const QString &conversation, Position &at);
     // Hands a batch over, then the checksum of its last line; false when refused.

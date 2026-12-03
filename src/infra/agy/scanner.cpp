@@ -235,6 +235,30 @@ bool AgyScanner::store(const ScanBatch &batch, const QByteArray &last, UsageCurs
     return true;
 }
 
+// Charges a batch's responses to the conversation's project: what the cursor
+// knows, else what the summaries say now (asked once per scan). A conversation
+// whose row isn't there yet is charged to a stand-in that the link replaces
+// when it is. Returns the cursor's projects as they were when this batch
+// added a link, to put back if the batch is refused.
+std::optional<std::map<std::string, std::string>> AgyScanner::attribute(ScanBatch &batch, const QString &conversation,
+                                                                        Charge &charge, UsageCursor &cursor) {
+    const std::string folder = toStd(conversation);
+    std::optional<std::map<std::string, std::string>> before;
+    if (!charge.asked) {
+        charge.asked = true;
+        const QString found = projectOf(conversation);
+        if (!found.isEmpty()) {
+            charge.project = toStd(found);
+            before = cursor.projects;
+            cursor.projects.insert_or_assign(folder, charge.project);
+            batch.projects.push_back({folder, charge.project, "agy:" + folder});
+        }
+    }
+    for (Message &m : batch.messages)
+        m.project = charge.project.empty() ? "agy:" + folder : charge.project;
+    return before;
+}
+
 ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const QFileInfo info(toQt(unit));
@@ -254,34 +278,18 @@ ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, co
         return result;
 
     const QString conversation = conversationOf(path);
-    const std::string folder = toStd(conversation);
-    // The project: what the cursor knows, else what the summaries say now. A
-    // conversation whose row isn't there yet is charged to a stand-in that the
-    // link replaces when it is.
-    const auto known = cursor.projects.find(folder);
-    std::string project = known != cursor.projects.end() ? known->second : std::string();
-    bool resolved = !project.empty();
+    const auto known = cursor.projects.find(toStd(conversation));
+    Charge charge{known != cursor.projects.end() ? known->second : std::string(), known != cursor.projects.end()};
     std::int64_t consumed = offset;
     while (true) {
         ScanBatch batch = readBatch(file, conversation, at);
         if (batch.offset == consumed)
             break;  // nothing consumed
-        std::optional<std::map<std::string, std::string>> projectsBefore;
-        if (!resolved) {
-            resolved = true;  // asked once per scan
-            const QString found = projectOf(conversation);
-            if (!found.isEmpty()) {
-                project = toStd(found);
-                projectsBefore = cursor.projects;
-                cursor.projects.insert_or_assign(folder, project);
-                batch.projects.push_back({folder, project, "agy:" + folder});
-            }
-        }
-        for (Message &m : batch.messages)
-            m.project = project.empty() ? "agy:" + folder : project;
+        const std::optional<std::map<std::string, std::string>> projectsBefore =
+            attribute(batch, conversation, charge, cursor);
         if (!store(batch, at.last, cursor, sink, result)) {
             if (projectsBefore)
-                cursor.projects = std::move(*projectsBefore);
+                cursor.projects = *projectsBefore;
             result.failed = true;
             return result;
         }

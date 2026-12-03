@@ -413,7 +413,7 @@ accounts are out of scope (section 6).
 
 Outside the folder:
 
-- **`core.pri`**: add the new sources. **`runtime.*`**: build `AgyProvider` in
+- **`edges.pri`**: add the new sources. **`runtime.*`**: build `AgyProvider` in
   `providers()`.
 - **Runtime serves one provider.** `Runtime` exposes `provider()`, `info()`
   and every service as "the first provider's", the CLI's `status`, `budget`
