@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "qtstd.h"
 #include "qtjson.h"
+#include "reportjson.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -121,9 +122,9 @@ void Backend::refresh() {
             return {{"error", toQt(loaded.error)}};
         if (weekIndex < 0) {
             const WeekReport past = runtime.weeks().build(budgets, {selected, {weekIndex, 0}});
-            return past.ok() ? QJsonObject{{"past", past.toJson()}} : QJsonObject{{"error", past.error}};
+            return past.ok() ? QJsonObject{{"past", weekReportJson(past)}} : QJsonObject{{"error", toQt(past.error)}};
         }
-        return runtime.reports().build(budgets, {selected}).toJson();
+        return reportJson(runtime.reports().build(budgets, {selected}));
     }));
     refreshIntegration();
 }
@@ -238,9 +239,9 @@ QVariantMap Backend::provider() const {
 }
 
 void Backend::refreshIntegration() {
-    const QVariantMap setup = m_runtime.provider().integration().status().toJson().toVariantMap();
-    if (setup != m_integration) {
-        m_integration = setup;
+    const QVariantMap current = setupStatusJson(m_runtime.provider().integration().status()).toVariantMap();
+    if (current != m_integration) {
+        m_integration = current;
         Q_EMIT integrationChanged();
     }
 }
@@ -363,9 +364,9 @@ void Backend::redo() {
 
 void Backend::connectAgent() {
     const SetupResult result =
-        m_runtime.provider().integration().connect({QCoreApplication::applicationFilePath(), false});
+        m_runtime.provider().integration().connect({toStd(QCoreApplication::applicationFilePath()), false});
     if (!result.ok())
-        setProblem(result.error);
+        setProblem(toQt(result.error));
     else
         Q_EMIT message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
                            .arg(m_runtime.info().name));

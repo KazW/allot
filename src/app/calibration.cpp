@@ -6,8 +6,11 @@
 
 #include <QJsonArray>
 #include <QSet>
+#include <string>
+#include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <numeric>
 
@@ -90,23 +93,23 @@ QVector<Step> steps(QVector<Reading> readings, double minStep, std::int64_t wind
 namespace {
 // Each family's cost between two times, from running totals.
 struct Usage {
-    QStringList families;
+    std::vector<std::string> families;  // sorted, each once
     QVector<std::int64_t> times;
     QVector<QVector<double>> cumulative;
     const Prices &m_prices;
 
     Usage(const QVector<Sample> &samples, const Prices &prices) : m_prices(prices) {
         for (const auto &s : samples)
-            if (!families.contains(s.family))
-                families.append(s.family);
-        families.sort();
-        cumulative.resize(families.size());
-        QVector<double> running(families.size(), 0);
+            if (std::find(families.begin(), families.end(), s.family) == families.end())
+                families.push_back(s.family);
+        std::sort(families.begin(), families.end());
+        cumulative.resize(static_cast<qsizetype>(families.size()));
+        QVector<double> running(static_cast<qsizetype>(families.size()), 0);
         times.reserve(samples.size());
         for (const auto &s : samples) {
-            running[families.indexOf(s.family)] += s.units;
+            running[std::find(families.begin(), families.end(), s.family) - families.begin()] += s.units;
             times.append(s.ts);
-            for (int f = 0; f < families.size(); ++f)
+            for (int f = 0; f < static_cast<int>(families.size()); ++f)
                 cumulative[f].append(running[f]);
         }
     }
@@ -122,8 +125,10 @@ struct Usage {
     // pin down the scale, and what it can't explain is usage elsewhere.
     [[nodiscard]] QVector<double> row(const Step &s) const {
         double weighted = 0;
-        for (int f = 0; f < families.size(); ++f)
-            weighted += m_prices.of(toStd(families[f])) * (at(s.to, f) - at(s.from, f));
+        for (std::size_t f = 0; f < families.size(); ++f) {
+            const int column = static_cast<int>(f);
+            weighted += m_prices.of(families[f]) * (at(s.to, column) - at(s.from, column));
+        }
         return {weighted / 1e6};
     }
 };
@@ -209,7 +214,7 @@ QVector<Check> crossValidate(const WindowSpec &window, const Prices &prices, con
 Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &readings,
         const QVector<Sample> &samples, double minStep) {
     Fit result;
-    result.window = toQt(window.id);
+    result.window = window.id;
     const Usage usage(samples, prices);
 
     // Only the latest window's steps: the allotment changes between weeks.
@@ -238,7 +243,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
     result.intervals = kept;
     const double scale = x.value(0) / 1e6;
     for (const auto &family : usage.families)
-        result.perUnit.insert(family, scale * prices.of(toStd(family)));
+        result.perUnit.insert_or_assign(family, scale * prices.of(family));
     // One step already fixes the scale (the week so far: 0% at the reset to
     // the latest reading); "calibrated" means enough steps to also confirm
     // the rate held and to tell usage elsewhere apart.
@@ -248,7 +253,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const QVector<Reading> &
         // fit takes over; the report scales them to the official percentage.
         result.perUnit.clear();
         for (const auto &family : usage.families)
-            result.perUnit.insert(family, prices.of(toStd(family)));
+            result.perUnit.insert_or_assign(family, prices.of(family));
     }
     return result;
 }

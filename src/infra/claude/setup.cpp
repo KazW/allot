@@ -119,21 +119,23 @@ SetupStatus ClaudeSetup::status() const {
     const bool mcp = accountsWithoutMcp().isEmpty();
 
     SetupStatus s;
-    s.parts.append({"mcp", "MCP server", mcp ? "registered (user scope)" : "not registered", mcp, false, {}});
-    s.parts.append({"hook", "Budget hook", hook ? "installed" : "not installed", hook, false, {}});
-    s.parts.append({"statusLine", "Status line",
-                    ours              ? "allot"
-                    : other.isEmpty() ? "none"
-                                      : "another: " + other,
-                    ours, true, other});
+    s.parts.push_back({"mcp", "MCP server", mcp ? "registered (user scope)" : "not registered", mcp, false, {}});
+    s.parts.push_back({"hook", "Budget hook", hook ? "installed" : "not installed", hook, false, {}});
+    s.parts.push_back({"statusLine", "Status line",
+                       ours              ? "allot"
+                       : other.isEmpty() ? "none"
+                                         : toStd("another: " + other),
+                       ours, true, toStd(other)});
     return s;
 }
 
-SessionEvent ClaudeSetup::sessionEvent(const QJsonObject &payload) const { return ClaudeHook::parse(payload); }
+SessionEvent ClaudeSetup::sessionEvent(const std::string &payload) const {
+    return ClaudeHook::parse(QJsonDocument::fromJson(QByteArray::fromStdString(payload)).object());
+}
 
 namespace {
 bool partDone(const SetupStatus &status, const char *id) {
-    const SetupPart *part = status.part(QLatin1String(id));
+    const SetupPart *part = status.part(id);
     return part != nullptr && part->done;
 }
 
@@ -141,10 +143,10 @@ bool setUp(const ClaudeSetup &claude, const QString &binary, bool replaceStatusL
            QStringList *done) {
     const SetupStatus before = claude.status();
     const SetupPart *foreign = before.part("statusLine");
-    if (foreign && !foreign->other.isEmpty() && !replaceStatusLine) {
+    if (foreign && !foreign->other.empty() && !replaceStatusLine) {
         *error = QStringLiteral("Claude Code already has a status line (%1). allot reads the plan's usage through "
                                 "its own, so run `allot claude setup --replace-statusline` to swap it")
-                     .arg(foreign->other);
+                     .arg(toQt(foreign->other));
         return false;
     }
 
@@ -239,18 +241,30 @@ bool takeDown(const ClaudeSetup &claude, QString *error, QStringList *done) {
 }
 }
 
-SetupResult ClaudeSetup::connect(const SetupRequest &request) {
+namespace {
+SetupResult resultOf(bool ok, const QString &error, const QStringList &done) {
     SetupResult result;
-    if (!setUp(*this, request.binary, request.replaceExisting, &result.error, &result.done))
+    if (!ok) {
+        // A failure always says why, so that an empty error means success.
+        result.error = toStd(error.isEmpty() ? QStringLiteral("Setup failed") : error);
         return result;
-    result.error.clear();
+    }
+    for (const QString &line : done)
+        result.done.push_back(toStd(line));
     return result;
+}
+}
+
+SetupResult ClaudeSetup::connect(const SetupRequest &request) {
+    QString error;
+    QStringList done;
+    const bool ok = setUp(*this, toQt(request.binary), request.replaceExisting, &error, &done);
+    return resultOf(ok, error, done);
 }
 
 SetupResult ClaudeSetup::disconnect() {
-    SetupResult result;
-    if (!takeDown(*this, &result.error, &result.done))
-        return result;
-    result.error.clear();
-    return result;
+    QString error;
+    QStringList done;
+    const bool ok = takeDown(*this, &error, &done);
+    return resultOf(ok, error, done);
 }

@@ -71,6 +71,7 @@ HEADERS += \
     $$PWD/src/runtime.h \
     $$PWD/src/qtstd.h \
     $$PWD/src/qtjson.h \
+    $$PWD/src/reportjson.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
     $$PWD/src/mcp/mcpserver.h \
@@ -90,7 +91,6 @@ SOURCES += \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/domain/report.cpp \
     $$PWD/src/domain/week.cpp \
-    $$PWD/src/domain/week_report.cpp \
     $$PWD/src/app/weekservice.cpp \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/app/calibration.cpp \
@@ -115,6 +115,7 @@ SOURCES += \
     $$PWD/src/infra/claude/plan.cpp \
     $$PWD/src/infra/claude/paths.cpp \
     $$PWD/src/domain/integration.cpp \
+    $$PWD/src/reportjson.cpp \
     $$PWD/src/runtime.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \

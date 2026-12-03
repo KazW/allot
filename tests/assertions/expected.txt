@@ -1,0 +1,12 @@
+inlineHeader 6 1
+urlInString 6 0
+rawString 6 0
+blockBesideCode 4 0
+onlyComments 1 0
+braceLines 1 0
+macros 6 2
+expectInText 5 0
+lambdas 6 2
+multiLine 7 0
+oneLine 1 0
+sameLine 4 0

@@ -4,6 +4,7 @@
 // ended and what it wrote to stderr. The assertion tests use it: a violated
 // ALLOT_EXPECT aborts the process, so it can't be checked in-process.
 
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -12,6 +13,14 @@
 #include <csignal>
 #include <cstdlib>
 #include <string>
+
+// An expected abort must leave no core. With a piped core_pattern (systemd-coredump) the kernel
+// ignores RLIMIT_CORE (core(5)), so only making the process non-dumpable stops the dump.
+inline void forbidCore() {
+    const rlimit noCore{0, 0};
+    setrlimit(RLIMIT_CORE, &noCore);
+    prctl(PR_SET_DUMPABLE, 0);
+}
 
 struct Death {
     bool aborted = false;      // the child ended on SIGABRT
@@ -27,8 +36,7 @@ Death runForDeath(const Fn &fn) {
         return death;
     const pid_t pid = fork();
     if (pid == 0) {
-        const rlimit noCore{0, 0};  // an expected abort leaves no core file
-        setrlimit(RLIMIT_CORE, &noCore);
+        forbidCore();
         dup2(fds.at(1), STDERR_FILENO);
         close(fds.at(0));
         close(fds.at(1));

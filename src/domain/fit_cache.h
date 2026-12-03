@@ -3,8 +3,8 @@
 #include "domain/fit.h"
 #include "domain/shares.h"
 
-#include <QString>
 #include <cstdint>
+#include <string>
 
 // A fit and when it was made.
 struct CachedFit {
@@ -24,14 +24,14 @@ class FitCache {
     FitCache(FitCache &&) = delete;
     FitCache &operator=(FitCache &&) = delete;
     virtual ~FitCache() = default;
-    [[nodiscard]] virtual CachedFit load(const QString &provider, const QString &account,
-                                         const QString &window) const = 0;
-    virtual void save(const QString &provider, const QString &account, const QString &window,
+    [[nodiscard]] virtual CachedFit load(const std::string &provider, const std::string &account,
+                                         const std::string &window) const = 0;
+    virtual void save(const std::string &provider, const std::string &account, const std::string &window,
                       const CachedFit &cached) = 0;
     // The shares last given in a window; empty (start 0) when there are none,
     // and marked failed when the store couldn't be read.
-    [[nodiscard]] virtual WindowShares loadShares(const QString &provider, const QString &account,
-                                                  const QString &window) const = 0;
+    [[nodiscard]] virtual WindowShares loadShares(const std::string &provider, const std::string &account,
+                                                  const std::string &window) const = 0;
     // Saves shares, merged with what is stored when the window is the same: a
     // share never falls. `reading` is the plan's reading the shares were
     // worked out against (-1 for none); what they would add to the stored
@@ -41,6 +41,6 @@ class FitCache {
     // should report instead of its own. A window older than the stored one is
     // a stale writer's: it is dropped and `shares` comes back. `failed` is set
     // on the result when the store couldn't save.
-    virtual WindowShares saveShares(const QString &provider, const QString &account, const QString &window,
+    virtual WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                                     const WindowShares &shares, double reading = -1) = 0;
 };

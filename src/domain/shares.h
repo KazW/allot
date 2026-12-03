@@ -1,26 +1,24 @@
 #pragma once
 
 #include <algorithm>
-
-#include <QHash>
-#include <QString>
 #include <cstdint>
-#include <numeric>
+#include <map>
+#include <string>
 
 // What one project had been given of a window the last time a report was
 // built, and the usage that share was worked out from. A window's tokens only
 // grow, so a share only grows: later reports keep it and add the cost of what
 // came after.
 struct ProjectShare {
-    double percent = 0;              // of the plan's window
-    QHash<QString, double> counted;  // cost units counted into it, by model family
+    double percent = 0;                     // of the plan's window
+    std::map<std::string, double> counted;  // cost units counted into it, by model family
     bool operator==(const ProjectShare &other) const { return percent == other.percent && counted == other.counted; }
 };
 
 // The shares of one window of one account, for one run of that window.
 struct WindowShares {
     std::int64_t start = 0;  // ms since epoch; the window these shares are of
-    QHash<QString, ProjectShare> projects;
+    std::map<std::string, ProjectShare> projects;
     // Set by a store that couldn't read them; not part of the shares.
     bool failed = false;
     bool operator==(const WindowShares &other) const { return start == other.start && projects == other.projects; }
@@ -33,17 +31,23 @@ struct WindowShares {
 // the reading. So only the growth is cut back, evenly, to the room that is
 // left now. Nothing falls below its stored value. Returns the percentages to
 // merge in, by project.
-inline QHash<QString, double> roomedPercents(const WindowShares &stored, const WindowShares &incoming, double reading) {
-    const double held = std::accumulate(stored.projects.cbegin(), stored.projects.cend(), 0.0,
-                                        [](double sum, const ProjectShare &p) { return sum + p.percent; });
+inline std::map<std::string, double> roomedPercents(const WindowShares &stored, const WindowShares &incoming,
+                                                    double reading) {
+    const auto storedPercent = [&stored](const std::string &project) {
+        const auto found = stored.projects.find(project);
+        return found != stored.projects.end() ? found->second.percent : 0.0;
+    };
+    double held = 0;
+    for (const auto &[project, share] : stored.projects)
+        held += share.percent;
     double growth = 0;
-    for (auto it = incoming.projects.begin(); it != incoming.projects.end(); ++it)
-        growth += std::max(0.0, it->percent - stored.projects.value(it.key()).percent);
+    for (const auto &[project, share] : incoming.projects)
+        growth += std::max(0.0, share.percent - storedPercent(project));
     const double factor = reading < 0 || growth <= 0 ? 1.0 : std::min(1.0, std::max(0.0, reading - held) / growth);
-    QHash<QString, double> out;
-    for (auto it = incoming.projects.begin(); it != incoming.projects.end(); ++it) {
-        const double have = stored.projects.value(it.key()).percent;
-        out.insert(it.key(), have + (std::max(0.0, it->percent - have) * factor));
+    std::map<std::string, double> out;
+    for (const auto &[project, share] : incoming.projects) {
+        const double have = storedPercent(project);
+        out.insert_or_assign(project, have + (std::max(0.0, share.percent - have) * factor));
     }
     return out;
 }

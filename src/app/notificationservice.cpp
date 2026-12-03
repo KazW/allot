@@ -1,6 +1,7 @@
 #include "app/notificationservice.h"
 #include "qtstd.h"
 
+#include <string_view>
 #include <QCoreApplication>
 
 namespace {
@@ -14,7 +15,7 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
         const Report report = m_reports.build(budgets, {toQt(account.id), true});
         // The plan-wide reserve, once per window run and level, like a budget.
         for (const WindowState &window : report.windows) {
-            const QString state = window.reserveState();
+            const std::string_view state = window.reserveState();
             if (state != "near" && state != "reached")
                 continue;
             const int level = state == "reached" ? 2 : 1;
@@ -35,13 +36,13 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
         }
         for (const auto &p : report.projects) {
             for (const WindowState &window : report.windows) {
-                const WindowUsage usage = p.usage(toQt(window.spec.id));
-                const QString state = usage.budgetState();
+                const WindowUsage usage = p.usage(window.spec.id);
+                const std::string_view state = usage.budgetState();
                 if (state != "near" && state != "over")
                     continue;
                 const int level = state == "over" ? 2 : 1;
-                if (!m_log.firstTime({account.id + ":" + toStd(p.path), window.spec.id, window.resetsAt, level,
-                                      m_provider.info().id}))
+                if (!m_log.firstTime(
+                        {account.id + ":" + p.path, window.spec.id, window.resetsAt, level, m_provider.info().id}))
                     continue;
                 const QString which = QCoreApplication::translate("Daemon", qPrintable(toQt(window.spec.name())));
                 // A project the default budget holds has none of its own: say so.
@@ -49,10 +50,10 @@ int NotificationService::notifyBudgets(const Budgets &budgets) {
                     usage.budgetDefault
                         ? (level == 2 ? QCoreApplication::translate("Daemon", "%1 is over the default %2 budget")
                                       : QCoreApplication::translate("Daemon", "%1 is near the default %2 budget"))
-                              .arg(p.name, which)
+                              .arg(toQt(p.name), which)
                         : (level == 2 ? QCoreApplication::translate("Daemon", "%1 is over its %2 budget")
                                       : QCoreApplication::translate("Daemon", "%1 is near its %2 budget"))
-                              .arg(p.name, which);
+                              .arg(toQt(p.name), which);
                 const QString body = QCoreApplication::translate("Daemon", "~%1 of the plan used, budget %2")
                                          .arg(percent(usage.percent), percent(usage.budget));
                 m_notifier.notify({toStd(title), toStd(body), level == 2});
