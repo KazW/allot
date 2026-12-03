@@ -2,10 +2,14 @@
 
 #include "app/attribution.h"
 #include "app/calibration.h"
+#include "domain/contract.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
+#include <set>
+#include <string>
 
 namespace {
 constexpr std::int64_t Day = 24LL * 3600 * 1000;
@@ -41,6 +45,8 @@ struct AccountScope {
 // The week's responses from this account, each under the project it counts for now.
 std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, Weeks::Span span,
                           const Budgets &budgets) {
+    // A week runs from one reset to the next.
+    ALLOT_EXPECT(span.start < span.end);
     std::vector<Row> rows;
     const auto messages = reader.messages(scope.provider, span.start);
     rows.reserve(messages.size());
@@ -50,6 +56,10 @@ std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, 
         rows.push_back({budgets.resolve(m.project), m.family.value_or(""), m.model.value_or(""), m.tokens,
                         m.tokens.units(), m.ts});
     }
+    // Rows are only left out, and every one falls in the week.
+    ALLOT_EXPECT(rows.size() <= messages.size());
+    ALLOT_EXPECT(std::all_of(rows.cbegin(), rows.cend(),
+                             [&span](const Row &r) { return r.ts >= span.start && r.ts < span.end; }));
     return rows;
 }
 
@@ -58,6 +68,8 @@ std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, 
 // lower header.
 std::vector<Reading> weekReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
                                   Weeks::Span span) {
+    ALLOT_EXPECT(span.start < span.end);
+    ALLOT_EXPECT(!window.id.empty());
     std::vector<Reading> readings;
     ReadingQuery wanted;
     wanted.provider = scope.provider;
@@ -76,6 +88,7 @@ std::vector<Reading> weekReadings(const UsageReader &reader, const AccountScope 
         if (owner == scope.account)
             readings.push_back(r);
     }
+    ALLOT_EXPECT(readings.size() <= rList.size());
     return readings;
 }
 
@@ -97,6 +110,8 @@ struct WeekTally {
 
 WeekTally tallyRows(WeekReport &report, const std::vector<Row> &rows, const WindowSpec &window, const Fit &fit,
                     const Prices &prices) {
+    // Tallied once, before any project is added to the report.
+    ALLOT_EXPECT(report.projects.empty());
     WeekTally t;
     for (const Row &r : rows) {
         WeekProject &p = t.projects[r.project];
@@ -110,6 +125,9 @@ WeekTally tallyRows(WeekReport &report, const std::vector<Row> &rows, const Wind
         t.estimate[r.project] += pct;
         t.local += pct;
     }
+    // A project for every distinct one of the rows, and an estimate only for those.
+    ALLOT_EXPECT(t.projects.size() <= rows.size());
+    ALLOT_EXPECT(t.estimate.size() <= t.projects.size());
     return t;
 }
 
@@ -117,6 +135,9 @@ WeekTally tallyRows(WeekReport &report, const std::vector<Row> &rows, const Wind
 // returns the factor that scales each project's estimate; -1 when the week
 // has no reading to scale to.
 double splitPercent(WeekReport &report, double local) {
+    // A week with no readings has no level, and the split is made once, from nothing.
+    ALLOT_EXPECT(report.known || report.percent == -1);
+    ALLOT_EXPECT(report.local == 0 && report.elsewhere == 0);
     if (!report.known)
         return -1;
     if (report.calibrated) {
@@ -134,7 +155,11 @@ double splitPercent(WeekReport &report, double local) {
 // Each project's display name, merges, scaled percent and share of the tokens.
 void nameAndScale(WeekTally &tally, const Budgets &budgets, ProjectNames names, double scale,
                   std::int64_t totalTokens) {
+    // Every estimate is of a project listed.
+    ALLOT_EXPECT(std::all_of(tally.estimate.cbegin(), tally.estimate.cend(),
+                             [&tally](const auto &entry) { return tally.projects.count(entry.first) > 0; }));
     for (auto &[path, project] : tally.projects) {
+        ALLOT_EXPECT(project.path == path);
         std::string name = budgets.name(path);
         if (name.empty())
             name = names.displayName(path);
@@ -149,13 +174,19 @@ void nameAndScale(WeekTally &tally, const Budgets &budgets, ProjectNames names, 
 }
 
 void sortProjects(std::vector<WeekProject> &projects) {
-    std::sort(projects.begin(), projects.end(), [](const WeekProject &a, const WeekProject &b) {
+    const auto ranked = [](const WeekProject &a, const WeekProject &b) {
         if (a.percent != b.percent)
             return a.percent > b.percent;
         if (a.tokens.total() != b.tokens.total())
             return a.tokens.total() > b.tokens.total();
         return a.path < b.path;
-    });
+    };
+    std::sort(projects.begin(), projects.end(), ranked);
+    // The path is the last tie-break, so it tells every two projects apart.
+    std::set<std::string> paths;
+    std::transform(projects.cbegin(), projects.cend(), std::inserter(paths, paths.end()),
+                   [](const WeekProject &p) { return p.path; });
+    ALLOT_EXPECT(paths.size() == projects.size());
 }
 }
 
@@ -163,6 +194,8 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     WeekReport report;
     const std::int64_t now = m_clock.now();
     const WindowSpec &window = m_provider.info().primary();
+    // A provider declares a primary window with a length.
+    ALLOT_EXPECT(window.length > 0);
     report.window = window;
     report.window.primary = true;
     if (window.reset != WindowSpec::Reset::Scheduled) {
@@ -208,5 +241,8 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     for (const auto &[path, project] : tally.projects)
         report.projects.push_back(project);
     sortProjects(report.projects);
+    // A successful report names a week.
+    ALLOT_EXPECT(report.error.empty());
+    ALLOT_EXPECT(report.start < report.end);
     return report;
 }
