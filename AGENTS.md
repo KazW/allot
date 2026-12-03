@@ -49,9 +49,14 @@ data. Never run `mise run run`: it opens the window on the user's real data.
   - `infra/`: adapters: `sqlite/` (the store; rows carry a provider column,
     schema migrations by `user_version`), `config/` (budgets.json),
     `notify/` (notify-send), `system/` (the clock), `workspace/` (git
-    worktree layout), `omarchy/` (theme, language), and `claude/` (the one
-    provider so far: its windows and prices, transcripts, accounts, plan
-    record, hook input, `claude` CLI setup).
+    worktree layout), `omarchy/` (theme, language), and one folder per
+    provider: `claude/` (its windows and prices, transcripts, accounts, plan
+    record, hook input, `claude` CLI setup) and `agy/` (Antigravity's `agy`:
+    its transcripts and project links, `agy usage --json` through a cache that
+    only the daemon refreshes, one account; no setup yet, see
+    docs/antigravity.md). `agy` is offered only once `ALLOT_AGY_DIR`
+    (default `~/.gemini`) has its folder or `ALLOT_AGY_BIN` (default `agy` on
+    PATH) can run; the sandbox sets both so it never is.
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
     server, the QML window and its `Backend`). They parse and format; the
     decisions are the services'.
@@ -72,9 +77,13 @@ data. Never run `mise run run`: it opens the window on the user's real data.
   - Adding a provider: write `src/infra/<name>/` implementing `Provider` (its
     `describe()` declares the windows), build it in `Runtime`, and add it to
     `core.pri`. Domain, services and UI don't change. `mise run lint:layers`
-    fails if anything but `runtime.*` includes `infra/claude/`, or if
-    "claude" or "fable" appears (any case, comments too) outside
-    `src/infra/claude`, `runtime.*`, `src/i18n` and the SQLite migration.
+    fails if anything but `runtime.*` includes `infra/claude/` or `infra/agy/`,
+    or if "claude" or "fable" appears (any case, comments too) outside
+    `src/infra/claude`, `src/infra/agy` (whose third-party quota group is the
+    Claude and GPT models), `runtime.*`, `src/i18n` and the SQLite migration,
+    or "agy", "antigravity" or "gemini" (whole words) outside `src/infra/agy`,
+    `runtime.*` and `src/i18n`. A plan that must be asked for (a command) goes
+    behind `PlanSource::refresh()`, which only the daemon calls.
 - `omarchy-plugin/`: the bar widget (Omarchy shell plugin). `Model.js` is
   shared with the window: the segments and colors (the window draws them as a donut itself, in `src/ui/DonutChart.qml`; the bar paints a pie).
 - `tests/`: Qt tests, CLI shell tests (`tests/cli/*.sh`), the bar model test.

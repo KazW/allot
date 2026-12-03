@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
@@ -32,6 +33,13 @@
 #include "domain/week.h"
 #include "death.h"
 #include "fakes.h"
+#include "infra/agy/models.h"
+#include "infra/agy/plan.h"
+#include "infra/agy/projects.h"
+#include "infra/agy/provider.h"
+#include "infra/agy/scanner.h"
+#include "infra/agy/setup.h"
+#include "infra/agy/summaries.h"
 #include "infra/claude/accounts.h"
 #include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
@@ -227,6 +235,131 @@ struct PlanWorld {
         store.stored = {week, day};
     }
 };
+
+// Restores the environment a test changed, even when it fails half way.
+struct EnvGuard {
+    QList<QByteArray> names;
+    void set(const char *name, const QString &value) {
+        qputenv(name, value.toUtf8());
+        names.append(name);
+    }
+    EnvGuard() = default;
+    EnvGuard(const EnvGuard &) = delete;
+    EnvGuard &operator=(const EnvGuard &) = delete;
+    EnvGuard(EnvGuard &&) = delete;
+    EnvGuard &operator=(EnvGuard &&) = delete;
+    ~EnvGuard() {
+        for (const QByteArray &name : std::as_const(names))
+            qunsetenv(name.constData());
+    }
+};
+
+// agy's folders under a temp directory: the brain with a transcript per
+// conversation, and the summaries database that says where each was started.
+struct AgyWorld {
+    QTemporaryDir dir;
+    [[nodiscard]] QString root() const { return dir.filePath("gemini"); }
+    [[nodiscard]] QString brain() const { return root() + "/antigravity-cli/brain"; }
+    [[nodiscard]] QString summaries() const { return root() + "/antigravity-cli/conversation_summaries.db"; }
+    [[nodiscard]] QString transcript(const QString &conversation) const {
+        return brain() + "/" + conversation + "/.system_generated/logs/transcript.jsonl";
+    }
+    void summary(const QString &conversation, const QString &workspaceUris, const QString &parent = {}) const {
+        QDir().mkpath(QFileInfo(summaries()).absolutePath());
+        const QString name = "agy-fixture-" + conversation;
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(summaries());
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS conversation_summaries(conversation_id TEXT PRIMARY KEY, "
+                           "workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER)"));
+            q.prepare("INSERT OR REPLACE INTO conversation_summaries VALUES(?, ?, ?, 0)");
+            q.addBindValue(conversation);
+            q.addBindValue(workspaceUris);
+            q.addBindValue(parent);
+            QVERIFY(q.exec());
+        }
+        QSqlDatabase::removeDatabase(name);
+    }
+    // The JSON array of file:// URIs agy keeps as a conversation's workspaces.
+    static QString uris(const QStringList &list) {
+        return QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(list)).toJson(QJsonDocument::Compact));
+    }
+    // A model step, as agy's transcript writes one (made-up numbers).
+    static QByteArray step(int index, const QString &model, int input, int output, int cacheRead,
+                           const QString &at = "2026-12-03T01:42:34Z") {
+        const QJsonObject o{{"step_index", index},        {"source", "MODEL"},
+                            {"type", "PLANNER_RESPONSE"}, {"status", "DONE"},
+                            {"created_at", at},           {"model", model},
+                            {"input_tokens", input},      {"cache_read_tokens", cacheRead},
+                            {"output_tokens", output}};
+        return QJsonDocument(o).toJson(QJsonDocument::Compact) + "\n";
+    }
+};
+
+// What a scan handed over, and the sink that takes it.
+struct AgyHandedOver {
+    std::vector<ScanBatch> batches;
+    [[nodiscard]] BatchSink sink() {
+        return [this](const ScanBatch &batch) {
+            batches.push_back(batch);
+            return static_cast<int>(batch.messages.size());
+        };
+    }
+    [[nodiscard]] std::vector<Message> messages() const {
+        std::vector<Message> all;
+        for (const ScanBatch &batch : batches)
+            all.insert(all.end(), batch.messages.begin(), batch.messages.end());
+        return all;
+    }
+};
+
+// A stand-in for `agy`: logs each call, then prints the file or fails.
+struct AgyStub {
+    QString path, log, json, failing;
+    AgyStub(const QString &dir, const QByteArray &answer) {
+        path = dir + "/agy";
+        log = dir + "/agy.log";
+        json = dir + "/agy.json";
+        failing = dir + "/agy.failing";
+        write(json, answer);
+        write(path, ("#!/bin/sh\necho \"$*\" >>'" + log + "'\nif [ -f '" + failing
+                     + "' ]; then echo 'Error: offline' >&2; exit 1; fi\ncat '" + json + "'\n")
+                        .toUtf8());
+        QFile(path).setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+    [[nodiscard]] int calls() const {
+        QFile file(log);
+        return file.open(QIODevice::ReadOnly) ? static_cast<int>(file.readAll().count('\n')) : 0;
+    }
+    void fail(bool on) const {
+        if (on)
+            write(failing, "x");
+        else
+            QFile::remove(failing);
+    }
+};
+
+const char *const AgyUsageFixture = R"json({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+  {"name":"Gemini Models","buckets":[
+    {"id":"gemini-weekly","name":"Weekly","window":"weekly","remaining_fraction":0.9,"reset_time":"2026-12-10T01:40:58Z"},
+    {"id":"gemini-5h","name":"5 hour","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-03T06:40:58Z"}]},
+  {"name":"Claude and GPT models","buckets":[
+    {"id":"3p-weekly","name":"Weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+    {"id":"3p-5h","name":"5 hour","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+    {"id":"mystery-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-10T01:40:58Z"}]}]}}})json";
+
+// Makes a cache due again, as if its last fetch were long ago.
+void ageAgyCache(const QString &path) {
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    state.insert("fetchedAt", 1);
+    state.insert("nextAttemptAt", 0);
+    write(path, QJsonDocument(state).toJson(QJsonDocument::Compact));
+}
 
 class AllotTests : public QObject {
     Q_OBJECT
@@ -1544,9 +1677,414 @@ class AllotTests : public QObject {
         QVERIFY(budgetErrorText(loop.edit.error).contains("loop"));
     }
 
+    void agyModelsFallIntoTheirQuotaGroups() {
+        const auto family = [](const char *model) { return AgyModels::family(model); };
+        QCOMPARE(family("gemini-4-neon-high"), QString("gemini-neon"));
+        QCOMPARE(family("gemini-4-carbon-low"), QString("gemini-carbon"));
+        QCOMPARE(family("gemini-pro-orchestrator-high"), QString("gemini-orchestrator"));
+        QCOMPARE(family("claude-opus-5-5-medium"), QString("3p-opus"));
+        QCOMPARE(family("claude-sonnet-5-5-xhigh"), QString("3p-sonnet"));
+        QCOMPARE(family("gpt-5-4-high"), QString("3p-gpt"));
+        QCOMPARE(family("Gemini-4-Neon-High"), QString("gemini-neon"));
+        QCOMPARE(family("mystery-1"), QString("other-mystery-1"));
+        QCOMPARE(AgyModels::group("gemini-neon"), QString("gemini"));
+        QCOMPARE(AgyModels::group("3p-opus"), QString("3p"));
+        QVERIFY(AgyModels::group("other-mystery-1").isEmpty());
+        // The windows count a family by the prefix their declaration gives.
+        const ProviderInfo info = AgyProvider::describe();
+        QVERIFY(info.window("agy.gemini.weekly")->counts("gemini-neon"));
+        QVERIFY(!info.window("agy.gemini.weekly")->counts("3p-opus"));
+        QVERIFY(info.window("agy.other.5h")->counts("3p-gpt"));
+        QVERIFY(!info.window("agy.other.5h")->counts("other-mystery-1"));
+        QCOMPARE(info.primary().id, std::string("agy.gemini.weekly"));
+        for (const WindowSpec &w : info.windows)
+            QVERIFY(w.reset == WindowSpec::Reset::OnUse);
+    }
+
+    void agyReadsFileUrisAsPaths() {
+        QCOMPARE(AgyProjects::pathOf("file:///home/me/Work/app"), QString("/home/me/Work/app"));
+        QCOMPARE(AgyProjects::pathOf("file:///home/me/Work/app/"), QString("/home/me/Work/app"));
+        QCOMPARE(AgyProjects::pathOf("file:///home/me/My%20App"), QString("/home/me/My App"));
+        QCOMPARE(AgyProjects::pathOf("/home/me/Work/app/"), QString("/home/me/Work/app"));
+        QVERIFY(AgyProjects::pathOf("app").isEmpty());
+        QVERIFY(AgyProjects::pathOf("").isEmpty());
+        QCOMPARE(AgyProjects().canonical("file:///work/a/"), std::string("/work/a"));
+        QCOMPARE(AgyProjects().canonical("/work/a"), std::string("/work/a"));
+    }
+
+    void agyParsesModelSteps() {
+        QString model;
+        Message m;
+        QVERIFY(AgyScanner::parseLine(AgyWorld::step(4, "gemini-4-neon-high", 2670, 138, 8201), "conv1", model, m));
+        QCOMPARE(m.id, std::string("conv1:4"));
+        QCOMPARE(m.tokens.input, 2670);
+        QCOMPARE(m.tokens.output, 138);
+        QCOMPARE(m.tokens.cacheRead, 8201);
+        QCOMPARE(m.tokens.cacheWrite5m + m.tokens.cacheWrite1h, 0);
+        QCOMPARE(m.family, std::optional<std::string>("gemini-neon"));
+        QCOMPARE(m.model, std::optional<std::string>("gemini-4-neon-high"));
+        QCOMPARE(m.session, std::optional<std::string>("conv1"));
+        QCOMPARE(m.ts, QDateTime::fromString("2026-12-03T01:42:34Z", Qt::ISODate).toMSecsSinceEpoch());
+        // A step that names no model takes the last one named.
+        Message later;
+        QVERIFY(AgyScanner::parseLine(R"({"step_index":5,"status":"DONE","created_at":"2026-12-03T01:43:00Z",)"
+                                      R"("input_tokens":10,"output_tokens":1,"cache_read_tokens":0})",
+                                      "conv1", model, later));
+        QCOMPARE(later.family, std::optional<std::string>("gemini-neon"));
+        // Steps without a model call, unfinished ones, and noise are skipped.
+        Message none;
+        QVERIFY(
+            !AgyScanner::parseLine(R"({"step_index":1,"source":"USER_INPUT","type":"USER_INPUT"})", "c", model, none));
+        QVERIFY(!AgyScanner::parseLine(R"({"step_index":2,"status":"RUNNING","model":"m","input_tokens":5})", "c",
+                                       model, none));
+        QVERIFY(!AgyScanner::parseLine(
+            R"({"status":"DONE","model":"m","input_tokens":5,"created_at":"2026-12-03T01:43:00Z"})", "c", model, none));
+        QVERIFY(!AgyScanner::parseLine("{\"input_tokens\": not json", "c", model, none));
+        QVERIFY(!AgyScanner::parseLine(R"({"step_index":3,"model":"m","input_tokens":0,"output_tokens":0})", "c", model,
+                                       none));
+    }
+
+    void agyScansIncrementallyAndCharges() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app/docs", "file:///work/app"}));
+        write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 1000)
+                                             + AgyWorld::step(1, "claude-opus-5-5-medium", 200, 20, 2000));
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        AgyHandedOver first;
+        const ScanResult one = scanner.scanAll(cursor, first.sink());
+        QCOMPARE(one.files, 1);
+        QCOMPARE(one.messages, 2);
+        const std::vector<Message> found = first.messages();
+        QCOMPARE(found.size(), std::size_t(2));
+        // The first listed workspace root is the project.
+        QCOMPARE(found[0].project, std::string("/work/app/docs"));
+        QCOMPARE(found[1].family, std::optional<std::string>("3p-opus"));
+        QCOMPARE(cursor.projects.at("conv1"), std::string("/work/app/docs"));
+        // An idle scan reads nothing.
+        AgyHandedOver idle;
+        QCOMPARE(scanner.scanAll(cursor, idle.sink()).files, 0);
+        QVERIFY(idle.batches.empty());
+        // An append reads only what was added.
+        write(world.transcript("conv1"), AgyWorld::step(2, "gemini-4-neon-high", 5, 5, 5), true);
+        AgyHandedOver more;
+        QCOMPARE(scanner.scanAll(cursor, more.sink()).messages, 1);
+        QCOMPARE(more.messages().front().id, std::string("conv1:2"));
+        // A line still being written waits for its newline.
+        const QByteArray whole = AgyWorld::step(3, "gemini-4-neon-high", 9, 9, 9);
+        write(world.transcript("conv1"), whole.left(whole.size() - 6), true);
+        AgyHandedOver partial;
+        QCOMPARE(scanner.scanAll(cursor, partial.sink()).messages, 0);
+        // scanUnit takes a path, as the hook gives it.
+        write(world.transcript("conv1"), whole.right(6), true);
+        AgyHandedOver unit;
+        scanner.scanUnit(toStd(world.transcript("conv1")), cursor, unit.sink());
+        QVERIFY(!unit.batches.empty());
+    }
+
+    // Whether a transcript is appended to or rewritten is unverified: a rewrite
+    // is noticed three ways, and each reads the file again from the top.
+    void agyNoticesARewrittenTranscript() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        const QByteArray a = AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0);
+        const QByteArray b = AgyWorld::step(1, "gemini-4-neon-high", 200, 20, 0);
+        const QByteArray inserted = AgyWorld::step(9, "gemini-4-neon-high", 1, 1, 0);
+        const auto scenario = [&](const QByteArray &before, const QByteArray &after) {
+            write(world.transcript("conv1"), before);
+            AgyScanner scanner(world.brain(), world.summaries());
+            UsageCursor cursor;
+            AgyHandedOver first;
+            static_cast<void>(scanner.scanAll(cursor, first.sink()));
+            write(world.transcript("conv1"), after);
+            AgyHandedOver again;
+            static_cast<void>(scanner.scanAll(cursor, again.sink()));
+            return static_cast<int>(again.messages().size());
+        };
+        // Shrunk.
+        QCOMPARE(scenario(a + b, a), 1);
+        // Longer, with a line inserted before the stored offset: the byte
+        // before the offset is still a newline, but the last line moved.
+        QCOMPARE(scenario(a + b, a + inserted + b + inserted), 4);
+        // Replaced by something else that is longer and ends in a newline.
+        QCOMPARE(scenario(a + b, b + a + b), 3);
+        // Not rewritten: nothing again.
+        QCOMPARE(scenario(a + b, a + b), 0);
+        // The checksum is a stable 63-bit number of a line's bytes.
+        QVERIFY(AgyScanner::checksum("abc") >= 0);
+        QCOMPARE(AgyScanner::checksum("abc"), AgyScanner::checksum("abc"));
+        QVERIFY(AgyScanner::checksum("abc") != AgyScanner::checksum("abd"));
+    }
+
+    void agyChargesASubagentToItsRoot() {
+        const AgyWorld world;
+        world.summary("root", AgyWorld::uris({"file:///work/app"}));
+        world.summary("child", AgyWorld::uris({"file:///work/app/sub"}), "root");
+        world.summary("grandchild", AgyWorld::uris({"file:///elsewhere"}), "child");
+        // The chain is broken: the parent has no row, so the conversation's own workspace is used.
+        world.summary("orphan", AgyWorld::uris({"file:///work/orphan"}), "missing");
+        // A loop in the parents, which must not hang.
+        world.summary("loop-a", AgyWorld::uris({"file:///work/loop"}), "loop-b");
+        world.summary("loop-b", AgyWorld::uris({"file:///work/other"}), "loop-a");
+        const AgySummaries summaries(world.summaries());
+        QCOMPARE(summaries.projectOf("root"), QString("/work/app"));
+        QCOMPARE(summaries.projectOf("child"), QString("/work/app"));
+        QCOMPARE(summaries.projectOf("grandchild"), QString("/work/app"));
+        QCOMPARE(summaries.projectOf("orphan"), QString("/work/orphan"));
+        QCOMPARE(summaries.projectOf("loop-a"), QString("/work/loop"));
+        QVERIFY(summaries.projectOf("unknown").isEmpty());
+        // No database at all is "unknown", not a failure.
+        QVERIFY(AgySummaries(world.dir.filePath("none.db")).projectOf("root").isEmpty());
+    }
+
+    // The summaries row can lag the first steps: rows are charged to a stand-in
+    // until a later scan finds the row, and the link it stores replaces it.
+    void agyLinksAConversationOnceItsSummaryExists() {
+        const AgyWorld world;
+        write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        AgyHandedOver first;
+        static_cast<void>(scanner.scanAll(cursor, first.sink()));
+        QCOMPARE(first.messages().front().project, std::string("agy:conv1"));
+        QVERIFY(cursor.projects.empty());
+        // The database appears; nothing new in the transcript, and the link is stored anyway.
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        AgyHandedOver second;
+        static_cast<void>(scanner.scanAll(cursor, second.sink()));
+        QCOMPARE(second.batches.size(), std::size_t(1));
+        QCOMPARE(second.batches.front().projects.size(), std::size_t(1));
+        QCOMPARE(second.batches.front().projects.front().path, std::string("/work/app"));
+        QCOMPARE(second.batches.front().projects.front().provisional, std::string("agy:conv1"));
+        QCOMPARE(cursor.projects.at("conv1"), std::string("/work/app"));
+    }
+
+    // One transcript the scanner can't make sense of never fails a scan.
+    void agySkipsWhatItDoesNotUnderstand() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        write(world.transcript("conv1"), "not json\n{\"a\":[1,2\n" + AgyWorld::step(1, "gemini-4-neon-high", 7, 7, 7));
+        write(world.transcript("empty"), "");
+        write(world.brain() + "/stray/notes.txt", "x");
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        AgyHandedOver found;
+        const ScanResult result = scanner.scanAll(cursor, found.sink());
+        QVERIFY(!result.failed);
+        QCOMPARE(result.messages, 1);
+    }
+
+    // A batch the store refuses is read again, and nothing is believed of it.
+    void agyReadsARefusedBatchAgain() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
+        QVERIFY(refused.failed);
+        QVERIFY(cursor.positions.empty());
+        QVERIFY(cursor.projects.empty());
+        AgyHandedOver again;
+        QCOMPARE(scanner.scanAll(cursor, again.sink()).messages, 1);
+    }
+
+    void agyReadsThePlanThroughItsCommand() {
+        const AgyWorld world;
+        EnvGuard env;
+        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        env.set("ALLOT_AGY_BIN", stub.path);
+        const QString cache = world.dir.filePath("state/agy-usage.json");
+        const AgyPlan plan(cache, world.brain());
+        QVERIFY(plan.readings("main").empty());
+        QCOMPARE(plan.changedAt(), std::int64_t(0));
+        plan.refresh();
+        QCOMPARE(stub.calls(), 1);
+        const std::vector<Reading> readings = plan.readings("main");
+        // The unused group (epoch reset) and the unknown bucket make no reading.
+        QCOMPARE(readings.size(), std::size_t(2));
+        const auto find = [&](const char *window) {
+            return *std::find_if(readings.cbegin(), readings.cend(),
+                                 [window](const Reading &r) { return r.window == window; });
+        };
+        QVERIFY(std::abs(find("agy.gemini.weekly").percent - 10.0) < 1e-9);
+        QVERIFY(std::abs(find("agy.gemini.5h").percent - 25.0) < 1e-9);
+        QCOMPARE(find("agy.gemini.weekly").resetsAt,
+                 QDateTime::fromString("2026-12-10T01:40:58Z", Qt::ISODate).toMSecsSinceEpoch());
+        QCOMPARE(find("agy.gemini.weekly").source, std::string("agy-usage"));
+        QCOMPARE(find("agy.gemini.weekly").account, std::string("main"));
+        QVERIFY(plan.changedAt() > 0);
+        QCOMPARE(plan.scheduleResets().at("main"), find("agy.gemini.weekly").resetsAt);
+        // Not due again yet: no second call.
+        plan.refresh();
+        QCOMPARE(stub.calls(), 1);
+    }
+
+    // A failed poll is "no reading", never 0% used: the cache keeps what it
+    // had and the next attempt waits.
+    void agyPlanFailuresAreNotReadings() {
+        const AgyWorld world;
+        EnvGuard env;
+        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        env.set("ALLOT_AGY_BIN", stub.path);
+        const QString cache = world.dir.filePath("state/agy-usage.json");
+        const AgyPlan plan(cache, world.brain());
+        stub.fail(true);
+        plan.refresh();
+        QCOMPARE(stub.calls(), 1);
+        QVERIFY(plan.readings("main").empty());
+        QCOMPARE(plan.changedAt(), std::int64_t(0));
+        // Backing off: asking again at once makes no call, even though the stub now works.
+        stub.fail(false);
+        plan.refresh();
+        QCOMPARE(stub.calls(), 1);
+        // Once the wait is over it works, and a later failure leaves the readings.
+        QFile file(cache);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QCOMPARE(state.value("failures").toInt(), 1);
+        state.insert("nextAttemptAt", 0);
+        write(cache, QJsonDocument(state).toJson(QJsonDocument::Compact));
+        plan.refresh();
+        QCOMPARE(stub.calls(), 2);
+        QCOMPARE(plan.readings("main").size(), std::size_t(2));
+        ageAgyCache(cache);
+        stub.fail(true);
+        plan.refresh();
+        QCOMPARE(stub.calls(), 3);
+        QCOMPARE(plan.readings("main").size(), std::size_t(2));
+        // Answers that are not a success are failures too.
+        for (const char *answer : {"", "[]", R"({"status":"ERROR"})", R"({"status":"SUCCESS"})",
+                                   R"({"status":"SUCCESS","command":{"data":{"groups":[]}}})", "garbage"}) {
+            QJsonObject buckets;
+            QVERIFY2(!AgyPlan::parse(answer, buckets), answer);
+        }
+    }
+
+    void agyNeverPollsWithoutAgy() {
+        const AgyWorld world;
+        EnvGuard env;
+        env.set("ALLOT_AGY_BIN", world.dir.filePath("no-agy"));
+        const QString cache = world.dir.filePath("state/agy-usage.json");
+        AgyPlan(cache, world.brain()).refresh();
+        QVERIFY(!QFileInfo::exists(cache));
+    }
+
+    // A window that ends reads as the epoch again: no reading, but the primary
+    // window's last reset stays known, and the report tolerates it being past.
+    void agyKeepsTheLastResetWhenAWindowEnds() {
+        const AgyWorld world;
+        EnvGuard env;
+        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        env.set("ALLOT_AGY_BIN", stub.path);
+        const QString cache = world.dir.filePath("state/agy-usage.json");
+        const AgyPlan plan(cache, world.brain());
+        plan.refresh();
+        const std::int64_t reset = plan.scheduleResets().at("main");
+        write(stub.json, R"({"status":"SUCCESS","command":{"data":{"groups":[{"name":"g","buckets":[)"
+                         R"({"id":"gemini-weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}})");
+        ageAgyCache(cache);
+        plan.refresh();
+        QCOMPARE(stub.calls(), 2);
+        QVERIFY(plan.readings("main").empty());
+        QCOMPARE(plan.scheduleResets().at("main"), reset);
+    }
+
+    void agyReadsWhatItsHookSends() {
+        const AgySetup setup;
+        const SessionEvent event =
+            setup.sessionEvent(R"({"conversationId":"c1","rootConversationId":"r1",)"
+                               R"("workspacePaths":["/work/app/","file:///work/other"],)"
+                               R"("cwd":"/work/app/docs","transcriptPath":"/t/transcript.jsonl",)"
+                               R"("hookEventName":"PreInvocation","invocationNum":1})");
+        QCOMPARE(event.session, std::string("r1"));
+        QCOMPARE(event.transcript, std::string("/t/transcript.jsonl"));
+        QCOMPARE(event.directories, (std::vector<std::string>{"/work/app/docs", "/work/app", "/work/other"}));
+        QVERIFY(event.readings.empty());
+        QCOMPARE(setup.sessionEvent(R"({"conversationId":"c1"})").session, std::string("c1"));
+        QVERIFY(setup.sessionEvent("garbage").session.empty());
+        QVERIFY(!setup.status().connected());
+        QVERIFY(!AgySetup().connect({}).ok());
+    }
+
+    // The fit never sees an official percentage fall in Claude's plans; agy
+    // can bank a quota reset that drops a window back to 0%. Readings below
+    // the level already reached are ignored, so steps still only rise.
+    void aBankedResetDoesNotBreakTheFit() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::vector<Reading> readings{reading(10 * Hour, "agy.gemini.weekly", 5, reset, "agy-usage"),
+                                            reading(11 * Hour, "agy.gemini.weekly", 10, reset, "agy-usage"),
+                                            reading(12 * Hour, "agy.gemini.weekly", 15, reset, "agy-usage"),
+                                            reading(13 * Hour, "agy.gemini.weekly", 0, reset, "agy-usage"),
+                                            reading(14 * Hour, "agy.gemini.weekly", 3, reset, "agy-usage"),
+                                            reading(15 * Hour, "agy.gemini.weekly", 20, reset, "agy-usage")};
+        const auto steps = Calibration::steps(readings, 1.0, Week);
+        double total = 0;
+        for (const auto &step : steps) {
+            QVERIFY(step.delta > 0);
+            total += step.delta;
+        }
+        // What was reached before the reset still counts; nothing falls or repeats.
+        QVERIFY(total >= 15.0 && total <= 20.0);
+    }
+
+    // Antigravity end to end on fixtures: the runtime offers it once it looks
+    // installed, the daemon's steps read its transcript and poll its plan, and
+    // the report names its four windows with the plan's readings.
+    void agyIsAProviderOfTheRuntime() {
+        const AgyWorld world;
+        EnvGuard env;
+        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        env.set("ALLOT_AGY_DIR", world.root());
+        env.set("ALLOT_AGY_BIN", stub.path);
+        env.set("ALLOT_STATE_DIR", world.dir.filePath("state"));
+        env.set("ALLOT_CONFIG_DIR", world.dir.filePath("config"));
+        env.set("ALLOT_CLAUDE_DIR", world.dir.filePath("claude"));
+        env.set("ALLOT_ACCOUNTS", world.dir.filePath("accounts.json"));
+        env.set("ALLOT_OMARCHY_USAGE", world.dir.filePath("usage.json"));
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        write(world.transcript("conv1"),
+              AgyWorld::step(0, "gemini-4-neon-high", 1000, 100, 5000, now.addSecs(-120).toString(Qt::ISODate))
+                  + AgyWorld::step(1, "claude-opus-5-5-medium", 500, 50, 0, now.addSecs(-60).toString(Qt::ISODate)));
+        QCOMPARE(Runtime::providerIds(), (QStringList{"claude", "agy"}));
+        QVERIFY(Runtime::knows("agy"));
+        Runtime runtime("agy");
+        QCOMPARE(runtime.info().id, std::string("agy"));
+        QVERIFY2(runtime.open(), qPrintable(runtime.error()));
+        runtime.sync().pollPlan();
+        QCOMPARE(stub.calls(), 1);
+        const ScanResult scanned = runtime.sync().refresh();
+        QCOMPARE(scanned.messages, 2);
+        const Report report = runtime.reports().build(Budgets{}, {});
+        QCOMPARE(report.provider, std::string("agy"));
+        QCOMPARE(report.windows.size(), std::size_t(4));
+        QCOMPARE(report.primary().spec.id, std::string("agy.gemini.weekly"));
+        QVERIFY(report.primary().known);
+        QVERIFY(std::abs(report.primary().reading - 10.0) < 1e-9);
+        const ProjectUsage *app = report.find("/work/app");
+        QVERIFY(app != nullptr);
+        QCOMPARE(app->total.output, 150);
+        // The Gemini window counts the Gemini step only; the third-party window the other.
+        QCOMPARE(app->usage("agy.gemini.weekly").tokens.output, 100);
+        QCOMPARE(app->usage("agy.other.weekly").tokens.output, 50);
+        // Claude Code is still there beside it, with its own rows.
+        Runtime claude;
+        QVERIFY2(claude.open(), qPrintable(claude.error()));
+        QCOMPARE(claude.reports().build(Budgets{}, {}).provider, std::string("claude"));
+        QVERIFY(claude.reports().build(Budgets{}, {}).projects.empty());
+        QCOMPARE(runtime.weeks().build(Budgets{}, {}).provider, std::string("agy"));
+    }
+
     // Claude is the one built-in provider and the default; a runtime built
     // around providers of its own can hold a second one and be addressed by id.
     void runtimeSelectsTheProviderItIsToldTo() {
+        // agy is offered only once it looks installed, which this machine may or may not be.
+        const QTemporaryDir none;
+        EnvGuard env;
+        env.set("ALLOT_AGY_DIR", none.filePath("gemini"));
+        env.set("ALLOT_AGY_BIN", none.filePath("no-agy"));
         QCOMPARE(Runtime::providerIds(), QStringList{"claude"});
         QCOMPARE(Runtime::defaultProviderId(), QString("claude"));
         QVERIFY(Runtime::knows("claude"));

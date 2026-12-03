@@ -13,6 +13,15 @@ CONFIG += object_parallel_to_source
 
 HEADERS += \
     $$PWD/src/infra/paths.h \
+    $$PWD/src/infra/agy/paths.h \
+    $$PWD/src/infra/agy/models.h \
+    $$PWD/src/infra/agy/projects.h \
+    $$PWD/src/infra/agy/accounts.h \
+    $$PWD/src/infra/agy/summaries.h \
+    $$PWD/src/infra/agy/scanner.h \
+    $$PWD/src/infra/agy/plan.h \
+    $$PWD/src/infra/agy/setup.h \
+    $$PWD/src/infra/agy/provider.h \
     $$PWD/src/infra/claude/paths.h \
     $$PWD/src/infra/claude/plan.h \
     $$PWD/src/infra/claude/accounts.h \
@@ -84,6 +93,15 @@ HEADERS += \
 
 SOURCES += \
     $$PWD/src/infra/paths.cpp \
+    $$PWD/src/infra/agy/paths.cpp \
+    $$PWD/src/infra/agy/models.cpp \
+    $$PWD/src/infra/agy/projects.cpp \
+    $$PWD/src/infra/agy/accounts.cpp \
+    $$PWD/src/infra/agy/summaries.cpp \
+    $$PWD/src/infra/agy/scanner.cpp \
+    $$PWD/src/infra/agy/plan.cpp \
+    $$PWD/src/infra/agy/setup.cpp \
+    $$PWD/src/infra/agy/provider.cpp \
     $$PWD/src/infra/claude/accounts.cpp \
     $$PWD/src/infra/claude/models.cpp \
     $$PWD/src/infra/claude/provider.cpp \

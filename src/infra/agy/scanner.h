@@ -1,0 +1,43 @@
+#pragma once
+
+#include "domain/usage.h"
+#include "domain/usage_source.h"
+#include "infra/agy/summaries.h"
+
+#include <QByteArray>
+#include <QString>
+#include <memory>
+#include <string>
+
+// Reads agy's transcripts (<brain>/<conversation>/.system_generated/logs/
+// transcript.jsonl) incrementally. The cursor keeps, per transcript, how many
+// bytes were consumed and a checksum of the last consumed line (under
+// "<path>#tail"): a file that shrank, whose byte before the offset is not a
+// newline, or whose last consumed line changed was rewritten, and is read from
+// the top. Ids are idempotent, so reading a step again is harmless.
+class AgyScanner : public UsageSource {
+  public:
+    AgyScanner(const QString &brainDir, QString summariesPath);
+
+    ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) override;
+    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) override;
+
+    // One transcript line to a Message, or false when the line is not a model
+    // call that cost tokens. model carries the last model a line named, for
+    // the lines that name none. Pure, so the tests can feed it lines.
+    static bool parseLine(const QByteArray &line, const QString &conversation, QString &model, Message &message);
+    // A 63-bit FNV-1a hash of a line's bytes, the cursor's checksum of it.
+    static std::int64_t checksum(const QByteArray &line);
+
+  private:
+    ScanResult scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink);
+    [[nodiscard]] QString conversationOf(const QString &path) const;
+    [[nodiscard]] static std::int64_t resumeOffset(const QString &path, std::int64_t size, const UsageCursor &cursor);
+    QString projectOf(const QString &conversation);
+    // Stores a conversation's project link alone; negative when the sink refuses it.
+    int link(const QString &path, const QString &conversation, UsageCursor &cursor, const BatchSink &sink);
+
+    QString m_root;
+    QString m_summariesPath;
+    std::unique_ptr<AgySummaries> m_summaries;  // opened when a scan first needs it
+};

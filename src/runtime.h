@@ -9,6 +9,7 @@
 #include "app/weekservice.h"
 #include "app/syncservice.h"
 #include "domain/provider.h"
+#include "infra/agy/provider.h"
 #include "infra/claude/provider.h"
 #include "infra/config/budgetfile.h"
 #include "infra/notify/notifysend.h"

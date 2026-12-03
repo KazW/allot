@@ -18,6 +18,11 @@ class PlanSource {
     PlanSource(PlanSource &&) = delete;
     PlanSource &operator=(PlanSource &&) = delete;
     virtual ~PlanSource() = default;
+    // Fetches the plan's limits into the source's own record when the source
+    // has to ask for them (slowly, so only a long-running caller does) and is
+    // due; a source that is polled by something else has nothing to do. A
+    // failed fetch leaves the record as it was.
+    virtual void refresh() const {}
     // What the source holds now, for every account it lists; a record from
     // before accounts belongs to the primary one.
     [[nodiscard]] virtual std::vector<Reading> readings(const std::string &primary) const = 0;
