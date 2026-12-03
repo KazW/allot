@@ -45,6 +45,8 @@ struct AccountScope {
 
 std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
                           const Budgets *budgets = nullptr) {
+    // A row is stored under a provider, and read back by its name.
+    ALLOT_EXPECT(!scope.provider.empty());
     std::vector<Row> rows;
     const auto messages = reader.messages(scope.provider, since);
     rows.reserve(messages.size());
@@ -64,11 +66,18 @@ std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, 
         r.units = r.tokens.units();
         rows.push_back(r);
     }
+    // Rows are only ever left out, so they stay in the oldest-first order the
+    // reader gave them in, which the calibration's searches rely on.
+    ALLOT_EXPECT(rows.size() <= messages.size());
+    ALLOT_EXPECT(std::is_sorted(rows.cbegin(), rows.cend(), [](const Row &a, const Row &b) { return a.ts < b.ts; }));
     return rows;
 }
 
 std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
                                   std::int64_t since) {
+    // The query names its window; a provider's declarations always have an id and a length.
+    ALLOT_EXPECT(!window.id.empty());
+    ALLOT_EXPECT(window.length > 0);
     std::vector<Reading> kept;
     ReadingQuery query;
     query.provider = scope.provider;
@@ -87,6 +96,7 @@ std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope 
         if (owner == scope.account)
             kept.push_back(r);
     }
+    ALLOT_EXPECT(kept.size() <= rList.size());
     // Some readings are not about the window they name (see Calibration::credible).
     return Calibration::credible(std::move(kept), window.length);
 }
@@ -107,6 +117,7 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
     const std::string &account = in.account;
     const WindowSpec &window = in.window;
     const std::vector<Row> &rows = in.rows;
+    ALLOT_EXPECT(window.length > 0);
     const CachedFit cached = cache.load(provider, account, window.id);
     if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty())
         return cached.fit;
@@ -116,6 +127,9 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
         if (window.counts(r.family))
             samples.push_back({r.ts, r.family, r.units});
     const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
+    // A fit is of the window it was asked for, from the responses that count in it.
+    ALLOT_EXPECT(fit.window == window.id);
+    ALLOT_EXPECT(samples.size() <= rows.size());
     // Shares only grow, so ones held from a fit that was far off would stay
     // far off for the week. Within a window's run the rate drifts by less than
     // a factor of two, so a bigger move means the earlier fit was wrong: the
@@ -140,12 +154,17 @@ Reading newestReading(const std::vector<Reading> &readings) {
 // The current level is the highest reading of the latest window, from when it
 // was first reached: a session's status line can repeat an older, lower header.
 Reading currentLevel(const std::vector<Reading> &readings, Reading last) {
+    // The newest reading is one of them.
+    ALLOT_EXPECT(!readings.empty());
+    const double lowest = last.percent;
     for (const Reading &r : readings) {
         if (std::llabs(r.resetsAt - last.resetsAt) > 2LL * 3600 * 1000)
             continue;
         if (r.percent > last.percent + 1e-9 || (std::abs(r.percent - last.percent) < 1e-9 && r.ts < last.ts))
             last = r;
     }
+    // The level only moves up (a reading within a rounding of it may stand in for it).
+    ALLOT_EXPECT(last.percent >= lowest - 1e-9);
     return last;
 }
 
@@ -162,6 +181,9 @@ std::int64_t confirmedTime(const std::vector<Reading> &readings, const Reading &
 }
 
 void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64_t now) {
+    // A window is filled once, from nothing, and has a length.
+    ALLOT_EXPECT(!w.known);
+    ALLOT_EXPECT(w.spec.length > 0);
     const std::int64_t length = w.spec.length;
     w.start = now - length;
     if (readings.empty())
@@ -195,6 +217,8 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
         w.start = last.resetsAt - length;
     }
     w.known = true;
+    // A known window is not past its reset: that case returned above.
+    ALLOT_EXPECT(w.resetsAt == 0 || now < w.resetsAt);
 }
 
 // What the shares of a window are worked out from: each project's fresh share
@@ -226,6 +250,9 @@ template <typename Map> double valueOf(const Map &map, const std::string &key) {
 }
 
 Allocation allocate(const std::set<std::string> &keys, const WindowShares &out, const ShareBasis &basis) {
+    // `keys` holds every project that has a held share, and every one that has a fresh one.
+    ALLOT_EXPECT(std::all_of(out.projects.cbegin(), out.projects.cend(),
+                             [&keys](const auto &entry) { return keys.count(entry.first) > 0; }));
     const auto &computed = basis.computed;
     const auto &units = basis.units;
     Allocation a;
@@ -246,6 +273,9 @@ Allocation allocate(const std::set<std::string> &keys, const WindowShares &out, 
                     a.added[key] += basis.fit.percentFor(family, more, basis.prices) * basis.scale;
         a.adding += valueOf(a.added, key);
     }
+    // Every key has a base, and no more than one addition.
+    ALLOT_EXPECT(a.base.size() == keys.size());
+    ALLOT_EXPECT(a.added.size() <= keys.size());
     return a;
 }
 
@@ -257,6 +287,8 @@ Allocation allocate(const std::set<std::string> &keys, const WindowShares &out, 
 // never a cut: nobody's falls, and the total stays within the reading.
 std::map<std::string, double> liftToFresh(const std::set<std::string> &keys, const Allocation &a, double factor,
                                           const std::map<std::string, double> &computed, double plan) {
+    // `factor` is the part of the new usage that the plan's reading has room for.
+    ALLOT_EXPECT(factor >= 0 && factor <= 1);
     std::map<std::string, double> lift;
     if (plan < 0)
         return lift;
@@ -275,6 +307,9 @@ std::map<std::string, double> liftToFresh(const std::set<std::string> &keys, con
     const double take = lifting > 0 ? std::min(1.0, room / lifting) : 0;
     for (auto &entry : lift)
         entry.second *= take;
+    // A lift is a floor under a share, never a cut, for projects of `keys` only.
+    ALLOT_EXPECT(std::all_of(lift.cbegin(), lift.cend(), [](const auto &entry) { return entry.second >= 0; }));
+    ALLOT_EXPECT(lift.size() <= keys.size());
     return lift;
 }
 
@@ -305,6 +340,8 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
     // Nothing retained: the first report gets its normal allocation.
     if (plan >= 0 && a.adding > 0 && !out.projects.empty())
         factor = std::min(1.0, std::max(0.0, plan - a.held) / a.adding);
+    // New usage is cut back to the room the reading leaves, never grown.
+    ALLOT_EXPECT(factor >= 0 && factor <= 1);
     const std::map<std::string, double> lift = liftToFresh(keys, a, factor, computed, plan);
     for (const std::string &key : keys) {
         ProjectShare &share = out.projects[key];
@@ -314,6 +351,8 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
             for (const auto &[family, counted] : used->second)
                 share.counted[family] = std::max(valueOf(share.counted, family), counted);
     }
+    // A share for every project held or fresh, and no other.
+    ALLOT_EXPECT(out.projects.size() == keys.size());
     return out;
 }
 
@@ -323,6 +362,9 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
 // response before that counts.
 std::int64_t startOfUseWindow(const std::vector<Row> &rows, const WindowSpec &spec, std::int64_t since,
                               std::int64_t now) {
+    // Only a window that starts with a response, and has a length, is found this way.
+    ALLOT_EXPECT(spec.reset == WindowSpec::Reset::OnUse);
+    ALLOT_EXPECT(spec.length > 0);
     std::vector<std::int64_t> times;
     for (const auto &r : rows)
         if (r.ts >= since && r.ts <= now && spec.counts(r.family))
@@ -336,11 +378,15 @@ std::int64_t startOfUseWindow(const std::vector<Row> &rows, const WindowSpec &sp
             end = t + spec.length;
         }
     // None has started, or the last has ended too: nothing is running, so nothing counts.
-    return end == 0 || end <= now ? now + 1 : start;
+    const std::int64_t found = end == 0 || end <= now ? now + 1 : start;
+    // The answer is a moment of a response in [since, now], or just past now.
+    ALLOT_EXPECT(found == now + 1 || (found >= since && found <= now));
+    return found;
 }
 }
 
 CalibrationData ReportService::calibrationData(const std::string &account, const WindowSpec &window) const {
+    ALLOT_EXPECT(window.length > 0);
     const std::int64_t now = m_clock.now();
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t since = now - (30LL * 24 * 3600 * 1000);
@@ -351,11 +397,20 @@ CalibrationData ReportService::calibrationData(const std::string &account, const
     for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
         if (window.counts(r.family))
             data.samples.push_back({r.ts, r.family, r.units});
+    // Oldest first, as the calibration's searches need.
+    ALLOT_EXPECT(std::is_sorted(data.samples.cbegin(), data.samples.cend(),
+                                [](const Sample &a, const Sample &b) { return a.ts < b.ts; }));
     return data;
 }
 
 namespace {
 using Projects = std::map<std::string, ProjectUsage>;
+
+// The projects are keyed by their own paths, whichever step added them.
+[[nodiscard]] bool keyedByPath(const Projects &projects) {
+    return std::all_of(projects.cbegin(), projects.cend(),
+                       [](const auto &entry) { return entry.first == entry.second.path; });
+}
 
 // What one build reads from, so the steps below share it without long
 // parameter lists.
@@ -385,6 +440,8 @@ struct Tally {
 };
 
 Report startReport(const BuildContext &ctx) {
+    // The primary id is one of the provider's windows.
+    ALLOT_EXPECT(ctx.provider.info().window(ctx.primaryId) != nullptr);
     Report report;
     report.now = ctx.now;
     report.account = ctx.provider.accounts().accounts().get(ctx.account);
@@ -399,10 +456,17 @@ Report startReport(const BuildContext &ctx) {
         state.spec.primary = spec.id == ctx.primaryId;
         report.windows.push_back(state);
     }
+    // Every window of the provider, exactly one of them primary (ids are unique).
+    ALLOT_EXPECT(report.windows.size() == ctx.provider.info().windows.size());
+    ALLOT_EXPECT(std::count_if(report.windows.cbegin(), report.windows.cend(),
+                               [](const WindowState &w) { return w.spec.primary; })
+                 == 1);
     return report;
 }
 
 void addTotals(const BuildContext &ctx, Projects &projects) {
+    // The first step: it starts the list.
+    ALLOT_EXPECT(projects.empty());
     for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
         // A merged project's history counts under the project it was merged into.
         const std::string path = ctx.budgets.resolve(t.project);
@@ -411,10 +475,12 @@ void addTotals(const BuildContext &ctx, Projects &projects) {
         p.total += t.tokens;
         p.lastActive = std::max(p.lastActive, t.lastActive);
     }
+    ALLOT_EXPECT(keyedByPath(projects));
 }
 
 // A budget can name a project that hasn't run yet; so can a merge or a name.
 void addKnownProjects(const Budgets &budgets, Projects &projects) {
+    ALLOT_EXPECT(keyedByPath(projects));
     std::vector<std::string> known;
     known.reserve(budgets.merges().size() + budgets.names().size() + budgets.all().size());
     for (const auto &[from, into] : budgets.merges())
@@ -427,11 +493,17 @@ void addKnownProjects(const Budgets &budgets, Projects &projects) {
         const std::string root = budgets.resolve(path);
         projects[root].path = root;
     }
+    // Every name a budget, merge or display name mentions is listed, under its root.
+    ALLOT_EXPECT(keyedByPath(projects));
+    ALLOT_EXPECT(std::all_of(known.cbegin(), known.cend(),
+                             [&](const std::string &path) { return projects.count(budgets.resolve(path)) > 0; }));
 }
 
 // A folder allot has no project for yet is one of its own, as long as no
 // known project (or merged path) contains it.
 void addDirectories(const BuildContext &ctx, Projects &projects) {
+    ALLOT_EXPECT(keyedByPath(projects));
+    const std::size_t before = projects.size();
     for (const std::string &directory : ctx.request.directories) {
         const auto covers = [&](const std::string &path) {
             return directory == path
@@ -448,6 +520,9 @@ void addDirectories(const BuildContext &ctx, Projects &projects) {
         if (!inside)
             projects[directory].path = directory;
     }
+    // At most one new project for each folder asked about.
+    ALLOT_EXPECT(keyedByPath(projects));
+    ALLOT_EXPECT(projects.size() <= before + ctx.request.directories.size());
 }
 
 Projects collectProjects(const BuildContext &ctx) {
@@ -460,12 +535,19 @@ Projects collectProjects(const BuildContext &ctx) {
         project.renamed = !ctx.budgets.name(path).empty();
         project.name = project.renamed ? ctx.budgets.name(path) : ctx.names.displayName(path);
         project.merged = ctx.budgets.mergedInto(path);
+        // What is merged here resolves here.
+        ALLOT_EXPECT(std::all_of(
+            project.merged.cbegin(), project.merged.cend(),
+            [&ctx, &root = project.path](const std::string &from) { return ctx.budgets.resolve(from) == root; }));
     }
+    ALLOT_EXPECT(keyedByPath(projects));
     return projects;
 }
 
 // Fits the window and reads its state off the readings.
 void readWindow(const BuildContext &ctx, WindowState &w, const std::vector<Reading> &readings) {
+    // The responses were loaded before any window is read.
+    ALLOT_EXPECT(ctx.rows != nullptr);
     const std::string provider = ctx.provider.info().id;
     w.fit = cachedFit(ctx.cache, {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows},
                       ctx.now, ctx.request.refit);
@@ -481,11 +563,14 @@ void readWindow(const BuildContext &ctx, WindowState &w, const std::vector<Readi
         // that dropped it has only old readings, and no window runs.
         w.inferredActive = ctx.now - w.lastSeenAt <= 2 * w.spec.length;
     }
+    // Only a window with no reading that starts with use is inferred.
+    ALLOT_EXPECT(!w.inferredActive || (w.spec.reset == WindowSpec::Reset::OnUse && !w.known));
 }
 
 // Each project's cost in this window, in the fit's percentage points (or
 // prior price units until it's calibrated).
 Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &projects) {
+    ALLOT_EXPECT(ctx.rows != nullptr);
     Tally t;
     // Retained counts were made from the stored window's start; resets drift
     // between sources, so count units from that same boundary.
@@ -514,6 +599,11 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         if (w.spec.primary)
             p.primaryByModel[r.model] += r.tokens;
     }
+    // Merging only joins projects, so there are no more estimates than origins,
+    // and a project that has an estimate is listed.
+    ALLOT_EXPECT(t.estimate.size() <= t.original.size());
+    ALLOT_EXPECT(std::all_of(t.estimate.cbegin(), t.estimate.cend(),
+                             [&projects](const auto &entry) { return projects.count(entry.first) > 0; }));
     return t;
 }
 
@@ -538,11 +628,19 @@ double scaleWindow(WindowState &w, const Tally &t) {
     } else {
         scale = -1;  // No reading at all: tokens only.
     }
+    // A window with no reading carries none, a calibrated scale only scales
+    // down, and nothing is called elsewhere below zero.
+    ALLOT_EXPECT(w.known || w.reading == -1);
+    ALLOT_EXPECT(scale <= 1 || !w.fit.calibrated);
+    ALLOT_EXPECT(w.elsewhere >= 0);
     return scale;
 }
 
 // A share only grows within a window (see holdShares).
 WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, const Tally &t, double scale) {
+    // Only a window with a run, and a scale to price its usage by, holds shares.
+    ALLOT_EXPECT(scale >= 0);
+    ALLOT_EXPECT(w.resetsAt > 0);
     std::map<std::string, double> computed;
     for (const auto &[origin, cost] : t.original)
         computed.insert_or_assign(origin, cost * scale);
@@ -560,12 +658,15 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
         else
             held = saved;
     }
+    // A report is never made from a failed read.
+    ALLOT_EXPECT(!held.failed);
     return held;
 }
 
 // The plan-wide reserve in this window; a followed one holds only where the
 // account has the window, like a followed share.
 void applyReserve(const BuildContext &ctx, WindowState &w) {
+    ALLOT_EXPECT(!ctx.primaryId.empty());
     const Budget reserve = ctx.budgets.reserve();
     const std::string primary = ctx.primaryId;
     w.reserve = reserve.effective(w.spec.id, primary);
@@ -575,10 +676,14 @@ void applyReserve(const BuildContext &ctx, WindowState &w) {
         else
             w.reserve = -1;
     }
+    // A followed reserve is a set one, and the primary window follows nothing.
+    ALLOT_EXPECT(w.reserveFollows.empty() || w.reserve >= 0);
+    ALLOT_EXPECT(w.reserveFollows.empty() || w.spec.id != ctx.primaryId);
 }
 
 // Each project's budget in the window.
 void applyBudget(const BuildContext &ctx, const WindowState &w, const std::string &path, WindowUsage &u) {
+    ALLOT_EXPECT(!ctx.primaryId.empty());
     const Budgets::Applied applied = ctx.budgets.applied(path);
     u.budgetDefault = applied.byDefault;
     const Budget b = applied.budget;
@@ -591,6 +696,9 @@ void applyBudget(const BuildContext &ctx, const WindowState &w, const std::strin
         else
             u.budget = -1;
     }
+    // A followed budget is a set one, and the primary window follows nothing.
+    ALLOT_EXPECT(u.budgetFollows.empty() || u.budget >= 0);
+    ALLOT_EXPECT(u.budgetFollows.empty() || w.spec.id != ctx.primaryId);
 }
 
 // Shares are held by the project as it was before merges, so an unmerge gives
@@ -618,6 +726,7 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     const WindowShares *held = d.held;
     const double scale = d.scale;
     const std::string_view reserveState = w.reserveState();
+    ALLOT_EXPECT(keyedByPath(projects));
     double given = 0;
     for (auto &[path, project] : projects) {
         WindowUsage &u = project.windows[w.spec.id];
@@ -628,11 +737,16 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
         }
         given += std::max(0.0, u.percent);
         applyBudget(ctx, w, path, u);
+        // The reserve holds against projects that may not use it.
+        ALLOT_EXPECT(!project.reserveUser || u.reserve.empty());
     }
+    ALLOT_EXPECT(given >= 0);
     return given;
 }
 
 void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
+    ALLOT_EXPECT(ctx.rows != nullptr);
+    ALLOT_EXPECT(w.spec.length > 0);
     const std::string provider = ctx.provider.info().id;
     const std::vector<Reading> readings =
         loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec, ctx.now - (30LL * 24 * 3600 * 1000));
@@ -651,10 +765,13 @@ void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
         w.local = given;
         w.elsewhere = std::max(0.0, w.current - w.local);
     }
+    // Usage no project explains is a part of the plan's, not a debt.
+    ALLOT_EXPECT(w.elsewhere >= 0);
 }
 
 void sortProjects(Report &report, const std::string &primary) {
-    std::sort(report.projects.begin(), report.projects.end(), [&](const ProjectUsage &a, const ProjectUsage &b) {
+    ALLOT_EXPECT(!primary.empty());
+    const auto ranked = [&](const ProjectUsage &a, const ProjectUsage &b) {
         // Share of the plan first (it weighs models by price); raw cost when
         // there is no reading to share out yet.
         const WindowUsage x = a.usage(primary);
@@ -666,11 +783,19 @@ void sortProjects(Report &report, const std::string &primary) {
         if (a.lastActive != b.lastActive)
             return a.lastActive > b.lastActive;
         return a.path < b.path;  // a stable order for projects that tie
-    });
+    };
+    std::sort(report.projects.begin(), report.projects.end(), ranked);
+    // The last tie-break is the path, so it must tell every two projects apart.
+    std::set<std::string> paths;
+    std::transform(report.projects.cbegin(), report.projects.cend(), std::inserter(paths, paths.end()),
+                   [](const ProjectUsage &p) { return p.path; });
+    ALLOT_EXPECT(paths.size() == report.projects.size());
 }
 }
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
+    // A provider declares at least one window, the first being the primary one by default.
+    ALLOT_EXPECT(!m_provider.info().windows.empty());
     const std::int64_t now = m_clock.now();
     const std::string account = request.account.empty() ? m_provider.accounts().currentAccount() : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
@@ -693,5 +818,9 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     for (const auto &[path, project] : projects)
         report.projects.push_back(project);
     sortProjects(report, ctx.primaryId);
+    // One entry for each project and merge, and a window for each of the provider's.
+    ALLOT_EXPECT(report.projects.size() == projects.size());
+    ALLOT_EXPECT(report.merges.size() == budgets.merges().size());
+    ALLOT_EXPECT(report.windows.size() == m_provider.info().windows.size());
     return report;
 }
