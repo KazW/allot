@@ -33,14 +33,22 @@ void Daemon::tick() {
     }
 }
 
+// Each provider is synced on a runtime of its own, in turn, so one that
+// fails doesn't hold the others back.
 void Daemon::runOnce() {
-    Runtime runtime;
+    const QStringList ids = Runtime::providerIds();
+    for (const QString &id : ids)
+        runProvider(id, m_omarchyModified[id]);
+}
+
+void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
+    Runtime runtime(id);
     if (!runtime.open()) {
         QTextStream(stderr) << "allot daemon: " << runtime.error() << Qt::endl;
         return;
     }
     runtime.sync().scan();
-    runtime.sync().importReadingsChangedSince(m_omarchyModified);
+    runtime.sync().importReadingsChangedSince(omarchyModified);
 
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {

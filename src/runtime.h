@@ -18,7 +18,9 @@
 
 #include <QString>
 #include <QStringList>
+#include <cstddef>
 #include <memory>
+#include <vector>
 
 // The composition root: the one place that names both the services and the
 // adapters, and plugs the adapters into the ports the services need. Each
@@ -26,13 +28,30 @@
 // database connection inside belongs to the thread that opened it.
 //
 // Providers are built here too: adding one is a class that implements
-// Provider and a line in providers(); no service or window changes.
+// Provider and a line in builtIn(); no service or window changes. A Runtime
+// knows every provider but its services work for one, the selected one
+// (Claude unless told otherwise); a caller that serves several providers
+// makes one Runtime per provider.
 class Runtime {
   public:
-    Runtime();
+    using Providers = std::vector<std::unique_ptr<Provider>>;
 
-    // The ids of the providers there are, for commands that name one.
+    // The built-in providers, with the one named by providerId selected. An
+    // empty or unknown id selects the default; check with knows() first when
+    // the id comes from a user.
+    explicit Runtime(const QString &providerId = {});
+    // The same over providers of the caller's making (the first is the
+    // default), so a test can register one that isn't built in.
+    Runtime(Providers providers, const QString &providerId);
+
+    // The ids of the built-in providers, default first, for commands that name one.
     static QStringList providerIds();
+    // The provider that is used when none is named.
+    static QString defaultProviderId();
+    // Whether there is a built-in provider with this id.
+    static bool knows(const QString &id);
+    // The ids of the providers this runtime holds.
+    [[nodiscard]] QStringList ids() const;
 
     // Opens allot's database, which the services need. False, with the reason
     // in error(), when it can't be.
@@ -40,9 +59,9 @@ class Runtime {
     [[nodiscard]] const QString &error() const { return m_error; }
 
     // The provider the services work for, and what it declares.
-    Provider &provider() { return *m_providers.front(); }
-    [[nodiscard]] const Provider &provider() const { return *m_providers.front(); }
-    [[nodiscard]] const ProviderInfo &info() const { return m_providers.front()->info(); }
+    Provider &provider() { return *m_providers[m_selected]; }
+    [[nodiscard]] const Provider &provider() const { return *m_providers[m_selected]; }
+    [[nodiscard]] const ProviderInfo &info() const { return m_providers[m_selected]->info(); }
     // A provider by id; null when there is none.
     Provider *provider(const QString &id);
 
@@ -61,7 +80,8 @@ class Runtime {
   private:
     SystemClock m_clock;
     NotifySend m_notifier;
-    std::vector<std::unique_ptr<Provider>> m_providers;
+    Providers m_providers;
+    std::size_t m_selected = 0;
     GitWorkspace m_workspaces;
     ProjectNames m_names{m_workspaces};
     BudgetFile m_budgetFile;

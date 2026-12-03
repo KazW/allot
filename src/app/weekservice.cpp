@@ -161,6 +161,7 @@ void sortProjects(std::vector<WeekProject> &projects) {
 
 WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) const {
     WeekReport report;
+    report.provider = m_provider.info().id;
     const std::int64_t now = m_clock.now();
     const WindowSpec &window = m_provider.info().primary();
     report.window = window;
