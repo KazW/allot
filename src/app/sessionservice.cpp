@@ -1,5 +1,7 @@
 #include "app/sessionservice.h"
 
+#include "app/calibration.h"
+
 #include <algorithm>
 #include <iterator>
 #include <cstdint>
@@ -49,10 +51,21 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     // are dated by that response, not by now: an idle session keeps showing
     // what was true when it last spoke.
     const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
-    std::vector<Reading> readings = event.readings;
-    for (auto &reading : readings) {
+    std::vector<Reading> readings;
+    readings.reserve(event.readings.size());
+    for (Reading reading : event.readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
         reading.account = account;
+        // A session resumed after its window rolled over shows current numbers
+        // under an old response's date: they are of now. A header naming a
+        // window that has not begun even by now is another plan's (a session
+        // resumed under another account), and is not recorded.
+        const WindowSpec *spec = m_provider.info().window(reading.window);
+        if (spec && Calibration::predatesItsWindow(reading, spec->length))
+            reading.ts = now;
+        if (spec && Calibration::predatesItsWindow(reading, spec->length))
+            continue;
+        readings.push_back(reading);
     }
     m_readings.record(readings);
 

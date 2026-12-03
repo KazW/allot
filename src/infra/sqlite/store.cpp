@@ -441,6 +441,34 @@ std::int64_t SqliteStore::shareGeneration(const QString &provider) const {
     return meta("share_generation." + provider).toLongLong();
 }
 
+bool SqliteStore::dropShares(const QString &provider) {
+    for (const char *table : {"shares", "share_units", "share_windows"}) {
+        QSqlQuery q(m_db);
+        prepare(q, QString("DELETE FROM %1 WHERE provider = ?").arg(table));
+        q.addBindValue(provider);
+        if (!q.exec())
+            return false;
+    }
+    QSqlQuery bump(m_db);
+    prepare(bump, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
+    bump.addBindValue("share_generation." + provider);
+    bump.addBindValue(QString::number(shareGeneration(provider) + 1));
+    return bump.exec();
+}
+
+bool SqliteStore::clearShares(const std::string &providerId) {
+    // One write transaction, as a save is, so a writer can't slip a save of
+    // old shares in between the delete and the new generation.
+    QSqlQuery tx(m_db);
+    if (!tx.exec("BEGIN IMMEDIATE"))
+        return false;
+    if (!dropShares(toQt(providerId))) {
+        run(tx, "ROLLBACK");
+        return false;
+    }
+    return tx.exec("COMMIT");
+}
+
 WindowShares SqliteStore::saveShares(const std::string &providerId, const std::string &accountId,
                                      const std::string &windowId, const WindowShares &shares, double reading) {
     const QString provider = toQt(providerId);
@@ -639,23 +667,10 @@ int SqliteStore::commit(const ScanBatch &batch) {
         static_cast<void>(m_db.rollback());  // nothing more to undo
         return -1;
     };
-    if (batch.reattributed) {
-        // Shares only grow within a window, so ones held from the old
-        // attribution would outlive the repair: drop them with it.
-        for (const char *table : {"shares", "share_units", "share_windows"}) {
-            QSqlQuery q(m_db);
-            prepare(q, QString("DELETE FROM %1 WHERE provider = ?").arg(table));
-            q.addBindValue(toQt(batch.provider));
-            if (!q.exec())
-                return abandon();
-        }
-        QSqlQuery bump(m_db);
-        prepare(bump, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
-        bump.addBindValue("share_generation." + toQt(batch.provider));
-        bump.addBindValue(QString::number(shareGeneration(toQt(batch.provider)) + 1));
-        if (!bump.exec())
-            return abandon();
-    }
+    // Shares only grow within a window, so ones held from the old
+    // attribution would outlive the repair: drop them with it.
+    if (batch.reattributed && !dropShares(toQt(batch.provider)))
+        return abandon();
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);
         prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");

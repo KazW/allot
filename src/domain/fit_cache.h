@@ -43,4 +43,10 @@ class FitCache {
     // on the result when the store couldn't save.
     virtual WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                                     const WindowShares &shares, double reading = -1) = 0;
+    // Drops every retained share of the provider, for every account and
+    // window, and starts a new share generation, so shares worked out from
+    // what came before can't be saved back (a repair of the usage rows does
+    // the same). The next report rebuilds them from the fit of the day.
+    // Returns false when the store couldn't.
+    [[nodiscard]] virtual bool clearShares(const std::string &provider) = 0;
 };
