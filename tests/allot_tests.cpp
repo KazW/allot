@@ -326,6 +326,80 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(1).toInt(), 2);
     }
 
+    void folderKeyEncodesLikeClaudeCode() {
+        QCOMPARE(Scanner::folderKey("/home/u/code/app"), QString("-home-u-code-app"));
+        QCOMPARE(Scanner::folderKey("/home/u/my.app"), QString("-home-u-my-app"));
+        QCOMPARE(Scanner::folderKey("/home/u/my_app"), QString("-home-u-my-app"));
+        QCOMPARE(Scanner::folderKey("/home/u/my app"), QString("-home-u-my-app"));
+        QCOMPARE(Scanner::folderKey("/home/u/caf\u00e9"), QString("-home-u-caf-"));
+        QCOMPARE(Scanner::folderKey(QString("/home/u/x") + QChar(0xd83d) + QChar(0xde00)), QString("-home-u-x--"));
+        QVERIFY(Scanner::pathFitsFolder("/home/u/my.app", "-home-u-my-app"));
+        QVERIFY(!Scanner::pathFitsFolder("/home/u", "-home-u-my-app"));
+        // A worktree session belongs to the project, though its folder is the worktree's.
+        QVERIFY(Scanner::pathFitsFolder("/home/u/app", "-home-u-app--claude-worktrees-spike"));
+    }
+
+    void sessionThatChangedDirectoryStaysWithItsLaunchDirectory() {
+        const QTemporaryDir dir;
+        const QString projects = dir.filePath("projects");
+        // The session was launched in /home/u/code/app and cd'd to the parent first.
+        const QString main = projects + "/-home-u-code-app/s1.jsonl";
+        write(main, assistantLine("msg_up", "2026-11-27T10:00:00.000Z", 1, "/home/u/code")
+                        + assistantLine("msg_back", "2026-11-27T10:01:00.000Z", 2, "/home/u/code/app"));
+        write(projects + "/-home-u-code-app/s1/subagents/agent-1.jsonl",
+              assistantLine("msg_sub", "2026-11-27T10:02:00.000Z", 4, "/home/u/code"));
+        SqliteStore store(dir.filePath("allot.db"));
+        Scan(store, projects).scanAll();
+        QSqlQuery q(store.db());
+        q.exec("SELECT DISTINCT project FROM messages");
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toString(), QString("/home/u/code/app"));
+        QVERIFY(!q.next());
+        QCOMPARE(store.projectFolders("claude").at("-home-u-code-app"), std::string("/home/u/code/app"));
+    }
+
+    void folderWithNoMatchingDirectoryIsNotChargedToAParent() {
+        const QTemporaryDir dir;
+        const QString projects = dir.filePath("projects");
+        write(projects + "/-home-u-gone/s1.jsonl", assistantLine("msg_1", "2026-11-27T10:00:00.000Z", 1, "/home/u"));
+        SqliteStore store(dir.filePath("allot.db"));
+        Scan(store, projects).scanAll();
+        QCOMPARE(store.projectFolders("claude").size(), std::size_t(0));
+        QCOMPARE(store.projectTotals("claude").front().project, std::string("/home/u/gone"));
+    }
+
+    void foldersStoredUnderTheWrongPathAreRepaired() {
+        const QTemporaryDir dir;
+        const QString projects = dir.filePath("projects");
+        write(projects + "/-home-u-code-app/s1.jsonl",
+              assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1, "/home/u/code")
+                  + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 2, "/home/u/code/app"));
+        write(projects + "/-home-u-code-app/s1/subagents/agent-1.jsonl",
+              assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 4, "/home/u/code"));
+        write(projects + "/-home-u-code/s2.jsonl",
+              assistantLine("msg_d", "2026-11-27T10:03:00.000Z", 8, "/home/u/code"));
+        SqliteStore store(dir.filePath("allot.db"));
+        Scan scanner(store, projects);
+        scanner.scanAll();
+        // What the older version stored: the launch folder charged to its parent.
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("UPDATE projects SET path = '/home/u/code' WHERE key = '-home-u-code-app'"));
+        QVERIFY(q.exec("UPDATE messages SET project = '/home/u/code' WHERE id IN ('msg_a', 'msg_b', 'msg_c')"));
+
+        for (int pass = 0; pass < 2; ++pass) {  // the second pass changes nothing
+            const ScanResult result = scanner.scanAll();
+            QCOMPARE(result.files, pass == 0 ? 2 : 0);
+            QVERIFY(q.exec("SELECT project, COUNT(*) FROM messages GROUP BY project ORDER BY project"));
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("/home/u/code"));
+            QCOMPARE(q.value(1).toInt(), 1);  // the other folder's own message
+            QVERIFY(q.next());
+            QCOMPARE(q.value(0).toString(), QString("/home/u/code/app"));
+            QCOMPARE(q.value(1).toInt(), 3);
+            QCOMPARE(store.projectFolders("claude").at("-home-u-code-app"), std::string("/home/u/code/app"));
+        }
+    }
+
     void nnlsSolvesAndStaysNonNegative() {
         const std::vector<double> x = Calibration::nnls({{1, 0}, {0, 1}, {1, 1}}, {2, 3, 5});
         QVERIFY(qAbs(x[0] - 2) < 1e-6);
@@ -2806,7 +2880,7 @@ class AllotTests : public QObject {
         QVERIFY(dir.isValid());
         QDir().mkpath(dir.filePath("claude/projects/-a"));
         const QString file = dir.filePath("claude/projects/-a/s.jsonl");
-        write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100, "/w/a"));
+        write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100, "/a"));
         Scanner scanner(dir.filePath("claude/projects"));
         UsageCursor cursor;
         const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
