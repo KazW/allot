@@ -11,7 +11,10 @@ dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 
 printf '#!/bin/sh\nexit 1\n' >"$dir/silent-failure"
-printf '#!/bin/sh\nkill -SEGV $$\n' >"$dir/crashes"
+# Killed by a signal, as a crashed compiler is. SIGKILL rather than SIGSEGV:
+# it never writes a core dump, so the test doesn't trip the machine's
+# crash alarms (RLIMIT_CORE is ignored when cores are piped to systemd-coredump).
+printf '#!/bin/sh\nkill -KILL $$\n' >"$dir/crashes"
 chmod +x "$dir/silent-failure" "$dir/crashes"
 
 expect_failure() {
