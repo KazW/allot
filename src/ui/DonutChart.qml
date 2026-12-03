@@ -1,4 +1,5 @@
 import QtQuick
+import "Model.js" as Model
 
 // The plan as one donut, drawn from Model.slices(): segments clockwise from
 // twelve o'clock, the focused one pulled out a little, and a project past
@@ -36,17 +37,18 @@ Item {
     // pixels of the channel between neighbors. The channel is cut out of
     // the ring rather than drawn over it, so adjacent antialiased edges
     // never leave a seam and no background color has to match.
-    readonly property real thickness: 0.3
-    readonly property real channel: 3
+    readonly property real thickness: Model.RingThickness
+    readonly property real channel: Model.RingChannel
 
     signal hoveredSlice(int index)
     signal clickedSlice(int index)
 
     // Geometry shared by painting and hit testing, in the canvas's pixels.
     readonly property real size: Math.min(width, height)
-    readonly property real pull: Math.max(4, size * 0.025)
-    readonly property real outer: size / 2 - pull
-    readonly property real inner: outer * (1 - thickness)
+    readonly property var geometry: Model.ring(size)
+    readonly property real pull: geometry.pull
+    readonly property real outer: geometry.outer
+    readonly property real inner: geometry.inner
 
     // The turn's start, as a percentage, of the "left" arc: where the
     // reserve's hatching starts (the later of its line and where usage ends).
@@ -72,19 +74,8 @@ Item {
     }
 
     function sliceAt(x, y) {
-        const dx = x - width / 2, dy = y - height / 2
-        const distance = Math.sqrt(dx * dx + dy * dy)
-        if (!known || distance > outer + pull || distance < inner)
-            return -1
-        // Clockwise from twelve o'clock, as a percentage of the turn.
-        const turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
-        let end = 0
-        for (let i = 0; i < slices.length; i++) {
-            end += slices[i].share
-            if (turn < end)
-                return i
-        }
-        return slices.length - 1
+        return Model.sliceAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: outer, inner: inner,
+                               pull: pull, slices: slices, known: known })
     }
 
     onSlicesChanged: {

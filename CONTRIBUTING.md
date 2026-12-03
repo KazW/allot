@@ -99,7 +99,7 @@ and needs a reason written next to it.
 
 Every change comes with tests: Qt Test cases in `tests/allot_tests.cpp` for the
 logic, shell tests in `tests/cli/` for the commands, and
-`tests/bar/ModelTest.qml` for the bar widget's pie logic. Tests run offscreen
+`tests/bar/ModelTest.qml` for the bar widget's slice and donut logic. Tests run offscreen
 and never touch your real `~/.claude` or allot data.
 
 ## Conventions

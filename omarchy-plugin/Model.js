@@ -1,11 +1,11 @@
 .pragma library
 
 // Turns an `allot status --all --json` report into the slices of one plan
-// window's donut or pie: the busiest projects, the rest folded into one slice, use
+// window's and the bar's donut: the busiest projects, the rest folded into one slice, use
 // from outside Claude Code, and what's left. Kept apart from the QML so the
 // shell-free tests can run it.
 
-// Every project gets its own segment unless it's under 3% of the pie: a
+// Every project gets its own segment unless it's under 3% of the donut: a
 // segment that thin can't be drawn or pointed at cleanly, so those fold into
 // one "other projects" segment. The cap keeps colors from repeating much.
 var MaxProjects = 16
@@ -127,54 +127,87 @@ function palette(colors) {
   return out
 }
 
-// Paints a pie from slices() onto a 2D canvas context for the bar panel (the
-// window's donut has its own painting). Each segment is filled from the center and edged
-// in the background color; slices() folds anything thin enough for those
-// edges to swallow into one segment, so every segment reads to the center.
-//   o: { cx, cy, radius, pull, slices, focused, dim, color(i), gap, over, lineWidth }
-// The focused segment is pulled out; with dim (the default) the rest fade.
+// The donut's geometry, shared by the window and the bar panel so both cut
+// the ring the same way. The ring's thickness is a share of its outer
+// radius; the channel between neighbors, in pixels, is cut out of the ring
+// rather than drawn over it, so no background color has to match.
+var RingThickness = 0.3
+var RingChannel = 3
+
+// The ring that fits a square of `size` pixels: the focused segment is
+// pulled out by `pull`, so the outer radius leaves room for it.
+function ring(size) {
+  var pull = Math.max(4, size * 0.025)
+  var outer = size / 2 - pull
+  return { size: size, pull: pull, outer: outer, inner: outer * (1 - RingThickness) }
+}
+
+// The segment under (x, y) in a ring centered at (cx, cy), or -1 for the
+// hollow center, the outside, or a plan with no readings. Segments run
+// clockwise from twelve o'clock; the focused one reaches out by `pull`.
+//   o: { cx, cy, x, y, outer, inner, pull, slices, known }
+function sliceAt(o) {
+  var dx = o.x - o.cx, dy = o.y - o.cy
+  var distance = Math.sqrt(dx * dx + dy * dy)
+  if (!o.known || distance > o.outer + o.pull || distance < o.inner) return -1
+  // Clockwise from twelve o'clock, as a percentage of the turn.
+  var turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
+  var end = 0
+  for (var i = 0; i < o.slices.length; i++) {
+    end += o.slices[i].share
+    if (turn < end) return i
+  }
+  return o.slices.length - 1
+}
+
+// Paints the donut from slices() onto a 2D canvas context for the bar panel.
+//   o: { cx, cy, outer, inner, pull, slices, focused, dim, color(i), over, known, empty }
+// Channels are cut between segments, the focused one is pulled out (with dim,
+// the default, the rest fade), and a project past its budget gets an edge in
+// the `over` color on its rim. Without readings it paints an empty ring.
 function paint(ctx, o) {
-  var lineWidth = o.lineWidth || 2
-  var sweeps = o.slices.map(function(s) { return Math.max(0, s.share) / 100 * Math.PI * 2 })
-  var radiusOf = function(i) { return i === o.focused ? o.radius + o.pull : o.radius }
+  var turn = Math.PI * 2
+  if (!o.known) {
+    ctx.fillStyle = o.empty
+    ctx.beginPath()
+    ctx.arc(o.cx, o.cy, o.outer, 0, turn)
+    ctx.arc(o.cx, o.cy, o.inner, turn, 0, true)
+    ctx.fill()
+    return
+  }
+  var sweeps = o.slices.map(function(s) { return Math.max(0, s.share) / 100 * turn })
   var drawn = sweeps.filter(function(w) { return w > 0 }).length
   var dim = o.dim !== false && o.focused >= 0
-
+  // Half the channel as an angle at the ring's middle, kept small for a thin
+  // segment so it never vanishes into its neighbors.
+  var half = RingChannel / 2 / ((o.outer + o.inner) / 2)
+  var rim = 3
   var angle = -Math.PI / 2
-  for (var i = 0; i < o.slices.length; i++) {
-    if (sweeps[i] > 0) {
+  for (var i = 0; i < sweeps.length; i++) {
+    var sweep = sweeps[i]
+    if (sweep > 0) {
+      var pulled = i === o.focused ? o.pull : 0
+      var trim = drawn > 1 ? Math.min(half, sweep / 4) : 0
+      var from = angle + trim, to = angle + sweep - trim
       ctx.globalAlpha = !dim || i === o.focused ? 1 : 0.6
       ctx.fillStyle = o.color(i)
       ctx.beginPath()
-      ctx.moveTo(o.cx, o.cy)
-      ctx.arc(o.cx, o.cy, radiusOf(i), angle, angle + sweeps[i])
+      ctx.arc(o.cx, o.cy, o.outer + pulled, from, to)
+      ctx.arc(o.cx, o.cy, o.inner + pulled, to, from, true)
       ctx.closePath()
       ctx.fill()
-      if (drawn > 1) {
+      if (o.slices[i].state === "over") {
         ctx.globalAlpha = 1
-        // Round joins: a mitered corner at the center pokes out as a spike.
-        ctx.lineJoin = "round"
-        ctx.strokeStyle = o.gap
-        ctx.lineWidth = lineWidth
+        ctx.strokeStyle = o.over
+        ctx.lineWidth = rim
+        ctx.beginPath()
+        ctx.arc(o.cx, o.cy, o.outer + pulled - rim / 2, from, to)
         ctx.stroke()
       }
     }
-    angle += sweeps[i]
+    angle += sweep
   }
   ctx.globalAlpha = 1
-
-  // A project past its budget gets an edge on its rim in the warning color.
-  angle = -Math.PI / 2
-  for (var j = 0; j < o.slices.length; j++) {
-    if (sweeps[j] > 0 && o.slices[j].state === "over") {
-      ctx.strokeStyle = o.over
-      ctx.lineWidth = lineWidth * 1.5
-      ctx.beginPath()
-      ctx.arc(o.cx, o.cy, radiusOf(j) - lineWidth, angle, angle + sweeps[j])
-      ctx.stroke()
-    }
-    angle += sweeps[j]
-  }
 }
 
 // The primary window's used share in a report, or -1 when the plan hasn't
