@@ -29,6 +29,7 @@ constexpr int CallTimeoutMs = 15000;
 constexpr qsizetype MaxAnswer = qsizetype{1024} * 1024;
 constexpr qsizetype MaxGroups = 16;
 constexpr qsizetype MaxBuckets = 32;
+constexpr int MaxConversations = 2000;
 
 std::int64_t number(const QJsonObject &o, const char *key) {
     return static_cast<std::int64_t>(o.value(QLatin1String(key)).toDouble());
@@ -85,7 +86,10 @@ void AgyPlan::save(const QJsonObject &state) const {
 
 bool AgyPlan::recentActivity(std::int64_t now) const {
     QDirIterator conversations(m_brain, QDir::Dirs | QDir::NoDotAndDotDot);
-    while (conversations.hasNext()) {
+    // A long history is not walked to its end: past the bound, assume activity.
+    for (int seen = 0; conversations.hasNext(); ++seen) {
+        if (seen >= MaxConversations)
+            return true;
         const QFileInfo transcript(conversations.next() + "/.system_generated/logs/transcript.jsonl");
         if (transcript.isFile() && now - transcript.lastModified().toMSecsSinceEpoch() < Busy)
             return true;

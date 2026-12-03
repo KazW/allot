@@ -1851,14 +1851,91 @@ class AllotTests : public QObject {
         world.summary("loop-a", AgyWorld::uris({"file:///work/loop"}), "loop-b");
         world.summary("loop-b", AgyWorld::uris({"file:///work/other"}), "loop-a");
         const AgySummaries summaries(world.summaries());
-        QCOMPARE(summaries.projectOf("root"), QString("/work/app"));
-        QCOMPARE(summaries.projectOf("child"), QString("/work/app"));
-        QCOMPARE(summaries.projectOf("grandchild"), QString("/work/app"));
-        QCOMPARE(summaries.projectOf("orphan"), QString("/work/orphan"));
-        QCOMPARE(summaries.projectOf("loop-a"), QString("/work/loop"));
-        QVERIFY(summaries.projectOf("unknown").isEmpty());
+        QCOMPARE(summaries.projectOf("root").path, QString("/work/app"));
+        QVERIFY(summaries.projectOf("root").settled);
+        QCOMPARE(summaries.projectOf("child").path, QString("/work/app"));
+        QCOMPARE(summaries.projectOf("grandchild").path, QString("/work/app"));
+        QVERIFY(summaries.projectOf("grandchild").settled);
+        // A broken chain answers with the conversation's own workspace, unsettled.
+        QCOMPARE(summaries.projectOf("orphan").path, QString("/work/orphan"));
+        QVERIFY(!summaries.projectOf("orphan").settled);
+        QCOMPARE(summaries.projectOf("loop-a").path, QString("/work/loop"));
+        QVERIFY(!summaries.projectOf("loop-a").settled);
+        QVERIFY(summaries.projectOf("unknown").path.isEmpty());
         // No database at all is "unknown", not a failure.
-        QVERIFY(AgySummaries(world.dir.filePath("none.db")).projectOf("root").isEmpty());
+        QVERIFY(AgySummaries(world.dir.filePath("none.db")).projectOf("root").path.isEmpty());
+    }
+
+    // A subagent whose parent has no summary yet stays on the stand-in, and is
+    // charged to its root once the parent turns up; a transcript quiet for an
+    // hour gives up on the parent and keeps its own workspace.
+    void agyRetriesAMissingParentSummary() {
+        const AgyWorld world;
+        world.summary("child", AgyWorld::uris({"file:///work/app/sub"}), "root");
+        write(world.transcript("child"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        AgyHandedOver first;
+        static_cast<void>(scanner.scanAll(cursor, first.sink()));
+        QCOMPARE(first.messages().front().project, std::string("agy:child"));
+        QVERIFY(cursor.projects.empty());
+        // Still missing: asked again, nothing linked.
+        AgyHandedOver second;
+        static_cast<void>(scanner.scanAll(cursor, second.sink()));
+        QVERIFY(second.batches.empty());
+        // The parent appears: the child is linked to the root's project, and the
+        // shares held from the stand-in's usage are dropped with the move.
+        world.summary("root", AgyWorld::uris({"file:///work/app"}));
+        AgyHandedOver third;
+        static_cast<void>(scanner.scanAll(cursor, third.sink()));
+        QCOMPARE(third.batches.size(), std::size_t(1));
+        QCOMPARE(third.batches.front().projects.front().path, std::string("/work/app"));
+        QVERIFY(third.batches.front().reattributed);
+        // An appended transcript resolves the same way, and says it moved earlier rows.
+        world.summary("late", AgyWorld::uris({"file:///work/late"}), "later-root");
+        write(world.transcript("late"), AgyWorld::step(0, "gemini-4-neon-high", 1, 1, 1));
+        AgyHandedOver fourth;
+        static_cast<void>(scanner.scanAll(cursor, fourth.sink()));
+        world.summary("later-root", AgyWorld::uris({"file:///work/root2"}));
+        write(world.transcript("late"), AgyWorld::step(1, "gemini-4-neon-high", 1, 1, 1), true);
+        AgyHandedOver fifth;
+        static_cast<void>(scanner.scanAll(cursor, fifth.sink()));
+        QCOMPARE(fifth.messages().front().project, std::string("/work/root2"));
+        QVERIFY(fifth.batches.front().reattributed);
+        // Quiet for over an hour, the missing parent is given up on.
+        world.summary("quiet", AgyWorld::uris({"file:///work/quiet"}), "never");
+        write(world.transcript("quiet"), AgyWorld::step(0, "gemini-4-neon-high", 1, 1, 1));
+        QFile quiet(world.transcript("quiet"));
+        QVERIFY(quiet.open(QIODevice::ReadWrite));
+        QVERIFY(
+            quiet.setFileTime(QDateTime::currentDateTime().addSecs(-2LL * 3600), QFileDevice::FileModificationTime));
+        quiet.close();
+        AgyHandedOver sixth;
+        static_cast<void>(scanner.scanAll(cursor, sixth.sink()));
+        QCOMPARE(cursor.projects.at("quiet"), std::string("/work/quiet"));
+    }
+
+    // A line the writer finishes while a scan is storing is read whole.
+    void agyReadsALineFinishedDuringTheScan() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        const QByteArray whole = AgyWorld::step(1, "gemini-4-neon-high", 9, 9, 9);
+        write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 1, 1, 1) + whole.left(20));
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        bool finished = false;
+        std::vector<Message> stored;
+        const ScanResult result = scanner.scanAll(cursor, [&](const ScanBatch &batch) {
+            stored.insert(stored.end(), batch.messages.begin(), batch.messages.end());
+            if (!finished) {
+                finished = true;
+                write(world.transcript("conv1"), whole.mid(20), true);
+            }
+            return static_cast<int>(batch.messages.size());
+        });
+        QVERIFY(!result.failed);
+        QCOMPARE(stored.size(), std::size_t(2));
+        QCOMPARE(stored.back().id, std::string("conv1:1"));
     }
 
     // The summaries row can lag the first steps: rows are charged to a stand-in

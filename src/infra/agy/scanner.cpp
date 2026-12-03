@@ -25,6 +25,8 @@ constexpr qint64 Chunk = qint64{64} * 1024;
 constexpr qint64 MaxLine = qint64{4} * 1024 * 1024;
 // A scan stores what it has read in batches of at most this many responses.
 constexpr std::size_t BatchMessages = 500;
+// How long a transcript may stay unchanged before a missing parent summary is given up on.
+constexpr qint64 GiveUpOnParent = qint64{3600} * 1000;
 // How far back a resumed scan looks for the model the lines it reads inherit.
 constexpr qint64 ModelLookback = qint64{1} * 1024 * 1024;
 QByteArray oversizeLine() { return {"#oversize"}; }
@@ -171,14 +173,18 @@ bool AgyScanner::parseLine(const QByteArray &line, const QString &conversation, 
     return true;
 }
 
-QString AgyScanner::projectOf(const QString &conversation) {
+QString AgyScanner::projectOf(const QString &conversation, const QString &transcript) {
     if (!m_summaries)
         m_summaries = std::make_unique<AgySummaries>(m_summariesPath);
-    return m_summaries->projectOf(conversation);
+    const AgySummaries::Project found = m_summaries->projectOf(conversation);
+    // A broken chain is retried until the transcript has been quiet for a
+    // while, then its own workspace stands.
+    const bool quiet = QFileInfo(transcript).lastModified().msecsTo(QDateTime::currentDateTime()) > GiveUpOnParent;
+    return found.settled || quiet ? found.path : QString();
 }
 
 int AgyScanner::link(const QString &path, const QString &conversation, UsageCursor &cursor, const BatchSink &sink) {
-    const QString found = projectOf(conversation);
+    const QString found = projectOf(conversation, path);
     if (found.isEmpty())
         return 0;
     const std::string folder = toStd(conversation);
@@ -187,6 +193,8 @@ int AgyScanner::link(const QString &path, const QString &conversation, UsageCurs
     batch.size = QFileInfo(path).size();
     batch.offset = cursor.positions[batch.path];
     batch.projects.push_back({folder, toStd(found), "agy:" + folder});
+    // The rows it moves were counted under the stand-in, and so were the shares held from them.
+    batch.reattributed = true;
     const int written = sink(batch);
     if (written >= 0)
         cursor.projects.insert_or_assign(folder, toStd(found));
@@ -214,6 +222,8 @@ ScanBatch AgyScanner::readBatch(QFile &file, const QString &conversation, Positi
         if (kind == Line::Complete && parseLine(line, conversation, at.model, m))
             batch.messages.push_back(std::move(m));
     }
+    // Whatever was read past the last whole line is read again, whole, next time.
+    static_cast<void>(file.seek(at.offset));
     batch.offset = at.offset;
     return batch;
 }
@@ -246,12 +256,14 @@ std::optional<std::map<std::string, std::string>> AgyScanner::attribute(ScanBatc
     std::optional<std::map<std::string, std::string>> before;
     if (!charge.asked) {
         charge.asked = true;
-        const QString found = projectOf(conversation);
+        const QString found = projectOf(conversation, QString::fromStdString(batch.path));
         if (!found.isEmpty()) {
             charge.project = toStd(found);
             before = cursor.projects;
             cursor.projects.insert_or_assign(folder, charge.project);
             batch.projects.push_back({folder, charge.project, "agy:" + folder});
+            // Earlier responses were stored under the stand-in, and shares held from them.
+            batch.reattributed = charge.earlier;
         }
     }
     for (Message &m : batch.messages)
@@ -279,7 +291,8 @@ ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, co
 
     const QString conversation = conversationOf(path);
     const auto known = cursor.projects.find(toStd(conversation));
-    Charge charge{known != cursor.projects.end() ? known->second : std::string(), known != cursor.projects.end()};
+    Charge charge{known != cursor.projects.end() ? known->second : std::string(), known != cursor.projects.end(),
+                  offset > 0};
     std::int64_t consumed = offset;
     while (true) {
         ScanBatch batch = readBatch(file, conversation, at);

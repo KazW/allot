@@ -17,11 +17,17 @@ class AgySummaries {
     AgySummaries(AgySummaries &&) = delete;
     AgySummaries &operator=(AgySummaries &&) = delete;
 
+    struct Project {
+        QString path;          // empty when there is no answer
+        bool settled = false;  // the chain of parents ends at a root; false when it is broken
+    };
     // The directory of the conversation's first workspace root. A subagent's
     // conversation is charged where its root conversation is (the chain of
-    // parents, with a visited set and a depth bound); when the chain is broken
-    // it falls back to its own workspace. Empty when there is no answer.
-    [[nodiscard]] QString projectOf(const QString &conversation) const;
+    // parents, with a visited set and a depth bound). When the chain is
+    // broken (a parent has no row yet, or the chain loops or is too deep) the
+    // path is the conversation's own workspace and settled is false: the
+    // parent's row may still turn up, so the caller can ask again.
+    [[nodiscard]] Project projectOf(const QString &conversation) const;
 
   private:
     struct Row {

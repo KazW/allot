@@ -43,7 +43,8 @@ class AgyScanner : public UsageSource {
     // The project a scan has charged a conversation to so far.
     struct Charge {
         std::string project;
-        bool asked = false;  // the summaries were consulted (or the cursor already knew)
+        bool asked = false;    // the summaries were consulted (or the cursor already knew)
+        bool earlier = false;  // responses of this conversation were stored before this scan
     };
     std::optional<std::map<std::string, std::string>> attribute(ScanBatch &batch, const QString &conversation,
                                                                 Charge &charge, UsageCursor &cursor);
@@ -55,7 +56,10 @@ class AgyScanner : public UsageSource {
     ScanResult scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink);
     [[nodiscard]] QString conversationOf(const QString &path) const;
     [[nodiscard]] static std::int64_t resumeOffset(const QString &path, std::int64_t size, const UsageCursor &cursor);
-    QString projectOf(const QString &conversation);
+    // The conversation's project; empty while it is not known for good: the
+    // summary is missing, or its chain of parents is broken and the
+    // transcript has been written to too recently to give up on the parent.
+    QString projectOf(const QString &conversation, const QString &transcript);
     // Stores a conversation's project link alone; negative when the sink refuses it.
     int link(const QString &path, const QString &conversation, UsageCursor &cursor, const BatchSink &sink);
 

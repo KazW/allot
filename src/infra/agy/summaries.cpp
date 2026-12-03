@@ -47,7 +47,7 @@ bool AgySummaries::row(const QString &conversation, Row &found) const {
     return true;
 }
 
-QString AgySummaries::projectOf(const QString &conversation) const {
+AgySummaries::Project AgySummaries::projectOf(const QString &conversation) const {
     Row own;
     if (!row(conversation, own))
         return {};
@@ -55,13 +55,14 @@ QString AgySummaries::projectOf(const QString &conversation) const {
     Row current = own;
     for (int depth = 0; depth < MaxDepth && !current.parent.isEmpty(); ++depth) {
         if (seen.contains(current.parent))
-            return own.workspace;  // a loop: the chain is broken
+            return {own.workspace, false};  // a loop
         seen.insert(current.parent);
         Row parent;
         if (!row(current.parent, parent))
-            return own.workspace;  // the parent is missing: the chain is broken
+            return {own.workspace, false};  // the parent has no row (yet)
         current = parent;
     }
-    // Reached a root; a chain cut short by the depth bound falls back to the conversation's own.
-    return current.parent.isEmpty() && !current.workspace.isEmpty() ? current.workspace : own.workspace;
+    if (!current.parent.isEmpty())
+        return {own.workspace, false};  // too deep
+    return {current.workspace.isEmpty() ? own.workspace : current.workspace, true};
 }
