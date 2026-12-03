@@ -35,6 +35,9 @@ struct Step {
 };
 std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength);
 
+// The readings that can be true of a window of this length, in time order.
+std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength);
+
 // Leave-one-out within one window: each step predicted by a fit of the
 // window's other steps. Anthropic changes a plan's allotment from week to
 // week but not within one, so a window's steps should agree with each

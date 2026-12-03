@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <iterator>
 #include <numeric>
+#include <utility>
 
 namespace Calibration {
 std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y) {
@@ -48,15 +49,73 @@ std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::v
     return x;
 }
 
-std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength) {
+namespace {
+// Sources disagree about a reset by up to two hours (see steps).
+constexpr std::int64_t ResetSkew = 2LL * 3600 * 1000;
+// One session's reading is a glitch when others, soon after, all sit this far
+// below it: a stale status line is a point or two behind, not this many.
+constexpr std::int64_t ContradictionSpan = 30LL * 60 * 1000;
+constexpr double ContradictionGap = 3;
+constexpr int Contradictors = 3;
+
+[[nodiscard]] bool sameOrigin(const Reading &a, const Reading &b) {
+    return a.session == b.session && a.source == b.source;
+}
+
+// A reading dated before the window it names began (by more than the sources'
+// disagreement) is not about that window: a status line has been seen
+// reporting last week's level under this week's reset.
+[[nodiscard]] bool predatesItsWindow(const Reading &r, std::int64_t windowLength) {
+    return r.source != Sources::LimitHit && r.resetsAt > 0 && r.ts + ResetSkew < r.resetsAt - windowLength;
+}
+
+// Whether the readings that follow r contradict it: at least Contradictors
+// from another origin, within ContradictionSpan, all far below it. A single
+// one near it, or too few, and it may be right.
+[[nodiscard]] bool contradicted(const std::vector<Reading> &sorted, std::size_t at) {
+    const Reading &r = sorted[at];
+    if (r.source == Sources::LimitHit)
+        return false;
+    int below = 0;
+    for (std::size_t i = at + 1; i < sorted.size() && sorted[i].ts - r.ts <= ContradictionSpan; ++i) {
+        const Reading &other = sorted[i];
+        if (sameOrigin(r, other) || std::llabs(other.resetsAt - r.resetsAt) > ResetSkew)
+            continue;
+        if (other.percent > r.percent - ContradictionGap)
+            return false;
+        ++below;
+    }
+    return below >= Contradictors;
+}
+}
+
+std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength) {
     // Readings come from outside (plan, transcripts, stored rows): one with a
     // number that can't be real is skipped, not trusted.
     readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading &r) { return !r.plausible(); }),
                    readings.end());
     std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+    ALLOT_EXPECT(windowLength > 0);
+    // Foreign readings only give way when the window has readings of its own:
+    // a window known only by early ones keeps them (the first anchors it).
+    const auto ownsWindow = [&](const Reading &r) {
+        return std::any_of(readings.cbegin(), readings.cend(), [&](const Reading &o) {
+            return !predatesItsWindow(o, windowLength) && std::llabs(o.resetsAt - r.resetsAt) <= ResetSkew;
+        });
+    };
+    std::vector<Reading> kept;
+    kept.reserve(readings.size());
+    for (std::size_t i = 0; i < readings.size(); ++i)
+        if (!contradicted(readings, i) && !(predatesItsWindow(readings[i], windowLength) && ownsWindow(readings[i])))
+            kept.push_back(readings[i]);
+    return kept;
+}
+
+std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength) {
     // A window has a length: a zero one would put every start at its reset.
     // Provider declarations are program constants (a test pins them), not input.
     ALLOT_EXPECT(windowLength > 0);
+    readings = credible(std::move(readings), windowLength);
     std::vector<Step> out;
     std::int64_t resetsAt = 0;
     std::int64_t anchorAt = 0;
@@ -148,13 +207,35 @@ double dot(const std::vector<double> &a, const std::vector<double> &b) {
     return sum;
 }
 
+// Scales each row and its target by one over the square root of the row's
+// cost: weighted least squares with a variance that grows with the cost.
+void weighByCost(std::vector<std::vector<double>> &rows, std::vector<double> &targets) {
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+        const double cost = std::accumulate(rows[r].cbegin(), rows[r].cend(), 0.0);
+        const double weight = cost > 0 ? 1.0 / std::sqrt(cost) : 1.0;
+        std::transform(rows[r].cbegin(), rows[r].cend(), rows[r].begin(),
+                       [weight](double cell) { return cell * weight; });
+        targets[r] *= weight;
+    }
+}
+
 // Fits rows to deltas with one pass of outlier removal: a step that rose far
 // more than local usage explains was mostly someone else (another app, another
 // machine), so it's dropped and the fit runs again.
 std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, const std::vector<double> &deltas,
                               int *kept, int *outliers, double *rmse) {
+    // A step's noise grows with the usage in it (its ends are a status line's
+    // seconds or a poll's minutes off, and a point is the finest reading), so
+    // rows are weighted by one over their cost, which makes a single column's
+    // scale the points that rose over the cost that was spent. Plain least
+    // squares lets the few busiest steps, where a boundary a few minutes off
+    // moves the most usage, set the scale: on a week of real readings it
+    // came out 14% low and called the difference elsewhere.
     const auto solve = [](const std::vector<std::vector<double>> &a, const std::vector<double> &y, double *error) {
-        const std::vector<double> x = nnls(a, y);
+        std::vector<std::vector<double>> weighted(a);
+        std::vector<double> target(y);
+        weighByCost(weighted, target);
+        const std::vector<double> x = nnls(weighted, target);
         double sum = 0;
         for (std::size_t r = 0; r < a.size(); ++r)
             sum += (y[r] - dot(a[r], x)) * (y[r] - dot(a[r], x));

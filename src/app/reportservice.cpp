@@ -1,6 +1,7 @@
 #include "app/reportservice.h"
 
 #include "app/attribution.h"
+#include "app/calibration.h"
 #include "domain/contract.h"
 #include "domain/window.h"
 
@@ -13,6 +14,7 @@
 #include <string>
 #include <iterator>
 #include <numeric>
+#include <utility>
 
 namespace {
 // A store that can't save or read shares leaves the report as accurate as it
@@ -65,12 +67,12 @@ std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, 
     return rows;
 }
 
-std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const std::string &window,
+std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
                                   std::int64_t since) {
     std::vector<Reading> kept;
     ReadingQuery query;
     query.provider = scope.provider;
-    query.window = window;
+    query.window = window.id;
     query.since = since;
     const auto rList = reader.readings(query);
     kept.reserve(rList.size());
@@ -85,7 +87,8 @@ std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope 
         if (owner == scope.account)
             kept.push_back(r);
     }
-    return kept;
+    // Some readings are not about the window they name (see Calibration::credible).
+    return Calibration::credible(std::move(kept), window.length);
 }
 
 // What a window's fit is made from.
@@ -336,7 +339,7 @@ CalibrationData ReportService::calibrationData(const std::string &account, const
     CalibrationData data;
     const std::string provider = m_provider.info().id;
     const AccountScope scope{provider, account, attribution};
-    data.readings = loadReadings(m_reader, scope, window.id, since);
+    data.readings = loadReadings(m_reader, scope, window, since);
     for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
         if (window.counts(r.family))
             data.samples.push_back({r.ts, r.family, r.units});
@@ -622,8 +625,8 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
 
 void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
     const std::string provider = ctx.provider.info().id;
-    const std::vector<Reading> readings = loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec.id,
-                                                       ctx.now - (30LL * 24 * 3600 * 1000));
+    const std::vector<Reading> readings =
+        loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec, ctx.now - (30LL * 24 * 3600 * 1000));
     readWindow(ctx, w, readings);
     const Tally tally = tallyWindow(ctx, w, projects);
     const double scale = scaleWindow(w, tally);

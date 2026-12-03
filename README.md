@@ -27,8 +27,10 @@ stops new prompts in a project once it's spent.
   readings while no session is open, and every "you've hit your limit"
   message in a transcript is an exact 100%. Each time the official percentage steps up, allot sums the
   tokens each model family used in that interval and fits — non-negative
-  least squares over the current week's steps — how many points one cost
-  unit is worth. Each week is fitted on its own, because Anthropic's
+  least squares over the current week's steps, each weighted by its cost — how
+  many points one cost unit is worth. A reading dated before the window it
+  names began, or one that every other session contradicts a moment later,
+  is set aside. Each week is fitted on its own, because Anthropic's
   allotment changes from week to week but holds within one. Steps that rose far more than local usage explains
   were claude.ai or another machine; they're dropped from the fit and shown
   as **elsewhere**.

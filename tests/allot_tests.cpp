@@ -461,6 +461,143 @@ class AllotTests : public QObject {
                 QVERIFY(step.delta > 0);
     }
 
+    // A status line sometimes reports a reading dated before the window it
+    // names began: a week-old 17% claiming this week's reset. It is not this
+    // week's usage. Taken as an anchor it would hide every real reading below
+    // 17%, and the whole climb to it would be one step over last week's usage.
+    void readingsFromBeforeTheirWindowDoNotAnchorIt() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t start = reset - Week;
+        const std::vector<Reading> readings{
+            reading(start - (3LL * 24 * Hour), "weekly", 17, reset, "statusline"),
+            reading(start + Hour, "weekly", 1, reset, "statusline"),
+            reading(start + (2 * Hour), "weekly", 2, reset, "statusline"),
+            reading(start + (3 * Hour), "weekly", 3, reset, "statusline"),
+        };
+        const auto steps = Calibration::steps(readings, 1.0, Week);
+        QCOMPARE(steps.size(), 3);
+        QCOMPARE(steps[0].from, start);
+        QCOMPARE(steps[2].to, start + (3 * Hour));
+        // Two hours early is a source disagreeing about the reset, not a foreign reading.
+        const auto close = Calibration::credible({reading(start - Hour, "weekly", 0, reset, "omarchy"),
+                                                  reading(start + Hour, "weekly", 1, reset, "omarchy")},
+                                                 Week);
+        QCOMPARE(close.size(), 2);
+        // A limit message is a fact and is kept wherever it falls.
+        const auto hit = Calibration::credible({reading(start - (3LL * 24 * Hour), "weekly", 100, reset, "limit"),
+                                                reading(start + Hour, "weekly", 1, reset, "omarchy")},
+                                               Week);
+        QCOMPARE(hit.size(), 2);
+    }
+
+    // One session once reported 12% while four others, a minute later, said 7%
+    // and kept saying it for hours. Readings only ever rise, so that one
+    // reading would have been the level until the plan really reached 12%,
+    // swallowing every step between.
+    void aReadingEveryoneElseContradictsIsSetAside() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t t = reset - Week + (10 * Hour);
+        const auto from = [&](std::int64_t ts, double percent, const char *session) {
+            Reading r = reading(ts, "weekly", percent, reset, "statusline");
+            r.session = session;
+            return r;
+        };
+        const std::vector<Reading> readings{from(t, 7, "a"),
+                                            from(t + Minute, 12, "spike"),
+                                            from(t + (2 * Minute), 7, "b"),
+                                            from(t + (3 * Minute), 7, "c"),
+                                            from(t + (4 * Minute), 7, "d"),
+                                            from(t + Hour, 8, "a"),
+                                            from(t + (2 * Hour), 9, "b")};
+        const auto steps = Calibration::steps(readings, 1.0, Week);
+        QCOMPARE(steps.size(), 3);  // to 7, then 8, then 9
+        QCOMPARE(steps[1].delta, 1.0);
+        // The same readings with the others agreeing on 12 are a real rise.
+        std::vector<Reading> real = readings;
+        for (std::size_t i = 2; i < 5; ++i)
+            real[i].percent = 12;
+        QCOMPARE(Calibration::credible(real, Week).size(), real.size());
+        // Two readings below are not enough to call one a glitch, nor is a gap of two points.
+        std::vector<Reading> two = readings;
+        two.erase(two.begin() + 4);
+        QCOMPARE(Calibration::credible(two, Week).size(), two.size());
+        std::vector<Reading> near = readings;
+        near[1].percent = 9;
+        QCOMPARE(Calibration::credible(near, Week).size(), near.size());
+        // Another session's lag after a quarter of an hour doesn't count: it may simply be stale.
+        std::vector<Reading> late = readings;
+        late[2].ts = t + (40 * Minute);
+        late[3].ts = t + (41 * Minute);
+        late[4].ts = t + (42 * Minute);
+        QCOMPARE(Calibration::credible(late, Week).size(), late.size());
+    }
+
+    // The fit on a week whose readings include both of those must find the
+    // rate of the week, not a rate dragged down by one step that spans a
+    // week of other usage.
+    void fitIgnoresForeignAndContradictedReadings() {
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        samples.reserve(21);
+        readings.reserve(26);
+        double percent = 0;
+        const std::int64_t reset = 200 * Hour;
+        std::int64_t t = reset - Week;
+        readings.push_back(reading(t - (3LL * 24 * Hour), "weekly", 17, reset, "statusline"));
+        samples.push_back({t - (3LL * 24 * Hour) - Hour, "opus", 9e8});  // last week's usage
+        for (int step = 0; step < 20; ++step) {
+            const double opus = 300000 + (50000.0 * (step % 4));
+            samples.push_back({t + (Hour / 4), "opus", opus});
+            percent += 2e-6 * opus;
+            t += Hour;
+            readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
+            if (step == 9) {
+                Reading spike = reading(t + Minute, "weekly", percent + 6, reset, "statusline");
+                spike.session = "spike";
+                readings.push_back(spike);
+                for (int other = 0; other < 3; ++other) {
+                    Reading r = reading(t + ((2 + other) * Minute), "weekly", percent, reset, "statusline");
+                    r.session = QString("other%1").arg(other).toStdString();
+                    readings.push_back(r);
+                }
+            }
+        }
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
+        QVERIFY(fit.calibrated);
+        QCOMPARE(fit.outliers, 0);
+        QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
+    }
+
+    // A reading lags the usage it reports by minutes, so a busy step can carry
+    // some of its neighbour's points. The week still adds up, and so must the
+    // rate: it is the points that rose over the cost that was spent, not what
+    // the busiest steps alone say.
+    void fitIsNotSetByTheBusiestSteps() {
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        samples.reserve(12);
+        readings.reserve(12);
+        const std::int64_t reset = 200 * Hour;
+        std::int64_t t = reset - Week;
+        double percent = 0;
+        // Ten quiet steps of 2 points, then two busy ones, the first read 2
+        // points short of its 10 and the second those 2 over its 5. Opus is
+        // worth 2e-6 points per unit.
+        const std::vector<std::pair<double, double>> steps{{1e6, 2}, {1e6, 2}, {1e6, 2}, {1e6, 2},
+                                                           {1e6, 2}, {1e6, 2}, {1e6, 2}, {1e6, 2},
+                                                           {1e6, 2}, {1e6, 2}, {5e6, 8}, {2.5e6, 7}};
+        for (const auto &[units, points] : steps) {
+            samples.push_back({t + (Hour / 2), "opus", units});
+            percent += points;
+            t += Hour;
+            readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
+        }
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
+        QVERIFY(fit.calibrated);
+        QCOMPARE(fit.outliers, 0);
+        QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 1e-9, qPrintable(QString::number(fit.perUnit.at("opus"))));
+    }
+
     // The window length is a provider's declaration, a program constant: every
     // window of the providers allot has is longer than zero.
     void declaredWindowsHaveALength() {
@@ -1731,6 +1868,44 @@ class AllotTests : public QObject {
         QVERIFY2(week->elsewhere < 1.0, qPrintable(QString("elsewhere is %1 of 65").arg(week->elsewhere)));
         QVERIFY2(qAbs((a + b) - 65.0) < 1.0, qPrintable(QString("%1 + %2 is not the plan's 65").arg(a).arg(b)));
         QVERIFY2(qAbs(a - (3 * b)) < 1.0, qPrintable(QString("a %1 should be 3 times b %2").arg(a).arg(b)));
+    }
+
+    // The plan's current level is the highest reading of the window: a
+    // reading dated a week before it, or one every other session contradicts,
+    // must not become it, and the usage must stay with its projects.
+    void foreignReadingsDoNotSetTheLevelOrTheElsewhere() {
+        PlanWeek w;
+        const std::int64_t now = w.start + (20 * Hour);
+        const FakeClock clock(now);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        const auto foreign = [&](std::int64_t ts, double percent, const char *session) {
+            w.read(ts, percent);
+            w.store.stored.last().session = session;
+        };
+        foreign(w.start - (3LL * 24 * Hour), 17, "old");
+        for (int k = 0; k < 8; ++k) {
+            w.store.responses.append(PlanWeek::response(w.start + (2 * Hour * k) + Hour, "/p/a", 3));
+            w.store.responses.append(PlanWeek::response(w.start + (2 * Hour * k) + Hour + (10 * Minute), "/p/b", 1));
+        }
+        Report last;
+        for (int k = 1; k <= 8; ++k) {
+            const std::int64_t at = w.start + (2 * Hour * k) + (30 * Minute);
+            if (k == 5) {
+                foreign(at, 60, "spike");
+                foreign(at + Minute, 8.0 * k, "x");
+                foreign(at + (2 * Minute), 8.0 * k, "y");
+                foreign(at + (3 * Minute), 8.0 * k, "z");
+            }
+            w.read(at + (10 * Minute), 8.0 * k);
+            last = reports.build(budgets);
+            const WindowState *week = last.window("fake.week");
+            QVERIFY(week);
+            QVERIFY2(qAbs(week->current - (8.0 * k)) < 1e-9,
+                     qPrintable(QString("step %1: the plan reads %2").arg(k).arg(week->current)));
+        }
+        const WindowState *week = last.window("fake.week");
+        QVERIFY2(week->elsewhere < 1.0, qPrintable(QString("elsewhere is %1 of 64").arg(week->elsewhere)));
     }
 
     // A project first seen after others hold shares only gets what is left of
