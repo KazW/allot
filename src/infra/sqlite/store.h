@@ -47,8 +47,11 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                             const WindowShares &shares, double reading = -1) override;
 
+    [[nodiscard]] bool clearShares(const std::string &provider) override;
     bool firstTime(const Alert &alert) override;
     [[nodiscard]] std::int64_t shareGeneration(const QString &provider) const;
+    // Drops the provider's shares and starts a new generation; the caller holds the transaction.
+    [[nodiscard]] bool dropShares(const QString &provider);
 
     [[nodiscard]] std::int64_t offset(const std::string &path) const override;
     [[nodiscard]] std::map<std::string, std::int64_t> offsets() const override;
