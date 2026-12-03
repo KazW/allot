@@ -37,6 +37,12 @@ allot budget set "$sandbox/work/proj0" --weekly 30 --session 20 >/dev/null
 
 ALLOT_TICK_MS=3000 ALLOT_TICK_LIMIT="$ticks" "$ALLOT_BIN" daemon 2>"$sandbox/daemon.err" &
 daemon=$!
+# A failure ends the daemon too, so a hung tick doesn't outlive the test.
+fail() {
+  kill "$daemon" 2>/dev/null || true
+  echo "  $*" >&2
+  exit 1
+}
 
 private_kb() { awk '/^(Pss_Anon|Swap):/ { kb += $2 } END { print kb }' "/proc/$daemon/smaps_rollup"; }
 cpu() { awk '{ print $14 + $15 }' "/proc/$daemon/stat"; }
@@ -65,6 +71,9 @@ done
 status=0
 wait "$daemon" || status=$?
 [[ $status -eq 0 ]] || { cat "$sandbox/daemon.err" >&2; fail "daemon exited with status $status"; }
+# A tick that failed (no database, no budgets) is counted and still exits 0, and
+# has nothing to retain: the only line on stderr may be the tick count.
+[[ $(grep -vc "ticks$" "$sandbox/daemon.err" || true) -eq 0 ]] || { cat "$sandbox/daemon.err" >&2; fail "daemon wrote to stderr"; }
 ((${#samples[@]} >= 3)) || fail "only ${#samples[@]} idle samples: the daemon finished too soon to judge"
 
 last="${samples[-1]}" warm="${samples[1]}"
