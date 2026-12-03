@@ -176,3 +176,26 @@ function paint(ctx, o) {
     angle += sweeps[j]
   }
 }
+
+// The primary window's used share in a report, or -1 when the plan hasn't
+// been read.
+function primaryPercent(report) {
+  var windows = report && Array.isArray(report.windows) ? report.windows : []
+  var primary = windows.filter(function(w) { return w && w.primary })[0]
+  var window = primary ? report[primary.id] : null
+  return window && window.known === true && typeof window.percent === "number" ? window.percent : -1
+}
+
+// Which provider the bar shows when none is chosen: the one closest to its
+// limit, the highest used share of its primary window. `entries` is
+// [{id, report}] in provider order; the first wins a tie, and when nothing
+// has been read the first is shown. Returns the id, or "" with no entries.
+function closest(entries) {
+  var best = null
+  var bestPercent = -2
+  entries.forEach(function(e) {
+    var percent = primaryPercent(e.report)
+    if (percent > bestPercent) { best = e; bestPercent = percent }
+  })
+  return best ? best.id : ""
+}

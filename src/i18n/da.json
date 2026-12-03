@@ -81,6 +81,7 @@
   "Connect %1 (MCP server, hook, status line)": "Forbind %1 (MCP-server, hook, statuslinje)",
   "Connected to %1. New sessions get the budget hook, status line, and MCP server.": "Forbundet til %1. Nye sessioner får budget-hooken, statuslinjen og MCP-serveren.",
   "Next account": "Næste konto",
+  "Next provider, previous provider (each has its own windows and budgets)": "Næste udbyder, forrige udbyder (hver har sine egne vinduer og budgetter)",
   "No %1 usage this week.": "Intet %1-forbrug i denne uge.",
   "Donut of another window": "Ring for et andet vindue",
   "each project's share of your %1": "hvert projekts andel af din %1",

@@ -12,6 +12,8 @@ Rectangle {
     property var windows: []
     property var scales: ({})
     property string primaryId: ""
+    // While the window switches provider a row can briefly outlive the id it was drawn against.
+    readonly property var primaryTokens: (project[primaryId] && project[primaryId].tokens) || ({ output: 0, input: 0, cacheWrite5m: 0, cacheWrite1h: 0 })
     signal clicked()
     signal activated()
 
@@ -101,10 +103,9 @@ Rectangle {
         Text {
             Layout.preferredWidth: 150
             horizontalAlignment: Text.AlignRight
-            text: qsTr("%1 out").arg(backend.tokens(line.project[line.primaryId].tokens.output))
-                  + "  " + qsTr("%1 in").arg(backend.tokens(line.project[line.primaryId].tokens.input
-                                                             + line.project[line.primaryId].tokens.cacheWrite5m
-                                                             + line.project[line.primaryId].tokens.cacheWrite1h))
+            text: qsTr("%1 out").arg(backend.tokens(line.primaryTokens.output))
+                  + "  " + qsTr("%1 in").arg(backend.tokens(line.primaryTokens.input + line.primaryTokens.cacheWrite5m
+                                                             + line.primaryTokens.cacheWrite1h))
             color: theme.soft
             font.family: theme.fontFamily
             font.pixelSize: 11

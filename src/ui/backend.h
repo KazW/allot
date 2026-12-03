@@ -11,6 +11,8 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QStringList>
+#include <memory>
 
 // The window's state: the same report `allot status --all --json` prints,
 // rebuilt off the UI thread every 20 seconds, plus budget, name and merge editing with undo.
@@ -18,7 +20,8 @@ class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList projects READ projects NOTIFY reportChanged)
     Q_PROPERTY(QVariantList windows READ windows NOTIFY reportChanged)
-    Q_PROPERTY(QVariantMap provider READ provider CONSTANT)
+    Q_PROPERTY(QVariantMap provider READ provider NOTIFY providerChanged)
+    Q_PROPERTY(QVariantList providers READ providers CONSTANT)
     Q_PROPERTY(bool loaded READ loaded NOTIFY reportChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(double progress READ progress NOTIFY busyChanged)
@@ -42,6 +45,11 @@ class Backend : public QObject {
     QVariantList windows() const { return m_windows; }
     // Which provider this is: its id, name, and what to call its plan.
     QVariantMap provider() const;
+    // Every provider on offer (id, name, plan name), the selected one included.
+    QVariantList providers() const;
+    // P and Shift+P: the next or previous provider, with its own windows, accounts and weeks.
+    Q_INVOKABLE void stepProvider(int step);
+    Q_INVOKABLE void selectProvider(const QString &id);
     bool loaded() const { return m_loaded; }
     bool busy() const { return m_busy; }
     double progress() const { return m_progress; }
@@ -60,8 +68,8 @@ class Backend : public QObject {
     // before the first recorded usage).
     Q_INVOKABLE void earlierWeek();
     Q_INVOKABLE void laterWeek();
-    bool canUndo() const { return m_history.canUndo(); }
-    bool canRedo() const { return m_history.canRedo(); }
+    bool canUndo() const { return m_history->canUndo(); }
+    bool canRedo() const { return m_history->canRedo(); }
 
     // The default budget, the reserve (each a map of window id to percent,
     // only the windows set) and the reserve users, as stored.
@@ -99,6 +107,7 @@ class Backend : public QObject {
     void historyChanged();
     void limitsChanged();
     void accountChanged();
+    void providerChanged();
     void weekChanged();
     void message(const QString &text);
 
@@ -115,6 +124,8 @@ class Backend : public QObject {
     // Called from the worker thread: moves the scan's progress to this one.
     static void postProgress(const QPointer<Backend> &self, std::int64_t done, std::int64_t total);
     void loadLimits();
+    // Builds the runtime and undo history around one provider.
+    void useProvider(const QString &providerId);
 
     QVariantList m_projects;
     QVariantList m_windows;
@@ -126,8 +137,12 @@ class Backend : public QObject {
     double m_progress = 0;
     QString m_problem;
     QString m_account;
-    Runtime m_runtime;  // the provider shown, and the budgets file; the report is built on a runtime of its own
-    BudgetHistory m_history{m_runtime.budgets()};
+    int m_selection = 0;  // counts provider switches
+    int m_requested = 0;  // the switch count the report in flight was asked under
+    QStringList m_providers;
+    std::unique_ptr<Runtime>
+        m_runtime;  // the provider shown, and the budgets file; the report is built on a runtime of its own
+    std::unique_ptr<BudgetHistory> m_history;  // starts over with each provider
     QFutureWatcher<QJsonObject> m_watcher;
     QTimer m_timer;
 };

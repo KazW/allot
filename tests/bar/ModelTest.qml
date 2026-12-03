@@ -96,6 +96,23 @@ Item {
           && Model.palette({}).length >= 4)
     var rich = {}; Model.PaletteKeys.forEach(function(k, i) { rich[k] = "#0000" + (10 + i) })
     check("a full theme uses only its own colors", Model.palette(rich).length === Model.PaletteKeys.length)
+
+    // The provider the bar shows: the highest used share of its primary window.
+    function reportOf(id, percent) {
+      var r = { windows: [{ id: id + ".week", primary: true, listed: true }, { id: id + ".day", primary: false, listed: true }] }
+      r[id + ".week"] = percent === null ? { known: false } : { known: true, percent: percent }
+      r[id + ".day"] = { known: true, percent: 99 }
+      return r
+    }
+    check("the bar shows the provider closest to its limit",
+          Model.closest([{ id: "a", report: reportOf("a", 30) }, { id: "b", report: reportOf("b", 55) }]) === "b")
+    check("only the primary window counts", Model.primaryPercent(reportOf("a", 10)) === 10)
+    check("a tie, or nothing read, shows the first",
+          Model.closest([{ id: "a", report: reportOf("a", 40) }, { id: "b", report: reportOf("b", 40) }]) === "a"
+          && Model.closest([{ id: "a", report: reportOf("a", null) }, { id: "b", report: reportOf("b", null) }]) === "a")
+    check("a provider that was read beats one that wasn't",
+          Model.closest([{ id: "a", report: reportOf("a", null) }, { id: "b", report: reportOf("b", 0) }]) === "b")
+    check("no providers show none", Model.closest([]) === "" && Model.primaryPercent(null) === -1)
     Qt.quit()
   }
 }

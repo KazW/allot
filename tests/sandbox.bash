@@ -124,6 +124,8 @@ sandbox_setup() {
   # only Claude; a test that wants agy makes the folder and points the binary at a stub.
   export ALLOT_AGY_DIR="$HOME/.gemini"
   export ALLOT_AGY_BIN="$root/no-agy"
+  # The demo (mise run sandbox:demo) leaves a stub that answers `agy usage --json`, so both providers show.
+  [[ ! -f $root/agy || ! -x $root/agy ]] || export ALLOT_AGY_BIN="$root/agy"
   export ALLOT_PLUGIN_SOURCE="$root/plugin-source"
   export ALLOT_MCP_LOG="$root/mcp.log"
   unset "${SANDBOX_UNSET_VARS[@]}"

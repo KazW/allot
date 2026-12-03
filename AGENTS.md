@@ -70,6 +70,8 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     provider (Claude by default); the daemon makes one per provider, and the
     CLI commands that act on one provider (and `mcp`) take `--provider ID`.
     `main.cpp` sends CLI commands to `cli/` and everything else to the window.
+    The window's `Backend` switches provider (P) by rebuilding its runtime;
+    `allot providers` and `allot open --provider ID` serve the bar.
   - Includes are relative to `src/` (`#include "domain/usage.h"`).
   - New behavior goes in a service against ports; give each new port a fake
     in `tests/fakes.h` and test the service on it. `FakeProvider` declares

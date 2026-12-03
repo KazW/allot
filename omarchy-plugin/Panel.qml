@@ -17,8 +17,23 @@ Panel {
   moduleName: "allot.bar"
   ipcTarget: "allot.bar"
 
-  property var report: null
-  property string problem: ""
+  // One report per provider, by id ("" when the allot there doesn't list providers).
+  property var reports: ({})
+  property var providers: []
+  // The provider chosen with P or a tab; empty follows the one closest to its limit.
+  property string chosen: ""
+  readonly property string shownId: {
+    // A chosen provider shows even before its first report, so its error can.
+    if (chosen !== "" && providers.some(function(p) { return p.id === chosen })) return chosen
+    var read = Model.closest(providers.filter(function(p) { return reports[p.id] }).map(function(p) { return { id: p.id, report: reports[p.id] } }))
+    return read !== "" || providers.length === 0 ? read : providers[0].id
+  }
+  readonly property var report: reports[shownId] || null
+  readonly property var providerInfo: providers.filter(function(p) { return p.id === shownId })[0] || null
+  property var problems: ({})
+  readonly property string problem: problems[shownId] || ""
+  property var queue: []
+  property string loading: ""
   // "Pie" or "Bars", from the widget's settings; V switches while open.
   property string view: setting("view", "Pie") === "Bars" ? "Bars" : "Pie"
   // The windows the report lists: the provider's primary one, and the others
@@ -54,8 +69,15 @@ Panel {
     })
     return active.slice(0, 8)
   }
-  readonly property bool anyOver: projects.some(function(p) { return p.state === "over" })
-  readonly property bool anyNear: projects.some(function(p) { return p.state === "near" })
+  // Over or near a budget in any provider: the dot on the icon is for all of them.
+  function anyState(state) {
+    return Object.keys(reports).some(function(id) {
+      var list = reports[id] && Array.isArray(reports[id].projects) ? reports[id].projects : []
+      return list.some(function(p) { return p && p.state === state })
+    })
+  }
+  readonly property bool anyOver: anyState("over")
+  readonly property bool anyNear: anyState("near")
 
   function pct(value) {
     return value === null || value === undefined ? "–" : Commons.I18n.formatNumber(value, 1) + "%"
@@ -70,12 +92,57 @@ Panel {
     }) && (r.projects === undefined || Array.isArray(r.projects))
   }
   function windowOf(key) { return report && report[key] ? report[key] : null }
+  // The label of a window: translated for the ones allot names itself,
+  // the report's own for any other provider's.
+  function windowLabel(key) {
+    if (key === "weekly" || key === "session" || key === "fable") return strings.t(key)
+    var w = windowList.filter(function(x) { return x.id === key })[0]
+    return w && typeof w.label === "string" ? w.label.slice(0, 40) : key
+  }
+  function setProblem(id, text) {
+    var copy = Object.assign({}, problems)
+    copy[id] = text
+    problems = copy
+  }
   function refresh() {
-    if (statusProc.running) { refreshAgain = true; return }
-    statusProc.command = accountId === "" ? ["allot", "status", "--all", "--json"]
-                                          : ["allot", "status", "--all", "--json", "--account", accountId]
-    statusProc.running = true
+    if (statusProc.running || providersProc.running) { refreshAgain = true; return }
+    // The providers are asked for each time: one may have been installed since.
+    providersProc.running = true
+  }
+  function readProviders() {
+    queue = providers.map(function(p) { return p.id })
+    nextProvider()
     if (!accountsProc.running) accountsProc.running = true
+  }
+  // Reads the next provider's report; the accounts are the default provider's.
+  function nextProvider() {
+    if (queue.length === 0) return
+    loading = queue[0]
+    queue = queue.slice(1)
+    var command = ["allot", "status", "--all", "--json"]
+    if (loading !== "") command.push("--provider", loading)
+    if (accountId !== "" && providers.length > 0 && loading === providers[0].id) command.push("--account", accountId)
+    statusProc.command = command
+    statusProc.running = true
+  }
+  function stepProvider(step) {
+    if (providers.length < 2) return
+    var i = providers.findIndex(function(p) { return p.id === root.shownId })
+    chosen = providers[(i + step + providers.length) % providers.length].id
+    windowIndex = 0
+    focusSlice = -1
+  }
+  // What the icon's tooltip says: each provider's primary window, the one shown first.
+  function tooltipLines() {
+    var list = providers.filter(function(p) { return reports[p.id] })
+    list.sort(function(a, b) { return (b.id === shownId ? 1 : 0) - (a.id === shownId ? 1 : 0) })
+    return list.map(function(p) {
+      var r = reports[p.id]
+      var primary = Array.isArray(r.windows) ? r.windows.filter(function(w) { return w.primary })[0] : null
+      var w = primary ? r[primary.id] : null
+      var label = primary ? (primary.id === "weekly" ? strings.t("weekly") : String(primary.label || primary.id).slice(0, 40)) : ""
+      return (list.length > 1 ? p.name + " " : "") + label + " " + pct(w ? w.percent : null)
+    }).join(" · ")
   }
   function selectAccount(id) {
     if (id === accountId) return
@@ -84,7 +151,7 @@ Panel {
     refresh()
   }
   function nextAccount() {
-    if (accounts.length < 2) return
+    if (accounts.length < 2 || providers.length === 0 || shownId !== providers[0].id) return
     var i = accounts.findIndex(function(a) { return a.id === root.accountId })
     selectAccount(accounts[(i + 1) % accounts.length].id)
   }
@@ -111,7 +178,7 @@ Panel {
     focusSlice = focusSlice < 0 ? (step > 0 ? 0 : count - 1) : (focusSlice + step + count) % count
   }
   function openApp() {
-    Quickshell.execDetached(["allot", "open"])
+    Quickshell.execDetached(shownId === "" ? ["allot", "open"] : ["allot", "open", "--provider", shownId])
     root.close()
   }
 
@@ -119,6 +186,7 @@ Panel {
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) {
+    chosen = ""
     windowIndex = 0
     focusSlice = -1
     var active = accounts.filter(function(a) { return a.active })[0]
@@ -146,26 +214,59 @@ Panel {
         var raw = String(text || "")
         // A report is a few kilobytes; anything far larger isn't one.
         if (raw.length === 0 || raw.length > 4 * 1024 * 1024) {
-          root.problem = strings.t("missing").arg("no output")
+          root.setProblem(root.loading, strings.t("missing").arg("no output"))
           return
         }
         try {
           const parsed = JSON.parse(raw)
           if (!root.validReport(parsed)) {
-            root.problem = strings.t("missing").arg("unexpected output")
+            root.setProblem(root.loading, strings.t("missing").arg("unexpected output"))
             return
           }
-          root.report = parsed
-          root.problem = ""
+          const copy = Object.assign({}, root.reports)
+          copy[root.loading] = parsed
+          root.reports = copy
+          root.setProblem(root.loading, "")
         } catch (e) {
-          root.problem = strings.t("missing").arg("unreadable output")
+          root.setProblem(root.loading, strings.t("missing").arg("unreadable output"))
         }
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.problem = strings.t("missing").arg("exit " + exitCode)
+      if (exitCode !== 0) root.setProblem(root.loading, strings.t("missing").arg("exit " + exitCode))
+      if (root.queue.length > 0) { Qt.callLater(root.nextProvider); return }
       if (root.refreshAgain) { root.refreshAgain = false; Qt.callLater(root.refresh) }
     }
+  }
+
+  // The providers on offer, once; an allot that doesn't list them has the one.
+  Process {
+    id: providersProc
+    command: ["allot", "providers", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "")
+        var list = []
+        try {
+          if (raw.length > 0 && raw.length <= 256 * 1024) {
+            const parsed = JSON.parse(raw)
+            list = (Array.isArray(parsed.providers) ? parsed.providers : [])
+              .filter(function(p) { return p && typeof p.id === "string" && /^[a-z0-9]{1,16}$/.test(p.id) })
+              .slice(0, 8)
+              .map(function(p) { return { id: p.id, name: String(p.name || p.id).slice(0, 40) } })
+          }
+        } catch (e) {}
+        root.providers = list.length > 0 ? list : [{ id: "", name: "" }]
+        // Whatever a provider that is no longer offered left behind goes with it.
+        const offered = root.providers.map(function(p) { return p.id })
+        if (offered.indexOf(root.chosen) < 0) root.chosen = ""
+        const kept = {}
+        offered.forEach(function(id) { if (root.reports[id]) kept[id] = root.reports[id] })
+        root.reports = kept
+      }
+    }
+    onExited: Qt.callLater(root.readProviders)
   }
 
   Process {
@@ -199,7 +300,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: ""
-    tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.pct(root.windowOf(root.primaryKey) ? root.windowOf(root.primaryKey).percent : null))
+    tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.tooltipLines())
     opacity: root.problem !== "" ? 0.5 : 1
     onPressed: function(code) {
       if (code === Qt.RightButton) root.refresh()
@@ -244,6 +345,8 @@ Panel {
         if (t === "r" || t === "R") root.refresh()
         else if (t === "o" || t === "O") root.openApp()
         else if (t === "a" || t === "A") root.nextAccount()
+        else if (t === "p") root.stepProvider(1)
+        else if (t === "P") root.stepProvider(-1)
         else if (t === "v" || t === "V") root.view = root.view === "Pie" ? "Bars" : "Pie"
       }
 
@@ -281,9 +384,40 @@ Panel {
             }
           }
 
-          // One tab per account, shown once there's more than one.
+          // One tab per provider, shown once there's more than one.
           Row {
-            visible: root.accounts.length > 1
+            visible: root.providers.length > 1
+            spacing: Style.space(6)
+            Repeater {
+              model: root.providers
+              delegate: Rectangle {
+                id: providerTab
+                required property var modelData
+                readonly property bool selected: modelData.id === root.shownId
+                width: providerLabel.implicitWidth + Style.space(20)
+                height: providerLabel.implicitHeight + Style.space(10)
+                radius: Style.space(4)
+                color: selected ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) : "transparent"
+                border.width: 1
+                border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, selected ? 0.5 : 0.15)
+                PlainLabel {
+                  id: providerLabel
+                  anchors.centerIn: parent
+                  text: providerTab.modelData.name
+                  color: providerTab.selected ? root.foreground : root.dim
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: { root.chosen = providerTab.modelData.id; root.windowIndex = 0; root.focusSlice = -1 }
+                }
+              }
+            }
+          }
+
+          // One tab per account, shown once there's more than one: the accounts are the default provider's.
+          Row {
+            visible: root.accounts.length > 1 && root.providers.length > 0 && root.shownId === root.providers[0].id
             spacing: Style.space(6)
             Repeater {
               model: root.accounts
@@ -425,7 +559,7 @@ Panel {
 
     RowLayout {
       width: meterRow.width
-      PlainLabel { text: strings.t(meterRow.key) }
+      PlainLabel { text: root.windowLabel(meterRow.key) }
       Item { Layout.fillWidth: true }
       PlainLabel {
         text: !meterRow.known ? strings.t("noReadings")
@@ -477,7 +611,7 @@ Panel {
 
     PlainLabel {
       anchors.horizontalCenter: parent.horizontalCenter
-      text: strings.t(root.windowKey)
+      text: root.windowLabel(root.windowKey)
       color: root.dim
     }
 

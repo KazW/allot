@@ -21,6 +21,8 @@ struct SetupPart {
 // Whether allot is connected to the coding agent.
 struct SetupStatus {
     std::vector<SetupPart> parts;
+    // False when allot can't set the agent up at all (yet), so there is nothing to offer or nag about.
+    bool available = true;
     [[nodiscard]] bool connected() const;
     [[nodiscard]] const SetupPart *part(const std::string &id) const;
 };
