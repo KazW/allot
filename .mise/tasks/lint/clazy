@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+#MISE description="clazy (Qt-specific checks) over allot's sources, with every finding an error"
+#MISE depends=["lint:compdb"]
+set -euo pipefail
+
+# Levels 0 to 2, plus the manual-level checks below that fit this code. What is
+# left out, and why, is in docs/code-standards.md (5.3).
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$root"
+
+checks="level0,level1,level2,no-qstring-allocations"
+for manual in assert-with-side-effects container-inside-loop \
+  ifndef-define-typo isempty-vs-count qbytearray-conversion-to-c-style \
+  qhash-with-char-pointer-key qrequiredresult-candidates qstring-varargs \
+  qt-keywords qvariant-template-instantiation raw-environment-function \
+  reserve-candidates sanitize-inline-keyword signal-with-return-value \
+  thread-with-slots tr-non-literal unexpected-flag-enumerator-value \
+  unneeded-cast unused-result-check use-arrow-operator-instead-of-data \
+  use-chrono-in-qtimer used-qunused-variable; do
+  checks+=",$manual"
+done
+
+# One run per source file, as lint:tidy does. clazy-standalone exits 0 on a
+# finding, so collect the output and fail on any warning (a header's finding
+# is reported once per source that includes it; awk folds those). A source it
+# can't compile exits non-zero, which fails too.
+#
+# -Wno-variadic-macro-arguments-omitted: clang's pedantic complaint about
+# Qt's own QSKIP("reason"); gcc, which builds allot, accepts it.
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+rc=0
+{ find src -name "*.cpp"; echo tests/allot_tests.cpp; } | sort |
+  xargs -P "${ALLOT_JOBS:-4}" -n 3 clazy-standalone -p build/compdb \
+    --checks="$checks" --header-filter='.*/(src|tests)/.*\.h$' \
+    --extra-arg=-Wno-variadic-macro-arguments-omitted >"$log" 2>&1 || rc=$?
+if grep -qE '(warning|error):' "$log" || (( rc != 0 )); then
+  grep -E -A2 '(warning|error):' "$log" | grep -vE '^--$' | awk '!seen[$0]++' >&2
+  echo "lint:clazy: $(grep -cE '(warning|error):' "$log") diagnostics (exit $rc)" >&2
+  exit 1
+fi
+echo "lint:clazy: clean"

@@ -42,11 +42,11 @@ class Backend : public QObject {
     bool loaded() const { return m_loaded; }
     bool busy() const { return m_busy; }
     double progress() const { return m_progress; }
-    QString problem() const { return m_problem; }
+    const QString &problem() const { return m_problem; }
     QVariantMap integration() const { return m_integration; }
     QVariantList accounts() const;
-    QString account() const { return m_account; }
-    void setAccount(const QString &account);
+    const QString &account() const { return m_account; }
+    void setAccount(const QString &id);
     // Tab: the next account's report.
     Q_INVOKABLE void nextAccount();
     // Which week the window shows: 0 is the current one, -1 last week, and so on.
@@ -88,7 +88,7 @@ class Backend : public QObject {
     Q_INVOKABLE void connectAgent();
     Q_INVOKABLE QString tokens(double count) const;
 
-  signals:
+  Q_SIGNALS:
     void reportChanged();
     void busyChanged();
     void problemChanged();
@@ -107,7 +107,7 @@ class Backend : public QObject {
     void applyPast(const QJsonObject &past);
     // Takes a change to the budgets into the undo history and reloads; false when it was refused.
     bool finish(const BudgetEdit &edit);
-    void setProblem(const QString &problem);
+    void setProblem(const QString &text);
     void refreshIntegration();
     void loadLimits();
 

@@ -15,6 +15,11 @@ struct Alert {
 // Remembers which alerts went out, so each is sent once per window.
 class NotificationLog {
   public:
+    NotificationLog() = default;
+    NotificationLog(const NotificationLog &) = delete;
+    NotificationLog &operator=(const NotificationLog &) = delete;
+    NotificationLog(NotificationLog &&) = delete;
+    NotificationLog &operator=(NotificationLog &&) = delete;
     virtual ~NotificationLog() = default;
     // Marks the alert as sent. True when it hadn't been before.
     [[nodiscard]] virtual bool firstTime(const Alert &alert) = 0;

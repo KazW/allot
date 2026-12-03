@@ -27,6 +27,8 @@
 #include <optional>
 #include <cmath>
 #include <cstdint>
+#include <utility>
+#include <numeric>
 
 namespace Cli {
 namespace {
@@ -106,6 +108,7 @@ QJsonObject sharesJson(const ProviderInfo &provider, const Budget &budget) {
 
 QStringList windowIds(const ProviderInfo &provider) {
     QStringList ids;
+    ids.reserve(static_cast<qsizetype>(provider.windows.size()));
     for (const WindowSpec &w : provider.windows)
         ids << toQt(w.id);
     return ids;
@@ -114,7 +117,9 @@ QStringList windowIds(const ProviderInfo &provider) {
 // "--weekly N, --session N", as the provider declares them.
 QString windowFlags(const ProviderInfo &provider) {
     QStringList flags;
-    for (const QString &id : windowIds(provider))
+    const auto idList = windowIds(provider);
+    flags.reserve(idList.size());
+    for (const QString &id : idList)
         flags << "--" + id + " N";
     return flags.join(", ");
 }
@@ -127,6 +132,7 @@ QString windowFlags(const ProviderInfo &provider) {
 QString parseShares(const ProviderInfo &provider, const QStringList &args, bool (*valid)(double), const QString &what,
                     QMap<QString, double> *changes) {
     QVector<QPair<QString, QString>> wanted;  // window id, the argument that names it
+    wanted.reserve(static_cast<qsizetype>(provider.windows.size()));
     for (const WindowSpec &w : provider.windows) {
         const qsizetype at = args.indexOf("--" + w.id);
         if (at >= 0)
@@ -161,7 +167,6 @@ QString parseShares(const ProviderInfo &provider, const QStringList &args, bool 
 struct Context {
     Runtime runtime;
     Budgets budgets;
-    QString error;
 };
 
 void usage() {
@@ -176,6 +181,7 @@ void usage() {
     for (const WindowSpec &w : info.windows)
         flags += " [--" + w.id + " N]";
     QStringList ids;
+    ids.reserve(static_cast<qsizetype>(info.windows.size()));
     for (const WindowSpec &w : info.windows)
         ids << toQt(w.id);
     const QString p = toQt(info.id);
@@ -221,9 +227,10 @@ void usage() {
 
 void printProject(const Report &r, const ProjectUsage &p) {
     out() << toQt(p.name) << "  " << toQt(p.path) << "\n";
-    qsizetype labelWidth = 0;
-    for (const WindowState &w : r.windows)
-        labelWidth = std::max(labelWidth, toQt(w.spec.label).size());
+    const qsizetype labelWidth =
+        std::accumulate(r.windows.cbegin(), r.windows.cend(), qsizetype{0}, [](qsizetype width, const WindowState &w) {
+            return std::max(width, toQt(w.spec.label).size());
+        });
     for (const WindowState &w : r.windows) {
         if (!p.lists(w))
             continue;
@@ -436,7 +443,7 @@ int budget(const QStringList &args) {
             // "projects" is what the file stores (explicit shares only); "shares"
             // is what applies in each window, and where each share comes from.
             QJsonObject shares;
-            const auto all = budgets.all();
+            const auto &all = budgets.all();
             for (auto it = all.begin(); it != all.end(); ++it)
                 shares.insert(it.key(), sharesJson(runtime.info(), *it));
             QJsonObject o{{"projects", budgets.toJson().value("projects").toObject()}, {"shares", shares}};
@@ -444,7 +451,7 @@ int budget(const QStringList &args) {
                 o.insert("default", sharesJson(runtime.info(), budgets.defaultBudget()));
             printJson(o);
         } else {
-            const auto all = budgets.all();
+            const auto &all = budgets.all();
             if (all.isEmpty())
                 out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
             for (auto it = all.begin(); it != all.end(); ++it)
@@ -575,24 +582,25 @@ int project(const QStringList &args) {
             printJson({{"names", all.value("names").toObject()}, {"merges", all.value("merges").toObject()}});
             return 0;
         }
-        const auto names = budgets.names();
-        const auto merges = budgets.merges();
+        const auto &names = budgets.names();
+        const auto &merges = budgets.merges();
         if (names.isEmpty() && merges.isEmpty())
             out() << "No names or merges. Try `allot project rename DIR NAME` or `allot project merge FROM INTO`.\n";
         QStringList keys = names.keys();
         keys.sort();
-        for (const QString &path : keys)
+        for (const QString &path : std::as_const(keys))
             out() << path << "  named " << names.value(path) << "\n";
         keys = merges.keys();
         keys.sort();
-        for (const QString &path : keys)
+        for (const QString &path : std::as_const(keys))
             out() << path << "  merged into " << merges.value(path) << "\n";
         out() << Qt::flush;
         return 0;
     }
 
     QStringList operands;
-    for (const QString &arg : args.mid(1))
+    const auto argList = args.mid(1);
+    for (const QString &arg : argList)
         if (arg != "--json" && arg != "--clear")
             operands << arg;
     const bool clear = args.contains("--clear");
@@ -819,7 +827,8 @@ int statusLine() {
     }
     if (r.primary().current >= 0) {
         line += dim + "  · plan";
-        for (const WindowState *w : r.shownWindows())
+        const auto shown = r.shownWindows();
+        for (const WindowState *w : shown)
             line += " " + pct(w->current) + " " + toQt(w->spec.shortLabel);
         line += reset;
     }
@@ -888,7 +897,7 @@ int barCommand(const QStringList &args) {
     const QString configHome = qEnvironmentVariableIsEmpty("XDG_CONFIG_HOME") ? QDir::homePath() + "/.config"
                                                                               : qEnvironmentVariable("XDG_CONFIG_HOME");
     const QString link = configHome + "/omarchy/plugins/allot.bar";
-    const auto run = [](const QString &program, const QStringList &arguments, QString *output) {
+    const auto runCommand = [](const QString &program, const QStringList &arguments, QString *output) {
         QProcess p;
         p.start(program, arguments);
         const bool ok = p.waitForFinished(20000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
@@ -916,17 +925,17 @@ int barCommand(const QStringList &args) {
         // a package upgrade replaces the files behind the link without
         // telling it, so loading a new version takes a shell restart.
         if (reinstall)
-            run("omarchy-restart-shell", {}, &output);
+            runCommand("omarchy-restart-shell", {}, &output);
         else
-            run("omarchy-shell", {"shell", "rescanPlugins"}, &output);
-        if (!run("omarchy-plugin-enable", {"allot.bar", "--after", "omarchy.agents"}, &output)
-            && !run("omarchy-plugin-enable", {"allot.bar", "--section", "right"}, &output))
+            runCommand("omarchy-shell", {"shell", "rescanPlugins"}, &output);
+        if (!runCommand("omarchy-plugin-enable", {"allot.bar", "--after", "omarchy.agents"}, &output)
+            && !runCommand("omarchy-plugin-enable", {"allot.bar", "--section", "right"}, &output))
             return fail("Omarchy didn't add the widget to the bar: " + output, json);
     } else if (action == "remove") {
-        run("omarchy-plugin-disable", {"allot.bar"}, &output);
+        runCommand("omarchy-plugin-disable", {"allot.bar"}, &output);
         if (QFileInfo(link).isSymLink() && !QFile::remove(link))
             return fail("Can't remove " + link, json);
-        run("omarchy-shell", {"shell", "rescanPlugins"}, &output);
+        runCommand("omarchy-shell", {"shell", "rescanPlugins"}, &output);
     } else {
         return fail("Use allot bar install or allot bar remove", json);
     }
@@ -969,6 +978,7 @@ int providerCommand(const QString &providerId, const QStringList &args) {
     if (!result.ok())
         return fail(toQt(result.error), json);
     QStringList done;
+    done.reserve(static_cast<qsizetype>(result.done.size()));
     for (const std::string &line : result.done)
         done << toQt(line);
     if (json)

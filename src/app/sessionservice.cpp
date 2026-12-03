@@ -13,6 +13,7 @@ void SessionService::recordSession(const SessionEvent &event, const QString &acc
 SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
     SessionView result;
     QStringList directories;
+    directories.reserve(static_cast<qsizetype>(event.directories.size()));
     for (const std::string &directory : event.directories)
         directories << toQt(m_provider.projects().canonical(directory));
     // The transcript's folder names the project exactly; the working

@@ -34,6 +34,9 @@ reviews:
         cppcheck-suppress (and any other suppression) that does not name a
         numbered deviation (D<n>) that already exists in section 6 of
         docs/code-standards.md; a new deviation needs its own pull request.
+        clang-tidy, clazy and cppcheck all gate CI (lint:tidy, lint:clazy,
+        lint:cppcheck): any finding fails, and a suppression of any of them
+        needs a numbered deviation.
     - path: "src/domain/**"
       instructions: >-
         This is the core, held to docs/code-standards.md section 3.
@@ -76,7 +79,7 @@ reviews:
         gated (do not demand): assertion density of at least 2 per
         non-trivial function (lint:assertions only reports), a
         -fno-exceptions -fno-rtti allot-core library, cognitive complexity
-        25, clazy and cppcheck.
+        25.
     - path: "src/app/**"
       instructions: >-
         This is the core, held to docs/code-standards.md section 3.
@@ -119,7 +122,7 @@ reviews:
         gated (do not demand): assertion density of at least 2 per
         non-trivial function (lint:assertions only reports), a
         -fno-exceptions -fno-rtti allot-core library, cognitive complexity
-        25, clazy and cppcheck.
+        25.
     - path: "src/infra/**"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and

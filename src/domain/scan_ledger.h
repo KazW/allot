@@ -31,6 +31,11 @@ struct ScanBatch {
 // been read and which project each folder is.
 class ScanLedger {
   public:
+    ScanLedger() = default;
+    ScanLedger(const ScanLedger &) = delete;
+    ScanLedger &operator=(const ScanLedger &) = delete;
+    ScanLedger(ScanLedger &&) = delete;
+    ScanLedger &operator=(ScanLedger &&) = delete;
     virtual ~ScanLedger() = default;
     // How far a file has been read; 0 when never.
     [[nodiscard]] virtual std::int64_t offset(const std::string &path) const = 0;

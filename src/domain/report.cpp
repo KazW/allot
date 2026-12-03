@@ -44,10 +44,10 @@ int severity(std::string_view state) {
 
 std::string_view ProjectUsage::state() const {
     std::string_view worst = "none";
-    for (const auto &[id, usage] : windows) {
-        const std::string_view state = usage.state();
-        if (severity(state) > severity(worst))
-            worst = state;
+    for (const auto &[id, used] : windows) {
+        const std::string_view level = used.state();
+        if (severity(level) > severity(worst))
+            worst = level;
     }
     return worst;
 }
@@ -89,17 +89,15 @@ bool ProjectUsage::listsCompactly(const WindowState &window) const {
 }
 
 const WindowState *Report::window(const std::string &id) const {
-    for (const WindowState &w : windows)
-        if (w.spec.id == id)
-            return &w;
-    return nullptr;
+    const auto found =
+        std::find_if(windows.cbegin(), windows.cend(), [&id](const WindowState &w) { return w.spec.id == id; });
+    return found != windows.cend() ? &*found : nullptr;
 }
 
 const WindowState &Report::primary() const {
-    for (const WindowState &w : windows)
-        if (w.spec.primary)
-            return w;
-    return windows.front();
+    const auto found =
+        std::find_if(windows.cbegin(), windows.cend(), [](const WindowState &w) { return w.spec.primary; });
+    return found != windows.cend() ? *found : windows.front();
 }
 
 bool Report::active(const ProjectUsage &p) const {

@@ -73,7 +73,7 @@ int monthLength(int year, int month) {
     }
 }
 
-[[nodiscard]] bool isValid(const CivilDate &d) {
+[[nodiscard]] bool isValid(CivilDate d) {
     if (d.year < 1 || d.year > 9999 || d.month < 1 || d.month > 12 || d.day < 1)
         return false;
     return d.day <= monthLength(d.year, d.month);
@@ -106,7 +106,7 @@ Span holding(std::int64_t phase, std::int64_t length, std::int64_t moment) {
     return {end - length, end};
 }
 
-Span shifted(const Span &span, std::int64_t length, int weeks) {
+Span shifted(Span span, std::int64_t length, int weeks) {
     const std::int64_t shift = static_cast<std::int64_t>(weeks) * length;
     return {span.start + shift, span.end + shift};
 }

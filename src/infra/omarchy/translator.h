@@ -23,7 +23,7 @@ class Translator : public QTranslator {
 
     // The Q_PROPERTY QML binds to; nothing reads QTranslator's own language().
     // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
-    [[nodiscard]] QString language() const { return m_language; }
+    [[nodiscard]] const QString &language() const { return m_language; }
     [[nodiscard]] bool isEmpty() const override { return m_strings.isEmpty(); }
     QString translate(const char *context, const char *sourceText, const char *disambiguation = nullptr,
                       int n = -1) const override;
@@ -32,7 +32,7 @@ class Translator : public QTranslator {
     static QString pluralCategory(const QString &language, long long count);
     static QLocale formatLocale(const QString &language);
 
-  signals:
+  Q_SIGNALS:
     void changed();
 
   private:
