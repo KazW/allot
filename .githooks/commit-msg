@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Conventional Commits, and the user's approval for rule changes. The checks
+# are mise tasks, which CI runs too; install the hooks with `mise run hooks:install`.
+set -euo pipefail
+mise run lint:standards -- --commit-msg "$1"
+mise run lint:surfaces -- --commit-msg "$1"

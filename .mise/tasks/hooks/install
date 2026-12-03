@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Install the git hooks (.githooks/) for this clone and all its worktrees"
+set -euo pipefail
+
+# core.hooksPath goes in the common config, so every worktree of the clone
+# gets the hooks; the relative path resolves in each worktree's own checkout.
+# It replaces any hook in .git/hooks, which git then ignores.
+common="$(git rev-parse --path-format=absolute --git-common-dir)"
+git config --file "$common/config" core.hooksPath .githooks
+echo "hooks:install: core.hooksPath = .githooks in $common/config"
+echo "  commit-msg: Conventional Commits; Standards-Approved and Surfaces trailers"
+echo "  pre-commit: clang-format on staged files"
+echo "  pre-push:   mise run lint, test and (when present) test:memory"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Test the git hooks: each refuses what it should and allows what it should, in a throwaway repo"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+bash "$root/tests/hooks.sh"

@@ -262,6 +262,15 @@ reviews:
         Untrusted input (commit messages, PR titles, branch names) must reach
         shell steps through env variables, never ${{ }} interpolation inside
         run blocks.
+    - path: "{docs/code-standards.md,.clang-tidy,src/.clang-tidy,.clang-format,.qmllint.ini,.coderabbit.yaml,.githooks/**,.mise/tasks/lint*/**,.mise/tasks/test/**,.mise/tasks/test-*,.mise/lib/**}"
+      instructions: >-
+        These are the rules and the gates that enforce them (section 9 of
+        docs/code-standards.md). Rule changes need the user's explicit
+        approval, recorded as a Standards-Approved trailer on every commit
+        that touches them; lint:standards enforces it. Flag any change that
+        raises a limit, adds or widens a deviation, drops or weakens a check,
+        or makes a hook skippable, and say whether the pull request's
+        description shows the user's approval.
 
 knowledge_base:
   code_guidelines:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run every test: the Qt Test unit suite, the shell suite, the release rules, the assertion counter, the core lint"
+#MISE description="Run every test: the Qt Test unit suite, the shell suite, the release rules, the assertion counter, the core lint, the git hooks"
 set -euo pipefail
 
 mise run test-unit
@@ -8,3 +8,4 @@ mise run test-release
 mise run test-assertions
 mise run test-lint-core
 mise run test-lint-std-core
+mise run test-hooks
