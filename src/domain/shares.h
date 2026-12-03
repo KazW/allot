@@ -1,5 +1,7 @@
 #pragma once
 
+#include "domain/contract.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -48,10 +50,16 @@ inline std::map<std::string, double> roomedPercents(const WindowShares &stored, 
     for (const auto &[project, share] : incoming.projects)
         growth += std::max(0.0, share.percent - storedPercent(project));
     const double factor = reading < 0 || growth <= 0 ? 1.0 : std::min(1.0, std::max(0.0, reading - held) / growth);
+    // Growth is only ever cut back, never turned into a cut or a bonus.
+    ALLOT_EXPECT(factor >= 0 && factor <= 1);
     std::map<std::string, double> out;
     for (const auto &[project, share] : incoming.projects) {
         const double have = storedPercent(project);
         out.insert_or_assign(project, have + (std::max(0.0, share.percent - have) * factor));
+        // Nothing falls below its stored value.
+        ALLOT_EXPECT(out.at(project) >= have);
     }
+    // One answer per incoming project.
+    ALLOT_EXPECT(out.size() == incoming.projects.size());
     return out;
 }

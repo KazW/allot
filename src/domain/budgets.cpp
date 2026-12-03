@@ -1,5 +1,7 @@
 #include "domain/budgets.h"
 
+#include "domain/contract.h"
+
 #include <algorithm>
 #include <cctype>
 #include <iterator>
@@ -74,6 +76,20 @@ void Budgets::load(const BudgetsData &loaded) {
         if (kept.isSet())
             m_budgets.insert_or_assign(project, kept);
     }
+    // What was kept holds together, whatever the file said: no merge into
+    // itself or round a loop (resolve() ends), one place in the order for
+    // each merge and none for anything else, a sorted list of reserve users
+    // without repeats, and no entry for a project with no share.
+    ALLOT_EXPECT(std::all_of(m_merges.begin(), m_merges.end(), [this](const auto &link) {
+        return link.first != link.second && resolve(link.second) != link.first;
+    }));
+    ALLOT_EXPECT(m_order.size() == m_merges.size()
+                 && std::all_of(m_order.begin(), m_order.end(),
+                                [this](const std::string &from) { return m_merges.count(from) > 0; }));
+    ALLOT_EXPECT(std::is_sorted(m_reserveUsers.begin(), m_reserveUsers.end())
+                 && std::adjacent_find(m_reserveUsers.begin(), m_reserveUsers.end()) == m_reserveUsers.end());
+    ALLOT_EXPECT(
+        std::all_of(m_budgets.begin(), m_budgets.end(), [](const auto &entry) { return entry.second.isSet(); }));
 }
 
 BudgetsData Budgets::data() const {
@@ -128,10 +144,15 @@ std::string Budgets::resolve(const std::string &project) const {
             break;
         at = next->second;
     }
+    // The chain ended (no loop slipped in), and a merged project moved on.
+    ALLOT_EXPECT(m_merges.find(at) == m_merges.end());
+    ALLOT_EXPECT(at != project || m_merges.find(project) == m_merges.end());
     return at;
 }
 
 std::vector<std::string> Budgets::mergedInto(const std::string &target) const {
+    // The ranking below reads a place in the order for every merge.
+    ALLOT_EXPECT(m_order.size() == m_merges.size());
     std::vector<std::string> found;
     std::vector<std::string> level{target};
     // loop bound: each level holds only projects not yet in `found`, so there are at most one more level than merge
@@ -155,17 +176,25 @@ std::vector<std::string> Budgets::mergedInto(const std::string &target) const {
     }
     std::sort(found.begin(), found.end(),
               [&](const std::string &x, const std::string &y) { return rank.at(x) < rank.at(y); });
+    // Each merged project once, and never the target itself.
+    ALLOT_EXPECT(found.size() <= m_merges.size());
+    ALLOT_EXPECT(std::find(found.begin(), found.end(), target) == found.end());
     return found;
 }
 
 std::string Budgets::governing(const std::string &project) const {
     std::string root = resolve(project);
+    // A project only has another root when it is merged.
+    ALLOT_EXPECT(root == project || m_merges.count(project) > 0);
     if (get(root).isSet())
         return root;
     const std::vector<std::string> members = mergedInto(root);
     const auto held =
         std::find_if(members.begin(), members.end(), [&](const std::string &m) { return get(m).isSet(); });
-    return held != members.end() ? *held : std::string();
+    std::string result = held != members.end() ? *held : std::string();
+    // Only a project merged into the root can lend it a budget.
+    ALLOT_EXPECT(result.empty() || resolve(result) == root);
+    return result;
 }
 
 Budget Budgets::effective(const std::string &project) const {
@@ -174,6 +203,7 @@ Budget Budgets::effective(const std::string &project) const {
 }
 
 std::optional<MergeRefusal> Budgets::merge(const std::string &from, const std::string &into) {
+    ALLOT_EXPECT(m_order.size() == m_merges.size());
     if (from == into)
         return MergeRefusal::Itself;
     // Walk INTO's chain: reaching FROM anywhere along it would close a loop.
@@ -185,6 +215,9 @@ std::optional<MergeRefusal> Budgets::merge(const std::string &from, const std::s
     m_merges.insert_or_assign(from, into);
     removeAll(m_order, from);
     m_order.push_back(from);
+    // The link was made without closing a loop, and kept its place in the order.
+    ALLOT_EXPECT(resolve(from) != from);
+    ALLOT_EXPECT(m_order.size() == m_merges.size() && m_order.back() == from);
     return std::nullopt;
 }
 
@@ -196,7 +229,10 @@ Budgets::Applied Budgets::applied(const std::string &project) const {
 }
 
 bool Budgets::isReserveUser(const std::string &project) const {
+    // The list is kept sorted and without repeats.
+    ALLOT_EXPECT(std::is_sorted(m_reserveUsers.begin(), m_reserveUsers.end()));
     const std::string root = resolve(project);
+    ALLOT_EXPECT(m_merges.find(root) == m_merges.end());
     if (contains(m_reserveUsers, root))
         return true;
     const std::vector<std::string> members = mergedInto(root);
@@ -210,6 +246,8 @@ void Budgets::setReserveUser(const std::string &project, bool allowed) {
             m_reserveUsers.push_back(project);
             std::sort(m_reserveUsers.begin(), m_reserveUsers.end());
         }
+        ALLOT_EXPECT(isReserveUser(project));
+        ALLOT_EXPECT(std::is_sorted(m_reserveUsers.begin(), m_reserveUsers.end()));
         return;
     }
     // Not a reserve user means none of the merged group is: the marks that
@@ -218,4 +256,6 @@ void Budgets::setReserveUser(const std::string &project, bool allowed) {
     removeAll(m_reserveUsers, root);
     for (const std::string &member : mergedInto(root))
         removeAll(m_reserveUsers, member);
+    ALLOT_EXPECT(!isReserveUser(project));
+    ALLOT_EXPECT(std::is_sorted(m_reserveUsers.begin(), m_reserveUsers.end()));
 }

@@ -1,5 +1,7 @@
 #include "domain/week.h"
 
+#include "domain/contract.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -34,12 +36,16 @@ namespace {
         return std::nullopt;
     std::int64_t value = 0;
     for (const char c : text) {  // bounded by the text's length
+        // The loop keeps the value within one past `int`'s range, so scaling it by ten can't overflow.
+        ALLOT_EXPECT(value >= 0 && value <= std::int64_t{std::numeric_limits<int>::max()} + 1);
         if (!isDigit(c))
             return std::nullopt;
         value = (value * 10) + (c - '0');
         if (value > std::int64_t{std::numeric_limits<int>::max()} + 1)
             return std::nullopt;
     }
+    // Only digits were added up, so the sign is applied to a magnitude.
+    ALLOT_EXPECT(value >= 0);
     value = negative ? -value : value;
     if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
         return std::nullopt;
@@ -48,6 +54,9 @@ namespace {
 
 // `count` digits at `from`, as a number; nothing when any is not a digit.
 [[nodiscard]] std::optional<int> digits(std::string_view text, std::size_t from, std::size_t count) {
+    // The caller has checked the text is long enough, and `count` digits fit an int.
+    ALLOT_EXPECT(from + count <= text.size());
+    ALLOT_EXPECT(count >= 1 && count <= 9);
     int value = 0;
     for (std::size_t i = from; i < from + count; ++i) {  // bounded by count
         if (!isDigit(text[i]))

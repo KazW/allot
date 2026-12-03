@@ -87,6 +87,7 @@ mise run install   # build the Arch package and install it with pacman
 | `lint:shell`, `lint:packaging` | shellcheck, and the two packages agreeing |
 | `lint:layers` | `src/domain` includes no infrastructure (files, processes, SQL, network, QML) and `src/app` includes nothing from `src/infra` |
 | `lint:core` | the core rules that need no judgment, from the token stream and the AST: no `throw`/`try`/`catch`, RTTI, `new`/`delete`, I/O or clock headers and calls, preprocessor beyond `#include`, `#pragma once` and `ALLOT_EXPECT`; a `while`/`do` has a `// loop bound:` comment; a function returning a status is `[[nodiscard]]` (`mise run test-lint-core` proves each fires; the list is in `docs/code-standards.md` 5.6) |
+| `lint:assertions` | the core (`src/domain`, `src/app`) averages at least 2 `ALLOT_EXPECT` per non-trivial function, counted from the AST (`docs/code-standards.md` 5.4; `mise run test-assertions` proves the counting); an assertion is for a program-state invariant, never for data from outside |
 | `lint:std-core` | `src/domain` and `src/app` build with the C++17 standard library alone: each file and header is compiled with no Qt on the include path; a compiler that fails for any reason fails the check (`mise run test-lint-std-core` proves it) |
 | `lint:cpp` (core) | the core is its own static library (`core/core.pro`) compiled with `-fno-exceptions -fno-rtti` and no Qt include path; the app (`app/app.pro`) and the tests link it, and `allot.pro` builds the three in order |
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Report assertion density in the core (src/domain, src/app): ALLOT_EXPECT per non-trivial function; fails below 2.0 only with ALLOT_ASSERTIONS_GATE=1"
+#MISE description="Gate the assertion density of the core (src/domain, src/app): ALLOT_EXPECT per non-trivial function; fails below 2.0 (ALLOT_ASSERTIONS_GATE=0 only reports)"
 #MISE depends=["lint:compdb"]
 set -euo pipefail
 
@@ -17,8 +17,8 @@ set -euo pipefail
 # lists every function with its code lines and uses; `mise run test-assertions`
 # compares that with tests/assertions/expected.txt.
 #
-# Until the core reaches the target this reports and exits 0; with
-# ALLOT_ASSERTIONS_GATE=1 it fails below ALLOT_ASSERTIONS_TARGET (default 2.0).
+# It fails below ALLOT_ASSERTIONS_TARGET (default 2.0); ALLOT_ASSERTIONS_GATE=0
+# only reports, for working towards the target.
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 target="${ALLOT_ASSERTIONS_TARGET:-2.0}"
@@ -183,9 +183,9 @@ printf '%s\n' "$report" | awk -F'\t' '$1 == "NONE" { printf "  %s  %s\n", $2, $3
 echo
 echo "density: $density ALLOT_EXPECT per non-trivial function ($expects over $total), target $target"
 if awk -v n="$total" -v x="$expects" -v t="$target" 'BEGIN { exit !((n ? x / n : 0) < t) }'; then
-  if [[ ${ALLOT_ASSERTIONS_GATE:-0} == 1 ]]; then
+  if [[ ${ALLOT_ASSERTIONS_GATE:-1} == 1 ]]; then
     echo "lint:assertions: below the target" >&2
     exit 1
   fi
-  echo "(report only: set ALLOT_ASSERTIONS_GATE=1 to fail below the target)"
+  echo "(report only: ALLOT_ASSERTIONS_GATE=0)"
 fi
