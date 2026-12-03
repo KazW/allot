@@ -130,6 +130,67 @@ QJsonObject text(const QJsonObject &payload, bool isError = false) {
             {"structuredContent", payload},
             {"isError", isError}};
 }
+
+// The `week` argument as a week to report: a whole number or a date string.
+std::optional<WeekRequest> weekFromArgument(const QJsonValue &value) {
+    const double number = value.toDouble();
+    const bool whole = value.isDouble() && number == std::floor(number) && number >= std::numeric_limits<int>::min()
+                       && number <= std::numeric_limits<int>::max();
+    if (!value.isString() && !whole)
+        return std::nullopt;
+    return Weeks::parse((value.isString() ? value.toString() : QString::number(static_cast<int>(number))).toStdString(),
+                        SystemZone());
+}
+
+// The report of a past week, or the error for a bad week; nothing when the
+// week asked for is this one.
+std::optional<QJsonObject> pastWeekReport(Runtime &runtime, const Budgets &budgets, const QJsonValue &value,
+                                          bool *isError) {
+    const auto week = weekFromArgument(value);
+    if (!week) {
+        *isError = true;
+        return QJsonObject{{"error", "week is 0 for this week, -1 for last week, -2 for the one before, or a date "
+                                     "like 2026-11-24 for the week holding it"}};
+    }
+    if (week->current())
+        return std::nullopt;
+    const WeekReport past = runtime.weeks().build(budgets, {runtime.provider().accounts().currentAccount(), *week});
+    *isError = !past.ok();
+    return past.ok() ? weekReportJson(past) : QJsonObject{{"error", toQt(past.error)}};
+}
+
+}  // namespace
+
+QJsonObject McpServer::budgetStatus(const Report &report, const QString &directory) const {
+    const ProjectUsage *p = report.find(toStd(directory));
+    QJsonObject plan = windowsJson(report);
+    QJsonObject out{{"directory", directory}, {"plan", plan}};
+    if (!p) {
+        out.insert("project", QJsonValue());
+        out.insert("state", "none");
+        out.insert("note", "No " + toQt(m_info.name) + " usage recorded for this directory yet, and no budget set.");
+        return out;
+    }
+    out.insert("project", projectJson(report, *p));
+    out.insert("state", toQt(p->state()));
+    const double remaining = p->remaining();
+    out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
+    // Which rule holds the project where it is near or over a limit: its
+    // own budget, the default budget, or the plan's reserve.
+    QJsonArray rules;
+    bool blocked = false;
+    const auto rList = BudgetRules::judge(m_info, report, *p);
+    for (const Ruling &r : rList) {
+        blocked = blocked || r.blocked;
+        rules.append(QJsonObject{{"rule", rulingRule(r)},
+                                 {"window", toQt(r.window)},
+                                 {"blocked", r.blocked},
+                                 {"measure", rulingMeasure(r)},
+                                 {"advice", rulingAdvice(r)}});
+    }
+    out.insert("rules", rules);
+    out.insert("blocked", blocked);
+    return out;
 }
 
 QJsonObject McpServer::callTool(const QString &name, const QJsonObject &arguments, bool *isError) {
@@ -146,29 +207,9 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
         return {{"error", toQt(loaded.error)}};
     }
     // The agent starts the server in the session's environment, which names the account.
-    if (name == "usage_report" && arguments.contains("week")) {
-        const QJsonValue value = arguments.value("week");
-        const double number = value.toDouble();
-        const bool whole = value.isDouble() && number == std::floor(number) && number >= std::numeric_limits<int>::min()
-                           && number <= std::numeric_limits<int>::max();
-        const auto week =
-            value.isString() || whole
-                ? Weeks::parse(
-                      (value.isString() ? value.toString() : QString::number(static_cast<int>(number))).toStdString(),
-                      SystemZone())
-                : std::nullopt;
-        if (!week) {
-            *isError = true;
-            return {{"error", "week is 0 for this week, -1 for last week, -2 for the one before, or a date "
-                              "like 2026-11-24 for the week holding it"}};
-        }
-        if (!week->current()) {
-            const WeekReport past =
-                runtime.weeks().build(budgets, {runtime.provider().accounts().currentAccount(), *week});
-            *isError = !past.ok();
-            return past.ok() ? weekReportJson(past) : QJsonObject{{"error", toQt(past.error)}};
-        }
-    }
+    if (name == "usage_report" && arguments.contains("week"))
+        if (const std::optional<QJsonObject> past = pastWeekReport(runtime, budgets, arguments.value("week"), isError))
+            return *past;
     ReportRequest request;
     request.account = runtime.provider().accounts().currentAccount();
     // A folder with no usage yet is held to the default budget and the reserve.
@@ -177,39 +218,8 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
             runtime.provider().projects().canonical(toStd(arguments.value("directory").toString(m_directory)))};
     const Report report = runtime.reports().build(budgets, request);
 
-    if (name == "budget_status") {
-        const QString directory = arguments.value("directory").toString(m_directory);
-        const ProjectUsage *p = report.find(toStd(directory));
-        QJsonObject plan = windowsJson(report);
-        QJsonObject out{{"directory", directory}, {"plan", plan}};
-        if (!p) {
-            out.insert("project", QJsonValue());
-            out.insert("state", "none");
-            out.insert("note",
-                       "No " + toQt(m_info.name) + " usage recorded for this directory yet, and no budget set.");
-            return out;
-        }
-        out.insert("project", projectJson(report, *p));
-        out.insert("state", toQt(p->state()));
-        const double remaining = p->remaining();
-        out.insert("remaining", remaining < 0 ? QJsonValue() : QJsonValue(std::round(remaining * 100) / 100));
-        // Which rule holds the project where it is near or over a limit: its
-        // own budget, the default budget, or the plan's reserve.
-        QJsonArray rules;
-        bool blocked = false;
-        const auto rList = BudgetRules::judge(m_info, report, *p);
-        for (const Ruling &r : rList) {
-            blocked = blocked || r.blocked;
-            rules.append(QJsonObject{{"rule", rulingRule(r)},
-                                     {"window", toQt(r.window)},
-                                     {"blocked", r.blocked},
-                                     {"measure", rulingMeasure(r)},
-                                     {"advice", rulingAdvice(r)}});
-        }
-        out.insert("rules", rules);
-        out.insert("blocked", blocked);
-        return out;
-    }
+    if (name == "budget_status")
+        return budgetStatus(report, arguments.value("directory").toString(m_directory));
     if (name == "usage_report")
         return reportJson(report);
     *isError = true;
@@ -247,6 +257,29 @@ QJsonObject McpServer::handle(const QJsonObject &request) {
     return response;
 }
 
+QJsonArray McpServer::toolList() const {
+    const QJsonObject weekArgument{{"type", QJsonArray{"integer", "string"}},
+                                   {"description",
+                                    "A week gone by: 0 is this week, -1 last week, -2 the one before, or a date like "
+                                    "2026-11-24 for the week holding it. Weeks follow the account's own reset times."}};
+    const QJsonObject directory{{"type", "string"},
+                                {"description", "A project directory; defaults to the session's project"}};
+    return QJsonArray{QJsonObject{{"name", "budget_status"},
+                                  {"title", "Project budget status"},
+                                  {"description", "How much of the " + toQt(m_info.planName)
+                                                      + " this project has used in " + limitNames(m_info)
+                                                      + " windows, its budgets, and whether it is ok, near, or over."},
+                                  {"inputSchema", toolSchema({{"directory", directory}})},
+                                  {"annotations", QJsonObject{{"readOnlyHint", true}}}},
+                      QJsonObject{{"name", "usage_report"},
+                                  {"title", "Usage by project"},
+                                  {"description", "Every project's estimated share of the plan's " + limitNames(m_info)
+                                                      + " limits, with token counts by kind and model. With week, "
+                                                        "an earlier week instead (usage only, no budgets)."},
+                                  {"inputSchema", toolSchema({{"week", weekArgument}})},
+                                  {"annotations", QJsonObject{{"readOnlyHint", true}}}}};
+}
+
 QJsonObject McpServer::dispatch(const QJsonObject &request) {
     const QString method = request.value("method").toString();
     const QJsonValue id = request.value("id");
@@ -270,31 +303,8 @@ QJsonObject McpServer::dispatch(const QJsonObject &request) {
     if (method == "ping")
         return result(id, {});
 
-    if (method == "tools/list") {
-        const QJsonObject weekArgument{
-            {"type", QJsonArray{"integer", "string"}},
-            {"description", "A week gone by: 0 is this week, -1 last week, -2 the one before, or a date like "
-                            "2026-11-24 for the week holding it. Weeks follow the account's own reset times."}};
-        const QJsonObject directory{{"type", "string"},
-                                    {"description", "A project directory; defaults to the session's project"}};
-        return result(
-            id, {{"tools",
-                  QJsonArray{
-                      QJsonObject{{"name", "budget_status"},
-                                  {"title", "Project budget status"},
-                                  {"description", "How much of the " + toQt(m_info.planName)
-                                                      + " this project has used in " + limitNames(m_info)
-                                                      + " windows, its budgets, and whether it is ok, near, or over."},
-                                  {"inputSchema", toolSchema({{"directory", directory}})},
-                                  {"annotations", QJsonObject{{"readOnlyHint", true}}}},
-                      QJsonObject{{"name", "usage_report"},
-                                  {"title", "Usage by project"},
-                                  {"description", "Every project's estimated share of the plan's " + limitNames(m_info)
-                                                      + " limits, with token counts by kind and model. With week, "
-                                                        "an earlier week instead (usage only, no budgets)."},
-                                  {"inputSchema", toolSchema({{"week", weekArgument}})},
-                                  {"annotations", QJsonObject{{"readOnlyHint", true}}}}}}});
-    }
+    if (method == "tools/list")
+        return result(id, {{"tools", toolList()}});
     if (method == "tools/call") {
         bool isError = false;
         const QJsonObject payload =

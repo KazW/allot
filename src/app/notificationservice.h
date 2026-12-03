@@ -19,6 +19,11 @@ class NotificationService {
     int notifyBudgets(const Budgets &budgets);
 
   private:
+    // The alerts for one account's report: the plan's reserve, then each
+    // project's budgets. Each returns how many went out.
+    int notifyReserve(const Account &account, const Report &report);
+    int notifyProjects(const Account &account, const Report &report);
+
     const Provider &m_provider;
     const ReportService &m_reports;
     NotificationLog &m_log;

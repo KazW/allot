@@ -155,6 +155,77 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
     return scanFile(unit, cursor, sink);
 }
 
+namespace {
+
+// Claude Code writes "You've hit your weekly limit · resets ..." when a limit
+// stops a session: an exact 100% reading of that window.
+std::vector<Reading> limitHitReadings(const QByteArray &line) {
+    const QJsonObject o = QJsonDocument::fromJson(line).object();
+    const QString text =
+        o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
+    const std::int64_t ts =
+        QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
+    return Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
+}
+
+}  // namespace
+
+std::int64_t Scanner::readLines(QFile &file, FileRead &read, UsageCursor &cursor, ScanBatch &batch) {
+    std::int64_t position = read.offset;
+    while (!file.atEnd()) {
+        const QByteArray line = file.readLine();
+        // A line still being written has no newline yet; leave it for the
+        // next scan.
+        if (!line.endsWith('\n'))
+            break;
+        position += line.size();
+        if (line.contains("hit your") && line.contains("<synthetic>")) {
+            const std::vector<Reading> hits = limitHitReadings(line);
+            batch.readings.insert(batch.readings.end(), hits.begin(), hits.end());
+            continue;
+        }
+        Message m;
+        QString cwd;
+        const bool billable = parseLine(line, m, read.settled ? nullptr : &cwd);
+        if (!cwd.isEmpty() && folderKey(cwd) == read.folder) {
+            if (!read.projectsBefore)
+                read.projectsBefore = cursor.projects;
+            rememberProject(cursor, read.folder, canonicalProject(cwd), batch);
+            read.settled = true;
+        }
+        if (!billable)
+            continue;
+        m.project = toStd(projectFor(cursor, read.folder));
+        batch.messages.push_back(m);
+    }
+    return position;
+}
+
+void Scanner::finishRepair(FileRead &read, UsageCursor &cursor, ScanBatch &batch) {
+    const QString &folder = read.folder;
+    if (m_repair.count(toStd(folder)) == 0 || m_withhold == toStd(folder))
+        return;
+    // The folder's last file: no cwd named it, or the link has been
+    // waiting; either way its stored path is replaced now.
+    if (!read.projectsBefore)
+        read.projectsBefore = cursor.projects;
+    if (cursor.projects.count(toStd(folder)) == 0)
+        rememberProject(cursor, folder, decodeFolder(folder), batch);
+    const auto waiting = m_deferred.find(toStd(folder));
+    if (waiting != m_deferred.end()) {
+        batch.projects.push_back(waiting->second);
+        m_deferred.erase(waiting);
+    }
+    // A file that could not be opened still holds rows under the old
+    // path: the folder stays suspect, and the next scan repairs it whole.
+    batch.reattributed = m_skipped.count(toStd(folder)) == 0;
+    if (m_skipped.count(toStd(folder)) > 0)
+        batch.projects.erase(
+            std::remove_if(batch.projects.begin(), batch.projects.end(),
+                           [&folder](const ProjectLink &link) { return link.folder == toStd(folder); }),
+            batch.projects.end());
+}
+
 ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const QFileInfo info(toQt(unit));
@@ -175,82 +246,27 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
         return result;
     }
 
-    // Restored if the batch is refused: what it learned of folders goes with
-    // it. Copied only when a folder is learned (the first transcript of a
-    // folder), not for every transcript.
-    std::optional<std::map<std::string, std::string>> projectsBefore;
-    const QString folder = folderOf(info.absoluteFilePath());
+    FileRead state;
+    state.folder = folderOf(info.absoluteFilePath());
+    state.offset = offset;
     // Settled once a cwd that encodes to the folder has been seen (or was in an
     // earlier scan): the agent cds around during a session, so a cwd that does
     // not encode to the folder says nothing about it. A stored path equal to
     // the decoded name may be only that guess, so such a folder keeps looking.
-    const auto stored = cursor.projects.find(toStd(folder));
-    bool settled = stored != cursor.projects.end() && toQt(stored->second) != decodeFolder(folder)
-                   && pathFitsFolder(toQt(stored->second), folder);
+    const auto stored = cursor.projects.find(toStd(state.folder));
+    state.settled = stored != cursor.projects.end() && toQt(stored->second) != decodeFolder(state.folder)
+                    && pathFitsFolder(toQt(stored->second), state.folder);
 
     ScanBatch batch;
     batch.path = toStd(info.absoluteFilePath());
     batch.size = size;
-    std::int64_t position = offset;
-    while (!file.atEnd()) {
-        const QByteArray line = file.readLine();
-        // A line still being written has no newline yet; leave it for the
-        // next scan.
-        if (!line.endsWith('\n'))
-            break;
-        position += line.size();
-        // Claude Code writes "You've hit your weekly limit · resets ..." when
-        // a limit stops a session: an exact 100% reading of that window.
-        if (line.contains("hit your") && line.contains("<synthetic>")) {
-            const QJsonObject o = QJsonDocument::fromJson(line).object();
-            const QString text =
-                o.value("message").toObject().value("content").toArray().first().toObject().value("text").toString();
-            const std::int64_t ts =
-                QDateTime::fromString(o.value("timestamp").toString(), Qt::ISODateWithMs).toMSecsSinceEpoch();
-            const std::vector<Reading> hits = Readings::fromLimitMessage(text, ts, o.value("sessionId").toString());
-            batch.readings.insert(batch.readings.end(), hits.begin(), hits.end());
-            continue;
-        }
-        Message m;
-        QString cwd;
-        const bool billable = parseLine(line, m, settled ? nullptr : &cwd);
-        if (!cwd.isEmpty() && folderKey(cwd) == folder) {
-            if (!projectsBefore)
-                projectsBefore = cursor.projects;
-            rememberProject(cursor, folder, canonicalProject(cwd), batch);
-            settled = true;
-        }
-        if (!billable)
-            continue;
-        m.project = toStd(projectFor(cursor, folder));
-        batch.messages.push_back(m);
-    }
+    const std::int64_t position = readLines(file, state, cursor, batch);
     batch.offset = position;
-    if (m_repair.count(toStd(folder)) > 0 && m_withhold != toStd(folder)) {
-        // The folder's last file: no cwd named it, or the link has been
-        // waiting; either way its stored path is replaced now.
-        if (!projectsBefore)
-            projectsBefore = cursor.projects;
-        if (cursor.projects.count(toStd(folder)) == 0)
-            rememberProject(cursor, folder, decodeFolder(folder), batch);
-        const auto waiting = m_deferred.find(toStd(folder));
-        if (waiting != m_deferred.end()) {
-            batch.projects.push_back(waiting->second);
-            m_deferred.erase(waiting);
-        }
-        // A file that could not be opened still holds rows under the old
-        // path: the folder stays suspect, and the next scan repairs it whole.
-        batch.reattributed = m_skipped.count(toStd(folder)) == 0;
-        if (m_skipped.count(toStd(folder)) > 0)
-            batch.projects.erase(
-                std::remove_if(batch.projects.begin(), batch.projects.end(),
-                               [&folder](const ProjectLink &link) { return link.folder == toStd(folder); }),
-                batch.projects.end());
-    }
+    finishRepair(state, cursor, batch);
     const int written = sink(batch);
     if (written < 0) {
-        if (projectsBefore)
-            cursor.projects = std::move(*projectsBefore);
+        if (state.projectsBefore)
+            cursor.projects = std::move(*state.projectsBefore);
         result.failed = true;  // not stored, so not read: the next scan starts at the same line
         return result;
     }
@@ -261,11 +277,7 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
     return result;
 }
 
-ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress) {
-    struct Pending {
-        QString path;
-        std::int64_t size = 0;
-    };
+void Scanner::beginRepair(UsageCursor &cursor) {
     m_repair.clear();
     m_deferred.clear();
     m_skipped.clear();
@@ -283,12 +295,13 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
              at != cursor.positions.end() && at->first.compare(0, prefix.size(), prefix) == 0;)
             at = cursor.positions.erase(at);
     }
-    const std::map<std::string, std::int64_t> offsets = cursor.positions;
+}
 
-    // Only files that grew (or shrank) are opened, so an idle scan is one
-    // stat per transcript.
-    QVector<Pending> pending;
-    std::int64_t total = 0;
+// Only files that grew (or shrank) are opened, so an idle scan is one stat per
+// transcript. Adds the bytes to read to `total`.
+QVector<Scanner::PendingFile> Scanner::pendingFiles(const std::map<std::string, std::int64_t> &offsets,
+                                                    std::int64_t *total) const {
+    QVector<PendingFile> pending;
     QDirIterator it(m_root, {"*.jsonl"}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo info(it.next());
@@ -298,8 +311,17 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         if (size == offset)
             continue;
         pending.append({info.absoluteFilePath(), size});
-        total += size > offset ? size - offset : size;
+        *total += size > offset ? size - offset : size;
     }
+    return pending;
+}
+
+ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress) {
+    beginRepair(cursor);
+    const std::map<std::string, std::int64_t> offsets = cursor.positions;
+
+    std::int64_t total = 0;
+    const QVector<PendingFile> pending = pendingFiles(offsets, &total);
 
     std::map<std::string, qsizetype> lastOf;
     for (qsizetype i = 0; i < pending.size(); ++i)

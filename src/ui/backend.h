@@ -6,6 +6,8 @@
 #include <QFutureWatcher>
 #include <QJsonObject>
 #include <QObject>
+#include <cstdint>
+#include <QPointer>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -110,6 +112,8 @@ class Backend : public QObject {
     bool finish(const BudgetEdit &edit);
     void setProblem(const QString &text);
     void refreshIntegration();
+    // Called from the worker thread: moves the scan's progress to this one.
+    static void postProgress(const QPointer<Backend> &self, std::int64_t done, std::int64_t total);
     void loadLimits();
 
     QVariantList m_projects;

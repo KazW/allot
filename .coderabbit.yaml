@@ -51,7 +51,7 @@ reviews:
         (C11, C12): an enforced rule, not a planned one.
         Function size (C4) is a clang-tidy error: at most 60 lines, 50
         statements, 15 branches, nesting 4 and 5 parameters
-        (src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
+        (src/.clang-tidy, src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
         also errors on recursion and goto (C1), malloc (C3), non-const
         globals (C6), unused return values and macro use (C7, C8), unsafe
         casts (C9), and a switch without a default (C15). lint:core
@@ -90,8 +90,8 @@ reviews:
         clock or the user (that is an Outcome at the edge; an assertion
         aborts the daemon in release builds). Also reject a tautology, a
         side effect, and a death test missing for a precondition a caller
-        can break. Planned, not gated (do not demand): cognitive complexity
-        25.
+        can break. Cognitive complexity 25 is a clang-tidy error too
+        (src/.clang-tidy).
     - path: "src/app/**"
       instructions: >-
         This is the core, held to docs/code-standards.md section 3.
@@ -106,7 +106,7 @@ reviews:
         (C11, C12): an enforced rule, not a planned one.
         Function size (C4) is a clang-tidy error: at most 60 lines, 50
         statements, 15 branches, nesting 4 and 5 parameters
-        (src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
+        (src/.clang-tidy, src/domain/.clang-tidy, src/app/.clang-tidy). The root clang-tidy
         also errors on recursion and goto (C1), malloc (C3), non-const
         globals (C6), unused return values and macro use (C7, C8), unsafe
         casts (C9), and a switch without a default (C15). lint:core
@@ -145,8 +145,8 @@ reviews:
         clock or the user (that is an Outcome at the edge; an assertion
         aborts the daemon in release builds). Also reject a tautology, a
         side effect, and a death test missing for a precondition a caller
-        can break. Planned, not gated (do not demand): cognitive complexity
-        25.
+        can break. Cognitive complexity 25 is a clang-tidy error too
+        (src/.clang-tidy).
     - path: "src/infra/**"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -158,10 +158,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "src/cli/**"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -173,10 +173,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "src/mcp/**"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -188,10 +188,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "src/ui/**"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -203,10 +203,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "src/runtime.*"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -218,10 +218,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "src/main.cpp"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -233,10 +233,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "src/qtstd.h"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and
@@ -248,10 +248,10 @@ reviews:
         converts to Outcome (D4); flag a catch (...) that swallows without
         converting, and any callback handed to the core that can throw.
         Slots never throw. Use the pointer-to-member connect form and a
-        bound on every loop over external input. Edge size limits (60
-        lines, 5 parameters, nesting 4, cognitive complexity 25) are
-        planned (section 8 step 5), not gated; flag a new function that is
-        plainly over them.
+        bound on every loop over external input. The edges get the core's
+        function limits (60 lines, 50 statements, 15 branches, nesting 4,
+        5 parameters, cognitive complexity 25) as clang-tidy errors
+        (src/.clang-tidy); flag a NOLINT that dodges them.
     - path: "tests/**"
       instructions: >-
         Tests must never touch the user's real ~/.claude or allot data (use

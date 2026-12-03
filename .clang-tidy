@@ -39,10 +39,9 @@
 # -readability-avoid-nested-conditional-operator: a ? x : b ? y : z reads as a
 #   table, and the plural rules in translator.cpp are one; if-chains would be
 #   longer, not clearer.
-# -readability-function-cognitive-complexity: a size metric, not a defect. The
-#   CLI's command handlers, the plural rules and the test cases are long
-#   straight sequences, and splitting them to satisfy a number risks changing
-#   behaviour for no safety gain.
+# -readability-function-cognitive-complexity: tests/ only. The test cases are
+#   long straight sequences; src/.clang-tidy turns the check back on, at 25
+#   (C4), for all of src.
 Checks: >
   -*,
   bugprone-*,

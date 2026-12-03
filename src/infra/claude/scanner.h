@@ -3,9 +3,13 @@
 #include "domain/usage.h"
 #include "domain/usage_source.h"
 
+#include <QFile>
+#include <QVector>
 #include <QHash>
 #include <QString>
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -42,6 +46,32 @@ class Scanner : public UsageSource {
     void rememberProject(UsageCursor &cursor, const QString &folder, const QString &path, ScanBatch &batch);
     [[nodiscard]] QString folderPrefix(const QString &folder) const;
     ScanResult scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink);
+    // The start of a full scan: clears its state and picks the folders to repair.
+    void beginRepair(UsageCursor &cursor);
+    // A transcript that grew or shrank since the last scan.
+    struct PendingFile {
+        QString path;
+        std::int64_t size = 0;
+    };
+    [[nodiscard]] QVector<PendingFile> pendingFiles(const std::map<std::string, std::int64_t> &offsets,
+                                                    std::int64_t *total) const;
+
+    // One transcript being read: its folder, where the read started, whether
+    // the folder's project path is settled, and the folders' paths as they
+    // were. They are restored if the batch is refused, since what it learned
+    // of folders goes with it; copied only when a folder is learned (the
+    // first transcript of a folder), not for every transcript.
+    struct FileRead {
+        QString folder;
+        std::int64_t offset = 0;
+        bool settled = false;
+        std::optional<std::map<std::string, std::string>> projectsBefore;
+    };
+    // Reads the file's complete lines into the batch; returns the position
+    // after the last one.
+    std::int64_t readLines(QFile &file, FileRead &read, UsageCursor &cursor, ScanBatch &batch);
+    // The folder's last file: stores the path a repair settled on.
+    void finishRepair(FileRead &read, UsageCursor &cursor, ScanBatch &batch);
 
     QString m_root;
     // A repair of folders whose stored path cannot be right (an older version
