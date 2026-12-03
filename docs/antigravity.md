@@ -2,8 +2,15 @@
 
 Status: design, nothing implemented. Written against `agy` 1.5.22 and `master`
 at 21c937a. Everything below marked "verified" was run or read on a real
-install; "unverified" is a guess that the first implementation PR must settle
-with a probe.
+install; "unverified" is an assumption. There is no live `agy` probe: v1 is
+built against fixtures, each unverified point is written down as an assumption
+(section 6), and the code tolerates either answer. A probe can come later if a
+test cannot settle something.
+
+Decisions for v1 (provisional, the user can override them): scope is the `agy`
+CLI only; an over-budget project is blocked at the start of the next prompt;
+`allot agy setup` may add allot's entries to agy's config; the bar shows the
+provider closest to its budget or limit. Details in section 6.
 
 Antigravity (`agy`) is Google's terminal coding agent. Its plan has two quota
 groups, each with a 5-hour and a weekly window:
@@ -288,17 +295,21 @@ Blocking, which maps to what Claude's `UserPromptSubmit` and `PreToolUse` do:
 - Hook input carries no quota readings (Claude's status line does), so the hook
   answers from the cached `agy usage` poll and from `scanUnit(transcriptPath)`.
 
-Two things differ from Claude and need a probe before the PR: `PreInvocation`
-fires before each model call, not once per user prompt (the example payload has
-`invocationNum: 3`), and an injected `systemMessage` persists in the
-conversation. Without a guard, "near budget" text would be injected on every
-call of a turn. Plan: inject the near-budget message only when
-`invocationNum` marks the first call of a turn (to be confirmed with one logging
-hook), and block (`terminate`) on any call. Also unverified: which of `cwd` and
-`workspacePaths[0]` is the project, and whether `transcriptPath` is the CLI's
-`brain/<id>/.system_generated/logs/transcript.jsonl` (the documentation example
-shows a workspace-relative path and says the directory name differs per
-product).
+Two things differ from Claude: `PreInvocation` fires before each model call,
+not once per user prompt (the example payload has `invocationNum: 3`), and an
+injected `systemMessage` persists in the conversation. Decided behavior: the
+hook acts only on the first `PreInvocation` of a turn. There it blocks
+(`terminate`) an over-budget project, and injects the near-budget message. A
+turn already in progress is never terminated: on later calls the hook may add a
+short warning, once per turn, and never blocks. State for "first call of a
+turn" is `invocationNum` when it says so (assumed to be 0 or 1 for the first),
+else a small per-conversation marker in allot's state directory keyed by
+`conversationId` and `lastUserInput`, which works whichever the numbering is.
+Unverified, and handled both ways: which of `cwd` and `workspacePaths[0]` is
+the project (the adapter tries `cwd`, then each workspace path, and takes the
+first that resolves to a known project), and whether `transcriptPath` is the
+CLI's `brain/<id>/.system_generated/logs/transcript.jsonl` (when it is absent
+or not a file, the hook skips `scanUnit` and reads what the daemon has).
 
 `Integration::sessionEvent` maps the payload: session = `rootConversationId`
 (else `conversationId`), transcript = `transcriptPath`, directories = `cwd`
@@ -392,7 +403,7 @@ adapters), `AgyScanner : UsageSource`, `AgyProjects : ProjectResolver`,
 `agypaths.*` (`ALLOT_AGY_DIR`, default `~/.gemini`; `ALLOT_AGY_BIN`; the
 cache path). `AgyAccounts` is a single account: `agy usage` names none and `agy`
 signs in one at a time, so rows and readings carry one account id. Multiple
-accounts are out of scope (open question 5).
+accounts are out of scope (section 6).
 
 Outside the folder:
 
@@ -422,9 +433,10 @@ Outside the folder:
   with no data and no installed binary is not offered; with one provider
   nothing changes visually. The help overlay lists `P`. `ProjectPicker`
   and the budget editor show only the selected provider's windows.
-- **Bar widget**: it shows the primary window of one provider. Proposal: the
-  provider that was most recently active (a recent scan with new rows), with
-  the other in the tooltip; clicking opens the window on that provider. The
+- **Bar widget**: it shows the primary window of one provider: decided, the
+  provider closest to its budget or limit (highest used share of its
+  primary window), with the other in the tooltip; clicking opens the window on
+  that provider. The
   bar's `Model.js` takes the provider id from the report JSON, which therefore
   gains a `provider` field.
 - **CLI/MCP output and JSON**: the report JSON adds `provider` at its top
@@ -455,49 +467,64 @@ providers, with no second provider yet (pure refactor, tests prove nothing
 changes); (2) the adapters and windows, hidden until an `agy` install is found;
 (3) the window and bar; (4) `allot agy setup` (hook, MCP, skill).
 
-## 6. Risks and open questions
+## 6. Decisions, assumptions and risks
 
-For the user:
+Decided for v1 (provisional; the user can override):
 
-1. Scope of v1: usage and budgets for Gemini and for Claude/GPT through `agy`,
-   enforced by a hook. Not: `GEMINI_API_KEY` mode, the Antigravity desktop app
-   and IDE (they write other directories), pi/omp/opencode's Antigravity
-   answers (Omarchy counts those; they do not run through `agy`). Agree?
-2. Enforcement strength. `PreInvocation` can terminate any model call, so an
-   over-budget project is stopped on the next call, including mid-turn; Claude's
-   hook only stops new prompts. Is that stricter behavior wanted, or should
-   over-budget only stop at the next user prompt (needs the `invocationNum`
-   probe) and mid-turn only warn?
-3. Modifying `~/.gemini/config/hooks.json` and `mcp_config.json`, and writing
-   `~/.agents/skills/allot-budget`, from `allot agy setup`: same consent model as
-   `allot claude setup` (explicit command, only allot's own key, `remove` undoes
-   it)? Note `agy` treats hook files as safety controls and asks before its own
-   agent edits them; allot writes them from outside.
-4. Which provider the bar shows (most recently active, as proposed, or a setting).
-5. Accounts: single account in v1. `agy` has an `AGY_ACCOUNT` variable and
-   Omarchy has an account switcher for agents; whether to follow it is a later
-   decision.
+1. Scope: the `agy` CLI only (usage and budgets for the Gemini and the
+   Claude/GPT groups, enforced by a hook). Not in v1: `GEMINI_API_KEY` mode, the
+   Antigravity desktop app and IDE (they write other directories; later, once
+   we know where), and pi/omp/opencode's Antigravity answers (Omarchy counts
+   those; they do not run through `agy`).
+2. Blocking: an over-budget project is blocked at the start of the next prompt
+   (the first `PreInvocation` of a turn). A turn already running finishes; mid-turn
+   the hook only warns. `PreToolUse` deny is not used in v1.
+3. Setup: `allot agy setup` may add allot's hook, MCP server and skill to
+   agy's config files (`~/.gemini/config/hooks.json`, `mcp_config.json`,
+   `~/.agents/skills/allot-budget`). It adds entries (only allot's own key in the
+   JSON files), never replaces a file, and writes atomically (temp file, then
+   rename). `allot agy remove` undoes it, like Claude's setup, and removes only
+   what it added. It runs only when the user runs it. `agy` treats hook files
+   as safety controls and asks before its own agent edits them; allot writes
+   them from outside, at the user's explicit command.
+4. Bar: shows the provider closest to its budget or limit. `P` in the window
+   cycles providers.
+5. Accounts: one account in v1 (`agy` has an `AGY_ACCOUNT` variable and Omarchy
+   has an account switcher; following them is a later decision).
+6. No live `agy -p` probe. Implement against fixtures; the assumptions below are
+   what the code and fixtures assume, and the code accepts either answer.
 
-Technical, to settle with probes (each is one `agy -p` run with logging, which
-costs a few tokens of the user's quota, so ask first):
+Assumptions (each written as a fixture or a test, not verified live):
 
-- Is `transcript.jsonl` appended or rewritten, and is it flushed per step or
-  per turn? (Decides how fresh usage is, and whether the byte-offset guard
-  ever fires.)
-- Does a subagent get its own brain directory and transcript, and is its
-  `workspace_uris` the parent's? `rootConversationId` in hooks says the link
-  exists.
-- What `invocationNum`, `cwd`, `workspacePaths` and `transcriptPath` look like in a
-  real `PreInvocation` payload of the CLI.
-- Does `output_tokens` include thinking; what are usage fields `1` and `6` in
-  `gen_metadata`.
-- What a window does after it expires (new window with the next response, or a
-  scheduled reset), and what `agy usage` prints signed out.
-- Banked quota resets: the binary has a "claim banked quota reset" action that
-  drops a window back to 0%. A fit step must tolerate an official percentage that
-  goes down inside a window (Claude's calibration never sees that).
-- Plan tiers change allowances ("tied to your individual tier"), as Anthropic's do;
-  the fit is per window and recalibrates, same as today.
+- `transcript.jsonl` may be appended or rewritten, and flushed per step or per
+  turn. The scanner uses the byte-offset guard (re-read from 0 when the file
+  shrank or the byte before the offset is not a newline) and idempotent ids,
+  so either works; the only difference is how fresh usage is.
+- A subagent may or may not get its own brain directory and transcript, and its
+  `workspace_uris` may or may not match its parent's. The scanner finds any
+  transcript under `brain/*/`, and attributes a conversation by walking
+  `parent_conversation_id` to the root, falling back to its own `workspace_uris`
+  when the chain is broken.
+- `invocationNum`, `cwd`, `workspacePaths` and `transcriptPath` in a CLI
+  payload: handled as described in section 3, with the per-conversation marker
+  as the fallback for the first-call test.
+- `output_tokens` may or may not include thinking, and usage fields `1` and `6`
+  in `gen_metadata` are unnamed: v1 counts the three transcript fields only.
+  The calibration absorbs a constant ratio; a large rmse is the signal.
+- A window after it expires: a new one probably starts with the next response.
+  The plan source reports whatever `agy usage` says (epoch reset time means no
+  window), so either behavior reads correctly, and the report tolerates a stored
+  reset time in the past.
+- `agy usage` signed out: any non-zero exit, `status` other than `SUCCESS`, or
+  an unexpected shape is "no reading", never 0%.
+- Banked quota resets: the binary has a "claim banked quota reset" action
+  that drops a window back to 0%. The fit must tolerate an official percentage
+  that goes down inside a window (Claude's calibration never sees that); a
+  test feeds it one.
+- Plan tiers change allowances ("tied to your individual tier"), as Anthropic's
+  do; the fit is per window and recalibrates, same as today.
+
+A probe can come later if a test cannot settle one of these.
 
 Risks:
 
