@@ -328,68 +328,71 @@ void printWeek(const WeekReport &w) {
     out() << Qt::flush;
 }
 
-int status(const QString &providerId, const QStringList &args) {
-    const bool json = args.contains("--json");
-    const bool all = args.contains("--all");
+// What `allot status` was asked: the folder, whether to list every project,
+// and a past week if one was named.
+struct StatusArgs {
     QString directory = QDir::currentPath();
     std::optional<WeekRequest> week;
+    bool all = false;
+    bool json = false;
+    bool badWeek = false;
+};
+
+StatusArgs parseStatusArgs(const QStringList &args) {
+    StatusArgs a;
+    a.json = args.contains("--json");
+    a.all = args.contains("--all");
     for (int i = 0; i < args.size(); ++i) {
         if (args[i] == "--week") {
-            week = Weeks::parse(args.value(i + 1).toStdString(), SystemZone());
-            if (!week)
-                return fail("--week takes 0 for this week, -1 for last week, -2 for the one before, or a date like "
-                            "2026-11-24 for the week holding it",
-                            json);
+            a.week = Weeks::parse(args.value(i + 1).toStdString(), SystemZone());
+            if (!a.week) {
+                a.badWeek = true;
+                return a;
+            }
             ++i;
         } else if (args[i] == "--account") {
             ++i;
         } else if (!args[i].startsWith("--")) {
-            directory = args[i];
+            a.directory = args[i];
         }
     }
-    Context c(providerId);
-    if (!c.runtime.open())
-        return fail(c.runtime.error(), json);
-    if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
-        return fail(toQt(loaded.error), json);
-    c.runtime.sync().refresh();
-    if (week && !week->current()) {
-        const WeekReport w =
-            c.runtime.weeks().build(c.budgets, {accountArg(c.runtime.provider().accounts(), args), *week});
-        if (!w.ok())
-            return fail(toQt(w.error), json);
-        if (json)
-            printJson(weekReportJson(w));
-        else
-            printWeek(w);
+    return a;
+}
+
+int statusWeek(Context &c, const StatusArgs &a, WeekRequest week, const QStringList &args) {
+    const WeekReport w = c.runtime.weeks().build(c.budgets, {accountArg(c.runtime.provider().accounts(), args), week});
+    if (!w.ok())
+        return fail(toQt(w.error), a.json);
+    if (a.json)
+        printJson(weekReportJson(w));
+    else
+        printWeek(w);
+    return 0;
+}
+
+int statusAll(const Context &c, const StatusArgs &a, const Report &r) {
+    if (a.json) {
+        printJson(reportJson(r));
         return 0;
     }
-    // A folder without usage is held to the default budget and the reserve too.
-    ReportRequest request{accountArg(c.runtime.provider().accounts(), args)};
-    if (!all && (c.budgets.defaultBudget().isSet() || c.budgets.reserve().isSet()))
-        request.directories = {toStd(projectPath(c.runtime.provider().projects(), directory))};
-    const Report r = c.runtime.reports().build(c.budgets, request);
-    if (all) {
-        if (json) {
-            printJson(reportJson(r));
-            return 0;
-        }
-        printPlan(r, c.runtime.info());
-        for (const auto &p : r.projects) {
-            if (!r.active(p))
-                continue;
-            out() << "\n";
-            printProject(r, p);
-        }
-        out() << Qt::flush;
-        return 0;
+    printPlan(r, c.runtime.info());
+    for (const auto &p : r.projects) {
+        if (!r.active(p))
+            continue;
+        out() << "\n";
+        printProject(r, p);
     }
-    const ProjectUsage *p = r.find(toStd(QDir(directory).absolutePath()));
+    out() << Qt::flush;
+    return 0;
+}
+
+int statusFolder(Context &c, const StatusArgs &a, const Report &r) {
+    const ProjectUsage *p = r.find(toStd(QDir(a.directory).absolutePath()));
     if (!p)
-        p = r.find(toStd(projectPath(c.runtime.provider().projects(), directory)));
-    if (json) {
+        p = r.find(toStd(projectPath(c.runtime.provider().projects(), a.directory)));
+    if (a.json) {
         QJsonObject o = windowsJson(r);
-        o.insert("directory", QDir(directory).absolutePath());
+        o.insert("directory", QDir(a.directory).absolutePath());
         o.insert("account", accountJson(r.account));
         o.insert("project", p ? projectJson(r, *p) : QJsonValue());
         printJson(o);
@@ -400,10 +403,32 @@ int status(const QString &providerId, const QStringList &args) {
     if (p)
         printProject(r, *p);
     else
-        out() << "No " << toQt(c.runtime.info().name) << " usage recorded under " << QDir(directory).absolutePath()
+        out() << "No " << toQt(c.runtime.info().name) << " usage recorded under " << QDir(a.directory).absolutePath()
               << " yet.\n";
     out() << Qt::flush;
     return 0;
+}
+
+int status(const QString &providerId, const QStringList &args) {
+    const StatusArgs a = parseStatusArgs(args);
+    if (a.badWeek)
+        return fail("--week takes 0 for this week, -1 for last week, -2 for the one before, or a date like "
+                    "2026-11-24 for the week holding it",
+                    a.json);
+    Context c(providerId);
+    if (!c.runtime.open())
+        return fail(c.runtime.error(), a.json);
+    if (const Outcome loaded = c.runtime.budgets().load(c.budgets); !loaded.ok())
+        return fail(toQt(loaded.error), a.json);
+    c.runtime.sync().refresh();
+    if (a.week && !a.week->current())
+        return statusWeek(c, a, *a.week, args);
+    // A folder without usage is held to the default budget and the reserve too.
+    ReportRequest request{accountArg(c.runtime.provider().accounts(), args)};
+    if (!a.all && (c.budgets.defaultBudget().isSet() || c.budgets.reserve().isSet()))
+        request.directories = {toStd(projectPath(c.runtime.provider().projects(), a.directory))};
+    const Report r = c.runtime.reports().build(c.budgets, request);
+    return a.all ? statusAll(c, a, r) : statusFolder(c, a, r);
 }
 
 // `allot budget default [--ID N ...] | clear`: the budget of every project
@@ -437,66 +462,50 @@ int defaultBudget(Runtime &runtime, const QStringList &args, bool json) {
     return 0;
 }
 
-int budget(const QString &providerId, const QStringList &args) {
-    const bool json = args.contains("--json");
-    const QString action = args.value(0);
-    Runtime runtime(providerId);
-    Budgets budgets;
-    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-        return fail(toQt(loaded.error), json);
-
-    if (action == "default")
-        return defaultBudget(runtime, args.mid(1), json);
-
-    if (action == "list") {
-        if (json) {
-            // "projects" is what the file stores (explicit shares only); "shares"
-            // is what applies in each window, and where each share comes from.
-            QJsonObject shares;
-            for (const auto &[project, held] : budgets.all())
-                shares.insert(toQt(project), sharesJson(runtime.info(), held));
-            QJsonObject o{{"projects", budgetsJson(budgets).value("projects").toObject()}, {"shares", shares}};
-            if (budgets.defaultBudget().isSet())
-                o.insert("default", sharesJson(runtime.info(), budgets.defaultBudget()));
-            printJson(o);
-        } else {
-            const auto &all = budgets.all();
-            if (all.empty())
-                out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
-            for (const auto &[project, held] : all)
-                out() << toQt(project) << budgetText(runtime.info(), held) << "\n";
-            if (budgets.defaultBudget().isSet())
-                out() << "default (every project without a budget)"
-                      << budgetText(runtime.info(), budgets.defaultBudget()) << "\n";
-            out() << Qt::flush;
-        }
+int budgetList(const Runtime &runtime, const Budgets &budgets, bool json) {
+    if (json) {
+        // "projects" is what the file stores (explicit shares only); "shares"
+        // is what applies in each window, and where each share comes from.
+        QJsonObject shares;
+        for (const auto &[project, held] : budgets.all())
+            shares.insert(toQt(project), sharesJson(runtime.info(), held));
+        QJsonObject o{{"projects", budgetsJson(budgets).value("projects").toObject()}, {"shares", shares}};
+        if (budgets.defaultBudget().isSet())
+            o.insert("default", sharesJson(runtime.info(), budgets.defaultBudget()));
+        printJson(o);
         return 0;
     }
+    const auto &all = budgets.all();
+    if (all.empty())
+        out() << "No budgets. Set one with `allot budget set DIR --weekly N`.\n";
+    for (const auto &[project, held] : all)
+        out() << toQt(project) << budgetText(runtime.info(), held) << "\n";
+    if (budgets.defaultBudget().isSet())
+        out() << "default (every project without a budget)" << budgetText(runtime.info(), budgets.defaultBudget())
+              << "\n";
+    out() << Qt::flush;
+    return 0;
+}
 
-    if (args.size() < 2 || args.value(1).startsWith("--"))
-        return fail("Name the project directory: allot budget " + action + " DIR", json);
-    const QString project = projectPath(runtime.provider().projects(), args.value(1));
-
-    BudgetEdit edit;
-    if (action == "clear") {
-        edit = runtime.budgets().clearBudget(toStd(project));
-    } else if (action == "set") {
-        ShareChanges changes;
-        if (const QString problem = parseShares(runtime.info(), args, Budget::validShare,
-                                                "a percentage of the plan, above 0 and at most 100", &changes);
-            !problem.isEmpty())
-            return fail(problem, json);
-        edit = runtime.budgets().changeShares(toStd(project), changes);
-    } else {
-        return fail("Unknown budget action " + action + "; use set, clear, or list", json);
+// The edit `allot budget set|clear DIR` asks for. A bad action or share
+// string comes back in `problem`.
+BudgetEdit budgetEdit(Runtime &runtime, const QString &action, const QStringList &args, const QString &project,
+                      QString *problem) {
+    if (action == "clear")
+        return runtime.budgets().clearBudget(toStd(project));
+    if (action != "set") {
+        *problem = "Unknown budget action " + action + "; use set, clear, or list";
+        return {};
     }
-    if (!edit.ok())
-        return fail(budgetErrorText(edit.error), json);
-    // The edit is stored by now; a failure to read it back is a separate error.
-    Budgets saved;
-    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail("The budget was saved, but reading it back failed: " + toQt(readBack.error), json);
-    const Budget b = saved.get(toStd(project));
+    ShareChanges changes;
+    *problem = parseShares(runtime.info(), args, Budget::validShare,
+                           "a percentage of the plan, above 0 and at most 100", &changes);
+    if (!problem->isEmpty())
+        return {};
+    return runtime.budgets().changeShares(toStd(project), changes);
+}
+
+void printBudgetEdited(const Runtime &runtime, const QString &project, const Budget &b, bool json) {
     if (json) {
         QJsonObject o{{"ok", true}, {"project", project}};
         // Each window's key holds the share that applies there, set or followed.
@@ -512,42 +521,72 @@ int budget(const QString &providerId, const QStringList &args) {
     } else {
         out() << project << "  no budget" << Qt::endl;
     }
+}
+
+int budget(const QString &providerId, const QStringList &args) {
+    const bool json = args.contains("--json");
+    const QString action = args.value(0);
+    Runtime runtime(providerId);
+    Budgets budgets;
+    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
+        return fail(toQt(loaded.error), json);
+
+    if (action == "default")
+        return defaultBudget(runtime, args.mid(1), json);
+    if (action == "list")
+        return budgetList(runtime, budgets, json);
+
+    if (args.size() < 2 || args.value(1).startsWith("--"))
+        return fail("Name the project directory: allot budget " + action + " DIR", json);
+    const QString project = projectPath(runtime.provider().projects(), args.value(1));
+
+    QString problem;
+    const BudgetEdit edit = budgetEdit(runtime, action, args, project, &problem);
+    if (!problem.isEmpty())
+        return fail(problem, json);
+    if (!edit.ok())
+        return fail(budgetErrorText(edit.error), json);
+    // The edit is stored by now; a failure to read it back is a separate error.
+    Budgets saved;
+    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
+        return fail("The budget was saved, but reading it back failed: " + toQt(readBack.error), json);
+    printBudgetEdited(runtime, project, saved.get(toStd(project)), json);
     return 0;
 }
 
 // `allot reserve [list] | set [--ID N ...] | clear | allow DIR | disallow DIR`:
 // the part of the plan held back for the projects marked as reserve users.
-int reserve(const QString &providerId, const QStringList &args) {
-    const bool json = args.contains("--json");
-    const QString action = args.isEmpty() || args.first().startsWith("--") ? QStringLiteral("list") : args.first();
-    Runtime runtime(providerId);
-    BudgetEdit edit;
-    QString project;
+// The edit `allot reserve` asks for, with the project an allow or disallow
+// names. A bad action or argument comes back in `problem`.
+BudgetEdit reserveEdit(Runtime &runtime, const QString &action, const QStringList &args, QString *project,
+                       QString *problem) {
     if (action == "set") {
         QStringList given = args.mid(1);
         given.removeAll("--json");
         ShareChanges changes;
-        if (const QString problem = parseShares(runtime.info(), given, Budget::validReserve,
-                                                "a percentage of the plan, above 0 and below 100", &changes);
-            !problem.isEmpty())
-            return fail(problem, json);
-        edit = runtime.budgets().changeReserve(changes);
-    } else if (action == "clear") {
-        edit = runtime.budgets().clearReserve();
-    } else if (action == "allow" || action == "disallow") {
-        if (args.size() < 2 || args.value(1).startsWith("--"))
-            return fail("Name the project directory: allot reserve " + action + " DIR", json);
-        project = projectPath(runtime.provider().projects(), args.value(1));
-        edit = runtime.budgets().setReserveUser(toStd(project), action == "allow");
-    } else if (action != "list") {
-        return fail("Unknown reserve action " + action + "; use list, set, clear, allow, or disallow", json);
+        *problem = parseShares(runtime.info(), given, Budget::validReserve,
+                               "a percentage of the plan, above 0 and below 100", &changes);
+        if (!problem->isEmpty())
+            return {};
+        return runtime.budgets().changeReserve(changes);
     }
-    if (!edit.ok())
-        return fail(budgetErrorText(edit.error), json);
-    Budgets saved;
-    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
-        return fail(toQt(readBack.error), json);
-    const Budget held = saved.reserve();
+    if (action == "clear")
+        return runtime.budgets().clearReserve();
+    if (action == "allow" || action == "disallow") {
+        if (args.size() < 2 || args.value(1).startsWith("--")) {
+            *problem = "Name the project directory: allot reserve " + action + " DIR";
+            return {};
+        }
+        *project = projectPath(runtime.provider().projects(), args.value(1));
+        return runtime.budgets().setReserveUser(toStd(*project), action == "allow");
+    }
+    if (action != "list")
+        *problem = "Unknown reserve action " + action + "; use list, set, clear, allow, or disallow";
+    return {};
+}
+
+void printReserve(const Runtime &runtime, const Budgets &saved, const QString &project, bool json) {
+    const Budget &held = saved.reserve();
     QStringList users;
     users.reserve(static_cast<qsizetype>(saved.reserveUsers().size()));
     for (const std::string &user : saved.reserveUsers())  // sorted by the store
@@ -562,13 +601,13 @@ int reserve(const QString &providerId, const QStringList &args) {
             o.insert("reserveUser", saved.isReserveUser(toStd(project)));
         }
         printJson(o);
-        return 0;
+        return;
     }
     if (!project.isEmpty()) {
         out() << project
               << (saved.isReserveUser(toStd(project)) ? "  may use the plan's reserve" : "  is not a reserve user")
               << Qt::endl;
-        return 0;
+        return;
     }
     if (held.isSet())
         out() << "reserve (held back for reserve users)" << budgetText(runtime.info(), held) << "\n";
@@ -578,6 +617,112 @@ int reserve(const QString &providerId, const QStringList &args) {
     for (const QString &user : std::as_const(users))
         out() << "reserve user  " << user << "\n";
     out() << Qt::flush;
+}
+
+int reserve(const QString &providerId, const QStringList &args) {
+    const bool json = args.contains("--json");
+    const QString action = args.isEmpty() || args.first().startsWith("--") ? QStringLiteral("list") : args.first();
+    Runtime runtime(providerId);
+    QString project;
+    QString problem;
+    const BudgetEdit edit = reserveEdit(runtime, action, args, &project, &problem);
+    if (!problem.isEmpty())
+        return fail(problem, json);
+    if (!edit.ok())
+        return fail(budgetErrorText(edit.error), json);
+    Budgets saved;
+    if (const Outcome readBack = runtime.budgets().load(saved); !readBack.ok())
+        return fail(toQt(readBack.error), json);
+    printReserve(runtime, saved, project, json);
+    return 0;
+}
+
+int projectList(const Budgets &budgets, bool json) {
+    if (json) {
+        const QJsonObject all = budgetsJson(budgets);
+        printJson({{"names", all.value("names").toObject()}, {"merges", all.value("merges").toObject()}});
+        return 0;
+    }
+    const auto &names = budgets.names();
+    const auto &merges = budgets.merges();
+    if (names.empty() && merges.empty())
+        out() << "No names or merges. Try `allot project rename DIR NAME` or `allot project merge FROM INTO`.\n";
+    for (const auto &[path, name] : names)
+        out() << toQt(path) << "  named " << toQt(name) << "\n";
+    for (const auto &[path, into] : merges)
+        out() << toQt(path) << "  merged into " << toQt(into) << "\n";
+    out() << Qt::flush;
+    return 0;
+}
+
+int projectRename(Runtime &runtime, const QStringList &operands, bool clear, bool json) {
+    if (operands.isEmpty())
+        return fail("Name the project directory: allot project rename DIR NAME", json);
+    const QString dir = projectPath(runtime.provider().projects(), operands.value(0));
+    if (clear == (operands.size() > 1) || operands.size() > 2)
+        return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
+                          : "Give the new name: allot project rename DIR NAME (or --clear)",
+                    json);
+    const QString name = clear ? QString() : operands.value(1).trimmed();
+    if (!clear && name.isEmpty())
+        return fail("The name can't be empty; use --clear to go back to the folder name", json);
+    if (const BudgetEdit edit = runtime.budgets().rename(toStd(dir), toStd(name)); !edit.ok())
+        return fail(budgetErrorText(edit.error), json);
+    const QString shown = name.isEmpty() ? toQt(runtime.names().displayName(toStd(dir))) : name;
+    if (json)
+        printJson({{"ok", true},
+                   {"project", dir},
+                   {"name", name.isEmpty() ? QJsonValue() : QJsonValue(name)},
+                   {"displayName", shown}});
+    else
+        out() << dir << "  " << (name.isEmpty() ? "now named by its folder: " : "named ") << shown << Qt::endl;
+    return 0;
+}
+
+int projectMerge(Runtime &runtime, const QStringList &operands, bool json) {
+    if (operands.size() != 2)
+        return fail("Name both projects: allot project merge FROM INTO", json);
+    const QString from = projectPath(runtime.provider().projects(), operands.value(0));
+    const QString into = projectPath(runtime.provider().projects(), operands.value(1));
+    const MergeEdit merged = runtime.budgets().merge(toStd(from), toStd(into));
+    if (!merged.edit.ok())
+        return fail(budgetErrorText(merged.edit.error), json);
+    const QString root = toQt(merged.root);
+    // Whose entry governs now: the target's own, or the one that joined it first.
+    const QString governs = toQt(merged.governing);
+    const QString note =
+        merged.bothBudgeted
+            ? QStringLiteral(
+                  "Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
+                  .arg(governs, from)
+            : QString();
+    if (json)
+        printJson({{"ok", true},
+                   {"from", from},
+                   {"into", into},
+                   {"project", root},
+                   {"bothHadBudgets", merged.bothBudgeted},
+                   {"budgetFrom", governs.isEmpty() ? QJsonValue() : QJsonValue(governs)},
+                   {"note", note.isEmpty() ? QJsonValue() : QJsonValue(note)}});
+    else
+        out() << from << "  merged into " << into << (root != into ? " (counted under " + root + ")" : QString())
+              << (note.isEmpty() ? QString() : "\n" + note) << Qt::endl;
+    return 0;
+}
+
+int projectUnmerge(Runtime &runtime, const Budgets &budgets, const QStringList &operands, bool json) {
+    if (operands.size() != 1)
+        return fail("Name the merged project: allot project unmerge FROM", json);
+    const QString from = projectPath(runtime.provider().projects(), operands.value(0));
+    if (budgets.merges().count(toStd(from)) == 0)
+        return fail(from + " isn't merged into another project", json);
+    const QString into = toQt(budgets.merges().at(toStd(from)));
+    if (const BudgetEdit edit = runtime.budgets().unmerge(toStd(from)); !edit.ok())
+        return fail(budgetErrorText(edit.error), json);
+    if (json)
+        printJson({{"ok", true}, {"from", from}, {"was", into}});
+    else
+        out() << from << "  split from " << into << Qt::endl;
     return 0;
 }
 
@@ -589,101 +734,21 @@ int project(const QString &providerId, const QStringList &args) {
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(toQt(loaded.error), json);
 
-    if (action == "list") {
-        if (json) {
-            const QJsonObject all = budgetsJson(budgets);
-            printJson({{"names", all.value("names").toObject()}, {"merges", all.value("merges").toObject()}});
-            return 0;
-        }
-        const auto &names = budgets.names();
-        const auto &merges = budgets.merges();
-        if (names.empty() && merges.empty())
-            out() << "No names or merges. Try `allot project rename DIR NAME` or `allot project merge FROM INTO`.\n";
-        for (const auto &[path, name] : names)
-            out() << toQt(path) << "  named " << toQt(name) << "\n";
-        for (const auto &[path, into] : merges)
-            out() << toQt(path) << "  merged into " << toQt(into) << "\n";
-        out() << Qt::flush;
-        return 0;
-    }
+    if (action == "list")
+        return projectList(budgets, json);
 
     QStringList operands;
     const auto argList = args.mid(1);
     for (const QString &arg : argList)
         if (arg != "--json" && arg != "--clear")
             operands << arg;
-    const bool clear = args.contains("--clear");
 
-    if (action == "rename") {
-        if (operands.isEmpty())
-            return fail("Name the project directory: allot project rename DIR NAME", json);
-        const QString dir = projectPath(runtime.provider().projects(), operands.value(0));
-        if (clear == (operands.size() > 1) || operands.size() > 2)
-            return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
-                              : "Give the new name: allot project rename DIR NAME (or --clear)",
-                        json);
-        const QString name = clear ? QString() : operands.value(1).trimmed();
-        if (!clear && name.isEmpty())
-            return fail("The name can't be empty; use --clear to go back to the folder name", json);
-        if (const BudgetEdit edit = runtime.budgets().rename(toStd(dir), toStd(name)); !edit.ok())
-            return fail(budgetErrorText(edit.error), json);
-        const QString shown = name.isEmpty() ? toQt(runtime.names().displayName(toStd(dir))) : name;
-        if (json)
-            printJson({{"ok", true},
-                       {"project", dir},
-                       {"name", name.isEmpty() ? QJsonValue() : QJsonValue(name)},
-                       {"displayName", shown}});
-        else
-            out() << dir << "  " << (name.isEmpty() ? "now named by its folder: " : "named ") << shown << Qt::endl;
-        return 0;
-    }
-
-    if (action == "merge") {
-        if (operands.size() != 2)
-            return fail("Name both projects: allot project merge FROM INTO", json);
-        const QString from = projectPath(runtime.provider().projects(), operands.value(0));
-        const QString into = projectPath(runtime.provider().projects(), operands.value(1));
-        const MergeEdit merged = runtime.budgets().merge(toStd(from), toStd(into));
-        if (!merged.edit.ok())
-            return fail(budgetErrorText(merged.edit.error), json);
-        const QString root = toQt(merged.root);
-        // Whose entry governs now: the target's own, or the one that joined it first.
-        const QString governs = toQt(merged.governing);
-        const QString note =
-            merged.bothBudgeted
-                ? QStringLiteral(
-                      "Both projects had budgets: %1's budget applies, and %2's is kept and returns if you unmerge.")
-                      .arg(governs, from)
-                : QString();
-        if (json)
-            printJson({{"ok", true},
-                       {"from", from},
-                       {"into", into},
-                       {"project", root},
-                       {"bothHadBudgets", merged.bothBudgeted},
-                       {"budgetFrom", governs.isEmpty() ? QJsonValue() : QJsonValue(governs)},
-                       {"note", note.isEmpty() ? QJsonValue() : QJsonValue(note)}});
-        else
-            out() << from << "  merged into " << into << (root != into ? " (counted under " + root + ")" : QString())
-                  << (note.isEmpty() ? QString() : "\n" + note) << Qt::endl;
-        return 0;
-    }
-
-    if (action == "unmerge") {
-        if (operands.size() != 1)
-            return fail("Name the merged project: allot project unmerge FROM", json);
-        const QString from = projectPath(runtime.provider().projects(), operands.value(0));
-        if (budgets.merges().count(toStd(from)) == 0)
-            return fail(from + " isn't merged into another project", json);
-        const QString into = toQt(budgets.merges().at(toStd(from)));
-        if (const BudgetEdit edit = runtime.budgets().unmerge(toStd(from)); !edit.ok())
-            return fail(budgetErrorText(edit.error), json);
-        if (json)
-            printJson({{"ok", true}, {"from", from}, {"was", into}});
-        else
-            out() << from << "  split from " << into << Qt::endl;
-        return 0;
-    }
+    if (action == "rename")
+        return projectRename(runtime, operands, args.contains("--clear"), json);
+    if (action == "merge")
+        return projectMerge(runtime, operands, json);
+    if (action == "unmerge")
+        return projectUnmerge(runtime, budgets, operands, json);
     return fail("Unknown project action " + action + "; use rename, merge, unmerge, or list", json);
 }
 
@@ -806,6 +871,55 @@ int calibration(const QString &providerId, const QStringList &args) {
     return 0;
 }
 
+// ANSI: the dim parts recede, and the project's state colors its numbers.
+QString dim() { return QStringLiteral("\033[2m"); }
+QString reset() { return QStringLiteral("\033[0m"); }
+
+QString statusLineProject(const Report &r, const ProjectUsage &p) {
+    const QString color = p.state() == "over" ? "\033[31m" : p.state() == "near" ? "\033[33m" : "";
+    const auto part = [&](const WindowUsage &u, const QString &label) {
+        QString s = color + est(u.percent) + reset();
+        if (u.budget >= 0)
+            s += dim() + "/" + pct(u.budget) + reset();
+        return s + dim() + " " + label + reset();
+    };
+    QString line = toQt(p.name);
+    // A window that only counts some models shows only where it's
+    // budgeted; it would crowd every other project's line.
+    for (const WindowState &w : r.windows)
+        if (p.listsCompactly(w))
+            line += (w.spec.primary ? " " : "  ") + part(p.usage(w.spec.id), toQt(w.spec.shortLabel));
+    return line;
+}
+
+QString statusLinePlan(const Report &r) {
+    QString line = dim() + "  · plan";
+    const auto shown = r.shownWindows();
+    for (const WindowState *w : shown)
+        line += " " + pct(w->current) + " " + toQt(w->spec.shortLabel);
+    return line + reset();
+}
+
+// The reserve: held back (dim), near, or reached; the project's own
+// standing says whether it is blocked by it or may use it.
+QString statusLineReserve(const Report &r, const ProjectUsage *p) {
+    QString line;
+    for (const WindowState *w : r.shownWindows()) {
+        const QString state = toQt(w->reserveState());
+        if (state == "none")
+            continue;
+        const bool user = p != nullptr && p->reserveUser;
+        if (state == "reached" || state == "near") {
+            const QString color = user ? "" : state == "reached" ? "\033[31m" : "\033[33m";
+            line += "  " + color + (state == "reached" ? (user ? "reserve in use" : "reserve reached") : "near reserve")
+                    + reset() + dim() + " " + toQt(w->spec.shortLabel) + reset();
+        } else if (w->spec.primary) {
+            line += dim() + "  · reserve " + pct(w->reserve) + reset();
+        }
+    }
+    return line;
+}
+
 int statusLine(const QString &providerId) {
     Runtime runtime(providerId);
     const SessionEvent event = runtime.provider().integration().sessionEvent(readStdin().toStdString());
@@ -817,47 +931,12 @@ int statusLine(const QString &providerId) {
     const Report &r = session.report;
     const ProjectUsage *p = session.project ? &*session.project : nullptr;
 
-    // ANSI: the dim parts recede, and the project's state colors its numbers.
-    const QString dim = "\033[2m";
-    const QString reset = "\033[0m";
-    QString line = dim + "allot" + reset + " ";
-    if (p) {
-        const QString color = p->state() == "over" ? "\033[31m" : p->state() == "near" ? "\033[33m" : "";
-        const auto part = [&](const WindowUsage &u, const QString &label) {
-            QString s = color + est(u.percent) + reset;
-            if (u.budget >= 0)
-                s += dim + "/" + pct(u.budget) + reset;
-            return s + dim + " " + label + reset;
-        };
-        line += toQt(p->name);
-        // A window that only counts some models shows only where it's
-        // budgeted; it would crowd every other project's line.
-        for (const WindowState &w : r.windows)
-            if (p->listsCompactly(w))
-                line += (w.spec.primary ? " " : "  ") + part(p->usage(w.spec.id), toQt(w.spec.shortLabel));
-    }
-    if (r.primary().current >= 0) {
-        line += dim + "  · plan";
-        const auto shown = r.shownWindows();
-        for (const WindowState *w : shown)
-            line += " " + pct(w->current) + " " + toQt(w->spec.shortLabel);
-        line += reset;
-    }
-    // The reserve: held back (dim), near, or reached; the project's own
-    // standing says whether it is blocked by it or may use it.
-    for (const WindowState *w : r.shownWindows()) {
-        const QString state = toQt(w->reserveState());
-        if (state == "none")
-            continue;
-        const bool user = p != nullptr && p->reserveUser;
-        if (state == "reached" || state == "near") {
-            const QString color = user ? "" : state == "reached" ? "\033[31m" : "\033[33m";
-            line += "  " + color + (state == "reached" ? (user ? "reserve in use" : "reserve reached") : "near reserve")
-                    + reset + dim + " " + toQt(w->spec.shortLabel) + reset;
-        } else if (w->spec.primary) {
-            line += dim + "  · reserve " + pct(w->reserve) + reset;
-        }
-    }
+    QString line = dim() + "allot" + reset() + " ";
+    if (p)
+        line += statusLineProject(r, *p);
+    if (r.primary().current >= 0)
+        line += statusLinePlan(r);
+    line += statusLineReserve(r, p);
     out() << line << Qt::endl;
     return 0;
 }
@@ -899,6 +978,53 @@ int hook(const QString &providerId) {
 // the shell only loads plugins from ~/.config/omarchy/plugins, so install
 // links it there (pacman keeps owning and updating the files) and asks
 // Omarchy to put it on the bar beside its Agents icon.
+bool runBarCommand(const QString &program, const QStringList &arguments, QString *output) {
+    QProcess p;
+    p.start(program, arguments);
+    const bool ok = p.waitForFinished(20000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    *output = QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError()).trimmed();
+    return ok;
+}
+
+int barInstall(const QString &source, const QString &link, bool json) {
+    QString output;
+    if (!QFileInfo::exists(source + "/manifest.json"))
+        return fail("The bar widget isn't installed at " + source + "; reinstall the allot package", json);
+    const QFileInfo existing(link);
+    bool reinstall = false;
+    if (existing.isSymLink()) {
+        if (existing.symLinkTarget() != QFileInfo(source).absoluteFilePath())
+            return fail(link + " already links somewhere else; remove it first", json);
+        reinstall = true;
+    } else if (existing.exists()) {
+        return fail(link + " already exists and isn't allot's link; remove it first", json);
+    } else {
+        QDir().mkpath(QFileInfo(link).absolutePath());
+        if (!QFile::link(source, link))
+            return fail("Can't create " + link, json);
+    }
+    // The shell keeps a plugin's QML from when it first loaded it, and
+    // a package upgrade replaces the files behind the link without
+    // telling it, so loading a new version takes a shell restart.
+    if (reinstall)
+        runBarCommand("omarchy-restart-shell", {}, &output);
+    else
+        runBarCommand("omarchy-shell", {"shell", "rescanPlugins"}, &output);
+    if (!runBarCommand("omarchy-plugin-enable", {"allot.bar", "--after", "omarchy.agents"}, &output)
+        && !runBarCommand("omarchy-plugin-enable", {"allot.bar", "--section", "right"}, &output))
+        return fail("Omarchy didn't add the widget to the bar: " + output, json);
+    return 0;
+}
+
+int barRemove(const QString &link, bool json) {
+    QString output;
+    runBarCommand("omarchy-plugin-disable", {"allot.bar"}, &output);
+    if (QFileInfo(link).isSymLink() && !QFile::remove(link))
+        return fail("Can't remove " + link, json);
+    runBarCommand("omarchy-shell", {"shell", "rescanPlugins"}, &output);
+    return 0;
+}
+
 int barCommand(const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
@@ -908,48 +1034,15 @@ int barCommand(const QStringList &args) {
     const QString configHome = qEnvironmentVariableIsEmpty("XDG_CONFIG_HOME") ? QDir::homePath() + "/.config"
                                                                               : qEnvironmentVariable("XDG_CONFIG_HOME");
     const QString link = configHome + "/omarchy/plugins/allot.bar";
-    const auto runCommand = [](const QString &program, const QStringList &arguments, QString *output) {
-        QProcess p;
-        p.start(program, arguments);
-        const bool ok = p.waitForFinished(20000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
-        *output = QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError()).trimmed();
-        return ok;
-    };
-    QString output;
-    if (action == "install") {
-        if (!QFileInfo::exists(source + "/manifest.json"))
-            return fail("The bar widget isn't installed at " + source + "; reinstall the allot package", json);
-        const QFileInfo existing(link);
-        bool reinstall = false;
-        if (existing.isSymLink()) {
-            if (existing.symLinkTarget() != QFileInfo(source).absoluteFilePath())
-                return fail(link + " already links somewhere else; remove it first", json);
-            reinstall = true;
-        } else if (existing.exists()) {
-            return fail(link + " already exists and isn't allot's link; remove it first", json);
-        } else {
-            QDir().mkpath(QFileInfo(link).absolutePath());
-            if (!QFile::link(source, link))
-                return fail("Can't create " + link, json);
-        }
-        // The shell keeps a plugin's QML from when it first loaded it, and
-        // a package upgrade replaces the files behind the link without
-        // telling it, so loading a new version takes a shell restart.
-        if (reinstall)
-            runCommand("omarchy-restart-shell", {}, &output);
-        else
-            runCommand("omarchy-shell", {"shell", "rescanPlugins"}, &output);
-        if (!runCommand("omarchy-plugin-enable", {"allot.bar", "--after", "omarchy.agents"}, &output)
-            && !runCommand("omarchy-plugin-enable", {"allot.bar", "--section", "right"}, &output))
-            return fail("Omarchy didn't add the widget to the bar: " + output, json);
-    } else if (action == "remove") {
-        runCommand("omarchy-plugin-disable", {"allot.bar"}, &output);
-        if (QFileInfo(link).isSymLink() && !QFile::remove(link))
-            return fail("Can't remove " + link, json);
-        runCommand("omarchy-shell", {"shell", "rescanPlugins"}, &output);
-    } else {
+    int code = 0;
+    if (action == "install")
+        code = barInstall(source, link, json);
+    else if (action == "remove")
+        code = barRemove(link, json);
+    else
         return fail("Use allot bar install or allot bar remove", json);
-    }
+    if (code != 0)
+        return code;
     if (json)
         printJson({{"ok", true}, {"link", link}});
     else
@@ -1034,21 +1127,9 @@ QString takeProvider(QStringList &args, QString &problem) {
         problem = "--provider takes " + Runtime::providerIds().join(", ") + (id.isEmpty() ? "" : "; not " + id);
     return id;
 }
-}
 
-int run(const QStringList &args) {
-    const QString command = args.value(0);
-    QStringList rest = args.mid(1);
-    // The commands that act on one provider say which with --provider.
-    static const QStringList perProvider{"status",   "budget",      "reserve",    "project", "scan",
-                                         "accounts", "calibration", "statusline", "hook",    "mcp"};
-    QString providerId = Runtime::defaultProviderId();
-    if (perProvider.contains(command)) {
-        QString problem;
-        providerId = takeProvider(rest, problem);
-        if (!problem.isEmpty())
-            return fail(problem, rest.contains("--json"));
-    }
+// The commands that act on one provider; nothing if `command` is not one.
+std::optional<int> runPerProvider(const QString &command, const QString &providerId, const QStringList &rest) {
     if (command == "status")
         return status(providerId, rest);
     if (command == "budget")
@@ -1069,6 +1150,25 @@ int run(const QStringList &args) {
         return hook(providerId);
     if (command == "mcp")
         return McpServer(QDir::currentPath(), providerId).run();
+    return std::nullopt;
+}
+}
+
+int run(const QStringList &args) {
+    const QString command = args.value(0);
+    QStringList rest = args.mid(1);
+    // The commands that act on one provider say which with --provider.
+    static const QStringList perProvider{"status",   "budget",      "reserve",    "project", "scan",
+                                         "accounts", "calibration", "statusline", "hook",    "mcp"};
+    QString providerId = Runtime::defaultProviderId();
+    if (perProvider.contains(command)) {
+        QString problem;
+        providerId = takeProvider(rest, problem);
+        if (!problem.isEmpty())
+            return fail(problem, rest.contains("--json"));
+    }
+    if (const std::optional<int> code = runPerProvider(command, providerId, rest))
+        return *code;
     if (Runtime::providerIds().contains(command))
         return providerCommand(command, rest);
     if (command == "bar")

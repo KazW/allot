@@ -9,11 +9,11 @@ cd "$root"
 
 # Qt's own headers are left to Qt (cppcheck can't parse them without the
 # compiler's predefined macros), so the Qt types and macros come from
-# --library=qt and the module macros are given here. build/compdb/app/version.h
+# --library=qt and the module macros are given here. build/compdb/version.h
 # stands in for the generated one.
 mkdir -p build/cppcheck
 mise exec -- cppcheck src --std=c++17 --language=c++ --library=qt \
-  -I src -I build/compdb/app -DQT_CORE_LIB -DQT_GUI_LIB -DQT_QML_LIB -DQT_QUICK_LIB -DQT_SQL_LIB -DQT_NETWORK_LIB \
+  -I src -I build/compdb -DQT_CORE_LIB -DQT_GUI_LIB -DQT_QML_LIB -DQT_QUICK_LIB -DQT_SQL_LIB -DQT_NETWORK_LIB \
   --enable=warning,style,performance,portability --inline-suppr \
   --error-exitcode=1 --cppcheck-build-dir=build/cppcheck \
   -j "${ALLOT_JOBS:-4}" --quiet

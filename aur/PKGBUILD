@@ -22,7 +22,7 @@ build() {
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm755 build/allot "$pkgdir/usr/bin/allot"
+  install -Dm755 build/app/allot "$pkgdir/usr/bin/allot"
   install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 pkgbuild/allot.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/allot.svg"
   install -Dm644 pkgbuild/allot.desktop "$pkgdir/usr/share/applications/allot.desktop"

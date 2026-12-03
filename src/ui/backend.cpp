@@ -88,6 +88,41 @@ void Backend::laterWeek() {
     refresh();
 }
 
+namespace {
+
+// The report the window shows, or `{"error": ...}`. Runs on a worker thread,
+// with its own runtime and database connection.
+QJsonObject loadReport(const QString &providerId, const QString &selected, int weekIndex,
+                       const ScanProgress &progress) {
+    Runtime runtime(providerId);
+    if (!runtime.open())
+        return {{"error", runtime.error()}};
+    runtime.sync().refresh(progress);
+    Budgets budgets;
+    if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
+        return {{"error", toQt(loaded.error)}};
+    if (weekIndex < 0) {
+        const WeekReport past = runtime.weeks().build(budgets, {toStd(selected), {weekIndex, 0}});
+        return past.ok() ? QJsonObject{{"past", weekReportJson(past)}} : QJsonObject{{"error", toQt(past.error)}};
+    }
+    return reportJson(runtime.reports().build(budgets, {toStd(selected)}));
+}
+
+}  // namespace
+
+void Backend::postProgress(const QPointer<Backend> &self, std::int64_t done, std::int64_t total) {
+    QMetaObject::invokeMethod(
+        self.data(),
+        [self, done, total] {
+            Backend *backend = self.data();
+            if (backend && total > 0) {
+                backend->m_progress = static_cast<double>(done) / static_cast<double>(total);
+                Q_EMIT backend->busyChanged();
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 void Backend::refresh() {
     if (m_busy) {
         m_again = true;
@@ -104,32 +139,60 @@ void Backend::refresh() {
     // it happens on a worker thread with its own database connection and
     // reports progress back.
     m_watcher.setFuture(QtConcurrent::run([self, selected, weekIndex, providerId]() -> QJsonObject {
-        Runtime runtime(providerId);
-        if (!runtime.open())
-            return {{"error", runtime.error()}};
-        runtime.sync().refresh([self](std::int64_t done, std::int64_t total) {
-            QMetaObject::invokeMethod(
-                self.data(),
-                [self, done, total] {
-                    Backend *backend = self.data();
-                    if (backend && total > 0) {
-                        backend->m_progress = static_cast<double>(done) / static_cast<double>(total);
-                        Q_EMIT backend->busyChanged();
-                    }
-                },
-                Qt::QueuedConnection);
-        });
-        Budgets budgets;
-        if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
-            return {{"error", toQt(loaded.error)}};
-        if (weekIndex < 0) {
-            const WeekReport past = runtime.weeks().build(budgets, {toStd(selected), {weekIndex, 0}});
-            return past.ok() ? QJsonObject{{"past", weekReportJson(past)}} : QJsonObject{{"error", toQt(past.error)}};
-        }
-        return reportJson(runtime.reports().build(budgets, {toStd(selected)}));
+        return loadReport(providerId, selected, weekIndex,
+                          [self](std::int64_t done, std::int64_t total) { postProgress(self, done, total); });
     }));
     refreshIntegration();
 }
+
+namespace {
+
+// Whether the project is worth listing: it did something this week or has a
+// budget of its own.
+bool listedProject(const QJsonArray &declaredList, const QJsonObject &p) {
+    bool active = false;
+    bool budgeted = false;
+    for (const auto &declared : declaredList) {
+        const QJsonObject usage = p.value(declared.toObject().value("id").toString()).toObject();
+        if (declared.toObject().value("primary").toBool())
+            active = usage.value("tokens").toObject().value("total").toDouble() > 0;
+        // The default budget holds every project: it lists none of them.
+        budgeted = budgeted || (!usage.value("budget").isNull() && usage.value("budgetKind").toString() != "default");
+    }
+    return active || budgeted;
+}
+
+// Projects that did nothing this week and have no budget stay out of the
+// list; they'd only push the active ones down.
+QVariantList listedProjects(const QJsonObject &report) {
+    QVariantList projectList;
+    const auto valueList = report.value("projects").toArray();
+    const auto declaredList = report.value("windows").toArray();
+    projectList.reserve(valueList.size());
+    for (const auto &value : valueList) {
+        const QJsonObject p = value.toObject();
+        if (listedProject(declaredList, p))
+            projectList.append(p.toVariantMap());
+    }
+    return projectList;
+}
+
+// Each window's own record, with what the provider says it is.
+QVariantList windowRecords(const QJsonObject &report) {
+    QVariantList records;
+    const auto windowList = report.value("windows").toArray();
+    records.reserve(windowList.size());
+    for (const auto &value : windowList) {
+        const QJsonObject declared = value.toObject();
+        QJsonObject window = report.value(declared.value("id").toString()).toObject();
+        for (auto it = declared.begin(); it != declared.end(); ++it)
+            window.insert(it.key(), it.value());
+        records.append(window.toVariantMap());
+    }
+    return records;
+}
+
+}  // namespace
 
 void Backend::apply(const QJsonObject &report) {
     if (report.contains("error")) {
@@ -144,40 +207,8 @@ void Backend::apply(const QJsonObject &report) {
     if (!m_weekInfo.isEmpty()) {
         m_weekInfo.clear();
     }
-    QVariantList projectList;
-    // Projects that did nothing this week and have no budget stay out of the
-    // list; they'd only push the active ones down.
-    const auto valueList = report.value("projects").toArray();
-    projectList.reserve(valueList.size());
-    for (const auto &value : valueList) {
-        const QJsonObject p = value.toObject();
-        bool active = false;
-        bool budgeted = false;
-        const auto declaredList = report.value("windows").toArray();
-        for (const auto &declared : declaredList) {
-            const QJsonObject usage = p.value(declared.toObject().value("id").toString()).toObject();
-            if (declared.toObject().value("primary").toBool())
-                active = usage.value("tokens").toObject().value("total").toDouble() > 0;
-            // The default budget holds every project: it lists none of them.
-            budgeted =
-                budgeted || (!usage.value("budget").isNull() && usage.value("budgetKind").toString() != "default");
-        }
-        if (active || budgeted)
-            projectList.append(p.toVariantMap());
-    }
-    m_projects = projectList;
-    // Each window's own record, with what the provider says it is.
-    QVariantList windowRecords;
-    const auto windowList = report.value("windows").toArray();
-    windowRecords.reserve(windowList.size());
-    for (const auto &value : windowList) {
-        const QJsonObject declared = value.toObject();
-        QJsonObject window = report.value(declared.value("id").toString()).toObject();
-        for (auto it = declared.begin(); it != declared.end(); ++it)
-            window.insert(it.key(), it.value());
-        windowRecords.append(window.toVariantMap());
-    }
-    m_windows = windowRecords;
+    m_projects = listedProjects(report);
+    m_windows = windowRecords(report);
     loadLimits();
     m_loaded = true;
     Q_EMIT reportChanged();

@@ -1,7 +1,8 @@
 # Cheap memory checks that stay on in release builds, so a heap or bounds bug
 # fails close to its cause with a usable core dump (see issue #19). Included by
-# core.pri, so the app, the tests and the packages all get them; .mise/tasks/lint/hardening
-# checks that they reach the compiler.
+# core/core.pro and edges.pri, so the core library, the app, the tests and the
+# packages all get them; .mise/tasks/lint/hardening checks that they reach the
+# compiler.
 
 # Qt's own assertions (out-of-range QList/QString access and the like), which
 # a release build compiles out otherwise. Costs a compare per checked access.

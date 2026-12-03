@@ -9,21 +9,27 @@ set -euo pipefail
 # are dropped because clang-tidy reads these commands with clang.
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 out="$root/build/compdb"
-mkdir -p "$out/app" "$out/tests"
-[[ -f $out/app/version.h ]] || echo '#define ALLOT_VERSION "lint"' >"$out/app/version.h"
+mkdir -p "$out"
+[[ -f $out/version.h ]] || echo '#define ALLOT_VERSION "lint"' >"$out/version.h"
 
 entries=()
-for target in "app:allot.pro" "tests:tests/allot_tests.pro"; do
+# allot.pro is a subdirs project: its sub-Makefiles (core, app, tests) appear
+# with qmake_all. allot_tests.cpp includes the moc output of its own test
+# class, so that has to exist for clang to parse it (nothing in it gets
+# linted).
+(cd "$out" && qmake6 "$root/allot.pro" >/dev/null && make --no-print-directory qmake_all >/dev/null &&
+  make --no-print-directory -C tests -f Makefile.allot_tests allot_tests.moc >/dev/null)
+# The app and the tests list the core library as a prerequisite and have no
+# rule to make it, so a dry run of theirs needs the file to exist; an empty
+# one does (nothing is linked here).
+touch "$out/core/liballot-core.a"
+for target in "core:Makefile" "app:Makefile" "tests:Makefile.allot_tests"; do
   dir="$out/${target%%:*}"
-  # allot_tests.cpp includes the moc output of its own test class, so that has
-  # to exist for clang to parse it (nothing in it gets linted).
-  (cd "$dir" && qmake6 "$root/${target#*:}" >/dev/null &&
-    if [[ $target == tests:* ]]; then make --no-print-directory allot_tests.moc >/dev/null; fi)
   while IFS= read -r line; do
     file="${line##* }"
     entries+=("$(jq -n --arg d "$dir" --arg c "$line" --arg f "$file" '{directory: $d, command: $c, file: $f}')")
   done < <(
-    cd "$dir" && make --dry-run --always-make --no-print-directory |
+    cd "$dir" && make -f "${target#*:}" --dry-run --always-make --no-print-directory |
       grep -E '^g\+\+ -c ' |
       grep -Ev ' (moc|qrc)_[^ /]*\.cpp$' |
       sed -E 's/ -mno-direct-extern-access//'
