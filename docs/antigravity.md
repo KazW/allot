@@ -87,10 +87,14 @@ Whether `transcript.jsonl` is appended to or rewritten whole is unverified: on
 this install the file and its chunk copy have identical modification times to
 the nanosecond and different inodes, and the file was last written a few
 hundred milliseconds after its last step, so it appears to be written in
-flushes at the end of a turn, not live. The scanner therefore guards the offset
-the way Claude's must for a truncated file: if the file is shorter than the
-offset, or the byte before the offset is not a newline, read from 0. Ids being
-idempotent makes that safe. Consequence: usage shows up when a turn ends, not
+flushes at the end of a turn, not live. A shrunk file is not the only way a
+rewrite hides records: one that inserts lines before the offset leaves the file
+longer and the byte before the offset still a newline. So the cursor also keeps
+a checksum of the last consumed line, in a second entry of the same map
+(`<path>#tail`, a 63-bit hash of that line's bytes). Before resuming, the
+scanner reads the line that ends at the stored offset and compares: if the file
+is shorter than the offset, the byte before it is not a newline, or the
+checksum differs, it reads from 0. Ids being idempotent makes that safe. Consequence: usage shows up when a turn ends, not
 mid-turn (a long agent run is invisible to the budget until it finishes).
 
 ### Which project a conversation belongs to
@@ -498,7 +502,8 @@ Assumptions (each written as a fixture or a test, not verified live):
 
 - `transcript.jsonl` may be appended or rewritten, and flushed per step or per
   turn. The scanner uses the byte-offset guard (re-read from 0 when the file
-  shrank or the byte before the offset is not a newline) and idempotent ids,
+  shrank, the byte before the offset is not a newline, or the last consumed
+  line no longer matches its stored checksum) and idempotent ids,
   so either works; the only difference is how fresh usage is.
 - A subagent may or may not get its own brain directory and transcript, and its
   `workspace_uris` may or may not match its parent's. The scanner finds any
