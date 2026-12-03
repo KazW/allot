@@ -626,6 +626,17 @@ int SqliteStore::commit(const ScanBatch &batch) {
         static_cast<void>(m_db.rollback());  // nothing more to undo
         return -1;
     };
+    if (batch.reattributed) {
+        // Shares only grow within a window, so ones held from the old
+        // attribution would outlive the repair: drop them with it.
+        for (const char *table : {"shares", "share_units", "share_windows"}) {
+            QSqlQuery q(m_db);
+            prepare(q, QString("DELETE FROM %1 WHERE provider = ?").arg(table));
+            q.addBindValue(toQt(batch.provider));
+            if (!q.exec())
+                return abandon();
+        }
+    }
     for (const ProjectLink &link : batch.projects) {
         QSqlQuery q(m_db);
         prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");

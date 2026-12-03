@@ -23,6 +23,9 @@ struct ScanBatch {
     std::int64_t size = 0;    // the file's size when it was read
     std::int64_t offset = 0;  // how far it has been read now
     std::vector<ProjectLink> projects;
+    // The scan re-attributed rows already stored: the shares held from the old
+    // attribution are forgotten in the same step, so reports rebuild them.
+    bool reattributed = false;
     std::vector<Message> messages;
     std::vector<Reading> readings;  // limit hits the transcript recorded
 };

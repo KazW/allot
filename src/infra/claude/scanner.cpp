@@ -240,6 +240,7 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
         }
         // A file that could not be opened still holds rows under the old
         // path: the folder stays suspect, and the next scan repairs it whole.
+        batch.reattributed = m_skipped.count(toStd(folder)) == 0;
         if (m_skipped.count(toStd(folder)) > 0)
             batch.projects.erase(
                 std::remove_if(batch.projects.begin(), batch.projects.end(),

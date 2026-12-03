@@ -386,6 +386,14 @@ class AllotTests : public QObject {
         QVERIFY(q.exec("UPDATE projects SET path = '/home/u/code' WHERE key = '-home-u-code-app'"));
         QVERIFY(q.exec("UPDATE messages SET project = '/home/u/code' WHERE id IN ('msg_a', 'msg_b', 'msg_c')"));
 
+        // The parent holds a share inflated by the child's rows, and another provider holds its own.
+        WindowShares inflated;
+        inflated.start = 1'000'000;
+        inflated.projects["/home/u/code"].percent = 12;
+        QVERIFY(!store.saveShares("claude", "main", "weekly", inflated).failed);
+        QVERIFY(!store.saveShares("other", "main", "weekly", inflated).failed);
+        QCOMPARE(store.loadShares("claude", "main", "weekly").projects.at("/home/u/code").percent, 12.0);
+
         for (int pass = 0; pass < 2; ++pass) {  // the second pass changes nothing
             const ScanResult result = scanner.scanAll();
             QCOMPARE(result.files, pass == 0 ? 2 : 0);
@@ -398,6 +406,17 @@ class AllotTests : public QObject {
             QCOMPARE(q.value(1).toInt(), 3);
             QCOMPARE(store.projectFolders("claude").at("-home-u-code-app"), std::string("/home/u/code/app"));
         }
+        // The repair dropped the held shares, so the next report rebuilds them from the
+        // corrected rows (and a smaller share can be held again); the other provider's stay.
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        QCOMPARE(store.loadShares("other", "main", "weekly").projects.at("/home/u/code").percent, 12.0);
+        WindowShares rebuilt;
+        rebuilt.start = 1'000'000;
+        rebuilt.projects["/home/u/code"].percent = 3;
+        rebuilt.projects["/home/u/code/app"].percent = 9;
+        const WindowShares held = store.saveShares("claude", "main", "weekly", rebuilt);
+        QCOMPARE(held.projects.at("/home/u/code").percent, 3.0);
+        QCOMPARE(held.projects.at("/home/u/code/app").percent, 9.0);
     }
 
     void aFolderWithAnUnreadableFileStaysSuspectUntilItIsRepaired() {
