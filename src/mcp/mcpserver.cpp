@@ -5,6 +5,7 @@
 #include "domain/budgets.h"
 #include "domain/week.h"
 #include "infra/paths.h"
+#include "infra/system/heap.h"
 #include "infra/system/zone.h"
 #include "runtime.h"
 #include "qtstd.h"
@@ -322,6 +323,10 @@ int McpServer::run() {
             response = error(QJsonValue(), -32700, "Parse error");
         else
             response = handle(doc.object());
+        // Before the answer, not after: a client that has its answer may look
+        // at (or wait for) the server's size, and the pages are free by now.
+        // A notification gets no answer but frees its request all the same.
+        releaseFreedMemory();
         if (response.isEmpty())
             continue;
         const QByteArray out = QJsonDocument(response).toJson(QJsonDocument::Compact) + "\n";
