@@ -16,6 +16,18 @@
 #include <utility>
 
 namespace Calibration {
+namespace {
+// Sources disagree about a reset by up to two hours (see steps).
+constexpr std::int64_t ResetSkew = 2LL * 3600 * 1000;
+}
+
+// A reading dated before the window it names began (by more than the sources'
+// disagreement) is not about that window: a status line has been seen
+// reporting last week's level under this week's reset.
+bool predatesItsWindow(const Reading &r, std::int64_t windowLength) {
+    return r.source != Sources::LimitHit && r.resetsAt > 0 && r.ts + ResetSkew < r.resetsAt - windowLength;
+}
+
 std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::vector<double> &y) {
     const std::size_t n = a.empty() ? 0 : a.front().size();
     // Normal equations, then cyclic coordinate descent clamped at zero: with
@@ -50,8 +62,6 @@ std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::v
 }
 
 namespace {
-// Sources disagree about a reset by up to two hours (see steps).
-constexpr std::int64_t ResetSkew = 2LL * 3600 * 1000;
 // One session's reading is a glitch when others, soon after, all sit this far
 // below it: a stale status line is a point or two behind, not this many.
 constexpr std::int64_t ContradictionSpan = 30LL * 60 * 1000;
@@ -60,13 +70,6 @@ constexpr int Contradictors = 3;
 
 [[nodiscard]] bool sameOrigin(const Reading &a, const Reading &b) {
     return a.session == b.session && a.source == b.source;
-}
-
-// A reading dated before the window it names began (by more than the sources'
-// disagreement) is not about that window: a status line has been seen
-// reporting last week's level under this week's reset.
-[[nodiscard]] bool predatesItsWindow(const Reading &r, std::int64_t windowLength) {
-    return r.source != Sources::LimitHit && r.resetsAt > 0 && r.ts + ResetSkew < r.resetsAt - windowLength;
 }
 
 // Whether the readings that follow r contradict it: at least Contradictors

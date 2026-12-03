@@ -35,6 +35,10 @@ struct Step {
 };
 std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength);
 
+// Whether a reading is dated before the window it names began (by more than
+// the sources' disagreement about a reset). A limit message never is.
+[[nodiscard]] bool predatesItsWindow(const Reading &r, std::int64_t windowLength);
+
 // The readings that can be true of a window of this length, in time order.
 std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength);
 

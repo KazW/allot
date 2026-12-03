@@ -1677,6 +1677,58 @@ class AllotTests : public QObject {
         QCOMPARE(store.sessions.first().account, QString("main"));
     }
 
+    // A status line whose numbers name a window that has not begun yet, or
+    // began a week after the moment the reading is dated, describes some other
+    // account's plan (a session resumed under another account showed one
+    // plan's level under the other's schedule). It is never recorded; the
+    // session's real reading is.
+    void aStatusLineNamingAWindowThatHasNotBegunIsNotRecorded() {
+        FakeUsageStore store;
+        FakeScanLedger ledger;
+        FakeFitCache cache;
+        FakeProvider provider;
+        const FakeWorkspaces workspaces;
+        FakeBudgetStore budgetStore;
+        const std::int64_t now = 20 * Week;
+        const FakeClock clock(now);
+        const ProjectNames names(workspaces);
+        const ReportService reports(provider, store, cache, names, clock);
+        ReadingService readings(store, "fake");
+        SyncService sync(provider, ledger, readings);
+        BudgetService budgets(budgetStore);
+        SessionService sessions(provider, {sync, readings, reports, budgets}, store, clock);
+        SessionEvent event;
+        event.session = "s1";
+        const auto header = [&](double percent, std::int64_t resetsAt) {
+            Reading r;
+            r.window = "fake.week";
+            r.percent = percent;
+            r.resetsAt = resetsAt;
+            r.source = "statusline";
+            return r;
+        };
+        event.readings = {header(17, now + Week + (12 * Hour))};  // a window that starts in 12 hours
+        sessions.statusLine(event);
+        QCOMPARE(store.stored.size(), 0);
+        event.readings = {header(9, now + (72 * Hour))};
+        sessions.statusLine(event);
+        QCOMPARE(store.stored.size(), 1);
+        QCOMPARE(store.stored.first().percent, 9.0);
+        // A session that last spoke before its window began, and shows the
+        // current window's numbers now, is read as of now.
+        Message spoke;
+        spoke.ts = now - (2 * Week);
+        spoke.session = "s2";
+        spoke.family = "any";
+        store.responses.append(spoke);
+        event.session = "s2";
+        event.readings = {header(4, now + (12 * Hour))};
+        event.readings[0].window = "fake.day";
+        sessions.statusLine(event);
+        QCOMPARE(store.stored.size(), 2);
+        QCOMPARE(store.stored.last().ts, now);
+    }
+
     void projectNamesPrefixCheckoutsInAWorkspace() {
         FakeWorkspaces workspaces;
         workspaces.workspaces.insert("/w/app");

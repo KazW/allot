@@ -45,7 +45,7 @@ transcript() {
 statusline_input() {
   local project="$1" transcript="$2" weekly="$3" session="$4"
   jq -nc --arg p "$project" --arg t "$transcript" --argjson w "$weekly" --argjson s "$session" \
-    --argjson reset "$(($(date +%s) + 86400))" \
+    --argjson soon "$(($(date +%s) + 7200))" --argjson later "$(($(date +%s) + 86400))" \
     '{session_id:"s1", transcript_path:$t, cwd:$p, workspace:{current_dir:$p, project_dir:$p},
-      rate_limits:{five_hour:{used_percentage:$s, resets_at:$reset}, seven_day:{used_percentage:$w, resets_at:$reset}}}'
+      rate_limits:{five_hour:{used_percentage:$s, resets_at:$soon}, seven_day:{used_percentage:$w, resets_at:$later}}}'
 }
