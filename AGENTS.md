@@ -58,8 +58,8 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     provider: `claude/` (its windows and prices, transcripts, accounts, plan
     record, hook input, `claude` CLI setup) and `agy/` (Antigravity's `agy`:
     its transcripts and project links, `agy usage --json` through a cache that
-    only the daemon refreshes, one account; no setup yet, see
-    docs/antigravity.md). `agy` is offered only once `ALLOT_AGY_DIR`
+    only the daemon refreshes, one account; `allot agy setup` adds its hook, MCP server and
+    skill to agy's own config, see docs/antigravity.md). `agy` is offered only once `ALLOT_AGY_DIR`
     (default `~/.gemini`) has its folder or `ALLOT_AGY_BIN` (default `agy` on
     PATH) can run; the sandbox sets both so it never is.
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP

@@ -1,8 +1,9 @@
 # Antigravity as a second provider
 
 Status: design. Step 2 of the PR order is built (the adapters in `src/infra/agy/`,
-offered once `agy` looks installed, with no setup and no window or bar yet);
-the rest is not. Written against `agy` 1.5.22 and `master`
+offered once `agy` looks installed) and so is step 4, `allot agy setup | remove
+| status` (the `PreInvocation` hook, the MCP server and the skill; no status
+line); the window and bar (step 3) are not. Written against `agy` 1.5.22 and `master`
 at 21c937a. Everything below marked "verified" was run or read on a real
 install; "unverified" is an assumption. There is no live `agy` probe: v1 is
 built against fixtures, each unverified point is written down as an assumption
@@ -319,10 +320,19 @@ or not a file, the hook skips `scanUnit` and reads what the daemon has).
 
 `Integration::sessionEvent` maps the payload: session = `rootConversationId`
 (else `conversationId`), transcript = `transcriptPath`, directories = `cwd`
-then `workspacePaths`, readings empty. `connect()` merges an `"allot"` key into
-`~/.gemini/config/hooks.json` and `disconnect()` removes that one key and
-nothing else. A user's other hooks are never touched. The SetupParts are the
-same ids as Claude's (`hook`, `server`), without a status line (see below).
+then `workspacePaths`, readings empty. `connect()` adds allot's entry to the `PreInvocation` list under an `"allot"`
+key in `~/.gemini/config/hooks.json` and `disconnect()` removes that entry (and
+the key or file only when nothing else is left in it). A user's other hooks are
+never touched. The SetupParts are `hook`, `server` and `skill`, without a
+status line (see below). Built: the "first call of a turn" rules are in
+`src/infra/agy/hook.cpp` (`AgyHook::phaseOf`), the notes in
+`<state>/agy-turns/`. Beyond the text above: a subagent (its
+`rootConversationId` differs from its `conversationId`) is never first, since
+it runs inside its parent's turn; with a note, a new `lastUserInput` or an
+`invocationNum` that did not rise opens a turn; with no note and an
+`invocationNum` above 1 the call is treated as mid-turn (warn only). A call
+that blocked or advised at the start of a turn counts as the turn's one
+message. Files are rewritten with their keys sorted (Qt's JSON), indented.
 
 ### MCP
 
@@ -334,9 +344,9 @@ http URL; `-e KEY=value`) writes `~/.gemini/config/mcp_config.json`:
  "disabled":false,"env":{}}}}
 ```
 
-`agy mcp list/remove/enable/disable` exist, and `Integration` can shell out to
-them (as the Claude one does with `claude mcp`) with an `ALLOT_AGY_BIN`
-override for tests. The server must be told the provider (`allot mcp
+`agy mcp list/remove/enable/disable` exist. Built: `Integration` edits
+`mcp_config.json` directly instead of shelling out to `agy`, so setup never
+runs `agy`. The server must be told the provider (`allot mcp
 --provider agy`, section 5) so its tool descriptions and instructions name the
 Gemini and third-party windows.
 
@@ -344,7 +354,9 @@ The budget skill: `agy` discovers skills in `~/.agents/skills/<name>/SKILL.md`
 (cross-tool, since a recent release) and in `~/.gemini/config/skills`. Allot's
 skill text is already templated per provider by the MCP server; whether `agy`
 surfaces MCP-served skills is unverified, so `connect()` writes the file into
-`~/.agents/skills/allot-budget/` and `disconnect()` removes it.
+`~/.agents/skills/allot-budget/` (named `allot-budget` in its frontmatter, and
+rewritten when allot's text changes; a `SKILL.md` that is not allot's is never
+replaced) and `disconnect()` removes it.
 
 ### Status line
 

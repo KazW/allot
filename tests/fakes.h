@@ -382,6 +382,9 @@ class FakeIntegration : public Integration {
         return {{}, {"disconnected"}};
     }
     [[nodiscard]] SessionEvent sessionEvent(const std::string & /*payload*/) const override { return event; }
+    [[nodiscard]] std::string hookReply(const std::string & /*payload*/, const HookVerdict &verdict) override {
+        return verdict.blocked.empty() ? verdict.nearing : verdict.blocked;
+    }
 
     static SetupStatus connected() { return {{{"tools", "Tools", "on", true, false, {}}}}; }
 };

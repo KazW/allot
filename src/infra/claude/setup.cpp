@@ -133,6 +133,23 @@ SessionEvent ClaudeSetup::sessionEvent(const std::string &payload) const {
     return ClaudeHook::parse(QJsonDocument::fromJson(QByteArray::fromStdString(payload)).object());
 }
 
+std::string ClaudeSetup::hookReply(const std::string & /*payload*/, const HookVerdict &verdict) {
+    if (!verdict.blocked.empty()) {
+        return QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", "allot: " + toQt(verdict.blocked)}})
+            .toJson(QJsonDocument::Compact)
+            .toStdString();
+    }
+    if (verdict.nearing.empty())
+        return {};
+    const QString context = QStringLiteral("allot: %1. Prefer the cheaper approach and tell the user before "
+                                           "large work.")
+                                .arg(toQt(verdict.nearing));
+    return QJsonDocument(QJsonObject{{"hookSpecificOutput", QJsonObject{{"hookEventName", "UserPromptSubmit"},
+                                                                        {"additionalContext", context}}}})
+        .toJson(QJsonDocument::Compact)
+        .toStdString();
+}
+
 namespace {
 bool partDone(const SetupStatus &status, const char *id) {
     const SetupPart *part = status.part(id);

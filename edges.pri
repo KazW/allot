@@ -27,6 +27,8 @@ HEADERS += \
     $$PWD/src/infra/agy/summaries.h \
     $$PWD/src/infra/agy/scanner.h \
     $$PWD/src/infra/agy/plan.h \
+    $$PWD/src/infra/agy/jsonfile.h \
+    $$PWD/src/infra/agy/hook.h \
     $$PWD/src/infra/agy/setup.h \
     $$PWD/src/infra/agy/provider.h \
     $$PWD/src/infra/claude/paths.h \
@@ -52,6 +54,7 @@ HEADERS += \
     $$PWD/src/qtjson.h \
     $$PWD/src/budgettext.h \
     $$PWD/src/rulingtext.h \
+    $$PWD/src/skilltext.h \
     $$PWD/src/reportjson.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
@@ -68,6 +71,8 @@ SOURCES += \
     $$PWD/src/infra/agy/summaries.cpp \
     $$PWD/src/infra/agy/scanner.cpp \
     $$PWD/src/infra/agy/plan.cpp \
+    $$PWD/src/infra/agy/jsonfile.cpp \
+    $$PWD/src/infra/agy/hook.cpp \
     $$PWD/src/infra/agy/setup.cpp \
     $$PWD/src/infra/agy/provider.cpp \
     $$PWD/src/infra/claude/accounts.cpp \
@@ -89,6 +94,7 @@ SOURCES += \
     $$PWD/src/infra/claude/paths.cpp \
     $$PWD/src/reportjson.cpp \
     $$PWD/src/rulingtext.cpp \
+    $$PWD/src/skilltext.cpp \
     $$PWD/src/runtime.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \

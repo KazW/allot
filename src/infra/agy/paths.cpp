@@ -12,6 +12,11 @@ QString dir() {
     return given.isEmpty() ? QDir::homePath() + "/.gemini" : given;
 }
 
+QString config() { return dir() + "/config"; }
+QString hooks() { return config() + "/hooks.json"; }
+QString mcpConfig() { return config() + "/mcp_config.json"; }
+QString skillFolder() { return QDir::homePath() + "/.agents/skills/allot-budget"; }
+
 QString cli() { return dir() + "/antigravity-cli"; }
 QString brain() { return cli() + "/brain"; }
 QString summaries() { return cli() + "/conversation_summaries.db"; }
