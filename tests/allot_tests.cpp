@@ -296,7 +296,10 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(2).toString(), QString("/work/app"));
 
         // Only the appended line is read next time, and a half-written line waits.
-        write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + "{\"type\":\"assist", true);
+        // moc drops the slots after a raw string with an unbalanced quote, so this one is escaped.
+        // NOLINTNEXTLINE(modernize-raw-string-literal)
+        const QByteArray half = "{\"type\":\"assist";
+        write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + half, true);
         const ScanResult second = scanner.scanAll();
         QCOMPARE(second.messages, 1);
         q.exec("SELECT COUNT(*) FROM messages");
@@ -455,9 +458,11 @@ class AllotTests : public QObject {
     // The window length is a provider's declaration, a program constant: every
     // window of the providers allot has is longer than zero.
     void declaredWindowsHaveALength() {
-        for (const WindowSpec &w : ClaudeProvider::describe().windows)
+        const ProviderInfo claude = ClaudeProvider::describe();
+        for (const WindowSpec &w : claude.windows)
             QVERIFY(w.length > 0);
-        for (const WindowSpec &w : FakeProvider().info().windows)
+        const FakeProvider fake;
+        for (const WindowSpec &w : fake.info().windows)
             QVERIFY(w.length > 0);
     }
 
