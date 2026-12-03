@@ -1,154 +1,150 @@
 #include "app/budgetservice.h"
-#include "qtstd.h"
 
-#include <QCoreApplication>
+#include <string>
 
-BudgetEdit BudgetService::edit(const std::function<QString(Budgets &)> &change) {
+BudgetEdit BudgetService::edit(const std::function<BudgetError(Budgets &)> &change) {
     BudgetEdit result;
     Budgets budgets;
     if (const Outcome loaded = m_store.load(budgets); !loaded.ok()) {
-        result.error = toQt(loaded.error);
+        result.error = {BudgetError::Kind::Storage, {}, {}, loaded.error};
         return result;
     }
-    result.before = budgets.toJson();
+    result.before = budgets;
     result.error = change(budgets);
     if (!result.ok())
         return result;
-    if (budgets.toJson() == result.before)
+    if (budgets == result.before)
         return result;
     if (const Outcome saved = m_store.save(budgets); !saved.ok()) {
-        result.error = toQt(saved.error);
+        result.error = {BudgetError::Kind::Storage, {}, {}, saved.error};
         return result;
     }
     result.changed = true;
     return result;
 }
 
-BudgetEdit BudgetService::setBudget(const QString &project, const Budget &budget) {
-    return edit([&](Budgets &b) {
-        if (b.merges().contains(project))
-            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; set the budget there")
-                .arg(project, b.resolve(project));
+BudgetEdit BudgetService::setBudget(const std::string &project, const Budget &budget) {
+    return edit([&](Budgets &b) -> BudgetError {
+        if (b.merges().count(project) > 0)
+            return {BudgetError::Kind::MergedBudget, project, b.resolve(project), {}};
         b.set(project, budget);
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::changeShares(const QString &project, const QMap<QString, double> &shares) {
-    return edit([&](Budgets &b) {
-        if (b.merges().contains(project))
-            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; set the budget there")
-                .arg(project, b.resolve(project));
+BudgetEdit BudgetService::changeShares(const std::string &project, const ShareChanges &shares) {
+    return edit([&](Budgets &b) -> BudgetError {
+        if (b.merges().count(project) > 0)
+            return {BudgetError::Kind::MergedBudget, project, b.resolve(project), {}};
         // From what the user sees: a project without a budget of its own
         // is governed by the one it was merged with.
         Budget budget = b.effective(project);
-        for (auto it = shares.begin(); it != shares.end(); ++it)
-            budget.setShare(it.key(), it.value());
+        for (const auto &[window, percent] : shares)
+            budget.setShare(window, percent);
         b.set(project, budget);
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::clearBudget(const QString &project) {
-    return edit([&](Budgets &b) {
+BudgetEdit BudgetService::clearBudget(const std::string &project) {
+    return edit([&](Budgets &b) -> BudgetError {
         b.clear(project);
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::changeDefault(const QMap<QString, double> &shares) {
-    return edit([&](Budgets &b) {
+BudgetEdit BudgetService::changeDefault(const ShareChanges &shares) {
+    return edit([&](Budgets &b) -> BudgetError {
         Budget budget = b.defaultBudget();
-        for (auto it = shares.begin(); it != shares.end(); ++it)
-            budget.setShare(it.key(), it.value());
+        for (const auto &[window, percent] : shares)
+            budget.setShare(window, percent);
         b.setDefaultBudget(budget);
-        return QString();
+        return {};
     });
 }
 
 BudgetEdit BudgetService::clearDefault() {
-    return edit([&](Budgets &b) {
+    return edit([&](Budgets &b) -> BudgetError {
         b.setDefaultBudget({});
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::changeReserve(const QMap<QString, double> &shares) {
-    return edit([&](Budgets &b) {
+BudgetEdit BudgetService::changeReserve(const ShareChanges &shares) {
+    return edit([&](Budgets &b) -> BudgetError {
         Budget reserve = b.reserve();
-        for (auto it = shares.begin(); it != shares.end(); ++it)
-            reserve.setShare(it.key(), it.value());
+        for (const auto &[window, percent] : shares)
+            reserve.setShare(window, percent);
         b.setReserve(reserve);
-        return QString();
+        return {};
     });
 }
 
 BudgetEdit BudgetService::clearReserve() {
-    return edit([&](Budgets &b) {
+    return edit([&](Budgets &b) -> BudgetError {
         b.setReserve({});
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::changeLimits(const QMap<QString, double> &defaultShares,
-                                       const QMap<QString, double> &reserveShares) {
-    return edit([&](Budgets &b) {
+BudgetEdit BudgetService::changeLimits(const ShareChanges &defaultShares, const ShareChanges &reserveShares) {
+    return edit([&](Budgets &b) -> BudgetError {
         Budget budget = b.defaultBudget();
-        for (auto it = defaultShares.begin(); it != defaultShares.end(); ++it)
-            budget.setShare(it.key(), it.value());
+        for (const auto &[window, percent] : defaultShares)
+            budget.setShare(window, percent);
         b.setDefaultBudget(budget);
         Budget reserve = b.reserve();
-        for (auto it = reserveShares.begin(); it != reserveShares.end(); ++it)
-            reserve.setShare(it.key(), it.value());
+        for (const auto &[window, percent] : reserveShares)
+            reserve.setShare(window, percent);
         b.setReserve(reserve);
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::setReserveUser(const QString &project, bool allowed) {
-    return edit([&](Budgets &b) {
-        if (b.merges().contains(project))
-            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; set the reserve use there")
-                .arg(project, b.resolve(project));
+BudgetEdit BudgetService::setReserveUser(const std::string &project, bool allowed) {
+    return edit([&](Budgets &b) -> BudgetError {
+        if (b.merges().count(project) > 0)
+            return {BudgetError::Kind::MergedReserveUse, project, b.resolve(project), {}};
         b.setReserveUser(project, allowed);
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::rename(const QString &project, const QString &name) {
-    return edit([&](Budgets &b) {
-        if (b.merges().contains(project))
-            return QCoreApplication::translate("BudgetService", "%1 is merged into %2; rename that project instead")
-                .arg(project, b.resolve(project));
+BudgetEdit BudgetService::rename(const std::string &project, const std::string &name) {
+    return edit([&](Budgets &b) -> BudgetError {
+        if (b.merges().count(project) > 0)
+            return {BudgetError::Kind::MergedRename, project, b.resolve(project), {}};
         b.setName(project, name);
-        return QString();
+        return {};
     });
 }
 
-MergeEdit BudgetService::merge(const QString &from, const QString &into) {
+MergeEdit BudgetService::merge(const std::string &from, const std::string &into) {
     MergeEdit result;
-    result.edit = edit([&](Budgets &b) {
+    result.edit = edit([&](Budgets &b) -> BudgetError {
         result.bothBudgeted = b.get(from).isSet() && b.effective(into).isSet();
-        QString error;
-        if (!b.merge(from, into, &error))
-            return error;
+        if (const std::optional<MergeRefusal> refusal = b.merge(from, into))
+            return {*refusal == MergeRefusal::Itself ? BudgetError::Kind::MergeItself : BudgetError::Kind::MergeLoop,
+                    from,
+                    into,
+                    {}};
         result.root = b.resolve(into);
         result.governing = b.governing(result.root);
-        return QString();
+        return {};
     });
     return result;
 }
 
-BudgetEdit BudgetService::unmerge(const QString &from) {
-    return edit([&](Budgets &b) {
+BudgetEdit BudgetService::unmerge(const std::string &from) {
+    return edit([&](Budgets &b) -> BudgetError {
         b.unmerge(from);
-        return QString();
+        return {};
     });
 }
 
-BudgetEdit BudgetService::restore(const QJsonObject &snapshot) {
-    return edit([&](Budgets &b) {
-        b.fromJson(snapshot);
-        return QString();
+BudgetEdit BudgetService::restore(const Budgets &snapshot) {
+    return edit([&](Budgets &b) -> BudgetError {
+        b = snapshot;
+        return {};
     });
 }

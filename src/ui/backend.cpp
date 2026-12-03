@@ -4,6 +4,7 @@
 #include "infra/paths.h"
 #include "runtime.h"
 #include "qtstd.h"
+#include "budgettext.h"
 #include "qtjson.h"
 #include "reportjson.h"
 
@@ -248,7 +249,7 @@ void Backend::refreshIntegration() {
 
 bool Backend::finish(const BudgetEdit &edit) {
     if (!edit.ok()) {
-        setProblem(edit.error);
+        setProblem(budgetErrorText(edit.error));
         return false;
     }
     if (!edit.changed)
@@ -263,12 +264,12 @@ bool Backend::finish(const BudgetEdit &edit) {
 bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
     // The editor shows the windows it changes; the project's shares in any
     // other window (another provider's) are left as they are.
-    QMap<QString, double> changed;
+    ShareChanges changed;
     for (auto it = shares.begin(); it != shares.end(); ++it) {
         const double share = it.value().toDouble();
-        changed.insert(it.key(), share > 0 ? share : -1);
+        changed.insert_or_assign(toStd(it.key()), share > 0 ? share : -1);
     }
-    return finish(m_runtime.budgets().changeShares(project, changed));
+    return finish(m_runtime.budgets().changeShares(toStd(project), changed));
 }
 
 void Backend::loadLimits() {
@@ -277,11 +278,14 @@ void Backend::loadLimits() {
         return;
     const auto shares = [](const Budget &budget) {
         QVariantMap map;
-        for (auto it = budget.shares.begin(); it != budget.shares.end(); ++it)
-            map.insert(it.key(), it.value());
+        for (const auto &[window, percent] : budget.shares)
+            map.insert(toQt(window), percent);
         return map;
     };
-    QStringList users = budgets.reserveUsers();
+    QStringList users;
+    users.reserve(static_cast<qsizetype>(budgets.reserveUsers().size()));
+    for (const std::string &user : budgets.reserveUsers())
+        users << toQt(user);
     users.sort();
     const QVariantMap limitMap{
         {"default", shares(budgets.defaultBudget())}, {"reserve", shares(budgets.reserve())}, {"reserveUsers", users}};
@@ -293,10 +297,10 @@ void Backend::loadLimits() {
 
 bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &reserveShares) {
     const auto changes = [](const QVariantMap &shares) {
-        QMap<QString, double> changed;
+        ShareChanges changed;
         for (auto it = shares.begin(); it != shares.end(); ++it) {
             const double share = it.value().toDouble();
-            changed.insert(it.key(), share > 0 ? share : -1);
+            changed.insert_or_assign(toStd(it.key()), share > 0 ? share : -1);
         }
         return changed;
     };
@@ -304,7 +308,7 @@ bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &res
 }
 
 bool Backend::setReserveUser(const QString &project, bool allowed) {
-    return finish(m_runtime.budgets().setReserveUser(project, allowed));
+    return finish(m_runtime.budgets().setReserveUser(toStd(project), allowed));
 }
 
 QString Backend::projectFolder(const QString &text) {
@@ -323,14 +327,14 @@ QString Backend::projectFolder(const QString &text) {
     return toQt(m_runtime.provider().projects().canonical(toStd(info.absoluteFilePath())));
 }
 
-bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(project)); }
+bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(toStd(project))); }
 
 bool Backend::rename(const QString &project, const QString &name) {
-    return finish(m_runtime.budgets().rename(project, name));
+    return finish(m_runtime.budgets().rename(toStd(project), toStd(name.trimmed())));
 }
 
 bool Backend::merge(const QString &from, const QString &into) {
-    const MergeEdit merged = m_runtime.budgets().merge(from, into);
+    const MergeEdit merged = m_runtime.budgets().merge(toStd(from), toStd(into));
     const bool ok = finish(merged.edit);
     if (ok && merged.bothBudgeted)
         Q_EMIT message(
@@ -338,14 +342,14 @@ bool Backend::merge(const QString &from, const QString &into) {
     return ok;
 }
 
-bool Backend::unmerge(const QString &from) { return finish(m_runtime.budgets().unmerge(from)); }
+bool Backend::unmerge(const QString &from) { return finish(m_runtime.budgets().unmerge(toStd(from))); }
 
 void Backend::undo() {
     if (!m_history.canUndo())
         return;
     const BudgetEdit edit = m_history.undo();
     if (!edit.ok())
-        setProblem(edit.error);
+        setProblem(budgetErrorText(edit.error));
     Q_EMIT historyChanged();
     loadLimits();
     refresh();
@@ -356,7 +360,7 @@ void Backend::redo() {
         return;
     const BudgetEdit edit = m_history.redo();
     if (!edit.ok())
-        setProblem(edit.error);
+        setProblem(budgetErrorText(edit.error));
     Q_EMIT historyChanged();
     loadLimits();
     refresh();

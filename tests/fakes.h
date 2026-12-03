@@ -243,20 +243,20 @@ class FakeScanLedger : public ScanLedger {
 // Budgets held in memory; failure makes both directions fail with its text.
 class FakeBudgetStore : public BudgetStore {
   public:
-    QJsonObject stored;
+    Budgets stored;
     QString failure;
     int saves = 0;
 
     Outcome load(Budgets &budgets) const override {
         if (!failure.isEmpty())
             return Outcome::failure(toStd(failure));
-        budgets.fromJson(stored);
+        budgets = stored;
         return {};
     }
     Outcome save(const Budgets &budgets) override {
         if (!failure.isEmpty())
             return Outcome::failure(toStd(failure));
-        stored = budgets.toJson();
+        stored = budgets;
         ++saves;
         return {};
     }

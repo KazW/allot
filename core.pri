@@ -39,6 +39,7 @@ HEADERS += \
     $$PWD/src/domain/budget_store.h \
     $$PWD/src/domain/outcome.h \
     $$PWD/src/infra/config/budgetfile.h \
+    $$PWD/src/infra/config/budgetjson.h \
     $$PWD/src/app/reportservice.h \
     $$PWD/src/app/attribution.h \
     $$PWD/src/app/readingservice.h \
@@ -71,6 +72,7 @@ HEADERS += \
     $$PWD/src/runtime.h \
     $$PWD/src/qtstd.h \
     $$PWD/src/qtjson.h \
+    $$PWD/src/budgettext.h \
     $$PWD/src/reportjson.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
@@ -96,6 +98,7 @@ SOURCES += \
     $$PWD/src/app/calibration.cpp \
     $$PWD/src/domain/budgets.cpp \
     $$PWD/src/infra/config/budgetfile.cpp \
+    $$PWD/src/infra/config/budgetjson.cpp \
     $$PWD/src/app/reportservice.cpp \
     $$PWD/src/app/attribution.cpp \
     $$PWD/src/app/readingservice.cpp \
