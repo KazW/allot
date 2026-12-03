@@ -64,13 +64,13 @@ reference (section 6).
 | C4 | A function is at most 60 lines, 5 parameters, nesting depth 4, cognitive complexity 25 | P10 R4; JSF AV 1, 3 | `readability-function-size`, `readability-function-cognitive-complexity` |
 | C5 | Assertions on preconditions and invariants, side-effect free, at the measured density of section 5.4 | P10 R5 | `bugprone-assert-side-effect`, `lint:assertions` |
 | C6 | Smallest scope: declare at first use, `const` by default, no non-const globals, no mutable statics | P10 R6 | `misc-const-correctness`, `cppcoreguidelines-avoid-non-const-global-variables` |
-| C7 | Every returned status is used. Fallible functions are `[[nodiscard]]` and return `Outcome` or an optional, never an `error` out-parameter. A deliberate ignore is `static_cast<void>(...)` with a comment | P10 R7; JSF AV 115 | `-Wunused-result`, `bugprone-unused-return-value`, `modernize-use-nodiscard` |
+| C7 | Every returned status is used. Fallible functions are `[[nodiscard]]` and return `Outcome` or an optional, never an `error` out-parameter. A deliberate ignore is `static_cast<void>(...)` with a comment | P10 R7; JSF AV 115 | `-Wunused-result`, `bugprone-unused-return-value`, `modernize-use-nodiscard`, `lint:core` |
 | C8 | No preprocessor beyond `#include`, `#pragma once` and `ALLOT_EXPECT` (D2). No conditional compilation | P10 R8 | `cppcoreguidelines-macro-usage`, `lint:core` |
 | C9 | No pointer arithmetic, `reinterpret_cast`, `const_cast`, C-style cast, `void *`, varargs, union. A non-owning `const T *` returned from a lookup ("may be null") is allowed; no deeper than one level | P10 R9 | `cppcoreguidelines-pro-type-*`, `-Wold-style-cast -Wcast-qual` |
 | C10 | Warnings at their strictest, zero tolerated; static analysis on every build | P10 R10 | `-Werror`, tidy as errors, cppcheck, clazy |
 | C11 | No exceptions: no `throw`, `try`, `catch`. Errors are values. The library is built with `-fno-exceptions` | JSF AV 208 | `lint:core`, the compiler |
-| C12 | No RTTI: no `dynamic_cast`, `typeid`, downcasting `static_cast`. Polymorphism only through port interfaces, one level, no multiple inheritance of implementation | JSF AV 178 to 182 | `-fno-rtti` on the core library, `misc-multiple-inheritance`, `cppcoreguidelines-pro-type-static-cast-downcast` |
-| C13 | No custom templates (review trigger: allowed only with a marker comment naming the reason). No `std::function` in a hot path; no lambda that captures by reference and outlives the call | JSF AV 101 to 106 | `lint:core`, review |
+| C12 | No RTTI: no `dynamic_cast`, `typeid`, downcasting `static_cast`. Polymorphism only through port interfaces, one level, no multiple inheritance of implementation | JSF AV 178 to 182 | `lint:core`, `misc-multiple-inheritance`, `cppcoreguidelines-pro-type-static-cast-downcast`, `-fno-rtti` on the core library |
+| C13 | No custom templates (review trigger: allowed only with a marker comment naming the reason). No `std::function` in a hot path; no lambda that captures by reference and outlives the call | JSF AV 101 to 106 | review |
 | C14 | No I/O, clock, process, thread, random or logging facilities: the core asks a port (`Clock`, ...). Allowed from `<chrono>`: the duration and time-point types, never `now()` | JSF AV 22, 24, 25 | `lint:core`, and the core library compiles with no Qt include path |
 | C15 | `switch` covers every enumerator or has a default; no fallthrough; no implicit enum/int conversion | JSF; Core Guidelines | `-Wswitch`, `-Wimplicit-fallthrough`, `bugprone-switch-missing-default-case` |
 
@@ -318,23 +318,81 @@ check proves.
 
 ### 5.6 `lint:core`
 
-A grep task in the style of `lint:layers`, over `src/domain` and `src/app`,
-failing on:
+`mise run lint:core` (`.mise/tasks/lint/core`, in `mise run lint`) checks the
+rules of section 3 that need no judgment, over every `.h` and `.cpp` in
+`src/domain` and `src/app`. Nothing is matched against source text. The lexer
+rules read clang's token stream (`-Xclang -dump-raw-tokens`,
+`.mise/core-scan.awk`), so a `throw` in a comment, a string or a raw string is
+not a `throw`; the two AST rules use `clang-query`. Every finding is
+`file:line: rule: message`, and any finding fails.
 
-- `\bnew\b|\bdelete\b|malloc|calloc|make_unique|make_shared|unique_ptr|shared_ptr`
-- `\bthrow\b|\bcatch\b|\btry\b`
-- `dynamic_cast|typeid|reinterpret_cast|const_cast|qobject_cast`
-- `\bgoto\b|setjmp|longjmp`
-- `#define` other than `ALLOT_EXPECT`, and `#if`/`#ifdef`
-- `\bnow\b\(\)|<random>|<thread>|<iostream>|<cstdio>|std::rand`
-- `\bwhile\b|\bdo\b` on a line with no `loop bound:` comment
-- `template\s*<` with no marker comment naming the reason
+| Rule | Fails on | Engine |
+| --- | --- | --- |
+| C1 | `goto`, `setjmp`, `longjmp`, `<csetjmp>` | tokens |
+| C2 | a `while` or `do` statement with no `loop bound:` comment on its line or in the comment-only lines right above it | AST (the statements) and tokens (the comments) |
+| C3 | `new`, `delete` (a `= delete` is fine), `unique_ptr`, `shared_ptr`, `weak_ptr`, `auto_ptr`, `make_unique`, `make_shared`, `malloc`, `calloc`, `realloc` | tokens |
+| C7 | a function or method declaration that returns `bool`, a pointer, `std::optional` or `Outcome` and is not `[[nodiscard]]`. `Outcome` is itself `[[nodiscard]]`, which covers every function returning it. Overrides, operators, constructors and lambdas are skipped | AST |
+| C8 | any directive but `#include`, `#pragma once` and the `#define ALLOT_EXPECT` | tokens |
+| C9 | `reinterpret_cast`, `const_cast`, `qobject_cast`, `<cstdarg>` | tokens |
+| C11 | `throw`, `try`, `catch`, `<exception>`, `<stdexcept>` | tokens |
+| C12 | `dynamic_cast`, `typeid`, `<typeinfo>`, `<typeindex>` | tokens |
+| C14 | the banned list below | tokens |
 
-It also fails on any `NOLINT` or `cppcheck-suppress` in `src/` that names a
-`D<n>` not present in section 6 of this file on `master`.
+C14's banned list. Headers: `<iostream>`, `<istream>`, `<ostream>`,
+`<fstream>`, `<cstdio>`, `<stdio.h>`, `<filesystem>`, `<thread>`, `<mutex>`,
+`<shared_mutex>`, `<condition_variable>`, `<future>`, `<random>`, `<ctime>`,
+`<time.h>`, `<unistd.h>`, `<fcntl.h>`, `<dirent.h>`, `<csignal>`,
+`<signal.h>`, `<syncstream>`, `<sys/...>`; Qt's `QFile`, `QDir`, `QFileInfo`,
+`QSaveFile`, `QDirIterator`, `QTemporaryFile`, `QTemporaryDir`, `QProcess`,
+`QStandardPaths`, `QFileSystemWatcher`, `QSettings`, `QIODevice`,
+`QTextStream`, `QDebug`, `QLoggingCategory`, `QThread`, `QThreadPool`,
+`QMutex`, `QWaitCondition`, `QSemaphore`, `QTimer`, `QElapsedTimer`,
+`QRandomGenerator`, `QSocketNotifier`, `QDBus*`, `QLocalSocket`, `QSql*`,
+`QNetwork*`, `QtConcurrent`, `QFuture*` and the module headers `<QtCore>`,
+`<QtSql>`, `<QtNetwork>`, `<QtConcurrent>`, `<QtDBus>`, `<QtGui>`, `<QtQml>`,
+`<QtQuick>`, `<QtWidgets>`. Names: `fopen`, `freopen`, `fdopen`, `popen`,
+`fread`, `fwrite`, `fgets`, `fputs`, `fgetc`, `fputc`, `puts`, `gets`,
+`putchar`, `getchar`, `printf`, `fprintf`, `vprintf`, `vfprintf`, `dprintf`,
+`scanf`, `fscanf`, `vscanf`, `stdin`, `stdout`, `stderr`, `cout`, `cerr`,
+`clog`, `cin`, `ifstream`, `ofstream`, `fstream`, `qDebug`, `qInfo`,
+`qWarning`, `qCritical`, `qFatal`, `currentDateTime`, `currentDateTimeUtc`,
+`currentMSecsSinceEpoch`, `currentSecsSinceEpoch`, `random_device`, the Qt
+classes above, `std::getenv`, `std::system`, `std::rand`, `std::srand`,
+`std::time`, `std::clock`, and a qualified `::now()` call (a clock read; a
+port's `now()` called on an object is fine). The one exemption is
+`src/domain/contract.cpp`, which writes the assertion message, and
+`allot::diagnose` lines, to stderr just before the process goes on or aborts
+(D2).
 
-A grep is crude (comments and strings can trip it); false positives are fixed
-by rewording.
+A directive's own line is not searched for names, so an `#include` is judged
+once, as a header.
+
+Not machine-checked, and why:
+
+- C2 checks that the bound is *stated*; whether it is the right bound is a
+  review question. Counted `for` and range-for loops are not checked: whether a
+  `for` is "counted" is a judgment (a `for (;;)` or a condition that is not
+  over the induction variable would need data-flow analysis).
+- C3's per-sample allocation rule and `reserve` up front, and C13 (custom
+  templates, `std::function` in a hot path, a capturing lambda that outlives
+  the call), stay with review.
+- C12's downcasting `static_cast` is `cppcoreguidelines-pro-type-static-cast-downcast`.
+  `-fno-rtti` and `-fno-exceptions` arrive with the `allot-core` library
+  (section 8, step 2).
+- C7 "the result is used" is the compiler (`-Wunused-result`, from
+  `[[nodiscard]]`) and clang-tidy's `bugprone-unused-return-value` with the
+  project's result types (`Outcome`, `std::optional`; a deliberate ignore is
+  `static_cast<void>`); `modernize-use-nodiscard` runs everywhere from the root
+  config. `cppcoreguidelines-owning-memory` is on in the core (the root switches
+  it off for Qt's parent-child ownership, which the core has none of).
+- The `NOLINT`/`cppcheck-suppress` rule for numbered deviations stays with
+  review (CodeRabbit flags it).
+
+`mise run test-lint-core` proves each rule fires: `tests/lint-core/` holds each
+banned construct once, beside the same words in comments, strings, raw
+strings, `= delete`, overrides and bounded loops, which must stay quiet, and
+`expected.txt` is the exact list of findings. A fixture named `*.lex.cpp` is only
+lexed, so it may include headers that don't exist.
 
 ### 5.7 MISRA C++:2023 alignment
 
@@ -372,7 +430,7 @@ The rule-number column is filled in once the maintainer holds the document
 | R4 function size | `-Wframe-larger-than` | `readability-function-size`, cognitive complexity | |
 | R5 assertions | | `bugprone-assert-side-effect` | `lint:assertions`, review for tautologies |
 | R6 scope | `-Wshadow` | `misc-const-correctness`, `cppcoreguidelines-avoid-non-const-global-variables` | |
-| R7 return values | `-Wunused-result` via `[[nodiscard]]` | `bugprone-unused-return-value`, `modernize-use-nodiscard` | |
+| R7 return values | `-Wunused-result` via `[[nodiscard]]` | `bugprone-unused-return-value`, `modernize-use-nodiscard`, `lint:core` | |
 | R8 preprocessor | `-Wundef` | `cppcoreguidelines-macro-usage` | `lint:core` |
 | R9 pointers | `-Wold-style-cast -Wcast-align -Wcast-qual` | `cppcoreguidelines-pro-type-*`, `-pro-bounds-*` | `lint:core` |
 | R10 warnings | `-Wall -Wextra -Werror` | `WarningsAsErrors: '*'`, cppcheck, clazy | sanitizers |
@@ -382,7 +440,7 @@ The rule-number column is filled in once the maintainer holds the document
 A deviation is a numbered entry here with its rule, scope, reason and risk
 control. A `NOLINT(check): D<n>, reason` (or `cppcheck-suppress id // D<n>`)
 on one line refers to it. An entry exists only once the maintainer has merged
-it; a new one arrives in its own pull request, and `lint:core` fails on a
+it; a new one arrives in its own pull request, and CodeRabbit flags a
 suppression that names a number `master` doesn't have. Keep the list short:
 a deviation that stops being needed is deleted.
 
@@ -456,7 +514,7 @@ lands. Every pull request that turns on a standard rule also updates
    7. Remove Qt from the core's include path (step 2); the pending list is
       empty by now and is deleted.
 2. Build `src/domain` and `src/app` as the `allot-core` static library with
-   `-fno-exceptions -fno-rtti` and no Qt include path; add `lint:core` and the
+   `-fno-exceptions -fno-rtti` and no Qt include path; add the
    core `.clang-tidy` files; turn the 60-line, parameter, nesting and
    complexity limits on for the core.
 3. Add `ALLOT_EXPECT`, `contract.h`, the death-test helper, and

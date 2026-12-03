@@ -1,12 +1,12 @@
 #include "app/reportservice.h"
 
 #include "app/attribution.h"
+#include "domain/contract.h"
 #include "domain/window.h"
 
 #include <string_view>
 #include <algorithm>
 #include <atomic>
-#include <cstdio>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -21,9 +21,8 @@ namespace {
 void reportShareFailure(bool saving) {
     static std::atomic<bool> said{false};
     if (!said.exchange(true))
-        static_cast<void>(std::fputs(saving ? "allot: can't save the held shares; reports go on without them\n"
-                                            : "allot: can't read the held shares; reports go on without them\n",
-                                     stderr));
+        allot::diagnose(saving ? "allot: can't save the held shares; reports go on without them\n"
+                               : "allot: can't read the held shares; reports go on without them\n");
 }
 
 struct Row {

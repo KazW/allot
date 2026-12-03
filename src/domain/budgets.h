@@ -17,9 +17,9 @@ struct Budget {
         return {std::map<std::string, double>(shares)};
     }
     // Whether a number is a share of the plan one can budget: above 0, at most 100.
-    static bool validShare(double percent) { return percent > 0 && percent <= 100; }
+    [[nodiscard]] static bool validShare(double percent) { return percent > 0 && percent <= 100; }
     // Whether a number is a reserve one can hold back: above 0, below 100.
-    static bool validReserve(double percent) { return percent > 0 && percent < 100; }
+    [[nodiscard]] static bool validReserve(double percent) { return percent > 0 && percent < 100; }
     // The share for a window, or a negative number when it has none.
     [[nodiscard]] double share(const std::string &window) const {
         const auto found = shares.find(window);
@@ -132,7 +132,7 @@ class Budgets {
     [[nodiscard]] std::vector<std::string> mergedInto(const std::string &target) const;
     // Refuses merging a project into itself and merges that would loop; why
     // says which. A refusal leaves everything unchanged.
-    bool merge(const std::string &from, const std::string &into, MergeRefusal *why = nullptr);
+    [[nodiscard]] bool merge(const std::string &from, const std::string &into, MergeRefusal *why = nullptr);
     void unmerge(const std::string &from);
 
     // Replaces everything with `loaded`, dropping what can't hold: shares out of

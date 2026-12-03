@@ -35,7 +35,7 @@ class SessionService {
     SessionView statusLine(const SessionEvent &event);
     // A prompt is about to be sent. Empty when the budgets can't be read,
     // which must not stop anyone's work.
-    std::optional<SessionView> promptSubmitted(const SessionEvent &event);
+    [[nodiscard]] std::optional<SessionView> promptSubmitted(const SessionEvent &event);
 
   private:
     void recordSession(const SessionEvent &event, const std::string &account);

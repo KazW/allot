@@ -1,8 +1,16 @@
 # The core profile (docs/code-standards.md, rule C4): a function is at most 60
 # lines, nesting depth 4, 50 statements, 15 branches, 5 parameters.
-# Everything else comes from the root.
+# Everything else comes from the root, except the checks it switches off that
+# have no excuse in the core: owning-memory (C3), because no Qt parent-child
+# `new` happens here, and unused-return-value (C7) for the project's result types.
 InheritParentConfig: true
+Checks: >
+  cppcoreguidelines-owning-memory
 CheckOptions:
+  # A call that drops an Outcome or an optional is a finding; the deliberate
+  # ignore is static_cast<void>(...) with a comment (C7).
+  bugprone-unused-return-value.CheckedReturnTypes: '::Outcome;::std::optional'
+  bugprone-unused-return-value.AllowCastToVoid: true
   readability-function-size.LineThreshold: 60
   readability-function-size.StatementThreshold: 50
   readability-function-size.BranchThreshold: 15

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Test lint:core: every rule fires on tests/lint-core and nothing fires on the traps there (expected.txt)"
+set -euo pipefail
+
+# The fixtures hold each banned construct once and, beside them, the same words
+# in comments, strings and raw strings, `= delete`, overrides and bounded loops,
+# which must stay quiet. The findings have to match expected.txt line for line,
+# so a rule that stops firing, or starts firing on a trap, shows up as a diff.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
+
+actual="$(ALLOT_CORE_FIXTURES=tests/lint-core "$root/.mise/tasks/lint/core")"
+if ! diff -u tests/lint-core/expected.txt <(printf '%s\n' "$actual"); then
+  echo "test-lint-core: lint:core reported differently from tests/lint-core/expected.txt" >&2
+  exit 1
+fi
+echo "test-lint-core: ok ($(wc -l <tests/lint-core/expected.txt) findings)"

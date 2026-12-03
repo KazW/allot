@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace {
-template <typename T> bool contains(const std::vector<T> &list, const T &value) {
+template <typename T> [[nodiscard]] bool contains(const std::vector<T> &list, const T &value) {
     return std::find(list.begin(), list.end(), value) != list.end();
 }
 
@@ -130,6 +130,8 @@ std::string Budgets::resolve(const std::string &project) const {
 std::vector<std::string> Budgets::mergedInto(const std::string &target) const {
     std::vector<std::string> found;
     std::vector<std::string> level{target};
+    // loop bound: each level holds only projects not yet in `found`, so there are at most one more level than merge
+    // entries (the first level is the target alone).
     while (!level.empty()) {
         std::vector<std::string> next;
         for (const std::string &parent : level)
