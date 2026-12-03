@@ -1,6 +1,10 @@
 #include "domain/usage.h"
 
+#include "domain/contract.h"
+
 Tokens &Tokens::operator+=(const Tokens &other) {
+    // Adding a tally to itself would double it: callers sum different ones.
+    ALLOT_EXPECT(this != &other);
     input += other.input;
     output += other.output;
     cacheWrite5m += other.cacheWrite5m;

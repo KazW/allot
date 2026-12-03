@@ -1,5 +1,7 @@
 #include "domain/week.h"
 
+#include "domain/contract.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -34,12 +36,16 @@ namespace {
         return std::nullopt;
     std::int64_t value = 0;
     for (const char c : text) {  // bounded by the text's length
+        // The loop keeps the value within one past `int`'s range, so scaling it by ten can't overflow.
+        ALLOT_EXPECT(value >= 0 && value <= std::int64_t{std::numeric_limits<int>::max()} + 1);
         if (!isDigit(c))
             return std::nullopt;
         value = (value * 10) + (c - '0');
         if (value > std::int64_t{std::numeric_limits<int>::max()} + 1)
             return std::nullopt;
     }
+    // Only digits were added up, so the sign is applied to a magnitude.
+    ALLOT_EXPECT(value >= 0);
     value = negative ? -value : value;
     if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
         return std::nullopt;
@@ -48,6 +54,9 @@ namespace {
 
 // `count` digits at `from`, as a number; nothing when any is not a digit.
 [[nodiscard]] std::optional<int> digits(std::string_view text, std::size_t from, std::size_t count) {
+    // The caller has checked the text is long enough, and `count` digits fit an int.
+    ALLOT_EXPECT(from + count <= text.size());
+    ALLOT_EXPECT(count >= 1 && count <= 9);
     int value = 0;
     for (std::size_t i = from; i < from + count; ++i) {  // bounded by count
         if (!isDigit(text[i]))
@@ -60,6 +69,9 @@ namespace {
 [[nodiscard]] bool isLeap(int year) { return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0; }
 
 int monthLength(int year, int month) {
+    // Only a month of a year isValid() has looked at gets here.
+    ALLOT_EXPECT(month >= 1 && month <= 12);
+    ALLOT_EXPECT(year >= 1);
     switch (month) {
     case 2:
         return isLeap(year) ? 29 : 28;
@@ -91,6 +103,9 @@ int monthLength(int year, int month) {
     const std::optional<int> day = digits(text, 8, 2);
     if (!year || !month || !day)
         return std::nullopt;
+    // Four digits and two, twice: what digits() read can't be wider.
+    ALLOT_EXPECT(*year <= 9999);
+    ALLOT_EXPECT(*month <= 99 && *day <= 99);
     const CivilDate date{*year, *month, *day};
     return isValid(date) ? std::optional<CivilDate>(date) : std::nullopt;
 }
@@ -120,6 +135,10 @@ Span shifted(Span span, std::int64_t length, int weeks) {
     const std::optional<CivilDate> date = parseDate(text);
     if (!date)
         return std::nullopt;
+    // The zone is asked about a real date only.
+    ALLOT_EXPECT(date->year >= 1 && date->year <= 9999);
+    ALLOT_EXPECT(date->month >= 1 && date->month <= 12);
+    ALLOT_EXPECT(date->day >= 1 && date->day <= 31);
     return WeekRequest{0, zone.noon(*date)};
 }
 }
