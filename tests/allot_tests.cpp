@@ -400,6 +400,34 @@ class AllotTests : public QObject {
         }
     }
 
+    void aFolderWithAnUnreadableFileStaysSuspectUntilItIsRepaired() {
+        const QTemporaryDir dir;
+        const QString projects = dir.filePath("projects");
+        const QString first = projects + "/-home-u-code-app/s1.jsonl";
+        const QString second = projects + "/-home-u-code-app/s2.jsonl";
+        write(first, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1, "/home/u/code/app"));
+        write(second, assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 2, "/home/u/code/app"));
+        SqliteStore store(dir.filePath("allot.db"));
+        Scan scanner(store, projects);
+        scanner.scanAll();
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("UPDATE projects SET path = '/home/u/code' WHERE key = '-home-u-code-app'"));
+        QVERIFY(q.exec("UPDATE messages SET project = '/home/u/code'"));
+
+        QVERIFY(QFile::setPermissions(first, QFileDevice::Permissions()));
+        scanner.scanAll();
+        // Unreadable (skip the check where permissions do not bind, e.g. as root).
+        if (!QFile(first).open(QIODevice::ReadOnly)) {
+            QCOMPARE(store.projectFolders("claude").at("-home-u-code-app"), std::string("/home/u/code"));
+            QVERIFY(QFile::setPermissions(first, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+            scanner.scanAll();
+        }
+        QVERIFY(q.exec("SELECT COUNT(*) FROM messages WHERE project = '/home/u/code/app'"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 2);
+        QCOMPARE(store.projectFolders("claude").at("-home-u-code-app"), std::string("/home/u/code/app"));
+    }
+
     void nnlsSolvesAndStaysNonNegative() {
         const std::vector<double> x = Calibration::nnls({{1, 0}, {0, 1}, {1, 1}}, {2, 3, 5});
         QVERIFY(qAbs(x[0] - 2) < 1e-6);

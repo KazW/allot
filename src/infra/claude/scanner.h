@@ -49,6 +49,7 @@ class Scanner : public UsageSource {
     // new path is stored with the last of them, so a failure part-way leaves
     // the folder suspect and the repair starts over.
     std::set<std::string> m_repair;
-    std::string m_withhold;  // the folder whose link waits for its last file
+    std::set<std::string> m_skipped;  // folders with a file that could not be read this scan
+    std::string m_withhold;           // the folder whose link waits for its last file
     std::map<std::string, ProjectLink> m_deferred;
 };

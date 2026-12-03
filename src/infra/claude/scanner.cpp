@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -169,8 +170,10 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
         return result;
 
     QFile file(info.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly) || !file.seek(offset))
+    if (!file.open(QIODevice::ReadOnly) || !file.seek(offset)) {
+        m_skipped.insert(toStd(folderOf(info.absoluteFilePath())));  // its folder cannot be called repaired
         return result;
+    }
 
     // Restored if the batch is refused: what it learned of folders goes with
     // it. Copied only when a folder is learned (the first transcript of a
@@ -235,6 +238,13 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
             batch.projects.push_back(waiting->second);
             m_deferred.erase(waiting);
         }
+        // A file that could not be opened still holds rows under the old
+        // path: the folder stays suspect, and the next scan repairs it whole.
+        if (m_skipped.count(toStd(folder)) > 0)
+            batch.projects.erase(
+                std::remove_if(batch.projects.begin(), batch.projects.end(),
+                               [&folder](const ProjectLink &link) { return link.folder == toStd(folder); }),
+                batch.projects.end());
     }
     const int written = sink(batch);
     if (written < 0) {
@@ -257,6 +267,7 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
     };
     m_repair.clear();
     m_deferred.clear();
+    m_skipped.clear();
     m_withhold.clear();
     // Folders stored under a path that cannot be theirs are forgotten and
     // their files read from the top: the rows already written for them are
