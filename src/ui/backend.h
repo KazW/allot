@@ -27,6 +27,8 @@ class Backend : public QObject {
     Q_PROPERTY(double progress READ progress NOTIFY busyChanged)
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
     Q_PROPERTY(QVariantMap integration READ integration NOTIFY integrationChanged)
+    Q_PROPERTY(QString setupParts READ setupParts NOTIFY integrationChanged)
+    Q_PROPERTY(QString setupMissing READ setupMissing NOTIFY integrationChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountChanged)
     Q_PROPERTY(QString account READ account WRITE setAccount NOTIFY accountChanged)
     Q_PROPERTY(QVariantMap limits READ limits NOTIFY limitsChanged)
@@ -55,6 +57,9 @@ class Backend : public QObject {
     double progress() const { return m_progress; }
     const QString &problem() const { return m_problem; }
     QVariantMap integration() const { return m_integration; }
+    // What the provider's setup installs, and what of it is not yet, as lists in the language.
+    const QString &setupParts() const { return m_setupParts; }
+    const QString &setupMissing() const { return m_setupMissing; }
     QVariantList accounts() const;
     const QString &account() const { return m_account; }
     void setAccount(const QString &id);
@@ -86,6 +91,8 @@ class Backend : public QObject {
     Q_INVOKABLE QString projectFolder(const QString &text);
 
     Q_INVOKABLE void refresh();
+    // The language changed: the part names the window shows are worded again.
+    void retranslate() { refreshIntegration(); }
     // The share for each window id; a missing or non-positive one removes that window's budget.
     Q_INVOKABLE bool setBudget(const QString &project, const QVariantMap &shares);
     Q_INVOKABLE bool clearBudget(const QString &project);
@@ -130,6 +137,8 @@ class Backend : public QObject {
     QVariantList m_projects;
     QVariantList m_windows;
     QVariantMap m_integration;
+    QString m_setupParts;
+    QString m_setupMissing;
     QVariantMap m_limits;
     QVariantMap m_weekInfo;
     int m_week = 0;

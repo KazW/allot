@@ -6,6 +6,7 @@
 #include "qtstd.h"
 #include "budgettext.h"
 #include "qtjson.h"
+#include "setuptext.h"
 #include "reportjson.h"
 
 #include <QCoreApplication>
@@ -322,9 +323,14 @@ QVariantMap Backend::provider() const {
 }
 
 void Backend::refreshIntegration() {
-    const QVariantMap current = setupStatusJson(m_runtime->provider().integration().status()).toVariantMap();
-    if (current != m_integration) {
+    const SetupStatus status = m_runtime->provider().integration().status();
+    const QVariantMap current = setupStatusJson(status).toVariantMap();
+    const QString parts = setuptext::allParts(status);
+    const QString missing = setuptext::partList(status, false);
+    if (current != m_integration || parts != m_setupParts || missing != m_setupMissing) {
         m_integration = current;
+        m_setupParts = parts;
+        m_setupMissing = missing;
         Q_EMIT integrationChanged();
     }
 }
@@ -449,13 +455,13 @@ void Backend::redo() {
 }
 
 void Backend::connectAgent() {
-    const SetupResult result =
-        m_runtime->provider().integration().connect({toStd(QCoreApplication::applicationFilePath()), false});
+    Integration &agent = m_runtime->provider().integration();
+    const SetupResult result = agent.connect({toStd(QCoreApplication::applicationFilePath()), false});
     if (!result.ok())
         setProblem(toQt(result.error));
     else
-        Q_EMIT message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
-                           .arg(m_runtime->info().name));
+        Q_EMIT message(tr("Connected to %1. New sessions get: %2.")
+                           .arg(toQt(m_runtime->info().name), setuptext::partList(agent.status(), true)));
     refreshIntegration();
 }
 
