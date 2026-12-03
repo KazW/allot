@@ -91,6 +91,8 @@ class Backend : public QObject {
     Q_INVOKABLE QString projectFolder(const QString &text);
 
     Q_INVOKABLE void refresh();
+    // The language changed: the part names the window shows are worded again.
+    void retranslate() { refreshIntegration(); }
     // The share for each window id; a missing or non-positive one removes that window's budget.
     Q_INVOKABLE bool setBudget(const QString &project, const QVariantMap &shares);
     Q_INVOKABLE bool clearBudget(const QString &project);
