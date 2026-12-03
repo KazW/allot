@@ -5,6 +5,7 @@
 #include "infra/agy/summaries.h"
 
 #include <QByteArray>
+#include <QFile>
 #include <QString>
 #include <memory>
 #include <string>
@@ -30,6 +31,18 @@ class AgyScanner : public UsageSource {
     static std::int64_t checksum(const QByteArray &line);
 
   private:
+    // Where a scan has got to in one file: the offset consumed, the last
+    // consumed line (for the checksum), and the model the lines inherit.
+    struct Position {
+        std::int64_t offset = 0;
+        QByteArray last;
+        QString model;
+    };
+    // Reads lines until a batch is full or the file has no more complete ones.
+    static ScanBatch readBatch(QFile &file, const QString &conversation, Position &at);
+    // Hands a batch over, then the checksum of its last line; false when refused.
+    static bool store(const ScanBatch &batch, const QByteArray &last, UsageCursor &cursor, const BatchSink &sink,
+                      ScanResult &result);
     ScanResult scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink);
     [[nodiscard]] QString conversationOf(const QString &path) const;
     [[nodiscard]] static std::int64_t resumeOffset(const QString &path, std::int64_t size, const UsageCursor &cursor);

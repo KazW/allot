@@ -8,18 +8,12 @@ namespace {
 constexpr std::int64_t Hour = 3600LL * 1000;
 constexpr std::int64_t Week = 7LL * 24 * Hour;
 
-WindowSpec window(const char *id, const char *label, const char *shortLabel, const char *budgetName,
-                  std::int64_t length, WindowSpec::Show show, const char *filter) {
+// A window exists only after a response and then runs for its length.
+WindowSpec onUse(std::int64_t length, const char *filter) {
     WindowSpec w;
-    w.id = id;
-    w.label = label;
-    w.shortLabel = shortLabel;
-    w.limitName = label;
-    w.budgetName = budgetName;
     w.length = length;
-    // A window exists only after a response and then runs for its length.
     w.reset = WindowSpec::Reset::OnUse;
-    w.show = show;
+    w.show = WindowSpec::Show::WhenUsed;
     w.modelFilter = filter;
     return w;
 }
@@ -49,18 +43,34 @@ ProviderInfo AgyProvider::describe() {
     agy.planName = "Antigravity plan";
     agy.prices = prices();
 
-    WindowSpec geminiWeekly = window("agy.gemini.weekly", "gemini weekly", "g-wk", "Gemini weekly limit", Week,
-                                     WindowSpec::Show::Always, "gemini");
+    WindowSpec geminiWeekly = onUse(Week, "gemini");
+    geminiWeekly.id = "agy.gemini.weekly";
+    geminiWeekly.label = geminiWeekly.limitName = "gemini weekly";
+    geminiWeekly.shortLabel = "g-wk";
+    geminiWeekly.budgetName = "Gemini weekly limit";
     geminiWeekly.hint = "the 7-day limit of the Gemini models, which starts with the first response";
+    geminiWeekly.show = WindowSpec::Show::Always;
     geminiWeekly.primary = true;
-    WindowSpec gemini5h = window("agy.gemini.5h", "gemini 5-hour", "g-5h", "Gemini 5-hour limit", 5LL * Hour,
-                                 WindowSpec::Show::WhenUsed, "gemini");
+
+    WindowSpec gemini5h = onUse(5LL * Hour, "gemini");
+    gemini5h.id = "agy.gemini.5h";
+    gemini5h.label = gemini5h.limitName = "gemini 5-hour";
+    gemini5h.shortLabel = "g-5h";
+    gemini5h.budgetName = "Gemini 5-hour limit";
     gemini5h.hint = "the 5-hour limit of the Gemini models";
-    WindowSpec otherWeekly = window("agy.other.weekly", "claude/gpt weekly", "3p-wk", "Claude/GPT weekly limit", Week,
-                                    WindowSpec::Show::WhenUsed, "3p");
+
+    WindowSpec otherWeekly = onUse(Week, "3p");
+    otherWeekly.id = "agy.other.weekly";
+    otherWeekly.label = otherWeekly.limitName = "claude/gpt weekly";
+    otherWeekly.shortLabel = "3p-wk";
+    otherWeekly.budgetName = "Claude/GPT weekly limit";
     otherWeekly.hint = "the 7-day limit of the third-party (Claude and GPT) models";
-    WindowSpec other5h = window("agy.other.5h", "claude/gpt 5-hour", "3p-5h", "Claude/GPT 5-hour limit", 5LL * Hour,
-                                WindowSpec::Show::WhenUsed, "3p");
+
+    WindowSpec other5h = onUse(5LL * Hour, "3p");
+    other5h.id = "agy.other.5h";
+    other5h.label = other5h.limitName = "claude/gpt 5-hour";
+    other5h.shortLabel = "3p-5h";
+    other5h.budgetName = "Claude/GPT 5-hour limit";
     other5h.hint = "the 5-hour limit of the third-party (Claude and GPT) models";
     agy.windows = {geminiWeekly, gemini5h, otherWeekly, other5h};
     return agy;

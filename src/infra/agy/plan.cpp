@@ -7,6 +7,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -24,6 +25,10 @@ constexpr std::int64_t BusyEvery = Minute;       // how often to poll while ther
 constexpr std::int64_t IdleEvery = 30 * Minute;  // and otherwise
 constexpr std::int64_t GiveUpAfter = 30 * Minute;
 constexpr int CallTimeoutMs = 15000;
+// The answer is outside data: past these it is not a plan allot understands.
+constexpr qsizetype MaxAnswer = qsizetype{1024} * 1024;
+constexpr qsizetype MaxGroups = 16;
+constexpr qsizetype MaxBuckets = 32;
 
 std::int64_t number(const QJsonObject &o, const char *key) {
     return static_cast<std::int64_t>(o.value(QLatin1String(key)).toDouble());
@@ -41,15 +46,17 @@ QString AgyPlan::windowOf(const QString &bucket) {
 }
 
 bool AgyPlan::parse(const QByteArray &output, QJsonObject &buckets) {
+    if (output.size() > MaxAnswer)
+        return false;
     const QJsonObject root = QJsonDocument::fromJson(output).object();
     if (root.value("status").toString() != "SUCCESS")
         return false;
     const QJsonArray groups = root.value("command").toObject().value("data").toObject().value("groups").toArray();
     QJsonObject found;
-    for (const auto &group : groups) {
-        const QJsonArray list = group.toObject().value("buckets").toArray();
-        for (const auto &value : list) {
-            const QJsonObject bucket = value.toObject();
+    for (qsizetype g = 0; g < std::min(groups.size(), MaxGroups); ++g) {
+        const QJsonArray list = groups.at(g).toObject().value("buckets").toArray();
+        for (qsizetype i = 0; i < std::min(list.size(), MaxBuckets); ++i) {
+            const QJsonObject bucket = list.at(i).toObject();
             const QString id = bucket.value("id").toString();
             const QJsonValue remaining = bucket.value("remaining_fraction");
             if (windowOf(id).isEmpty() || !remaining.isDouble() || !std::isfinite(remaining.toDouble()))
@@ -77,12 +84,13 @@ void AgyPlan::save(const QJsonObject &state) const {
 }
 
 bool AgyPlan::recentActivity(std::int64_t now) const {
-    const QDir root(m_brain);
-    const QStringList conversations = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    return std::any_of(conversations.cbegin(), conversations.cend(), [&](const QString &conversation) {
-        const QFileInfo transcript(m_brain + "/" + conversation + "/.system_generated/logs/transcript.jsonl");
-        return transcript.isFile() && now - transcript.lastModified().toMSecsSinceEpoch() < Busy;
-    });
+    QDirIterator conversations(m_brain, QDir::Dirs | QDir::NoDotAndDotDot);
+    while (conversations.hasNext()) {
+        const QFileInfo transcript(conversations.next() + "/.system_generated/logs/transcript.jsonl");
+        if (transcript.isFile() && now - transcript.lastModified().toMSecsSinceEpoch() < Busy)
+            return true;
+    }
+    return false;
 }
 
 bool AgyPlan::due(const QJsonObject &state, std::int64_t now) const {

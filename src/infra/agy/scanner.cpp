@@ -5,6 +5,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -12,11 +13,21 @@
 #include <QVector>
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace {
 constexpr const char *TranscriptTail = "/.system_generated/logs/transcript.jsonl";
+constexpr qint64 Chunk = qint64{64} * 1024;
+// A line longer than this is skipped, whole, and stands in the cursor as a marker.
+constexpr qint64 MaxLine = qint64{4} * 1024 * 1024;
+// A scan stores what it has read in batches of at most this many responses.
+constexpr std::size_t BatchMessages = 500;
+// How far back a resumed scan looks for the model the lines it reads inherit.
+constexpr qint64 ModelLookback = qint64{1} * 1024 * 1024;
+QByteArray oversizeLine() { return {"#oversize"}; }
 
 std::string tailKey(const std::string &path) { return path + "#tail"; }
 
@@ -25,31 +36,75 @@ std::int64_t count(const QJsonObject &o, const char *key) {
 }
 
 // The line (without its newline) that ends at offset, when the byte before
-// offset is a newline; nullopt when it is not, or the file cannot be read.
+// offset is a newline; nullopt when it is not, or the file cannot be read. A
+// line longer than MaxLine reads as the marker the forward scan stored for it.
 std::optional<QByteArray> lineEndingAt(QFile &file, std::int64_t offset) {
-    constexpr qint64 Chunk = qint64{64} * 1024;
-    QByteArray text;
-    qint64 from = offset;
-    while (from > 0) {
-        const qint64 start = std::max<qint64>(0, from - Chunk);
+    if (offset <= 0 || !file.seek(offset - 1) || file.read(1) != "\n")
+        return std::nullopt;
+    QByteArray line;  // built back to front
+    qint64 end = offset - 1;
+    while (end > 0) {
+        if (line.size() > MaxLine)
+            return oversizeLine();
+        const qint64 start = std::max<qint64>(0, end - Chunk);
         if (!file.seek(start))
             return std::nullopt;
-        const QByteArray piece = file.read(from - start);
-        if (piece.size() != from - start)
+        const QByteArray piece = file.read(end - start);
+        if (piece.size() != end - start)
             return std::nullopt;
-        text.prepend(piece);
-        from = start;
-        // The newline that ends the line is the last byte; the one before it
-        // (if any) ends the line before.
-        if (!text.endsWith('\n'))
-            return std::nullopt;
-        const qsizetype before = text.lastIndexOf('\n', text.size() - 2);
-        if (before >= 0)
-            return text.mid(before + 1, text.size() - before - 2);
+        const qsizetype newline = piece.lastIndexOf('\n');
+        if (newline >= 0) {
+            line.prepend(piece.mid(newline + 1));
+            break;
+        }
+        line.prepend(piece);
+        end = start;
     }
-    if (text.isEmpty() || !text.endsWith('\n'))
-        return std::nullopt;
-    return text.chopped(1);
+    return line.size() > MaxLine ? oversizeLine() : line;
+}
+
+// The model the last line before offset that names one names, looking back a
+// bounded way: what the lines after it inherit, as in a single pass.
+QString modelBefore(QFile &file, std::int64_t offset) {
+    const qint64 start = std::max<qint64>(0, offset - ModelLookback);
+    if (!file.seek(start))
+        return {};
+    const QByteArray text = file.read(offset - start);
+    qsizetype end = text.size();
+    while (end > 0) {
+        const qsizetype newline = end > 1 ? text.lastIndexOf('\n', end - 2) : -1;
+        const qsizetype from = newline + 1;
+        // A line cut by the lookback's start is not whole.
+        if (from == 0 && start > 0)
+            break;
+        const QByteArray line = text.mid(from, end - from);
+        if (line.contains("\"model\"")) {
+            const QString model = QJsonDocument::fromJson(line).object().value("model").toString();
+            if (!model.isEmpty())
+                return model;
+        }
+        end = from;
+    }
+    return {};
+}
+
+enum class Line : std::uint8_t { Complete, Oversize, Partial, End };
+
+// The next line, at most MaxLine of it kept: a longer one is read through to
+// its newline and dropped. One that has no newline yet (still being
+// written) is Partial.
+Line nextLine(QFile &file, QByteArray &line) {
+    if (file.atEnd())
+        return Line::End;
+    line = file.readLine(MaxLine + 1);
+    if (line.endsWith('\n'))
+        return Line::Complete;
+    if (line.size() < MaxLine - 1)
+        return Line::Partial;
+    QByteArray rest = file.readLine(Chunk);
+    while (!rest.isEmpty() && !rest.endsWith('\n'))
+        rest = file.readLine(Chunk);
+    return rest.endsWith('\n') ? Line::Oversize : Line::Partial;
 }
 }
 
@@ -144,6 +199,42 @@ ScanResult AgyScanner::scanUnit(const std::string &unit, UsageCursor &cursor, co
     return result;
 }
 
+ScanBatch AgyScanner::readBatch(QFile &file, const QString &conversation, Position &at) {
+    ScanBatch batch;
+    batch.path = toStd(file.fileName());
+    batch.size = file.size();
+    while (batch.messages.size() < BatchMessages) {
+        QByteArray line;
+        const Line kind = nextLine(file, line);
+        if (kind == Line::End || kind == Line::Partial)
+            break;  // a partial line waits for its newline
+        at.offset = file.pos();
+        at.last = kind == Line::Oversize ? oversizeLine() : line.chopped(1);
+        Message m;
+        if (kind == Line::Complete && parseLine(line, conversation, at.model, m))
+            batch.messages.push_back(std::move(m));
+    }
+    batch.offset = at.offset;
+    return batch;
+}
+
+bool AgyScanner::store(const ScanBatch &batch, const QByteArray &last, UsageCursor &cursor, const BatchSink &sink,
+                       ScanResult &result) {
+    const int written = sink(batch);
+    if (written < 0)
+        return false;  // not stored, so not read: the next scan starts at the same line
+    result.messages += written;
+    cursor.positions.insert_or_assign(batch.path, batch.offset);
+    // The checksum is stored after the offset: a failure between them leaves a
+    // stale one, which only makes the next scan read from the top.
+    ScanBatch tail;
+    tail.path = tailKey(batch.path);
+    tail.offset = checksum(last);
+    if (sink(tail) >= 0)
+        cursor.positions.insert_or_assign(tail.path, tail.offset);
+    return true;
+}
+
 ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const QFileInfo info(toQt(unit));
@@ -154,71 +245,50 @@ ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, co
     const std::int64_t offset = resumeOffset(path, size, cursor);
     if (size == offset && (size == 0 || cursor.positions.count(tailKey(toStd(path))) > 0))
         return result;
-
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || !file.seek(offset))
+    if (!file.open(QIODevice::ReadOnly))
         return result;
+    // The lines after the offset inherit the model the lines before it named.
+    Position at{offset, {}, offset > 0 ? modelBefore(file, offset) : QString()};
+    if (!file.seek(offset))
+        return result;
+
     const QString conversation = conversationOf(path);
     const std::string folder = toStd(conversation);
-    const std::string provisional = "agy:" + folder;
-
-    ScanBatch batch;
-    batch.path = toStd(path);
-    batch.size = size;
-    QString model;
-    std::int64_t position = offset;
-    QByteArray last;
-    while (!file.atEnd()) {
-        const QByteArray line = file.readLine();
-        // A line still being written has no newline yet; leave it for the next scan.
-        if (!line.endsWith('\n'))
-            break;
-        position += line.size();
-        last = line.chopped(1);
-        Message m;
-        if (parseLine(line, conversation, model, m))
-            batch.messages.push_back(std::move(m));
-    }
-    batch.offset = position;
-
     // The project: what the cursor knows, else what the summaries say now. A
     // conversation whose row isn't there yet is charged to a stand-in that the
     // link replaces when it is.
     const auto known = cursor.projects.find(folder);
     std::string project = known != cursor.projects.end() ? known->second : std::string();
-    std::optional<std::map<std::string, std::string>> projectsBefore;
-    if (project.empty()) {
-        const QString found = projectOf(conversation);
-        if (!found.isEmpty()) {
-            project = toStd(found);
-            projectsBefore = cursor.projects;
-            cursor.projects.insert_or_assign(folder, project);
-            batch.projects.push_back({folder, project, provisional});
+    bool resolved = !project.empty();
+    std::int64_t consumed = offset;
+    while (true) {
+        ScanBatch batch = readBatch(file, conversation, at);
+        if (batch.offset == consumed)
+            break;  // nothing consumed
+        std::optional<std::map<std::string, std::string>> projectsBefore;
+        if (!resolved) {
+            resolved = true;  // asked once per scan
+            const QString found = projectOf(conversation);
+            if (!found.isEmpty()) {
+                project = toStd(found);
+                projectsBefore = cursor.projects;
+                cursor.projects.insert_or_assign(folder, project);
+                batch.projects.push_back({folder, project, "agy:" + folder});
+            }
         }
+        for (Message &m : batch.messages)
+            m.project = project.empty() ? "agy:" + folder : project;
+        if (!store(batch, at.last, cursor, sink, result)) {
+            if (projectsBefore)
+                cursor.projects = std::move(*projectsBefore);
+            result.failed = true;
+            return result;
+        }
+        result.bytes += batch.offset - consumed;
+        result.files = 1;
+        consumed = batch.offset;
     }
-    for (Message &m : batch.messages)
-        m.project = project.empty() ? provisional : project;
-
-    const int written = sink(batch);
-    if (written < 0) {
-        if (projectsBefore)
-            cursor.projects = std::move(*projectsBefore);
-        result.failed = true;  // not stored, so not read: the next scan starts at the same line
-        return result;
-    }
-    result.messages = written;
-    cursor.positions.insert_or_assign(batch.path, batch.offset);
-    if (position > offset) {
-        // The checksum is stored after the offset: a failure between them
-        // leaves a stale one, which only makes the next scan read from the top.
-        ScanBatch tail;
-        tail.path = tailKey(batch.path);
-        tail.offset = checksum(last);
-        if (sink(tail) >= 0)
-            cursor.positions.insert_or_assign(tail.path, tail.offset);
-    }
-    result.files = position > offset ? 1 : 0;
-    result.bytes = position - offset;
     return result;
 }
 
@@ -230,22 +300,23 @@ ScanResult AgyScanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const
     QVector<Pending> pending;
     std::int64_t total = 0;
     ScanResult result;
-    const QDir root(m_root);
-    const QStringList conversations = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString &conversation : conversations) {
-        const QFileInfo info(m_root + "/" + conversation + TranscriptTail);
+    QDirIterator conversations(m_root, QDir::Dirs | QDir::NoDotAndDotDot);
+    while (conversations.hasNext()) {
+        const QFileInfo info(conversations.next() + TranscriptTail);
         if (!info.isFile())
             continue;
+        const QString path = info.absoluteFilePath();
         const std::int64_t size = info.size();
-        const std::int64_t offset = resumeOffset(info.absoluteFilePath(), size, cursor);
-        if (size == offset && (size == 0 || cursor.positions.count(tailKey(toStd(info.absoluteFilePath()))) > 0)) {
+        const std::int64_t offset = resumeOffset(path, size, cursor);
+        if (size == offset && (size == 0 || cursor.positions.count(tailKey(toStd(path))) > 0)) {
             // Nothing new, but the conversation may have been read before its
             // summary existed: link it now, which moves its stand-in rows.
+            const QString conversation = conversationOf(path);
             if (size > 0 && cursor.projects.count(toStd(conversation)) == 0)
-                result.failed = link(info.absoluteFilePath(), conversation, cursor, sink) < 0 || result.failed;
+                result.failed = link(path, conversation, cursor, sink) < 0 || result.failed;
             continue;
         }
-        pending.append({info.absoluteFilePath(), size - offset});
+        pending.append({path, size - offset});
         total += size - offset;
     }
     std::int64_t done = 0;

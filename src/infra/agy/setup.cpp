@@ -6,6 +6,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <algorithm>
+
+namespace {
+constexpr qsizetype MaxWorkspaces = 32;
+}
 
 SetupStatus AgySetup::status() const {
     SetupStatus status;
@@ -27,9 +32,10 @@ SessionEvent AgySetup::sessionEvent(const std::string &payload) const {
     const QString cwd = AgyProjects::pathOf(o.value("cwd").toString());
     if (!cwd.isEmpty())
         event.directories.push_back(toStd(cwd));
+    // A hook payload is outside data: only the first few workspaces count.
     const QJsonArray workspaces = o.value("workspacePaths").toArray();
-    for (const auto &workspace : workspaces) {
-        const QString path = AgyProjects::pathOf(workspace.toString());
+    for (qsizetype i = 0; i < std::min(workspaces.size(), MaxWorkspaces); ++i) {
+        const QString path = AgyProjects::pathOf(workspaces.at(i).toString());
         if (!path.isEmpty())
             event.directories.push_back(toStd(path));
     }

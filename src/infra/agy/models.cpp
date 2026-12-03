@@ -21,7 +21,8 @@ bool isEffort(const QString &word) {
 // taken off: "claude-opus-5-5-medium" is {"opus"}.
 QStringList words(const QString &model) {
     QStringList parts = model.split('-', Qt::SkipEmptyParts);
-    parts.removeFirst();
+    if (!parts.isEmpty())
+        parts.removeFirst();
     if (!parts.isEmpty() && isEffort(parts.last()))
         parts.removeLast();
     static const QRegularExpression number("^[0-9][0-9.]*$");

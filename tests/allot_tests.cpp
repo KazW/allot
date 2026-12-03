@@ -238,10 +238,11 @@ struct PlanWorld {
 
 // Restores the environment a test changed, even when it fails half way.
 struct EnvGuard {
-    QList<QByteArray> names;
+    // What each variable was before the test changed it; null when it was unset.
+    QList<std::pair<QByteArray, std::optional<QByteArray>>> before;
     void set(const char *name, const QString &value) {
+        before.append({name, qEnvironmentVariableIsSet(name) ? std::optional(qgetenv(name)) : std::nullopt});
         qputenv(name, value.toUtf8());
-        names.append(name);
     }
     EnvGuard() = default;
     EnvGuard(const EnvGuard &) = delete;
@@ -249,8 +250,13 @@ struct EnvGuard {
     EnvGuard(EnvGuard &&) = delete;
     EnvGuard &operator=(EnvGuard &&) = delete;
     ~EnvGuard() {
-        for (const QByteArray &name : std::as_const(names))
-            qunsetenv(name.constData());
+        // Back to front, so a variable set twice ends as it began.
+        for (auto it = before.crbegin(); it != before.crend(); ++it) {
+            if (it->second)
+                qputenv(it->first.constData(), *it->second);
+            else
+                qunsetenv(it->first.constData());
+        }
     }
 };
 
@@ -341,14 +347,32 @@ struct AgyStub {
     }
 };
 
-const char *const AgyUsageFixture = R"json({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
-  {"name":"Gemini Models","buckets":[
-    {"id":"gemini-weekly","name":"Weekly","window":"weekly","remaining_fraction":0.9,"reset_time":"2026-12-10T01:40:58Z"},
-    {"id":"gemini-5h","name":"5 hour","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-03T06:40:58Z"}]},
-  {"name":"Claude and GPT models","buckets":[
-    {"id":"3p-weekly","name":"Weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
-    {"id":"3p-5h","name":"5 hour","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
-    {"id":"mystery-weekly","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-10T01:40:58Z"}]}]}}})json";
+// What `agy usage --json` answers (made-up numbers): Gemini 10% and 25% used with
+// windows running, the third-party group never used (the epoch). The resets
+// are relative to now, so the fixture does not expire.
+struct AgyUsage {
+    QString weeklyReset = QDateTime::currentDateTimeUtc().addDays(3).toString(Qt::ISODate);
+    QString fiveHourReset = QDateTime::currentDateTimeUtc().addSecs(2LL * 3600).toString(Qt::ISODate);
+    [[nodiscard]] QByteArray answer() const {
+        const auto bucket = [](const char *id, double remaining, const QString &reset) {
+            return QJsonObject{{"id", id}, {"remaining_fraction", remaining}, {"reset_time", reset}};
+        };
+        const QString epoch = "1970-01-01T00:00:00Z";
+        const QJsonObject gemini{{"name", "Gemini Models"},
+                                 {"buckets", QJsonArray{bucket("gemini-weekly", 0.9, weeklyReset),
+                                                        bucket("gemini-5h", 0.75, fiveHourReset)}}};
+        const QJsonObject others{{"name", "Claude and GPT models"},
+                                 {"buckets", QJsonArray{bucket("3p-weekly", 1, epoch), bucket("3p-5h", 1, epoch),
+                                                        bucket("mystery-weekly", 0.5, weeklyReset)}}};
+        const QJsonObject root{
+            {"status", "SUCCESS"},
+            {"command", QJsonObject{{"name", "usage"}, {"data", QJsonObject{{"groups", QJsonArray{gemini, others}}}}}}};
+        return QJsonDocument(root).toJson(QJsonDocument::Compact);
+    }
+    [[nodiscard]] std::int64_t weeklyResetMs() const {
+        return QDateTime::fromString(weeklyReset, Qt::ISODate).toMSecsSinceEpoch();
+    }
+};
 
 // Makes a cache due again, as if its last fetch were long ago.
 void ageAgyCache(const QString &path) {
@@ -1889,10 +1913,77 @@ class AllotTests : public QObject {
         QCOMPARE(scanner.scanAll(cursor, again.sink()).messages, 1);
     }
 
+    // A resumed scan gives the lines it reads the model they would get in a single pass.
+    void agyResumedScansKeepTheModelInherited() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        const QByteArray nameless = "{\"step_index\":5,\"status\":\"DONE\",\"created_at\":\"2026-12-03T01:43:00Z\","
+                                    "\"input_tokens\":10,\"output_tokens\":1,\"cache_read_tokens\":0}\n";
+        write(world.transcript("conv1"), AgyWorld::step(0, "claude-opus-5-5-medium", 100, 10, 0));
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        AgyHandedOver first;
+        static_cast<void>(scanner.scanAll(cursor, first.sink()));
+        write(world.transcript("conv1"), nameless, true);
+        AgyHandedOver second;
+        static_cast<void>(scanner.scanAll(cursor, second.sink()));
+        QCOMPARE(second.messages().size(), std::size_t(1));
+        QCOMPARE(second.messages().front().family, std::optional<std::string>("3p-opus"));
+        // The same as one pass over the whole file.
+        UsageCursor fresh;
+        AgyHandedOver whole;
+        static_cast<void>(scanner.scanAll(fresh, whole.sink()));
+        QCOMPARE(whole.messages().back().family, second.messages().front().family);
+    }
+
+    // A line is read whole up to a bound; a longer one is skipped, the lines
+    // after it are not lost, and the cursor still verifies it on the next scan.
+    void agySkipsAnOversizeLineAndStoresInBatches() {
+        const AgyWorld world;
+        world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
+        const QJsonObject pad{{"step_index", 99}, {"pad", QString(qsizetype{5} * 1024 * 1024, 'x')}};
+        const QByteArray huge = QJsonDocument(pad).toJson(QJsonDocument::Compact) + "\n";
+        QByteArray content = AgyWorld::step(0, "gemini-4-neon-high", 1, 1, 1) + huge;
+        for (int i = 1; i <= 1200; ++i)
+            content += AgyWorld::step(i, "gemini-4-neon-high", 1, 1, 1);
+        content += huge;
+        write(world.transcript("conv1"), content);
+        AgyScanner scanner(world.brain(), world.summaries());
+        UsageCursor cursor;
+        AgyHandedOver found;
+        const ScanResult result = scanner.scanAll(cursor, found.sink());
+        QVERIFY(!result.failed);
+        QCOMPARE(result.messages, 1201);
+        // At most 500 responses to a batch.
+        std::size_t most = 0;
+        for (const ScanBatch &batch : found.batches)
+            most = std::max(most, batch.messages.size());
+        QCOMPARE(most, std::size_t(500));
+        // The oversize line ends the file: it is verified, not read again.
+        AgyHandedOver again;
+        QCOMPARE(scanner.scanAll(cursor, again.sink()).files, 0);
+        QVERIFY(again.batches.empty());
+    }
+
+    void agyBoundsWhatOutsideDataSends() {
+        QCOMPARE(AgyModels::family("---"), QString("other----"));
+        QCOMPARE(AgyModels::family(""), QString("other-"));
+        QJsonObject buckets;
+        QVERIFY(!AgyPlan::parse(QByteArray(qsizetype{2} * 1024 * 1024, ' '), buckets));
+        QJsonArray workspaces;
+        for (int i = 0; i < 500; ++i)
+            workspaces.append(QString("/work/%1").arg(i));
+        const QJsonObject payload{{"cwd", "/work/app"}, {"workspacePaths", workspaces}};
+        const SessionEvent event = AgySetup().sessionEvent(toStd(QString::fromUtf8(QJsonDocument(payload).toJson())));
+        QCOMPARE(event.directories.front(), std::string("/work/app"));
+        QVERIFY(event.directories.size() <= 40);
+    }
+
     void agyReadsThePlanThroughItsCommand() {
         const AgyWorld world;
         EnvGuard env;
-        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        const AgyUsage usage;
+        const AgyStub stub(world.dir.path(), usage.answer());
         env.set("ALLOT_AGY_BIN", stub.path);
         const QString cache = world.dir.filePath("state/agy-usage.json");
         const AgyPlan plan(cache, world.brain());
@@ -1909,8 +2000,7 @@ class AllotTests : public QObject {
         };
         QVERIFY(std::abs(find("agy.gemini.weekly").percent - 10.0) < 1e-9);
         QVERIFY(std::abs(find("agy.gemini.5h").percent - 25.0) < 1e-9);
-        QCOMPARE(find("agy.gemini.weekly").resetsAt,
-                 QDateTime::fromString("2026-12-10T01:40:58Z", Qt::ISODate).toMSecsSinceEpoch());
+        QCOMPARE(find("agy.gemini.weekly").resetsAt, usage.weeklyResetMs());
         QCOMPARE(find("agy.gemini.weekly").source, std::string("agy-usage"));
         QCOMPARE(find("agy.gemini.weekly").account, std::string("main"));
         QVERIFY(plan.changedAt() > 0);
@@ -1925,7 +2015,8 @@ class AllotTests : public QObject {
     void agyPlanFailuresAreNotReadings() {
         const AgyWorld world;
         EnvGuard env;
-        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        const AgyUsage usage;
+        const AgyStub stub(world.dir.path(), usage.answer());
         env.set("ALLOT_AGY_BIN", stub.path);
         const QString cache = world.dir.filePath("state/agy-usage.json");
         const AgyPlan plan(cache, world.brain());
@@ -1976,7 +2067,8 @@ class AllotTests : public QObject {
     void agyKeepsTheLastResetWhenAWindowEnds() {
         const AgyWorld world;
         EnvGuard env;
-        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        const AgyUsage usage;
+        const AgyStub stub(world.dir.path(), usage.answer());
         env.set("ALLOT_AGY_BIN", stub.path);
         const QString cache = world.dir.filePath("state/agy-usage.json");
         const AgyPlan plan(cache, world.brain());
@@ -2035,7 +2127,8 @@ class AllotTests : public QObject {
     void agyIsAProviderOfTheRuntime() {
         const AgyWorld world;
         EnvGuard env;
-        const AgyStub stub(world.dir.path(), AgyUsageFixture);
+        const AgyUsage usage;
+        const AgyStub stub(world.dir.path(), usage.answer());
         env.set("ALLOT_AGY_DIR", world.root());
         env.set("ALLOT_AGY_BIN", stub.path);
         env.set("ALLOT_STATE_DIR", world.dir.filePath("state"));
