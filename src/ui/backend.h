@@ -137,7 +137,8 @@ class Backend : public QObject {
     double m_progress = 0;
     QString m_problem;
     QString m_account;
-    QString m_requested;  // the provider the report in flight is for
+    int m_selection = 0;  // counts provider switches
+    int m_requested = 0;  // the switch count the report in flight was asked under
     QStringList m_providers;
     std::unique_ptr<Runtime>
         m_runtime;  // the provider shown, and the budgets file; the report is built on a runtime of its own

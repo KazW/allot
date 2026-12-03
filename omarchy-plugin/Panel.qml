@@ -23,8 +23,10 @@ Panel {
   // The provider chosen with P or a tab; empty follows the one closest to its limit.
   property string chosen: ""
   readonly property string shownId: {
-    if (chosen !== "" && reports[chosen]) return chosen
-    return Model.closest(providers.filter(function(p) { return reports[p.id] }).map(function(p) { return { id: p.id, report: reports[p.id] } }))
+    // A chosen provider shows even before its first report, so its error can.
+    if (chosen !== "" && providers.some(function(p) { return p.id === chosen })) return chosen
+    var read = Model.closest(providers.filter(function(p) { return reports[p.id] }).map(function(p) { return { id: p.id, report: reports[p.id] } }))
+    return read !== "" || providers.length === 0 ? read : providers[0].id
   }
   readonly property var report: reports[shownId] || null
   readonly property var providerInfo: providers.filter(function(p) { return p.id === shownId })[0] || null
@@ -149,7 +151,7 @@ Panel {
     refresh()
   }
   function nextAccount() {
-    if (accounts.length < 2) return
+    if (accounts.length < 2 || providers.length === 0 || shownId !== providers[0].id) return
     var i = accounts.findIndex(function(a) { return a.id === root.accountId })
     selectAccount(accounts[(i + 1) % accounts.length].id)
   }
@@ -256,6 +258,12 @@ Panel {
           }
         } catch (e) {}
         root.providers = list.length > 0 ? list : [{ id: "", name: "" }]
+        // Whatever a provider that is no longer offered left behind goes with it.
+        const offered = root.providers.map(function(p) { return p.id })
+        if (offered.indexOf(root.chosen) < 0) root.chosen = ""
+        const kept = {}
+        offered.forEach(function(id) { if (root.reports[id]) kept[id] = root.reports[id] })
+        root.reports = kept
       }
     }
     onExited: Qt.callLater(root.readProviders)
@@ -407,9 +415,9 @@ Panel {
             }
           }
 
-          // One tab per account, shown once there's more than one.
+          // One tab per account, shown once there's more than one: the accounts are the default provider's.
           Row {
-            visible: root.accounts.length > 1
+            visible: root.accounts.length > 1 && root.providers.length > 0 && root.shownId === root.providers[0].id
             spacing: Style.space(6)
             Repeater {
               model: root.accounts

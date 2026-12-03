@@ -29,7 +29,7 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
         m_busy = false;
         Q_EMIT busyChanged();
         // A report built for the provider shown before a switch is stale.
-        if (m_requested == toQt(m_runtime->info().id))
+        if (m_requested == m_selection)
             apply(m_watcher.result());
         else
             m_again = true;
@@ -47,6 +47,7 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
 }
 
 void Backend::useProvider(const QString &providerId) {
+    ++m_selection;
     m_runtime = std::make_unique<Runtime>(providerId);
     m_history = std::make_unique<BudgetHistory>(m_runtime->budgets());
     m_account = toQt(m_runtime->provider().accounts().accounts().active());
@@ -182,7 +183,7 @@ void Backend::refresh() {
     const QPointer<Backend> self(this);
     const QString selected = m_account;
     const QString providerId = toQt(m_runtime->info().id);
-    m_requested = providerId;
+    m_requested = m_selection;
     const int weekIndex = m_week;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and

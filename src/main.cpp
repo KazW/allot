@@ -55,10 +55,11 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend, c
     // ALLOT_SCREENSHOT_WEEK=N also steps back N weeks first, a step every
     // 1.5 seconds so each one's report has arrived before the next.
     const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
-    for (int step = 1; step <= weeksBack; ++step)
-        QTimer::singleShot(1500 * step, &backend, [&backend] { backend.earlierWeek(); });
-    // ALLOT_SCREENSHOT_PROVIDER=ID shows that provider first (what P does).
+    // ALLOT_SCREENSHOT_PROVIDER=ID shows that provider first (what P does), before any week steps.
     const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
+    const int first = provider.isEmpty() ? 1 : 2;
+    for (int step = 0; step < weeksBack; ++step)
+        QTimer::singleShot(1500 * (first + step), &backend, [&backend] { backend.earlierWeek(); });
     if (!provider.isEmpty())
         QTimer::singleShot(1500, &backend, [&backend, provider] { backend.selectProvider(provider); });
     QTimer::singleShot(3000 + (1500 * weeksBack) + (provider.isEmpty() ? 0 : 1500), context, [window] {
