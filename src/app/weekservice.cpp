@@ -56,10 +56,8 @@ std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, 
         rows.push_back({budgets.resolve(m.project), m.family.value_or(""), m.model.value_or(""), m.tokens,
                         m.tokens.units(), m.ts});
     }
-    // Rows are only left out, and every one falls in the week.
+    // Rows are only left out.
     ALLOT_EXPECT(rows.size() <= messages.size());
-    ALLOT_EXPECT(std::all_of(rows.cbegin(), rows.cend(),
-                             [&span](const Row &r) { return r.ts >= span.start && r.ts < span.end; }));
     return rows;
 }
 

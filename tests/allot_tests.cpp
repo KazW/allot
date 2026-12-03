@@ -4079,12 +4079,14 @@ class AllotTests : public QObject {
                     "row.size() == n");
     }
 
-    void calibrationSamplesMustComeOldestFirst() {
+    void calibrationSamplesNeedNoParticularOrder() {
         const WindowSpec window = claudeWindow("weekly");
-        const std::vector<Sample> backwards{{2 * Hour, "opus", 1}, {Hour, "opus", 1}};
-        expectAbort(
-            runForDeath([&] { static_cast<void>(Calibration::fit(window, Claude.prices, {}, backwards, 1.0)); }),
-            "std::is_sorted(samples.cbegin(), samples.cend(),");
+        const std::vector<Sample> forward{{Hour, "opus", 1e6}, {2 * Hour, "opus", 1e6}};
+        const std::vector<Sample> backwards{forward.back(), forward.front()};
+        const Fit a = Calibration::fit(window, Claude.prices, {}, forward, 1.0);
+        const Fit b = Calibration::fit(window, Claude.prices, {}, backwards, 1.0);
+        QCOMPARE(a.perUnit, b.perUnit);
+        QCOMPARE(a.intervals, b.intervals);
     }
 
     void aProviderWindowWithoutALengthStopsTheAttributionAndTheReports() {

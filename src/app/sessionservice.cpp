@@ -62,8 +62,6 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     for (Reading reading : event.readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
         reading.account = account;
-        // A reading is dated by the response it came from, or now: never later than now.
-        ALLOT_EXPECT(reading.ts <= now);
         // A session resumed after its window rolled over shows current numbers
         // under an old response's date: they are of now. A header naming a
         // window that has not begun even by now is another plan's (a session

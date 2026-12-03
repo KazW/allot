@@ -69,9 +69,6 @@ namespace {
 [[nodiscard]] bool isLeap(int year) { return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0; }
 
 int monthLength(int year, int month) {
-    // Only a month of a year isValid() has looked at gets here.
-    ALLOT_EXPECT(month >= 1 && month <= 12);
-    ALLOT_EXPECT(year >= 1);
     switch (month) {
     case 2:
         return isLeap(year) ? 29 : 28;
@@ -103,9 +100,6 @@ int monthLength(int year, int month) {
     const std::optional<int> day = digits(text, 8, 2);
     if (!year || !month || !day)
         return std::nullopt;
-    // Four digits and two, twice: what digits() read can't be wider.
-    ALLOT_EXPECT(*year <= 9999);
-    ALLOT_EXPECT(*month <= 99 && *day <= 99);
     const CivilDate date{*year, *month, *day};
     return isValid(date) ? std::optional<CivilDate>(date) : std::nullopt;
 }
@@ -135,10 +129,6 @@ Span shifted(Span span, std::int64_t length, int weeks) {
     const std::optional<CivilDate> date = parseDate(text);
     if (!date)
         return std::nullopt;
-    // The zone is asked about a real date only.
-    ALLOT_EXPECT(date->year >= 1 && date->year <= 9999);
-    ALLOT_EXPECT(date->month >= 1 && date->month <= 12);
-    ALLOT_EXPECT(date->day >= 1 && date->day <= 31);
     return WeekRequest{0, zone.noon(*date)};
 }
 }

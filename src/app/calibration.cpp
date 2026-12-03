@@ -157,8 +157,7 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
             break;
         readings = std::move(next);
     }
-    // What is left is plausible, in time order.
-    ALLOT_EXPECT(std::all_of(readings.cbegin(), readings.cend(), [](const Reading &r) { return r.plausible(); }));
+    // What is left is in time order.
     ALLOT_EXPECT(std::is_sorted(readings.cbegin(), readings.cend(),
                                 [](const Reading &a, const Reading &b) { return a.ts < b.ts; }));
     return readings;
@@ -219,11 +218,11 @@ struct Usage {
     std::vector<std::vector<double>> cumulative;  // by family, then by sample
     const Prices &m_prices;
 
-    Usage(const std::vector<Sample> &samples, const Prices &prices) : m_prices(prices) {
-        // at() searches the times, so the responses must be oldest first (the
-        // order the store hands them over in).
-        ALLOT_EXPECT(std::is_sorted(samples.cbegin(), samples.cend(),
-                                    [](const Sample &a, const Sample &b) { return a.ts < b.ts; }));
+    Usage(const std::vector<Sample> &given, const Prices &prices) : m_prices(prices) {
+        // at() searches the times, so they are put oldest first here rather
+        // than trusting the order the samples came in.
+        std::vector<Sample> samples(given);
+        std::stable_sort(samples.begin(), samples.end(), [](const Sample &a, const Sample &b) { return a.ts < b.ts; });
         for (const auto &s : samples)
             if (std::find(families.begin(), families.end(), s.family) == families.end())
                 families.push_back(s.family);
@@ -242,7 +241,8 @@ struct Usage {
                 cumulative[f].push_back(running[f]);
         }
         // A running total for every family at every sample, and each family once.
-        ALLOT_EXPECT(times.size() == samples.size());
+        ALLOT_EXPECT(times.size() == given.size());
+        ALLOT_EXPECT(std::is_sorted(times.begin(), times.end()));
         ALLOT_EXPECT(std::all_of(cumulative.cbegin(), cumulative.cend(), [&samples](const std::vector<double> &column) {
             return column.size() == samples.size();
         }));

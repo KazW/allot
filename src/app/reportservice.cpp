@@ -66,10 +66,8 @@ std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, 
         r.units = r.tokens.units();
         rows.push_back(r);
     }
-    // Rows are only ever left out, so they stay in the oldest-first order the
-    // reader gave them in, which the calibration's searches rely on.
+    // Rows are only ever left out.
     ALLOT_EXPECT(rows.size() <= messages.size());
-    ALLOT_EXPECT(std::is_sorted(rows.cbegin(), rows.cend(), [](const Row &a, const Row &b) { return a.ts < b.ts; }));
     return rows;
 }
 
@@ -399,9 +397,6 @@ CalibrationData ReportService::calibrationData(const std::string &account, const
     for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
         if (window.counts(r.family))
             data.samples.push_back({r.ts, r.family, r.units});
-    // Oldest first, as the calibration's searches need.
-    ALLOT_EXPECT(std::is_sorted(data.samples.cbegin(), data.samples.cend(),
-                                [](const Sample &a, const Sample &b) { return a.ts < b.ts; }));
     return data;
 }
 
