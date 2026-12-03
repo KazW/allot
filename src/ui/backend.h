@@ -32,7 +32,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
 
   public:
-    explicit Backend(QObject *parent = nullptr);
+    // providerId names the provider the window shows; empty is the default one.
+    explicit Backend(const QString &providerId = {}, QObject *parent = nullptr);
 
     QVariantList projects() const { return m_projects; }
     // The windows the provider declares, each with what the plan says of it now.
@@ -121,7 +122,7 @@ class Backend : public QObject {
     double m_progress = 0;
     QString m_problem;
     QString m_account;
-    Runtime m_runtime;  // for the budgets file; the report is built on a runtime of its own
+    Runtime m_runtime;  // the provider shown, and the budgets file; the report is built on a runtime of its own
     BudgetHistory m_history{m_runtime.budgets()};
     QFutureWatcher<QJsonObject> m_watcher;
     QTimer m_timer;

@@ -82,7 +82,7 @@ QJsonObject windowJson(const WindowState &w) {
 }
 
 QJsonObject windowsJson(const Report &report) {
-    QJsonObject o;
+    QJsonObject o{{"provider", toQt(report.provider)}};
     QJsonArray list;
     for (const WindowState &w : report.windows) {
         o.insert(toQt(w.spec.id), windowJson(w));
@@ -128,13 +128,21 @@ QJsonObject weekReportJson(const WeekReport &week) {
     const auto weekIso = [](std::int64_t ms) {
         return QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate);
     };
-    QJsonObject o{{"account", accountJson(week.account)}, {"window", toQt(week.window.id)},
-                  {"label", toQt(week.window.label)},     {"offset", week.offset},
-                  {"start", weekIso(week.start)},         {"end", weekIso(week.end)},
-                  {"hasEarlier", week.hasEarlier},        {"known", week.known},
-                  {"calibrated", week.calibrated},        {"percent", maybe(week.percent)},
-                  {"local", maybe(week.local)},           {"elsewhere", maybe(week.elsewhere)},
-                  {"tokens", tokensJson(week.tokens)},    {"projects", list}};
+    QJsonObject o{{"provider", toQt(week.provider)},
+                  {"account", accountJson(week.account)},
+                  {"window", toQt(week.window.id)},
+                  {"label", toQt(week.window.label)},
+                  {"offset", week.offset},
+                  {"start", weekIso(week.start)},
+                  {"end", weekIso(week.end)},
+                  {"hasEarlier", week.hasEarlier},
+                  {"known", week.known},
+                  {"calibrated", week.calibrated},
+                  {"percent", maybe(week.percent)},
+                  {"local", maybe(week.local)},
+                  {"elsewhere", maybe(week.elsewhere)},
+                  {"tokens", tokensJson(week.tokens)},
+                  {"projects", list}};
     // Said in words too, for a reader that doesn't look at "known".
     o.insert("note", week.known
                          ? QJsonValue("Usage only: budgets have no history.")

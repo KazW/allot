@@ -23,7 +23,8 @@ struct WeekProject {
 // One past week of one account's primary window: usage only. Budgets have no
 // history, so it says nothing of whether a project was over one.
 struct WeekReport {
-    std::string error;  // why there is no week to show; everything else is empty then
+    std::string error;     // why there is no week to show; everything else is empty then
+    std::string provider;  // the id of the provider the week is about
     Account account;
     WindowSpec window;
     int offset = 0;                     // weeks back from the current one

@@ -23,7 +23,7 @@
 #include <algorithm>
 #include <iterator>
 
-Backend::Backend(QObject *parent) : QObject(parent) {
+Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), m_runtime(providerId) {
     connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
         m_busy = false;
         Q_EMIT busyChanged();
@@ -98,12 +98,13 @@ void Backend::refresh() {
     Q_EMIT busyChanged();
     const QPointer<Backend> self(this);
     const QString selected = m_account;
+    const QString providerId = toQt(m_runtime.info().id);
     const int weekIndex = m_week;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
     // reports progress back.
-    m_watcher.setFuture(QtConcurrent::run([self, selected, weekIndex]() -> QJsonObject {
-        Runtime runtime;
+    m_watcher.setFuture(QtConcurrent::run([self, selected, weekIndex, providerId]() -> QJsonObject {
+        Runtime runtime(providerId);
         if (!runtime.open())
             return {{"error", runtime.error()}};
         runtime.sync().refresh([self](std::int64_t done, std::int64_t total) {

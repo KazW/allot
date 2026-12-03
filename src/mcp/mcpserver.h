@@ -11,7 +11,8 @@
 // session of the provider both, with nothing installed per project.
 class McpServer {
   public:
-    explicit McpServer(QString directory);
+    // providerId names the provider whose budgets the tools report; empty is the default one.
+    explicit McpServer(QString directory, QString providerId = {});
 
     int run();  // until stdin closes
     // One request (or notification) in, one response out; an empty object
@@ -27,7 +28,8 @@ class McpServer {
     QJsonObject callTool(const QString &name, const QJsonObject &arguments, bool *isError);
     [[nodiscard]] QJsonObject skillEntry() const;
 
-    ProviderInfo m_info;  // what the texts say about the agent and its limits
+    QString m_providerId;  // the provider whose budgets the tools report
+    ProviderInfo m_info;   // what the texts say about the agent and its limits
     QString m_directory;
     QByteArray m_skill;
     QString m_instructions;
