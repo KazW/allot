@@ -16,18 +16,18 @@ Item {
       session: { known: false },
       projects: [project("small", 0.4), project("thin", 2.5), project("b", 20, 15, "over"), project("a", 30), project("idle", 0)]
     }
-    var pie = Model.slices(report, "weekly")
-    var kinds = pie.slices.map(function(s) { return s.kind + ":" + (s.name || "") }).join(",")
+    var plan = Model.slices(report, "weekly")
+    var kinds = plan.slices.map(function(s) { return s.kind + ":" + (s.name || "") }).join(",")
     check("orders projects by use, folds slivers, ends with what's left",
           kinds === "project:a,project:b,other:,elsewhere:,left:")
-    check("keeps budget and state", pie.slices[1].budget === 15 && pie.slices[1].state === "over")
-    var total = pie.slices.reduce(function(sum, s) { return sum + s.share }, 0)
-    check("shares fill the whole pie", near(total, 100))
-    check("segments under 3% fold into one, with their count", near(pie.slices[2].share, 2.9) && pie.slices[2].count === 2)
-    check("use not assigned to a project shows as elsewhere", near(pie.slices[3].share, 60 - 30 - 20 - 2.9))
-    check("left is the rest of the plan", near(pie.slices[4].share, 40))
+    check("keeps budget and state", plan.slices[1].budget === 15 && plan.slices[1].state === "over")
+    var total = plan.slices.reduce(function(sum, s) { return sum + s.share }, 0)
+    check("shares fill the whole donut", near(total, 100))
+    check("segments under 3% fold into one, with their count", near(plan.slices[2].share, 2.9) && plan.slices[2].count === 2)
+    check("use not assigned to a project shows as elsewhere", near(plan.slices[3].share, 60 - 30 - 20 - 2.9))
+    check("left is the rest of the plan", near(plan.slices[4].share, 40))
 
-    var other = pie.slices[2]
+    var other = plan.slices[2]
     check("the folded projects are listed, biggest first, and add up to the segment",
           other.members.length === 2 && other.members[0].name === "thin" && other.members[1].name === "small"
           && near(other.members[0].percent + other.members[1].percent, other.percent)
@@ -65,27 +65,61 @@ Item {
     check("a budgeted project with no use is listed at 0%", freshKinds === "project:a,project:planned,left:")
     check("it takes no segment", withFresh.slices[1].share === 0 && withFresh.slices[1].unused === true
           && withFresh.slices[1].budget === 10)
-    check("the pie is still whole", near(withFresh.slices.reduce(function(sum, s) { return sum + s.share }, 0), 100))
+    check("the donut is still whole", near(withFresh.slices.reduce(function(sum, s) { return sum + s.share }, 0), 100))
 
     // The window passes its projects as a Qt list: array-like, not an Array.
     var listLike = { weekly: { known: true, percent: 10 }, projects: { length: 1, 0: project("a", 10) } }
     check("takes array-like project lists", Model.slices(listLike, "weekly").slices[0].name === "a")
 
-    // Painting: every segment is filled and edged from the center.
-    var calls = []
+    // Painting: a ring, never wedges to the center, with channels cut between segments.
+    var arcs = [], fills = 0, strokes = 0, moves = 0
     var ctx = {
-      beginPath: function() {}, closePath: function() {}, fill: function() { calls.push(["fill"]) },
-      stroke: function() { calls.push(["stroke"]) }, arc: function() {}, lineTo: function() {},
-      moveTo: function(x, y) { calls.push(["move", Math.sqrt((x - 100) * (x - 100) + (y - 100) * (y - 100))]) }
+      beginPath: function() {}, closePath: function() {}, fill: function() { fills++ },
+      stroke: function() { strokes++ }, lineTo: function() {}, moveTo: function() { moves++ },
+      arc: function(x, y, r, from, to, back) { arcs.push({ r: r, from: from, to: to, back: back === true }) }
     }
+    var ring = Model.ring(200)
     var three = [{ share: 47, state: "ok" }, { share: 3, state: "over" }, { share: 50, state: "ok" }]
-    Model.paint(ctx, { cx: 100, cy: 100, radius: 90, pull: 4, slices: three, focused: -1,
-                       color: function() { return "red" }, gap: "black", over: "red", lineWidth: 2 })
-    var kinds = calls.map(function(c) { return c[0] })
-    check("every segment is filled and edged from the center",
-          kinds.filter(function(k) { return k === "fill" }).length === 3
-          && kinds.filter(function(k) { return k === "stroke" }).length === 4
-          && calls.filter(function(c) { return c[0] === "move" }).every(function(c) { return c[1] < 0.001 }))
+    Model.paint(ctx, { cx: 100, cy: 100, outer: ring.outer, inner: ring.inner, pull: ring.pull, slices: three, focused: 2,
+                       known: true, color: function() { return "red" }, over: "red", empty: "gray" })
+    check("every segment is a filled ring sector, with the over edge stroked", fills === 3 && strokes === 1 && moves === 0)
+    check("no arc reaches the center", arcs.every(function(a) { return a.r >= ring.inner - 0.001 }))
+    check("the focused segment is pulled out", arcs.some(function(a) { return near(a.r, ring.outer + ring.pull) }))
+    check("the ring is 30% of the outer radius thick", near(ring.inner, ring.outer * 0.7))
+    var firstEnd = arcs[0].to, secondStart = arcs[2].from
+    check("a channel is cut between neighbors", secondStart - firstEnd > 0.01)
+    arcs = []; fills = 0
+    Model.paint(ctx, { cx: 100, cy: 100, outer: ring.outer, inner: ring.inner, pull: ring.pull, slices: [], focused: -1,
+                       known: false, color: function() { return "red" }, over: "red", empty: "gray" })
+    check("no readings paints one empty ring", fills === 1 && arcs.length === 2)
+
+    // Hit testing: the segments only, not the hollow center or the outside.
+    var hit = function(x, y, known, focused) {
+      return Model.sliceAt({ cx: 100, cy: 100, x: x, y: y, outer: ring.outer, inner: ring.inner, pull: ring.pull,
+                             slices: three, known: known !== false, focused: focused === undefined ? -1 : focused })
+    }
+    var mid = (ring.outer + ring.inner) / 2
+    check("a point on the ring finds its segment", hit(100 + mid, 100) === 0 && hit(100 - mid, 100) === 2 && hit(100 + mid * 0.7, 100 + mid * 0.72) === 0)
+    check("a point in the hollow center is no segment", hit(100, 100) === -1 && hit(100 + ring.inner - 2, 100) === -1)
+    check("a point outside the ring is no segment", hit(100 + ring.outer + ring.pull + 2, 100) === -1)
+    check("the ring's edges are inside", hit(100 + ring.inner + 1, 100) === 0 && hit(100 + ring.outer, 100) === 0)
+    // A focused segment is drawn pulled out, so its radii shift; the others keep theirs.
+    check("a pulled-out segment is hit where it is drawn, not in its old hollow",
+          hit(100 - ring.inner - 1, 100, true, 2) === -1 && hit(100 - ring.inner - ring.pull - 1, 100, true, 2) === 2
+          && hit(100 - ring.outer - ring.pull + 1, 100, true, 2) === 2 && hit(100 - ring.outer - ring.pull - 1, 100, true, 2) === -1)
+    check("an unfocused segment ends where it is drawn", hit(100 - ring.outer - ring.pull + 1, 100) === -1)
+    // Hovering: a point in the band a segment is pulled out of must not toggle its focus.
+    var hover = function(x, y, focused) {
+      return Model.hoverAt({ cx: 100, cy: 100, x: x, y: y, outer: ring.outer, inner: ring.inner, pull: ring.pull,
+                             slices: three, known: true, focused: focused })
+    }
+    var band = 100 - ring.inner - ring.pull / 2
+    check("a point in the inner band never flips the focus",
+          hover(band, 100, -1) === -1 && hover(band, 100, 2) === -1
+          && hover(100 - ring.inner - ring.pull - 1, 100, -1) === 2 && hover(100 - ring.inner - ring.pull - 1, 100, 2) === 2)
+    check("hovering keeps the focused segment while the pointer is in its drawn area",
+          hover(100 - ring.outer - ring.pull + 1, 100, 2) === 2 && hover(100 - ring.outer - ring.pull + 1, 100, -1) === -1)
+    check("a plan with no readings has no segment", hit(100 + mid, 100, false) === -1)
 
     var colors = Model.parseColors('accent = "#82FB9C"\nblue = "#829dd4"\nred = "#82fb9c"\nname = "Tokyo"\ncyan = "<img src=x>"\n')
     var palette = Model.palette(colors)

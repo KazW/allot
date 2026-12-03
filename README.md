@@ -231,8 +231,8 @@ exactly as they were.
 
 ## In the bar
 
-`allot bar install` puts a pie icon on the Omarchy bar next to Agents. Click it
-for the whole plan as one pie, with a segment per project in the theme's colors
+`allot bar install` puts a donut icon on the Omarchy bar next to Agents. Click it
+for the whole plan as one donut, with a segment per project in the theme's colors
 and what's left of the plan. Point at a segment, or step through them with ↑/↓,
 to see the project's name, its share, and its budget. A segment past its budget
 gets an urgent edge, and a dot on the icon warns when any project is near or
@@ -244,12 +244,12 @@ over its budget.
 | ↑/↓ | Step through the segments |
 | A | Next account (or click its tab) |
 | P / Shift+P | Next / previous provider (or click its tab), when more than one is available |
-| V | Switch between the pie and per-project bars |
+| V | Switch between the donut and per-project bars |
 | Enter | Open allot |
 | R | Refresh |
 
 The panel opens on the account Omarchy's switcher has active. The view it
-opens in is the widget's `view` setting (`Pie` or `Bars`) in Omarchy's bar
+opens in is the widget's `view` setting (`Donut` or `Bars`; a saved `Pie` still shows the donut) in Omarchy's bar
 settings. The package owns the widget (`/usr/share/allot/omarchy-plugin`), and
 `allot bar install` links it into `~/.config/omarchy/plugins`. The shell keeps
 the widget it loaded, so after upgrading the package, run `allot bar install`

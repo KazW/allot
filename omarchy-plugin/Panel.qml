@@ -34,8 +34,9 @@ Panel {
   readonly property string problem: problems[shownId] || ""
   property var queue: []
   property string loading: ""
-  // "Pie" or "Bars", from the widget's settings; V switches while open.
-  property string view: setting("view", "Pie") === "Bars" ? "Bars" : "Pie"
+  // "Donut" or "Bars", from the widget's settings; V switches while open.
+  // Settings saved before the donut name the view "Pie", which is the donut.
+  property string view: setting("view", "Donut") === "Bars" ? "Bars" : "Donut"
   // The windows the report lists: the provider's primary one, and the others
   // once there is something to show (older accounts have no 5-hour window).
   readonly property var windowList: report && Array.isArray(report.windows) ? report.windows : []
@@ -46,7 +47,7 @@ Panel {
   }
   property int windowIndex: 0
   readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)]
-  readonly property var pie: Model.slices(report, windowKey)
+  readonly property var plan: Model.slices(report, windowKey)
   // The segment under the pointer or the keyboard cursor, -1 for none.
   property int focusSlice: -1
   property var segmentColors: []
@@ -156,7 +157,7 @@ Panel {
     selectAccount(accounts[(i + 1) % accounts.length].id)
   }
   function sliceColor(index) {
-    var slice = pie.slices[index]
+    var slice = plan.slices[index]
     if (!slice) return root.dim
     if (slice.kind === "left") return Qt.rgba(foreground.r, foreground.g, foreground.b, 0.1)
     if (slice.kind === "elsewhere" || slice.kind === "other") return Qt.rgba(foreground.r, foreground.g, foreground.b, slice.kind === "other" ? 0.45 : 0.3)
@@ -173,7 +174,7 @@ Panel {
     focusSlice = -1
   }
   function stepSlice(step) {
-    var count = pie.slices.length
+    var count = plan.slices.length
     if (count === 0) return
     focusSlice = focusSlice < 0 ? (step > 0 ? 0 : count - 1) : (focusSlice + step + count) % count
   }
@@ -299,7 +300,7 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: ""
+    text: "󰞯"
     tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.tooltipLines())
     opacity: root.problem !== "" ? 0.5 : 1
     onPressed: function(code) {
@@ -336,7 +337,7 @@ Panel {
       implicitHeight: column.implicitHeight
       onMoveRequested: function(dx, dy) {
         if (dx !== 0) root.shiftWindow(dx)
-        else if (dy !== 0 && root.view === "Pie") root.stepSlice(dy)
+        else if (dy !== 0 && root.view === "Donut") root.stepSlice(dy)
       }
       onActivateRequested: root.openApp()
       onCloseRequested: root.close()
@@ -347,7 +348,7 @@ Panel {
         else if (t === "a" || t === "A") root.nextAccount()
         else if (t === "p") root.stepProvider(1)
         else if (t === "P") root.stepProvider(-1)
-        else if (t === "v" || t === "V") root.view = root.view === "Pie" ? "Bars" : "Pie"
+        else if (t === "v" || t === "V") root.view = root.view === "Donut" ? "Bars" : "Donut"
       }
 
       Flickable {
@@ -376,7 +377,7 @@ Panel {
             iconComponent: Component {
               Text {
                 textFormat: Text.PlainText
-                text: ""
+                text: "󰞯"
                 color: root.anyOver ? root.urgent : root.foreground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.display
@@ -456,8 +457,8 @@ Panel {
             wrapMode: Text.WordWrap
           }
 
-          PieView {
-            visible: root.view === "Pie"
+          DonutView {
+            visible: root.view === "Donut"
             width: parent.width
           }
 
@@ -603,10 +604,11 @@ Panel {
     }
   }
 
-  // The whole plan as one pie: a segment per project, from the top, in
-  // order of use, then what's left. Pointing at a segment names it below.
-  component PieView: Column {
-    id: pieView
+  // The whole plan as one donut: a segment per project, from the top, in
+  // order of use, then what's left. Pointing at a segment names it in the
+  // hollow center, which shows the whole plan when it's on nothing.
+  component DonutView: Column {
+    id: donutView
     spacing: Style.space(10)
 
     PlainLabel {
@@ -616,35 +618,30 @@ Panel {
     }
 
     Item {
-      id: pieBox
+      id: donutBox
       width: parent.width
-      height: Math.min(parent.width, Style.space(240))
+      height: Math.min(parent.width, Style.space(260))
 
       Canvas {
         id: canvas
         anchors.centerIn: parent
-        width: pieBox.height
-        height: pieBox.height
-        readonly property var model: root.pie
+        width: donutBox.height
+        height: donutBox.height
+        readonly property var model: root.plan
         readonly property int focused: root.focusSlice
         readonly property var colors: root.segmentColors
+        readonly property var geometry: Model.ring(width)
         onModelChanged: requestPaint()
         onFocusedChanged: requestPaint()
         onColorsChanged: requestPaint()
+        onWidthChanged: requestPaint()
         onPaint: {
           var ctx = getContext("2d")
           ctx.reset()
-          var cx = width / 2, cy = height / 2
-          var radius = width / 2 - Style.space(6)
-          if (!model.known) {
-            ctx.fillStyle = Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.1)
-            ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill()
-            return
-          }
           Model.paint(ctx, {
-            cx: cx, cy: cy, radius: radius, pull: Style.space(5), slices: model.slices, focused: focused,
-            color: root.sliceColor, gap: Commons.Color.popups.background, over: root.urgent,
-            lineWidth: Math.max(1, Style.space(1.5))
+            cx: width / 2, cy: height / 2, outer: geometry.outer, inner: geometry.inner, pull: geometry.pull,
+            slices: model.slices, focused: focused, known: model.known, color: root.sliceColor, over: root.urgent,
+            empty: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.1)
           })
         }
 
@@ -652,58 +649,56 @@ Panel {
           anchors.fill: parent
           hoverEnabled: true
           onExited: root.focusSlice = -1
-          onPositionChanged: function(mouse) {
-            var dx = mouse.x - width / 2, dy = mouse.y - height / 2
-            if (Math.sqrt(dx * dx + dy * dy) > width / 2 || !root.pie.known) { root.focusSlice = -1; return }
-            // Angle clockwise from twelve o'clock, as a percentage of the turn.
-            var turn = (Math.atan2(dy, dx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * 100
-            var start = 0
-            for (let i = 0; i < root.pie.slices.length; i++) {
-              start += root.pie.slices[i].share
-              if (turn < start) { root.focusSlice = i; return }
-            }
-            root.focusSlice = root.pie.slices.length - 1
-          }
+          onPositionChanged: function(mouse) { root.focusSlice = canvas.hoverAt(mouse.x, mouse.y) }
           onClicked: root.openApp()
         }
-      }
-    }
 
-    // What the pointer is on, or the whole plan when it's on nothing.
-    Column {
-      width: parent.width
-      spacing: Style.space(2)
-      readonly property var slice: root.focusSlice >= 0 ? root.pie.slices[root.focusSlice] : null
+        // The hollow center and the outside are not a segment.
+        function hoverAt(x, y) {
+          return Model.hoverAt({ cx: width / 2, cy: height / 2, x: x, y: y, outer: geometry.outer, inner: geometry.inner,
+                                 pull: geometry.pull, slices: root.plan.slices, known: root.plan.known, focused: root.focusSlice })
+        }
 
-      PlainLabel {
-        width: parent.width
-        horizontalAlignment: Text.AlignHCenter
-        font.pixelSize: Style.font.body
-        text: !root.pie.known ? strings.t("noReadings")
-              : parent.slice ? root.sliceName(parent.slice)
-              : strings.t("used").arg(root.pct(root.pie.used))
-        color: parent.slice && parent.slice.state === "over" ? root.urgent : root.foreground
-      }
-      PlainLabel {
-        width: parent.width
-        horizontalAlignment: Text.AlignHCenter
-        color: root.dim
-        text: {
-          var slice = parent.slice
-          if (!root.pie.known) return ""
-          if (!slice) {
-            const w = root.windowOf(root.windowKey)
-            const left = strings.t("remaining").arg(root.pct(100 - root.pie.used))
-            if (!w || !w.resetsAt) return left
-            const when = new Date(w.resetsAt)
-            return left + " · " + strings.t("resetsAt").arg(when.toLocaleString(Qt.locale(Commons.I18n.formatLocale), "ddd HH:mm"))
+        // What the pointer is on, or the whole plan when it's on nothing.
+        Column {
+          anchors.centerIn: parent
+          width: canvas.geometry.inner * 1.6
+          spacing: Style.space(2)
+          readonly property var slice: root.focusSlice >= 0 ? root.plan.slices[root.focusSlice] : null
+
+          PlainLabel {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            font.pixelSize: Style.font.body
+            text: !root.plan.known ? strings.t("noReadings")
+                  : parent.slice ? root.sliceName(parent.slice)
+                  : strings.t("used").arg(root.pct(root.plan.used))
+            color: parent.slice && parent.slice.state === "over" ? root.urgent : root.foreground
           }
-          var text = (slice.kind === "left" ? "" : "~") + root.pct(slice.percent)
-          if (slice.kind === "other") text += " · " + strings.tn("projectCount", slice.count).arg(slice.count)
-          if (slice.budget !== null) text += " / " + strings.t("budget").arg(root.pct(slice.budget))
-          if (slice.state === "over") text += " · " + strings.t("over")
-          else if (slice.state === "near") text += " · " + strings.t("near")
-          return text
+          PlainLabel {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            color: root.dim
+            text: {
+              var slice = parent.slice
+              if (!root.plan.known) return ""
+              if (!slice) {
+                const w = root.windowOf(root.windowKey)
+                const left = strings.t("remaining").arg(root.pct(100 - root.plan.used))
+                if (!w || !w.resetsAt) return left
+                const when = new Date(w.resetsAt)
+                return left + " · " + strings.t("resetsAt").arg(when.toLocaleString(Qt.locale(Commons.I18n.formatLocale), "ddd HH:mm"))
+              }
+              var text = (slice.kind === "left" ? "" : "~") + root.pct(slice.percent)
+              if (slice.kind === "other") text += " · " + strings.tn("projectCount", slice.count).arg(slice.count)
+              if (slice.budget !== null) text += " / " + strings.t("budget").arg(root.pct(slice.budget))
+              if (slice.state === "over") text += " · " + strings.t("over")
+              else if (slice.state === "near") text += " · " + strings.t("near")
+              return text
+            }
+          }
         }
       }
     }

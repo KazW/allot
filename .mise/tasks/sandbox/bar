@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Render the bar panel's donut offscreen on made-up data (Model.js painting, Panel's layout; Panel.qml needs Omarchy's shell): mise run sandbox:bar -- --shot FILE [--focus N]"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+shot="" focus=-1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --shot) shot="${2:?--shot needs a file}"; shift 2 ;;
+    --focus) focus="${2:?--focus needs a segment number}"; shift 2 ;;
+    --) shift ;;
+    *) echo "sandbox:bar: unknown argument $1" >&2; exit 1 ;;
+  esac
+done
+[[ -n $shot ]] || { echo "sandbox:bar: --shot FILE is required" >&2; exit 1; }
+shot="$(realpath -m "$shot")"
+mkdir -p "$(dirname "$shot")"
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout -k 2 30 \
+  qml6 "$root/tests/bar/DonutShot.qml" -- --focus "$focus" --out "$shot"
+[[ -s $shot ]] || { echo "sandbox:bar: no screenshot was taken" >&2; exit 1; }
+echo "sandbox:bar: screenshot saved to $shot"

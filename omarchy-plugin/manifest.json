@@ -24,7 +24,7 @@
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
-      "view": "Pie"
+      "view": "Donut"
     },
     "schema": [
       {
@@ -32,10 +32,10 @@
         "type": "enum",
         "label": "View",
         "options": [
-          "Pie",
+          "Donut",
           "Bars"
         ],
-        "defaultValue": "Pie",
+        "defaultValue": "Donut",
         "description": "How the panel shows each project's share of the plan. V switches while it's open."
       }
     ]
