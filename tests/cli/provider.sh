@@ -37,3 +37,7 @@ expect "a missing id is reported in JSON" "$(jq -r .ok "$sandbox/out")" false
 call='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"usage_report","arguments":{}}}'
 expect "mcp report names its provider" \
   "$(printf '%s\n' "$call" | allot mcp --provider claude | jq -r '.result.structuredContent.provider')" claude
+
+# `providers` lists what is on offer (only the default in the sandbox), with each one's primary window.
+expect "providers lists the offered ones" "$(allot providers --json | jq -r '[.providers[].id] | join(",")')" claude
+expect "each says its primary window" "$(allot providers --json | jq -r '.providers[0].primary')" weekly

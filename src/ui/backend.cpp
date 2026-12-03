@@ -23,11 +23,16 @@
 #include <algorithm>
 #include <iterator>
 
-Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), m_runtime(providerId) {
+Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), m_providers(Runtime::providerIds()) {
+    useProvider(providerId);
     connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
         m_busy = false;
         Q_EMIT busyChanged();
-        apply(m_watcher.result());
+        // A report built for the provider shown before a switch is stale.
+        if (m_requested == toQt(m_runtime->info().id))
+            apply(m_watcher.result());
+        else
+            m_again = true;
         if (m_again) {
             m_again = false;
             refresh();
@@ -36,14 +41,57 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
     m_timer.setInterval(std::chrono::seconds{20});
     connect(&m_timer, &QTimer::timeout, this, &Backend::refresh);
     m_timer.start();
-    m_account = toQt(m_runtime.provider().accounts().accounts().active());
+    refreshIntegration();
+    loadLimits();
+    refresh();
+}
+
+void Backend::useProvider(const QString &providerId) {
+    m_runtime = std::make_unique<Runtime>(providerId);
+    m_history = std::make_unique<BudgetHistory>(m_runtime->budgets());
+    m_account = toQt(m_runtime->provider().accounts().accounts().active());
+}
+
+QVariantList Backend::providers() const {
+    QVariantList list;
+    for (const QString &id : m_providers) {
+        const Runtime other(id);
+        list.append(
+            QVariantMap{{"id", id}, {"name", toQt(other.info().name)}, {"planName", toQt(other.info().planName)}});
+    }
+    return list;
+}
+
+void Backend::stepProvider(int step) {
+    const auto count = static_cast<int>(m_providers.size());
+    if (count < 2)
+        return;
+    const int at = static_cast<int>(m_providers.indexOf(toQt(m_runtime->info().id)));
+    selectProvider(m_providers.at((((at + step) % count) + count) % count));
+}
+
+void Backend::selectProvider(const QString &id) {
+    if (id == toQt(m_runtime->info().id) || !m_providers.contains(id))
+        return;
+    useProvider(id);
+    m_week = 0;
+    m_weekInfo.clear();
+    m_projects.clear();
+    m_windows.clear();
+    m_loaded = false;
+    // The report first, so no row outlives the windows it was drawn against.
+    Q_EMIT reportChanged();
+    Q_EMIT providerChanged();
+    Q_EMIT accountChanged();
+    Q_EMIT weekChanged();
+    Q_EMIT historyChanged();
     refreshIntegration();
     loadLimits();
     refresh();
 }
 
 QVariantList Backend::accounts() const {
-    const Accounts a = m_runtime.provider().accounts().accounts();
+    const Accounts a = m_runtime->provider().accounts().accounts();
     QVariantList list;
     for (const auto &entry : a.all()) {
         QVariantMap o = accountJson(entry).toVariantMap();
@@ -62,7 +110,7 @@ void Backend::setAccount(const QString &id) {
 }
 
 void Backend::nextAccount() {
-    const auto all = m_runtime.provider().accounts().accounts().all();
+    const auto all = m_runtime->provider().accounts().accounts().all();
     for (int i = 0; i < static_cast<int>(all.size()); ++i)
         if (toQt(all[static_cast<std::size_t>(i)].id) == m_account) {
             setAccount(toQt(all[static_cast<std::size_t>((i + 1) % static_cast<int>(all.size()))].id));
@@ -133,7 +181,8 @@ void Backend::refresh() {
     Q_EMIT busyChanged();
     const QPointer<Backend> self(this);
     const QString selected = m_account;
-    const QString providerId = toQt(m_runtime.info().id);
+    const QString providerId = toQt(m_runtime->info().id);
+    m_requested = providerId;
     const int weekIndex = m_week;
     // The first run reads every transcript (gigabytes on a busy machine), so
     // it happens on a worker thread with its own database connection and
@@ -267,12 +316,12 @@ void Backend::setProblem(const QString &text) {
 }
 
 QVariantMap Backend::provider() const {
-    const ProviderInfo &info = m_runtime.info();
+    const ProviderInfo &info = m_runtime->info();
     return {{"id", toQt(info.id)}, {"name", toQt(info.name)}, {"planName", toQt(info.planName)}};
 }
 
 void Backend::refreshIntegration() {
-    const QVariantMap current = setupStatusJson(m_runtime.provider().integration().status()).toVariantMap();
+    const QVariantMap current = setupStatusJson(m_runtime->provider().integration().status()).toVariantMap();
     if (current != m_integration) {
         m_integration = current;
         Q_EMIT integrationChanged();
@@ -286,7 +335,7 @@ bool Backend::finish(const BudgetEdit &edit) {
     }
     if (!edit.changed)
         return true;
-    m_history.record(edit.before);
+    m_history->record(edit.before);
     Q_EMIT historyChanged();
     loadLimits();
     refresh();
@@ -301,12 +350,12 @@ bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
         const double share = it.value().toDouble();
         changed.insert_or_assign(toStd(it.key()), share > 0 ? share : -1);
     }
-    return finish(m_runtime.budgets().changeShares(toStd(project), changed));
+    return finish(m_runtime->budgets().changeShares(toStd(project), changed));
 }
 
 void Backend::loadLimits() {
     Budgets budgets;
-    if (!m_runtime.budgets().load(budgets).ok())
+    if (!m_runtime->budgets().load(budgets).ok())
         return;
     const auto shares = [](const Budget &budget) {
         QVariantMap map;
@@ -336,11 +385,11 @@ bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &res
         }
         return changed;
     };
-    return finish(m_runtime.budgets().changeLimits(changes(defaultShares), changes(reserveShares)));
+    return finish(m_runtime->budgets().changeLimits(changes(defaultShares), changes(reserveShares)));
 }
 
 bool Backend::setReserveUser(const QString &project, bool allowed) {
-    return finish(m_runtime.budgets().setReserveUser(toStd(project), allowed));
+    return finish(m_runtime->budgets().setReserveUser(toStd(project), allowed));
 }
 
 QString Backend::projectFolder(const QString &text) {
@@ -356,17 +405,17 @@ QString Backend::projectFolder(const QString &text) {
         Q_EMIT message(tr("%1 isn't a folder.").arg(path));
         return {};
     }
-    return toQt(m_runtime.provider().projects().canonical(toStd(info.absoluteFilePath())));
+    return toQt(m_runtime->provider().projects().canonical(toStd(info.absoluteFilePath())));
 }
 
-bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(toStd(project))); }
+bool Backend::clearBudget(const QString &project) { return finish(m_runtime->budgets().clearBudget(toStd(project))); }
 
 bool Backend::rename(const QString &project, const QString &name) {
-    return finish(m_runtime.budgets().rename(toStd(project), toStd(name.trimmed())));
+    return finish(m_runtime->budgets().rename(toStd(project), toStd(name.trimmed())));
 }
 
 bool Backend::merge(const QString &from, const QString &into) {
-    const MergeEdit merged = m_runtime.budgets().merge(toStd(from), toStd(into));
+    const MergeEdit merged = m_runtime->budgets().merge(toStd(from), toStd(into));
     const bool ok = finish(merged.edit);
     if (ok && merged.bothBudgeted)
         Q_EMIT message(
@@ -374,12 +423,12 @@ bool Backend::merge(const QString &from, const QString &into) {
     return ok;
 }
 
-bool Backend::unmerge(const QString &from) { return finish(m_runtime.budgets().unmerge(toStd(from))); }
+bool Backend::unmerge(const QString &from) { return finish(m_runtime->budgets().unmerge(toStd(from))); }
 
 void Backend::undo() {
-    if (!m_history.canUndo())
+    if (!m_history->canUndo())
         return;
-    const BudgetEdit edit = m_history.undo();
+    const BudgetEdit edit = m_history->undo();
     if (!edit.ok())
         setProblem(budgetErrorText(edit.error));
     Q_EMIT historyChanged();
@@ -388,9 +437,9 @@ void Backend::undo() {
 }
 
 void Backend::redo() {
-    if (!m_history.canRedo())
+    if (!m_history->canRedo())
         return;
-    const BudgetEdit edit = m_history.redo();
+    const BudgetEdit edit = m_history->redo();
     if (!edit.ok())
         setProblem(budgetErrorText(edit.error));
     Q_EMIT historyChanged();
@@ -400,12 +449,12 @@ void Backend::redo() {
 
 void Backend::connectAgent() {
     const SetupResult result =
-        m_runtime.provider().integration().connect({toStd(QCoreApplication::applicationFilePath()), false});
+        m_runtime->provider().integration().connect({toStd(QCoreApplication::applicationFilePath()), false});
     if (!result.ok())
         setProblem(toQt(result.error));
     else
         Q_EMIT message(tr("Connected to %1. New sessions get the budget hook, status line, and MCP server.")
-                           .arg(m_runtime.info().name));
+                           .arg(m_runtime->info().name));
     refreshIntegration();
 }
 

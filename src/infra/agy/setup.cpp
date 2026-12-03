@@ -16,6 +16,7 @@ SetupStatus AgySetup::status() const {
     SetupStatus status;
     status.parts = {{"hook", "Budget hook", "not available yet", false, false, {}},
                     {"server", "MCP server", "not available yet", false, false, {}}};
+    status.available = false;
     return status;
 }
 

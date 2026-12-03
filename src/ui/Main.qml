@@ -44,6 +44,19 @@ ApplicationWindow {
     readonly property var windowKeys: listedWindows.map(w => w.id)
     property int windowIndex: 0
     readonly property string windowKey: windowKeys[Math.min(windowIndex, windowKeys.length - 1)] || ""
+    // P: the next provider (Shift+P the previous); each has its own windows, so start from its first.
+    function stepProvider(step) {
+        backend.stepProvider(step)
+        windowIndex = 0
+        legendSelected = 0
+        selected = 0
+    }
+    function stepProviderTo(id) {
+        backend.selectProvider(id)
+        windowIndex = 0
+        legendSelected = 0
+        selected = 0
+    }
     readonly property var primaryWindow: backend.windows.find(w => w.primary) || ({})
     // The report as the donut wants it: each window under its id, and the projects.
     readonly property var planReport: {
@@ -239,6 +252,8 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
+    Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.stepProvider(1) }
+    Shortcut { sequence: "Shift+P"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.stepProvider(-1) }
     Shortcut { sequence: "V"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.view = win.view === "donut" ? "bars" : "donut" }
     Shortcut { sequences: ["Left", "H"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
                onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.legendSelected = 0 } }
@@ -281,6 +296,28 @@ ApplicationWindow {
                     color: theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 12
+                }
+                // Each provider has its own plan, windows and budgets; P moves between them.
+                Repeater {
+                    model: backend.providers.length > 1 ? backend.providers : []
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool current: modelData.id === backend.provider.id
+                        implicitWidth: providerLabel.implicitWidth + 16
+                        implicitHeight: providerLabel.implicitHeight + 8
+                        radius: Math.min(4, theme.radius)
+                        color: current ? theme.selection : "transparent"
+                        border.color: current ? theme.accent : theme.muted
+                        Text {
+                            id: providerLabel
+                            anchors.centerIn: parent
+                            text: modelData.name
+                            color: parent.current ? theme.foreground : theme.dim
+                            font.family: theme.fontFamily
+                            font.pixelSize: 11
+                        }
+                        TapHandler { onTapped: win.stepProviderTo(modelData.id) }
+                    }
                 }
                 // Each account is its own plan; Tab moves between them.
                     Repeater {
@@ -346,7 +383,7 @@ ApplicationWindow {
             // ── Problems ─────────────────────────────────────────────
             Rectangle {
                 Layout.fillWidth: true
-                visible: backend.problem !== "" || !backend.integration.connected
+                visible: backend.problem !== "" || (!backend.integration.connected && backend.integration.available !== false)
                 implicitHeight: notice.implicitHeight + 16
                 color: "transparent"
                 border.color: backend.problem !== "" ? theme.danger : theme.warning
@@ -396,7 +433,8 @@ ApplicationWindow {
                             anchors.right: parent.right
                             spacing: 18
                             Text {
-                                Layout.preferredWidth: 80
+                                Layout.preferredWidth: 110
+                                elide: Text.ElideRight
                                 text: modelData[0]
                                 color: theme.soft
                                 font.family: theme.fontFamily
@@ -700,7 +738,7 @@ ApplicationWindow {
                             selected: index === win.selected
                             windows: win.listedWindows
                             scales: win.scales
-                            primaryId: win.primaryWindow.id
+                            primaryId: win.primaryWindow.id || ""
                             onClicked: win.selected = index
                             onActivated: { win.selected = index; if (!win.past) editor.open(modelData) }
                         }
