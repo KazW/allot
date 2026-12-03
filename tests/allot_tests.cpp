@@ -894,7 +894,7 @@ class AllotTests : public QObject {
         QVERIFY(old > 0 && current > 0);
 
         budgets.set("/work/old-storefront", Budget::of({{"weekly", 25}}));
-        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
+        QVERIFY(!budgets.merge("/work/old-storefront", "/work/storefront").has_value());
         const Report merged = projectsReport(dir, budgets);
         QCOMPARE(merged.projects.size(), 2);
         const ProjectUsage *s = merged.find("/work/storefront");
@@ -916,7 +916,7 @@ class AllotTests : public QObject {
         Budgets budgets;
         budgets.set("/work/old-storefront", Budget::of({{"weekly", 25}, {"session", 5}}));
         budgets.set("/work/storefront", Budget::of({{"weekly", 40}}));
-        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
+        QVERIFY(!budgets.merge("/work/old-storefront", "/work/storefront").has_value());
         QCOMPARE(budgets.effective("/work/old-storefront").share("weekly"), 40.0);
         QCOMPARE(budgets.effective("/work/storefront").share("session"), -1.0);
         const Report r = projectsReport(dir, budgets);
@@ -935,7 +935,7 @@ class AllotTests : public QObject {
         budgets.setName("/work/storefront", "shop");
         const Report before = projectsReport(dir, budgets);
         const QJsonObject snapshot = budgetsJson(budgets);
-        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
+        QVERIFY(!budgets.merge("/work/old-storefront", "/work/storefront").has_value());
         QVERIFY(saveBudgets(budgets, dir.filePath("budgets.json")));
         Budgets loaded;
         QVERIFY(loadBudgets(loaded, dir.filePath("budgets.json")));
@@ -956,8 +956,8 @@ class AllotTests : public QObject {
         Budgets budgets;
         budgets.setName("/work/api", "payments");
         budgets.set("/work/old-storefront", Budget::of({{"weekly", 10}}));
-        QVERIFY(budgets.merge("/work/old-storefront", "/work/storefront"));
-        QVERIFY(budgets.merge("/work/storefront", "/work/api"));
+        QVERIFY(!budgets.merge("/work/old-storefront", "/work/storefront").has_value());
+        QVERIFY(!budgets.merge("/work/storefront", "/work/api").has_value());
         QCOMPARE(budgets.resolve("/work/old-storefront"), QString("/work/api"));
         QCOMPARE(budgets.mergedInto("/work/api"),
                  (std::vector<std::string>{"/work/old-storefront", "/work/storefront"}));
@@ -977,9 +977,9 @@ class AllotTests : public QObject {
         Budgets budgets;
         budgets.set("/work/z", Budget::of({{"weekly", 40}}));
         budgets.set("/work/a", Budget::of({{"weekly", 25}}));
-        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QVERIFY(!budgets.merge("/work/z", "/work/target").has_value());
         QCOMPARE(budgets.effective("/work/target").share("weekly"), 40.0);
-        QVERIFY(budgets.merge("/work/a", "/work/target"));
+        QVERIFY(!budgets.merge("/work/a", "/work/target").has_value());
         QCOMPARE(budgets.effective("/work/target").share("weekly"), 40.0);
         QCOMPARE(budgets.governing("/work/target"), QString("/work/z"));
         QCOMPARE(budgets.mergedInto("/work/target"), (std::vector<std::string>{"/work/z", "/work/a"}));
@@ -997,8 +997,8 @@ class AllotTests : public QObject {
         Budgets other;
         other.set("/work/z", Budget::of({{"weekly", 40}}));
         other.set("/work/a", Budget::of({{"weekly", 25}}));
-        QVERIFY(other.merge("/work/a", "/work/target"));
-        QVERIFY(other.merge("/work/z", "/work/target"));
+        QVERIFY(!other.merge("/work/a", "/work/target").has_value());
+        QVERIFY(!other.merge("/work/z", "/work/target").has_value());
         QCOMPARE(other.effective("/work/target").share("weekly"), 25.0);
     }
 
@@ -1007,10 +1007,10 @@ class AllotTests : public QObject {
         budgets.set("/work/z", Budget::of({{"weekly", 40}}));
         budgets.set("/work/a", Budget::of({{"weekly", 25}}));
         budgets.set("/work/m", Budget::of({{"weekly", 5}}));
-        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QVERIFY(!budgets.merge("/work/z", "/work/target").has_value());
         // m (and a below it) joins the target later, as one chain.
-        QVERIFY(budgets.merge("/work/a", "/work/m"));
-        QVERIFY(budgets.merge("/work/m", "/work/target"));
+        QVERIFY(!budgets.merge("/work/a", "/work/m").has_value());
+        QVERIFY(!budgets.merge("/work/m", "/work/target").has_value());
         QCOMPARE(budgets.effective("/work/target").share("weekly"), 40.0);
         const QJsonObject before = budgetsJson(budgets);
         const Budget aOwn = budgets.get("/work/a");
@@ -1020,7 +1020,7 @@ class AllotTests : public QObject {
         budgets.unmerge("/work/z");
         QCOMPARE(budgets.effective("/work/target").share("weekly"), 25.0);
         QCOMPARE(budgets.get("/work/z").share("weekly"), 40.0);
-        QVERIFY(budgets.merge("/work/z", "/work/target"));
+        QVERIFY(!budgets.merge("/work/z", "/work/target").has_value());
         QCOMPARE(budgets.effective("/work/target").share("weekly"), 25.0);
         budgets.unmerge("/work/z");
         budgets.unmerge("/work/m");
@@ -1042,8 +1042,8 @@ class AllotTests : public QObject {
         budgets.set("/work/z", Budget::of({{"weekly", 40}}));
         budgets.set("/work/a", Budget::of({{"weekly", 25}}));
         budgets.setName("/work/target", "shop");
-        QVERIFY(budgets.merge("/work/z", "/work/target"));
-        QVERIFY(budgets.merge("/work/a", "/work/target"));
+        QVERIFY(!budgets.merge("/work/z", "/work/target").has_value());
+        QVERIFY(!budgets.merge("/work/a", "/work/target").has_value());
         const QJsonObject saved = budgetsJson(budgets);
         budgets.unmerge("/work/z");
         QCOMPARE(budgets.effective("/work/target").share("weekly"), 25.0);
@@ -1058,7 +1058,7 @@ class AllotTests : public QObject {
         Budgets later;
         QVERIFY(loadBudgets(later, dir.filePath("budgets.json")));
         later.unmerge("/work/z");
-        QVERIFY(later.merge("/work/z", "/work/target"));  // z now joined last: order a, z
+        QVERIFY(!later.merge("/work/z", "/work/target").has_value());  // z now joined last: order a, z
         QCOMPARE(later.effective("/work/target").share("weekly"), 25.0);
         readBudgetsJson(later, saved);
         QCOMPARE(later.effective("/work/target").share("weekly"), 40.0);
@@ -1067,14 +1067,11 @@ class AllotTests : public QObject {
 
     void refusesSelfMergesAndCycles() {
         Budgets budgets;
-        MergeRefusal why = MergeRefusal::None;
-        QVERIFY(!budgets.merge("/work/a", "/work/a", &why));
-        QVERIFY(why == MergeRefusal::Itself);
-        QVERIFY(budgets.merge("/work/a", "/work/b"));
-        QVERIFY(budgets.merge("/work/b", "/work/c"));
-        QVERIFY(!budgets.merge("/work/c", "/work/a", &why));
-        QVERIFY(why == MergeRefusal::Loop);
-        QVERIFY(!budgets.merge("/work/b", "/work/a", &why));
+        QCOMPARE(budgets.merge("/work/a", "/work/a"), std::optional<MergeRefusal>(MergeRefusal::Itself));
+        QVERIFY(!budgets.merge("/work/a", "/work/b").has_value());
+        QVERIFY(!budgets.merge("/work/b", "/work/c").has_value());
+        QCOMPARE(budgets.merge("/work/c", "/work/a"), std::optional<MergeRefusal>(MergeRefusal::Loop));
+        QCOMPARE(budgets.merge("/work/b", "/work/a"), std::optional<MergeRefusal>(MergeRefusal::Loop));
         QCOMPARE(budgets.merges().size(), 2);
         // A hand-edited loop is cut instead of hanging.
         readBudgetsJson(budgets, {{"merges", QJsonObject{{"/x", "/y"}, {"/y", "/x"}}}});
@@ -1838,7 +1835,7 @@ class AllotTests : public QObject {
         const double b = share(split, "/p/b");
         QVERIFY(a > 0 && b > a);
         for (int round = 0; round < 2; ++round) {
-            QVERIFY(budgets.merge("/p/b", "/p/a"));
+            QVERIFY(!budgets.merge("/p/b", "/p/a").has_value());
             // Usage while merged is the merged project's.
             const Report merged = reports.build(budgets);
             QVERIFY(qAbs(share(merged, "/p/a") - (a + b)) < 1e-9);
@@ -1923,8 +1920,8 @@ class AllotTests : public QObject {
         Budgets budgets;
         budgets.set("/work/old", Budget::of({{"weekly", 40}, {"session", 10}}));
         budgets.set("/work/older", Budget::of({{"weekly", 25}}));
-        QVERIFY(budgets.merge("/work/old", "/work/target"));
-        QVERIFY(budgets.merge("/work/older", "/work/target"));
+        QVERIFY(!budgets.merge("/work/old", "/work/target").has_value());
+        QVERIFY(!budgets.merge("/work/older", "/work/target").has_value());
 
         // The target has no budget: the first merged project's governs, its
         // explicit session share wins and its fable share follows its weekly.
@@ -2864,7 +2861,7 @@ class AllotTests : public QObject {
 
         // Merged projects are held by the budget that governs them, and a
         // default only where none does.
-        QVERIFY(budgets.merge("/p/b", "/p/a"));
+        QVERIFY(!budgets.merge("/p/b", "/p/a").has_value());
         r = w.reports.build(budgets);
         QVERIFY(!r.find("/p/a")->usage("fake.week").budgetDefault);
         budgets.unmerge("/p/b");
@@ -2956,17 +2953,17 @@ class AllotTests : public QObject {
         QVERIFY(budgets.isReserveUser("/p/old"));
         QVERIFY(!budgets.isReserveUser("/p/target"));
         // Merged into a target without the mark: the group is a reserve user.
-        QVERIFY(budgets.merge("/p/old", "/p/target"));
+        QVERIFY(!budgets.merge("/p/old", "/p/target").has_value());
         QVERIFY(budgets.isReserveUser("/p/target"));
         QVERIFY(budgets.isReserveUser("/p/old"));
         // The mark on the target holds the merged ones too.
         budgets.unmerge("/p/old");
         QVERIFY(!budgets.isReserveUser("/p/target"));
         budgets.setReserveUser("/p/target", true);
-        QVERIFY(budgets.merge("/p/other", "/p/target"));
+        QVERIFY(!budgets.merge("/p/other", "/p/target").has_value());
         QVERIFY(budgets.isReserveUser("/p/other"));
         // Taking the mark away from the group removes every mark that made it one.
-        QVERIFY(budgets.merge("/p/old", "/p/target"));
+        QVERIFY(!budgets.merge("/p/old", "/p/target").has_value());
         budgets.setReserveUser("/p/target", false);
         QVERIFY(!budgets.isReserveUser("/p/target"));
         QVERIFY(!budgets.isReserveUser("/p/old"));
