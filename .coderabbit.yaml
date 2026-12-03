@@ -77,11 +77,18 @@ reviews:
         std::map or std::set wherever order reaches output (report, JSON,
         CLI text, tests), never an iteration-order dependency on a hash.
         Nullable values are std::optional. Messages for a person are not
-        built here; Outcome carries a code and arguments. Planned, not
-        gated (do not demand): assertion density of at least 2 per
-        non-trivial function (lint:assertions only reports), a
-        -fno-exceptions -fno-rtti allot-core library, cognitive complexity
-        25.
+        built here; Outcome carries a code and arguments. Assertion density
+        (at least 2 ALLOT_EXPECT per non-trivial function, on average) is
+        gated by lint:assertions in lint, so a function that gains logic
+        needs its preconditions and invariants stated. For every new
+        ALLOT_EXPECT, ask whether outside data can trip it: trace each input
+        back to its source, and reject the assertion if any of it comes from
+        a transcript, a reading, a stored row or cached fit, a file, the
+        clock or the user (that is an Outcome at the edge; an assertion
+        aborts the daemon in release builds). Also reject a tautology, a
+        side effect, and a death test missing for a precondition a caller
+        can break. Planned, not gated (do not demand): a -fno-exceptions
+        -fno-rtti allot-core library, cognitive complexity 25.
     - path: "src/app/**"
       instructions: >-
         This is the core, held to docs/code-standards.md section 3.
@@ -122,11 +129,18 @@ reviews:
         std::map or std::set wherever order reaches output (report, JSON,
         CLI text, tests), never an iteration-order dependency on a hash.
         Nullable values are std::optional. Messages for a person are not
-        built here; Outcome carries a code and arguments. Planned, not
-        gated (do not demand): assertion density of at least 2 per
-        non-trivial function (lint:assertions only reports), a
-        -fno-exceptions -fno-rtti allot-core library, cognitive complexity
-        25.
+        built here; Outcome carries a code and arguments. Assertion density
+        (at least 2 ALLOT_EXPECT per non-trivial function, on average) is
+        gated by lint:assertions in lint, so a function that gains logic
+        needs its preconditions and invariants stated. For every new
+        ALLOT_EXPECT, ask whether outside data can trip it: trace each input
+        back to its source, and reject the assertion if any of it comes from
+        a transcript, a reading, a stored row or cached fit, a file, the
+        clock or the user (that is an Outcome at the edge; an assertion
+        aborts the daemon in release builds). Also reject a tautology, a
+        side effect, and a death test missing for a precondition a caller
+        can break. Planned, not gated (do not demand): a -fno-exceptions
+        -fno-rtti allot-core library, cognitive complexity 25.
     - path: "src/infra/**"
       instructions: >-
         These are the edges (docs/code-standards.md section 4). Qt types and

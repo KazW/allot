@@ -283,6 +283,17 @@ What an assertion is for, and what it is not:
   it aborts: `runForDeath` in `tests/death.h` returns whether the child
   aborted and what it wrote to stderr.
 
+Before adding an assertion, trace its inputs back to where they come from. A
+value from a transcript, a reading, a stored row or fit, a file, the clock or
+the user is outside data, however many functions it has passed through; it is
+validated at the edge or turned into an `Outcome`, never asserted. What may be
+asserted is what the program itself guarantees: an argument the caller builds
+from its own state (a size, an index, a provider's declared window), an
+invariant of a class or of the step before, and a postcondition of the
+function's own work (what it keeps, never loses or leaves unordered). When a
+precondition can be broken by a caller, the test that breaks it runs in a
+forked child (`runForDeath`).
+
 Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
 
 - Scope: function and member-function definitions in `src/domain` and
@@ -295,8 +306,8 @@ Density, counted by `lint:assertions` (`.mise/tasks/lint/assertions`):
 - The measure is the count of `ALLOT_EXPECT` uses in non-trivial functions
   divided by the number of non-trivial functions. The script prints per-file
   figures, the functions with none and the overall density. It fails below 2.0
-  only when `ALLOT_ASSERTIONS_GATE=1` is set; until the core reaches the
-  target it reports and exits 0, and it is not part of `mise run lint`.
+  and is part of `mise run lint`, so CI runs it; `ALLOT_ASSERTIONS_GATE=0`
+  only reports, to work towards the target on a branch.
 - The script reads function extents and uses from the compiler's AST
   (`clang-query` dumping every function definition in the core over the
   compilation database), not a regex, so the count follows the definitions.
@@ -521,10 +532,13 @@ lands. Every pull request that turns on a standard rule also updates
    complexity limits on for the core.
 3. Add `ALLOT_EXPECT`, `contract.h`, the death-test helper, and
    `lint:assertions`; add assertions function by function (by area, one or
-   two PRs) until the average reaches 2.0, then make the script fail CI. The
-   infrastructure is in; `lint:assertions` reports only, and the gate turns on
-   (`ALLOT_ASSERTIONS_GATE=1` in the task, the task in `lint`) once the core
-   reaches the target. Today's density is 0.00 over 88 functions.
+   two PRs) until the average reaches 2.0, then make the script fail CI. Done:
+   the core is at 2.4 over 88 functions, and the gate is on (`lint:assertions`
+   is part of `lint`). An assertion states what the function relies on of its
+   own callers or of its own state; what comes from outside (transcripts,
+   readings, files, the database, the clock, the user) is checked at the edge
+   or returns `Outcome`, and a reviewer asks of each new assertion whether
+   outside data can trip it.
 4. Add `lint:clazy` and `lint:cppcheck` to `mise run lint`, the CI image and
    CONTRIBUTING.md; fix or document what they find. Done: 5.3 lists the checks
    and what is left out.
