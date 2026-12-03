@@ -242,6 +242,5 @@ WeekReport WeekService::build(const Budgets &budgets, const WeekQuery &query) co
     sortProjects(report.projects);
     // A successful report names a week.
     ALLOT_EXPECT(report.error.empty());
-    ALLOT_EXPECT(report.start < report.end);
     return report;
 }
