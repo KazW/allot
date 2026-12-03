@@ -14,6 +14,7 @@
 #include "infra/config/budgetjson.h"
 #include "qtjson.h"
 #include "reportjson.h"
+#include "rulingtext.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -62,9 +63,9 @@ QString when(std::int64_t ms) {
 }
 
 // --account ID, or whoever this command runs as.
-QString accountArg(const AccountSource &accounts, const QStringList &args) {
+std::string accountArg(const AccountSource &accounts, const QStringList &args) {
     const qsizetype at = args.indexOf("--account");
-    return at >= 0 && at + 1 < args.size() ? args.value(at + 1) : toQt(accounts.commandLineAccount());
+    return at >= 0 && at + 1 < args.size() ? toStd(args.value(at + 1)) : accounts.commandLineAccount();
 }
 
 QString projectPath(const ProjectResolver &projects, const QString &directory) {
@@ -359,7 +360,7 @@ int status(const QStringList &args) {
     // A folder without usage is held to the default budget and the reserve too.
     ReportRequest request{accountArg(c.runtime.provider().accounts(), args)};
     if (!all && (c.budgets.defaultBudget().isSet() || c.budgets.reserve().isSet()))
-        request.directories = {projectPath(c.runtime.provider().projects(), directory)};
+        request.directories = {toStd(projectPath(c.runtime.provider().projects(), directory))};
     const Report r = c.runtime.reports().build(c.budgets, request);
     if (all) {
         if (json) {
@@ -619,7 +620,7 @@ int project(const QStringList &args) {
             return fail("The name can't be empty; use --clear to go back to the folder name", json);
         if (const BudgetEdit edit = runtime.budgets().rename(toStd(dir), toStd(name)); !edit.ok())
             return fail(budgetErrorText(edit.error), json);
-        const QString shown = name.isEmpty() ? runtime.names().displayName(dir) : name;
+        const QString shown = name.isEmpty() ? toQt(runtime.names().displayName(toStd(dir))) : name;
         if (json)
             printJson({{"ok", true},
                        {"project", dir},
@@ -705,14 +706,15 @@ int scan(const QStringList &args) {
 // Leave-one-out against every long rise of the official percentage: each
 // window from its start to a "you've hit your limit" message, and the
 // current window from its start to now.
-int calibrationCheck(const ProviderInfo &provider, const ReportService &reports, const QString &account, bool json) {
+int calibrationCheck(const ProviderInfo &provider, const ReportService &reports, const std::string &account,
+                     bool json) {
     QJsonArray windows;
     for (const WindowSpec &window : provider.windows) {
         const CalibrationData data = reports.calibrationData(account, window);
         const auto checks =
             Calibration::crossValidate(window, provider.prices, data.readings, data.samples, {1.0, 1.0});
         QJsonArray rows;
-        if (!json && !checks.isEmpty())
+        if (!json && !checks.empty())
             out() << toQt(window.label) << "\n";
         for (const auto &c : checks) {
             const QString from = QDateTime::fromMSecsSinceEpoch(c.step.from).toString("MMM d HH:mm");
@@ -736,7 +738,7 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
         windows.append(QJsonObject{{"window", toQt(window.id)}, {"checks", rows}});
     }
     if (json)
-        printJson({{"account", account}, {"windows", windows}});
+        printJson({{"account", toQt(account)}, {"windows", windows}});
     else
         out() << Qt::flush;
     return 0;
@@ -770,7 +772,7 @@ int calibration(const QStringList &args) {
     if (!c.runtime.budgets().load(c.budgets).ok())
         c.budgets = Budgets();
     c.runtime.sync().importReadings();
-    const QString account = accountArg(c.runtime.provider().accounts(), args);
+    const std::string account = accountArg(c.runtime.provider().accounts(), args);
     if (args.contains("--check"))
         return calibrationCheck(c.runtime.info(), c.runtime.reports(), account, args.contains("--json"));
     const Report r = c.runtime.reports().build(c.budgets, {account, true});
@@ -865,15 +867,15 @@ int hook() {
         return 0;
     const ProjectUsage *p = &*session->project;
 
-    const QVector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
-    const QString blocked = BudgetRules::sentence(*p, rulings, true);
+    const std::vector<Ruling> rulings = BudgetRules::judge(runtime.info(), session->report, *p);
+    const QString blocked = rulingSentence(*p, rulings, true);
     if (!blocked.isEmpty()) {
         out() << QJsonDocument(QJsonObject{{"decision", "block"}, {"reason", "allot: " + blocked}})
                      .toJson(QJsonDocument::Compact)
               << Qt::endl;
         return 0;
     }
-    const QString near = BudgetRules::sentence(*p, rulings, false);
+    const QString near = rulingSentence(*p, rulings, false);
     if (!near.isEmpty()) {
         const QString context = QStringLiteral("allot: %1. Prefer the cheaper approach and tell the user before "
                                                "large work.")

@@ -122,10 +122,10 @@ void Backend::refresh() {
         if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
             return {{"error", toQt(loaded.error)}};
         if (weekIndex < 0) {
-            const WeekReport past = runtime.weeks().build(budgets, {selected, {weekIndex, 0}});
+            const WeekReport past = runtime.weeks().build(budgets, {toStd(selected), {weekIndex, 0}});
             return past.ok() ? QJsonObject{{"past", weekReportJson(past)}} : QJsonObject{{"error", toQt(past.error)}};
         }
-        return reportJson(runtime.reports().build(budgets, {selected}));
+        return reportJson(runtime.reports().build(budgets, {toStd(selected)}));
     }));
     refreshIntegration();
 }

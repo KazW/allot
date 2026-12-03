@@ -1,11 +1,11 @@
 #include "infra/notify/notifysend.h"
 
-#include "qtstd.h"
+#include "infra/notify/notificationtext.h"
 
 #include <QProcess>
 
 void NotifySend::notify(const Notification &notification) {
-    QProcess::startDetached("notify-send",
-                            {"-a", "allot", "-i", "allot", "-u", notification.critical ? "critical" : "normal",
-                             toQt(notification.title), toQt(notification.body)});
+    const NotificationText text = notificationText(notification);
+    QProcess::startDetached("notify-send", {"-a", "allot", "-i", "allot", "-u",
+                                            notification.critical() ? "critical" : "normal", text.title, text.body});
 }

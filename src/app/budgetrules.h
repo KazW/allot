@@ -3,27 +3,29 @@
 #include "domain/provider.h"
 #include "domain/report.h"
 
-#include <QString>
-#include <QVector>
+#include <cstdint>
+#include <string>
+#include <vector>
 
-// Which rule holds a project in a window, and what to say about it: what the
-// hook tells the agent, and what the MCP server and the status line report.
-// The decisions are the report's (WindowUsage::state, the reserve); this
-// words them.
+// Which rule holds a project in a window, as facts. The decisions are the
+// report's (WindowUsage::state, the reserve); the edge words them (what the
+// hook tells the agent, and what the MCP server and the status line report:
+// see rulingtext.h).
 struct Ruling {
-    QString rule;          // "own" budget, "default" budget, or "reserve"
-    QString window;        // the window id
-    bool blocked = false;  // over (or the reserve reached); otherwise near
-    QString measure;       // "~22.0% of the plan's weekly limit used, budget 15.0%"
-    QString advice;        // how to change the rule
+    enum class Rule : std::uint8_t { Own, Default, Reserve };
+    Rule rule = Rule::Own;  // own budget, default budget, or the plan's reserve
+    std::string window;     // the window id
+    bool blocked = false;   // over (or the reserve reached); otherwise near
+    std::string project;    // the project's path
+    std::string limitName;  // what the provider calls the window's limit
+    double used = 0;        // percent of the plan used: the project's, or for the reserve the plan's
+    double limit = 0;       // the budget, or for the reserve the part held back
+    std::string flag;       // the window whose number changes the rule: the primary one when this follows it
 };
 
 class BudgetRules {
   public:
     // Every window where the project is near or over a limit, in the
     // provider's order; a window can name two rules (a budget and the reserve).
-    static QVector<Ruling> judge(const ProviderInfo &provider, const Report &report, const ProjectUsage &project);
-    // One sentence for the agent: blocked rulings when there are any (those
-    // are what stops the prompt), else the near ones. Empty when none.
-    static QString sentence(const ProjectUsage &project, const QVector<Ruling> &rulings, bool blocked);
+    static std::vector<Ruling> judge(const ProviderInfo &provider, const Report &report, const ProjectUsage &project);
 };

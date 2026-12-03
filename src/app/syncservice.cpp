@@ -1,7 +1,6 @@
 #include "app/syncservice.h"
-#include "qtstd.h"
-
 #include <cstdint>
+#include <string>
 
 UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.projectFolders(m_provider.info().id)}; }
 
@@ -27,13 +26,13 @@ ScanResult SyncService::refresh(const ScanProgress &progress) {
     return result;
 }
 
-void SyncService::scanUnit(const QString &unit) {
+void SyncService::scanUnit(const std::string &unit) {
     UsageCursor at = cursor();
-    m_provider.usage().scanUnit(toStd(unit), at, sink());
+    m_provider.usage().scanUnit(unit, at, sink());
 }
 
 int SyncService::importReadings() {
-    return m_readings.import(m_provider.plan(), toQt(m_provider.accounts().accounts().primary()));
+    return m_readings.import(m_provider.plan(), m_provider.accounts().accounts().primary());
 }
 
 int SyncService::importReadingsChangedSince(std::int64_t &seen) {

@@ -1,27 +1,27 @@
 #include "app/sessionservice.h"
-#include "qtstd.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cstdint>
 
-void SessionService::recordSession(const SessionEvent &event, const QString &account) {
-    if (event.session.empty() || account.isEmpty())
+void SessionService::recordSession(const SessionEvent &event, const std::string &account) {
+    if (event.session.empty() || account.empty())
         return;
-    m_store.recordSession({event.session, toStd(account), m_clock.now(), m_provider.info().id});
+    m_store.recordSession({event.session, account, m_clock.now(), m_provider.info().id});
 }
 
-SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const QString &account) const {
+SessionView SessionService::view(const SessionEvent &event, const Budgets &budgets, const std::string &account) const {
     SessionView result;
-    QStringList directories;
-    directories.reserve(static_cast<qsizetype>(event.directories.size()));
-    for (const std::string &directory : event.directories)
-        directories << toQt(m_provider.projects().canonical(directory));
+    std::vector<std::string> directories;
+    directories.reserve(event.directories.size());
+    std::transform(event.directories.cbegin(), event.directories.cend(), std::back_inserter(directories),
+                   [this](const std::string &directory) { return m_provider.projects().canonical(directory); });
     // The transcript's folder names the project exactly; the working
     // directories are the fallback.
     const auto locate = [&] {
-        for (const QString &directory : std::as_const(directories))
+        for (const std::string &directory : directories)
             if (!result.project)
-                if (const ProjectUsage *p = result.report.find(toStd(directory)))
+                if (const ProjectUsage *p = result.report.find(directory))
                     result.project = *p;
     };
     result.report = m_reports.build(budgets, {account});
@@ -29,8 +29,8 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
     // A folder with no usage yet is a project too, held to the default
     // budget and the reserve from its first prompt.
     const bool held = budgets.defaultBudget().isSet() || budgets.reserve().isSet();
-    if (held && !result.project && !directories.isEmpty()) {
-        result.report = m_reports.build(budgets, {account, false, {directories.first()}});
+    if (held && !result.project && !directories.empty()) {
+        result.report = m_reports.build(budgets, {account, false, {directories.front()}});
         locate();
     }
     return result;
@@ -38,11 +38,11 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
 
 SessionView SessionService::statusLine(const SessionEvent &event) {
     if (!event.transcript.empty())
-        m_sync.scanUnit(toQt(event.transcript));
+        m_sync.scanUnit(event.transcript);
 
     // The status line runs in the session's environment, so this is
     // the account whose plan the numbers describe.
-    const QString account = toQt(m_provider.accounts().currentAccount());
+    const std::string account = m_provider.accounts().currentAccount();
     const std::int64_t now = m_clock.now();
     recordSession(event, account);
     // The numbers are the headers of this session's last response, so they
@@ -52,7 +52,7 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     std::vector<Reading> readings = event.readings;
     for (auto &reading : readings) {
         reading.ts = spoke > 0 ? std::min(spoke, now) : now;
-        reading.account = toStd(account);
+        reading.account = account;
     }
     m_readings.record(readings);
 
@@ -65,12 +65,12 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
 
 std::optional<SessionView> SessionService::promptSubmitted(const SessionEvent &event) {
     if (!event.transcript.empty())
-        m_sync.scanUnit(toQt(event.transcript));
+        m_sync.scanUnit(event.transcript);
     Budgets budgets;
     if (!m_budgets.load(budgets).ok())
         return std::nullopt;
     // Budgets are held against the plan of the account this session runs as.
-    const QString account = toQt(m_provider.accounts().currentAccount());
+    const std::string account = m_provider.accounts().currentAccount();
     recordSession(event, account);
     return view(event, budgets, account);
 }

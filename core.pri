@@ -52,6 +52,7 @@ HEADERS += \
     $$PWD/src/app/notificationservice.h \
     $$PWD/src/domain/notifier.h \
     $$PWD/src/infra/notify/notifysend.h \
+    $$PWD/src/infra/notify/notificationtext.h \
     $$PWD/src/domain/usage_source.h \
     $$PWD/src/domain/clock.h \
     $$PWD/src/domain/plan_source.h \
@@ -73,6 +74,7 @@ HEADERS += \
     $$PWD/src/qtstd.h \
     $$PWD/src/qtjson.h \
     $$PWD/src/budgettext.h \
+    $$PWD/src/rulingtext.h \
     $$PWD/src/reportjson.h \
     $$PWD/src/infra/claude/readings.h \
     $$PWD/src/infra/claude/setup.h \
@@ -110,6 +112,7 @@ SOURCES += \
     $$PWD/src/app/projectnames.cpp \
     $$PWD/src/app/notificationservice.cpp \
     $$PWD/src/infra/notify/notifysend.cpp \
+    $$PWD/src/infra/notify/notificationtext.cpp \
     $$PWD/src/infra/time.cpp \
     $$PWD/src/infra/system/clock.cpp \
     $$PWD/src/infra/system/zone.cpp \
@@ -119,6 +122,7 @@ SOURCES += \
     $$PWD/src/infra/claude/paths.cpp \
     $$PWD/src/domain/integration.cpp \
     $$PWD/src/reportjson.cpp \
+    $$PWD/src/rulingtext.cpp \
     $$PWD/src/runtime.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \

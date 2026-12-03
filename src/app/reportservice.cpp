@@ -3,11 +3,8 @@
 #include "app/attribution.h"
 #include "domain/contract.h"
 #include "domain/window.h"
-#include "qtstd.h"
 
 #include <string_view>
-#include <QJsonDocument>
-#include <QSet>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -30,54 +27,63 @@ void reportShareFailure(bool saving) {
 
 struct Row {
     std::int64_t ts = 0;
-    QString origin, project, family, model;  // origin: the project before any merge
+    std::string origin, project, family, model;  // origin: the project before any merge
     Tokens tokens;
     double units = 0;
-    QString session;
+    std::string session;
 };
 
 // Whose usage is wanted: one account's, of one provider.
 struct AccountScope {
     AccountScope() = delete;  // an aggregate, filled by brace initialisation (C++17)
-    const QString &provider;
-    const QString &account;
+    const std::string &provider;
+    const std::string &account;
     const Attribution &attribution;
 };
 
-QVector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
-                      const Budgets *budgets = nullptr) {
-    QVector<Row> rows;
-    for (const Message &m : reader.messages(toStd(scope.provider), since)) {
-        Row r{m.ts, toQt(m.project), toQt(m.project), toQt(m.family), toQt(m.model), m.tokens, 0, toQt(m.session)};
+std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
+                          const Budgets *budgets = nullptr) {
+    std::vector<Row> rows;
+    const auto messages = reader.messages(scope.provider, since);
+    rows.reserve(messages.size());
+    for (const Message &m : messages) {
+        Row r{m.ts,
+              m.project,
+              m.project,
+              m.family.value_or(""),
+              m.model.value_or(""),
+              m.tokens,
+              0,
+              m.session.value_or("")};
         if (scope.attribution.account(r.session, r.ts) != scope.account)
             continue;
         if (budgets)
-            r.project = toQt(budgets->resolve(toStd(r.project)));
+            r.project = budgets->resolve(r.project);
         r.units = r.tokens.units();
-        rows.append(r);
+        rows.push_back(r);
     }
     return rows;
 }
 
-QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const QString &window,
-                              std::int64_t since) {
-    QVector<Reading> kept;
+std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const std::string &window,
+                                  std::int64_t since) {
+    std::vector<Reading> kept;
     ReadingQuery query;
-    query.provider = toStd(scope.provider);
-    query.window = toStd(window);
+    query.provider = scope.provider;
+    query.window = window;
     query.since = since;
     const auto rList = reader.readings(query);
-    kept.reserve(static_cast<qsizetype>(rList.size()));
+    kept.reserve(rList.size());
     for (const Reading &r : rList) {
         // A limit message belongs to the account whose schedule its reset
         // matches, whoever the session was before.
-        QString owner = toQt(r.account);
-        if (owner.isEmpty() && r.source == Sources::LimitHit)
+        std::string owner = r.account;
+        if (owner.empty() && r.source == Sources::LimitHit)
             owner = scope.attribution.owner(r.resetsAt);
-        if (owner.isEmpty())
-            owner = scope.attribution.account(toQt(r.session), r.ts);
+        if (owner.empty())
+            owner = scope.attribution.account(r.session, r.ts);
         if (owner == scope.account)
-            kept.append(r);
+            kept.push_back(r);
     }
     return kept;
 }
@@ -85,35 +91,35 @@ QVector<Reading> loadReadings(const UsageReader &reader, const AccountScope &sco
 // What a window's fit is made from.
 struct FitInputs {
     FitInputs() = delete;  // an aggregate, filled by brace initialisation (C++17)
-    const QString &provider;
-    const QString &account;
+    const std::string &provider;
+    const std::string &account;
     const WindowSpec &window;
     const Prices &prices;
-    const QVector<Reading> &readings;
-    const QVector<Row> &rows;
+    const std::vector<Reading> &readings;
+    const std::vector<Row> &rows;
 };
 
 Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit) {
-    const QString &provider = in.provider;
-    const QString &account = in.account;
+    const std::string &provider = in.provider;
+    const std::string &account = in.account;
     const WindowSpec &window = in.window;
-    const QVector<Row> &rows = in.rows;
-    const CachedFit cached = cache.load(toStd(provider), toStd(account), window.id);
+    const std::vector<Row> &rows = in.rows;
+    const CachedFit cached = cache.load(provider, account, window.id);
     if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty())
         return cached.fit;
-    QVector<Sample> samples;
+    std::vector<Sample> samples;
     samples.reserve(rows.size());
     for (const auto &r : rows)
-        if (window.counts(toStd(r.family)))
-            samples.append({r.ts, toStd(r.family), r.units});
+        if (window.counts(r.family))
+            samples.push_back({r.ts, r.family, r.units});
     const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
-    cache.save(toStd(provider), toStd(account), window.id, {fit, now});
+    cache.save(provider, account, window.id, {fit, now});
     return fit;
 }
 
 // The newest reading, whatever level the current one is taken from.
-Reading newestReading(const QVector<Reading> &readings) {
-    Reading last = readings.first();
+Reading newestReading(const std::vector<Reading> &readings) {
+    Reading last = readings.front();
     for (const Reading &r : readings)
         if (r.ts >= last.ts)
             last = r;
@@ -122,7 +128,7 @@ Reading newestReading(const QVector<Reading> &readings) {
 
 // The current level is the highest reading of the latest window, from when it
 // was first reached: a session's status line can repeat an older, lower header.
-Reading currentLevel(const QVector<Reading> &readings, Reading last) {
+Reading currentLevel(const std::vector<Reading> &readings, Reading last) {
     for (const Reading &r : readings) {
         if (std::llabs(r.resetsAt - last.resetsAt) > 2LL * 3600 * 1000)
             continue;
@@ -136,7 +142,7 @@ Reading currentLevel(const QVector<Reading> &readings, Reading last) {
 // was first reached: what was used since then is already in a reading that
 // still shows it, so adding it again would count it twice. Sources round
 // differently, so a reading within a point below the level agrees.
-std::int64_t confirmedTime(const QVector<Reading> &readings, const Reading &last) {
+std::int64_t confirmedTime(const std::vector<Reading> &readings, const Reading &last) {
     std::int64_t confirmedAt = last.ts;
     for (const Reading &r : readings)
         if (std::llabs(r.resetsAt - last.resetsAt) <= 2LL * 3600 * 1000 && r.percent >= last.percent - 1.0)
@@ -144,10 +150,10 @@ std::int64_t confirmedTime(const QVector<Reading> &readings, const Reading &last
     return confirmedAt;
 }
 
-void fillWindow(WindowState &w, const QVector<Reading> &readings, std::int64_t now) {
+void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64_t now) {
     const std::int64_t length = w.spec.length;
     w.start = now - length;
-    if (readings.isEmpty())
+    if (readings.empty())
         return;
     const Reading newest = newestReading(readings);
     w.lastSeenAt = newest.ts;
@@ -304,11 +310,12 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
 // now began with the first response after the last window's reset (or, when
 // that window has run out too, with the first one after its end), and no
 // response before that counts.
-std::int64_t startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, std::int64_t since, std::int64_t now) {
-    QVector<std::int64_t> times;
+std::int64_t startOfUseWindow(const std::vector<Row> &rows, const WindowSpec &spec, std::int64_t since,
+                              std::int64_t now) {
+    std::vector<std::int64_t> times;
     for (const auto &r : rows)
-        if (r.ts >= since && r.ts <= now && spec.counts(toStd(r.family)))
-            times.append(r.ts);
+        if (r.ts >= since && r.ts <= now && spec.counts(r.family))
+            times.push_back(r.ts);
     std::sort(times.begin(), times.end());
     std::int64_t start = since;
     std::int64_t end = 0;  // 0: no window has started since the reset
@@ -322,23 +329,22 @@ std::int64_t startOfUseWindow(const QVector<Row> &rows, const WindowSpec &spec, 
 }
 }
 
-CalibrationData ReportService::calibrationData(const QString &account, const WindowSpec &window) const {
+CalibrationData ReportService::calibrationData(const std::string &account, const WindowSpec &window) const {
     const std::int64_t now = m_clock.now();
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t since = now - (30LL * 24 * 3600 * 1000);
     CalibrationData data;
-    const QString provider = toQt(m_provider.info().id);
+    const std::string provider = m_provider.info().id;
     const AccountScope scope{provider, account, attribution};
-    data.readings = loadReadings(m_reader, scope, toQt(window.id), since);
-    const auto rows = loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000));
-    for (const Row &r : rows)
-        if (window.counts(toStd(r.family)))
-            data.samples.append({r.ts, toStd(r.family), r.units});
+    data.readings = loadReadings(m_reader, scope, window.id, since);
+    for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
+        if (window.counts(r.family))
+            data.samples.push_back({r.ts, r.family, r.units});
     return data;
 }
 
 namespace {
-using Projects = QHash<QString, ProjectUsage>;
+using Projects = std::map<std::string, ProjectUsage>;
 
 // What one build reads from, so the steps below share it without long
 // parameter lists.
@@ -350,9 +356,9 @@ struct BuildContext {
     const Budgets &budgets;
     const ReportRequest &request;
     const Attribution &attribution;
-    const QVector<Row> *rows = nullptr;
-    QString account;
-    QString primaryId;
+    const std::vector<Row> *rows = nullptr;
+    std::string account;
+    std::string primaryId;
     std::int64_t now = 0;
 };
 
@@ -370,9 +376,9 @@ struct Tally {
 Report startReport(const BuildContext &ctx) {
     Report report;
     report.now = ctx.now;
-    report.account = ctx.provider.accounts().accounts().get(toStd(ctx.account));
+    report.account = ctx.provider.accounts().accounts().get(ctx.account);
     if (report.account.id.empty())
-        report.account = {toStd(ctx.account), toStd(ctx.account), {}, {}, false};
+        report.account = {ctx.account, ctx.account, {}, {}, false};
     // The primary window is decided once, with the provider's fallback to its
     // first window, and the report's windows say so: everything downstream
     // reads spec.primary and agrees with Report::primary().
@@ -388,9 +394,9 @@ Report startReport(const BuildContext &ctx) {
 void addTotals(const BuildContext &ctx, Projects &projects) {
     for (const ProjectTotal &t : ctx.reader.projectTotals(ctx.provider.info().id)) {
         // A merged project's history counts under the project it was merged into.
-        const QString path = toQt(ctx.budgets.resolve(t.project));
+        const std::string path = ctx.budgets.resolve(t.project);
         ProjectUsage &p = projects[path];
-        p.path = toStd(path);
+        p.path = path;
         p.total += t.tokens;
         p.lastActive = std::max(p.lastActive, t.lastActive);
     }
@@ -407,26 +413,29 @@ void addKnownProjects(const Budgets &budgets, Projects &projects) {
     for (const auto &[project, budget] : budgets.all())
         known.push_back(project);
     for (const std::string &path : known) {
-        const QString root = toQt(budgets.resolve(path));
-        if (!projects.contains(root))
-            projects[root].path = toStd(root);
+        const std::string root = budgets.resolve(path);
+        projects[root].path = root;
     }
 }
 
 // A folder allot has no project for yet is one of its own, as long as no
 // known project (or merged path) contains it.
 void addDirectories(const BuildContext &ctx, Projects &projects) {
-    for (const QString &directory : ctx.request.directories) {
-        const auto covers = [&](const QString &path) { return directory == path || directory.startsWith(path + "/"); };
-        QStringList merged;
-        merged.reserve(static_cast<qsizetype>(ctx.budgets.merges().size()));
+    for (const std::string &directory : ctx.request.directories) {
+        const auto covers = [&](const std::string &path) {
+            return directory == path
+                   || (directory.size() > path.size() && directory.compare(0, path.size(), path) == 0
+                       && directory[path.size()] == '/');
+        };
+        std::vector<std::string> merged;
+        merged.reserve(ctx.budgets.merges().size());
         for (const auto &[from, into] : ctx.budgets.merges())
-            merged << toQt(from);
+            merged.push_back(from);
         const bool inside =
-            std::any_of(projects.begin(), projects.end(), [&](const ProjectUsage &p) { return covers(toQt(p.path)); })
+            std::any_of(projects.begin(), projects.end(), [&](const auto &entry) { return covers(entry.second.path); })
             || std::any_of(merged.begin(), merged.end(), covers);
         if (!inside)
-            projects[directory].path = toStd(directory);
+            projects[directory].path = directory;
     }
 }
 
@@ -435,28 +444,27 @@ Projects collectProjects(const BuildContext &ctx) {
     addTotals(ctx, projects);
     addKnownProjects(ctx.budgets, projects);
     addDirectories(ctx, projects);
-    for (auto it = projects.begin(); it != projects.end(); ++it) {
-        const std::string path = toStd(it.key());
-        it->reserveUser = ctx.budgets.isReserveUser(path);
-        it->renamed = !ctx.budgets.name(path).empty();
-        it->name = it->renamed ? ctx.budgets.name(path) : toStd(ctx.names.displayName(it.key()));
-        it->merged = ctx.budgets.mergedInto(path);
+    for (auto &[path, project] : projects) {
+        project.reserveUser = ctx.budgets.isReserveUser(path);
+        project.renamed = !ctx.budgets.name(path).empty();
+        project.name = project.renamed ? ctx.budgets.name(path) : ctx.names.displayName(path);
+        project.merged = ctx.budgets.mergedInto(path);
     }
     return projects;
 }
 
 // Fits the window and reads its state off the readings.
-void readWindow(const BuildContext &ctx, WindowState &w, const QVector<Reading> &readings) {
-    const QString provider = toQt(ctx.provider.info().id);
+void readWindow(const BuildContext &ctx, WindowState &w, const std::vector<Reading> &readings) {
+    const std::string provider = ctx.provider.info().id;
     w.fit = cachedFit(ctx.cache, {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows},
                       ctx.now, ctx.request.refit);
     fillWindow(w, readings, ctx.now);
-    if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty())
+    if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.empty())
         w.start = startOfUseWindow(*ctx.rows, w.spec, w.start, ctx.now);
     // A window worked out from its first response still resets a length
     // later; alerts are told apart by that time, so each one gets its own.
     // It stays unknown: no reading says so.
-    if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.isEmpty() && w.start <= ctx.now) {
+    if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.empty() && w.start <= ctx.now) {
         w.resetsAt = w.start + w.spec.length;
         // Running now, on an account that read the window lately: one
         // that dropped it has only old readings, and no window runs.
@@ -472,28 +480,28 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
     // between sources, so count units from that same boundary.
     const bool trackable = w.resetsAt > 0;
     if (trackable)
-        t.before = ctx.cache.loadShares(ctx.provider.info().id, toStd(ctx.account), w.spec.id);
+        t.before = ctx.cache.loadShares(ctx.provider.info().id, ctx.account, w.spec.id);
     if (t.before.failed)
         reportShareFailure(false);
     const std::int64_t unitsFrom =
         t.before.start > 0 && std::llabs(t.before.start - w.start) <= 2LL * 3600 * 1000 ? t.before.start : w.start;
     for (const auto &r : *ctx.rows) {
-        if (r.ts > ctx.now || !w.spec.counts(toStd(r.family)))
+        if (r.ts > ctx.now || !w.spec.counts(r.family))
             continue;
         if (r.ts >= unitsFrom)
-            t.units[toStd(r.origin)][toStd(r.family)] += r.units;
+            t.units[r.origin][r.family] += r.units;
         if (r.ts < w.start)
             continue;
-        const double pct = w.fit.percentFor(toStd(r.family), r.units, ctx.provider.info().prices);
-        t.estimate[toStd(r.project)] += pct;
-        t.original[toStd(r.origin)] += pct;
+        const double pct = w.fit.percentFor(r.family, r.units, ctx.provider.info().prices);
+        t.estimate[r.project] += pct;
+        t.original[r.origin] += pct;
         t.local += pct;
         if (r.ts > w.readingAt)
             t.sinceReading += pct;
         ProjectUsage &p = projects[r.project];
         p.windows[w.spec.id].tokens += r.tokens;
         if (w.spec.primary)
-            p.primaryByModel[toStd(r.model)] += r.tokens;
+            p.primaryByModel[r.model] += r.tokens;
     }
     return t;
 }
@@ -534,7 +542,7 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
     // will see.
     if (!(held == t.before)) {
         const WindowShares saved =
-            ctx.cache.saveShares(ctx.provider.info().id, toStd(ctx.account), w.spec.id, held, w.known ? w.current : -1);
+            ctx.cache.saveShares(ctx.provider.info().id, ctx.account, w.spec.id, held, w.known ? w.current : -1);
         if (saved.failed)
             reportShareFailure(true);
         else
@@ -547,27 +555,27 @@ WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, con
 // account has the window, like a followed share.
 void applyReserve(const BuildContext &ctx, WindowState &w) {
     const Budget reserve = ctx.budgets.reserve();
-    const std::string primary = toStd(ctx.primaryId);
+    const std::string primary = ctx.primaryId;
     w.reserve = reserve.effective(w.spec.id, primary);
     if (reserve.follows(w.spec.id, primary)) {
         if (w.available())
-            w.reserveFollows = toStd(ctx.primaryId);
+            w.reserveFollows = ctx.primaryId;
         else
             w.reserve = -1;
     }
 }
 
 // Each project's budget in the window.
-void applyBudget(const BuildContext &ctx, const WindowState &w, const QString &path, WindowUsage &u) {
-    const Budgets::Applied applied = ctx.budgets.applied(toStd(path));
+void applyBudget(const BuildContext &ctx, const WindowState &w, const std::string &path, WindowUsage &u) {
+    const Budgets::Applied applied = ctx.budgets.applied(path);
     u.budgetDefault = applied.byDefault;
     const Budget b = applied.budget;
-    const std::string primary = toStd(ctx.primaryId);
+    const std::string primary = ctx.primaryId;
     u.budget = b.effective(w.spec.id, primary);
     if (b.follows(w.spec.id, primary)) {
         // A followed share holds only where the account has the window.
         if (w.available())
-            u.budgetFollows = toStd(ctx.primaryId);
+            u.budgetFollows = ctx.primaryId;
         else
             u.budget = -1;
     }
@@ -599,24 +607,23 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     const double scale = d.scale;
     const std::string_view reserveState = w.reserveState();
     double given = 0;
-    for (auto it = projects.begin(); it != projects.end(); ++it) {
-        WindowUsage &u = it->windows[w.spec.id];
-        u.percent = held ? heldPercent(ctx.budgets, *held, toStd(it.key()))
-                         : (scale < 0 ? -1 : valueOf(t.estimate, toStd(it.key())) * scale);
-        if (!it->reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
+    for (auto &[path, project] : projects) {
+        WindowUsage &u = project.windows[w.spec.id];
+        u.percent = held ? heldPercent(ctx.budgets, *held, path) : (scale < 0 ? -1 : valueOf(t.estimate, path) * scale);
+        if (!project.reserveUser && (reserveState == "ok" || reserveState == "near" || reserveState == "reached")) {
             u.reserve = reserveState == "ok" ? std::string() : std::string(reserveState);
             u.reserveRoom = std::max(0.0, w.reserveLine() - w.current);
         }
         given += std::max(0.0, u.percent);
-        applyBudget(ctx, w, it.key(), u);
+        applyBudget(ctx, w, path, u);
     }
     return given;
 }
 
 void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
-    const QString provider = toQt(ctx.provider.info().id);
-    const QVector<Reading> readings = loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution},
-                                                   toQt(w.spec.id), ctx.now - (30LL * 24 * 3600 * 1000));
+    const std::string provider = ctx.provider.info().id;
+    const std::vector<Reading> readings = loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec.id,
+                                                       ctx.now - (30LL * 24 * 3600 * 1000));
     readWindow(ctx, w, readings);
     const Tally tally = tallyWindow(ctx, w, projects);
     const double scale = scaleWindow(w, tally);
@@ -653,15 +660,15 @@ void sortProjects(Report &report, const std::string &primary) {
 
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
     const std::int64_t now = m_clock.now();
-    const QString account = request.account.isEmpty() ? toQt(m_provider.accounts().currentAccount()) : request.account;
+    const std::string account = request.account.empty() ? m_provider.accounts().currentAccount() : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     // A month of this account's responses covers the current windows and
     // the history the calibration learns from (limit hits included).
-    const QString provider = toQt(m_provider.info().id);
-    const QVector<Row> rows =
+    const std::string provider = m_provider.info().id;
+    const std::vector<Row> rows =
         loadRows(m_reader, {provider, account, attribution}, now - (31LL * 24 * 3600 * 1000), &budgets);
     const BuildContext ctx{m_provider, m_reader,    m_cache, m_names, budgets,
-                           request,    attribution, &rows,   account, toQt(m_provider.info().primary().id),
+                           request,    attribution, &rows,   account, m_provider.info().primary().id,
                            now};
     Report report = startReport(ctx);
     Projects projects = collectProjects(ctx);
@@ -671,8 +678,8 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
         report.merges.insert_or_assign(from, budgets.resolve(from));
     for (WindowState &window : report.windows)
         buildWindow(ctx, window, projects);
-    for (const ProjectUsage &project : std::as_const(projects))
+    for (const auto &[path, project] : projects)
         report.projects.push_back(project);
-    sortProjects(report, toStd(ctx.primaryId));
+    sortProjects(report, ctx.primaryId);
     return report;
 }

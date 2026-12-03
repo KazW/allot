@@ -4,9 +4,7 @@
 #include "domain/plan_source.h"
 #include "domain/usage_store.h"
 
-#include <QString>
 #include <string>
-#include <QVector>
 #include <utility>
 #include <vector>
 
@@ -21,7 +19,7 @@ class ReadingService {
     // store. Returns how many were stored.
     int record(const std::vector<Reading> &readings);
     // Records whatever a source holds now.
-    int import(const PlanSource &source, const QString &primary);
+    int import(const PlanSource &source, const std::string &primary);
 
   private:
     UsageStore &m_store;

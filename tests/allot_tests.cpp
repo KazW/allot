@@ -22,6 +22,7 @@
 #include "app/notificationservice.h"
 #include "app/projectnames.h"
 #include "app/readingservice.h"
+#include "infra/time.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
@@ -43,7 +44,9 @@
 #include "infra/system/zone.h"
 #include "infra/config/budgetjson.h"
 #include "budgettext.h"
+#include "infra/notify/notificationtext.h"
 #include "qtjson.h"
+#include "rulingtext.h"
 #include "qtstd.h"
 #include "reportjson.h"
 #include "infra/workspace/gitworkspace.h"
@@ -324,10 +327,10 @@ class AllotTests : public QObject {
     }
 
     void nnlsSolvesAndStaysNonNegative() {
-        const QVector<double> x = Calibration::nnls({{1, 0}, {0, 1}, {1, 1}}, {2, 3, 5});
+        const std::vector<double> x = Calibration::nnls({{1, 0}, {0, 1}, {1, 1}}, {2, 3, 5});
         QVERIFY(qAbs(x[0] - 2) < 1e-6);
         QVERIFY(qAbs(x[1] - 3) < 1e-6);
-        const QVector<double> clamped = Calibration::nnls({{1}, {1}}, {-1, -2});
+        const std::vector<double> clamped = Calibration::nnls({{1}, {1}}, {-1, -2});
         QCOMPARE(clamped[0], 0.0);
     }
 
@@ -336,8 +339,8 @@ class AllotTests : public QObject {
     // a step inflated by usage from elsewhere must be dropped rather than
     // bend the fit.
     void calibrationRecoversTheScale() {
-        QVector<Sample> samples;
-        QVector<Reading> readings;
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
         samples.reserve(40);
         readings.reserve(20);
         double percent = 0;
@@ -346,11 +349,11 @@ class AllotTests : public QObject {
         for (int step = 0; step < 20; ++step) {
             const double opus = 300000 + (50000.0 * (step % 4));
             const double sonnet = 200000 + (90000.0 * (step % 3));
-            samples.append({t + (Hour / 4), "opus", opus});
-            samples.append({t + (Hour / 2), "sonnet", sonnet});
+            samples.push_back({t + (Hour / 4), "opus", opus});
+            samples.push_back({t + (Hour / 2), "sonnet", sonnet});
             percent += (2e-6 * opus) + (1.2e-6 * sonnet) + (step == 7 ? 5.0 : 0.0);
             t += Hour;
-            readings.append(reading(t, "weekly", percent, reset, "statusline"));
+            readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
         }
         const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
         QVERIFY(fit.calibrated);
@@ -365,16 +368,16 @@ class AllotTests : public QObject {
     void calibrationUsesOnlyTheCurrentWeek() {
         const std::int64_t week = 7LL * 24 * Hour;
         const std::int64_t reset = 400 * Hour;
-        QVector<Sample> samples;
-        QVector<Reading> readings;
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
         for (int w = 0; w < 2; ++w) {
             const std::int64_t base = reset - ((1 - w) * week) - week;  // window start
             const double rate = w == 0 ? 6e-6 : 2e-6;
             double percent = 0;
             for (int i = 0; i < 8; ++i) {
-                samples.append({base + (i * Hour) + (Hour / 2), "opus", 500000});
+                samples.push_back({base + (i * Hour) + (Hour / 2), "opus", 500000});
                 percent += rate * 500000;
-                readings.append(
+                readings.push_back(
                     reading(base + ((i + 1) * Hour), "weekly", percent, reset - ((1 - w) * week), "statusline"));
             }
         }
@@ -387,11 +390,11 @@ class AllotTests : public QObject {
     // older and lower than another session's: only new highs make steps.
     void stepsIgnoreStaleReadings() {
         const std::int64_t reset = 1000 * Hour;
-        const QVector<Reading> readings{reading(10 * Hour, "session", 10, reset, "statusline"),
-                                        reading(11 * Hour, "session", 9, reset, "statusline"),
-                                        reading(12 * Hour, "session", 11, reset, "statusline"),
-                                        reading(13 * Hour, "session", 10, reset, "statusline"),
-                                        reading(14 * Hour, "session", 12, reset, "statusline")};
+        const std::vector<Reading> readings{reading(10 * Hour, "session", 10, reset, "statusline"),
+                                            reading(11 * Hour, "session", 9, reset, "statusline"),
+                                            reading(12 * Hour, "session", 11, reset, "statusline"),
+                                            reading(13 * Hour, "session", 10, reset, "statusline"),
+                                            reading(14 * Hour, "session", 12, reset, "statusline")};
         const auto steps = Calibration::steps(readings, 1.0, Week);
         QCOMPARE(steps.size(), 2);
         QCOMPARE(steps[0].from, 10 * Hour);
@@ -406,6 +409,96 @@ class AllotTests : public QObject {
         QCOMPARE(steps.size(), 1);
         QCOMPARE(steps[0].from, reset - (7LL * 24 * Hour));
         QCOMPARE(steps[0].delta, 40.0);
+    }
+
+    // Readings are outside data. Numbers that can't be real never reach the
+    // two contract checks in steps(): they are skipped, and the rest still
+    // make their steps.
+    void stepsSkipReadingsWithImpossibleNumbers() {
+        const std::int64_t reset = 1000 * Hour;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        const std::int64_t min = std::numeric_limits<std::int64_t>::min();
+        const std::int64_t max = std::numeric_limits<std::int64_t>::max();
+        const std::vector<Reading> readings{reading(10 * Hour, "session", 10, reset, "statusline"),
+                                            reading(11 * Hour, "session", nan, reset, "statusline"),
+                                            reading(11 * Hour, "session", inf, reset, "statusline"),
+                                            reading(11 * Hour, "session", -inf, reset, "statusline"),
+                                            reading(min, "session", 50, reset, "statusline"),
+                                            reading(max, "session", 60, reset, "statusline"),
+                                            reading(11 * Hour, "session", 50, min, "statusline"),
+                                            reading(11 * Hour, "session", 60, max, "statusline"),
+                                            reading(12 * Hour, "session", 11, reset, "statusline")};
+        const auto steps = Calibration::steps(readings, 1.0, Week);
+        QCOMPARE(steps.size(), 1);
+        QCOMPARE(steps[0].from, 10 * Hour);
+        QCOMPARE(steps[0].to, 12 * Hour);
+        QCOMPARE(steps[0].delta, 1.0);
+    }
+
+    // The clock can move backwards: readings stamped out of order, or before
+    // their window began, are sorted and anchored, and no step ends before it
+    // began.
+    void stepsSurviveAClockThatWentBackwards() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::vector<Reading> readings{reading(14 * Hour, "session", 12, reset, "statusline"),
+                                            reading(10 * Hour, "session", 10, reset, "statusline"),
+                                            reading(12 * Hour, "session", 11, reset, "statusline"),
+                                            reading(0, "session", 5, reset, "statusline"),
+                                            reading(reset - Week - Hour, "session", 20, reset, "statusline")};
+        for (const Calibration::Step &step : Calibration::steps(readings, 1.0, Week)) {
+            QVERIFY(step.delta > 0);
+            QVERIFY(step.to >= step.from);
+        }
+        // A reading that predates its own window starts one, instead of being a step.
+        const auto early = Calibration::steps({reading(1 * Hour, "weekly", 40, reset, "omarchy")}, 1.0, Week);
+        QCOMPARE(early.size(), 0);
+        // An unknown reset (0) is not a window with a start before the epoch.
+        QCOMPARE(Calibration::steps({reading(5 * Hour, "weekly", 40, 0, "omarchy")}, 1.0, Week).size(), 0);
+        // A step threshold at or below zero cannot make a step that doesn't climb.
+        for (const double minStep : {0.0, -5.0, std::numeric_limits<double>::quiet_NaN()})
+            for (const Calibration::Step &step : Calibration::steps(readings, minStep, Week))
+                QVERIFY(step.delta > 0);
+    }
+
+    // The window length is a provider's declaration, a program constant: every
+    // window of the providers allot has is longer than zero.
+    void declaredWindowsHaveALength() {
+        const ProviderInfo claude = ClaudeProvider::describe();
+        for (const WindowSpec &w : claude.windows)
+            QVERIFY(w.length > 0);
+        const FakeProvider fake;
+        for (const WindowSpec &w : fake.info().windows)
+            QVERIFY(w.length > 0);
+    }
+
+    // A reading with numbers that can't be real is refused where it enters.
+    void readingServiceRefusesImpossibleReadings() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        ReadingService service(store, "claude");
+        const std::int64_t reset = 1000 * Hour;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        QCOMPARE(
+            service.record({reading(10 * Hour, "weekly", nan, reset, "omarchy"),
+                            reading(-1, "weekly", 5, reset, "omarchy"), reading(10 * Hour, "weekly", 5, -1, "omarchy"),
+                            reading(10 * Hour, "weekly", 5, std::numeric_limits<std::int64_t>::max(), "omarchy"),
+                            reading(10 * Hour, "weekly", 5, reset, "omarchy")}),
+            1);
+    }
+
+    // A reset time from a plan record that is not a time (too big, or not a
+    // number) reads as unknown, not as an out-of-range conversion.
+    void resetTimesOutOfRangeAreUnknown() {
+        QCOMPARE(Times::parse(QJsonValue(1e300)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(-1e300)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(QStringLiteral("1e300"))), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(1700000000)), std::int64_t(1700000000000));
+        // The int64 edge: the last milliseconds that fit, and the first that don't.
+        QCOMPARE(Times::parse(QJsonValue(9.0e18)), std::int64_t(9000000000000000000LL));
+        QCOMPARE(Times::parse(QJsonValue(9.3e18)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(-9.3e18)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(std::numeric_limits<double>::max())), std::int64_t(0));
     }
 
     void readsLimitMessages() {
@@ -1561,7 +1654,7 @@ class AllotTests : public QObject {
         FakeNotifier notifier;
         NotificationService service(provider, reports, log, notifier);
         QCOMPARE(service.notifyBudgets(budgets), 1);
-        QVERIFY(toQt(notifier.sent.first().title).contains("day"));
+        QVERIFY(notificationText(notifier.sent.first()).title.contains("day"));
         QCOMPARE(service.notifyBudgets(budgets), 0);
     }
 
@@ -2000,7 +2093,7 @@ class AllotTests : public QObject {
         FakeNotifier notifier;
         NotificationService service(provider, reports, log, notifier);
         QCOMPARE(service.notifyBudgets(budgets), 1);
-        QVERIFY(toQt(notifier.sent.first().title).contains("day"));
+        QVERIFY(notificationText(notifier.sent.first()).title.contains("day"));
 
         // An explicit share wins over the followed one, even when it is the same number.
         budgets.set("/p/a", Budget::of({{"fake.week", 40}, {"fake.day", 90}}));
@@ -2227,7 +2320,7 @@ class AllotTests : public QObject {
         FakeNotifier notifier;
         NotificationService service(provider, reports, log, notifier);
         QCOMPARE(service.notifyBudgets(budgets), 1);
-        QCOMPARE(notifier.sent.first().title, QString("a is over its Fable budget"));
+        QCOMPARE(notificationText(notifier.sent.first()).title, QString("a is over its Fable budget"));
     }
 
     // A window that only starts with the next response has no successor when it ends.
@@ -3065,14 +3158,14 @@ class AllotTests : public QObject {
         NotificationService service(w.provider, w.reports, log, notifier);
         // Near the line: the week's alert, and the day window follows the week's reserve.
         QCOMPARE(service.notifyBudgets(budgets), 2);
-        QVERIFY(toQt(notifier.sent.first().title).contains("about to be reached"));
-        QVERIFY(!notifier.sent.first().critical);
+        QVERIFY(notificationText(notifier.sent.first()).title.contains("about to be reached"));
+        QVERIFY(!notifier.sent.first().critical());
         QCOMPARE(service.notifyBudgets(budgets), 0);
         // Reached: once more, urgent.
         w.setPlan(91);
         QCOMPARE(service.notifyBudgets(budgets), 2);
-        QVERIFY(toQt(notifier.sent.last().title).contains("is reached"));
-        QVERIFY(notifier.sent.last().critical);
+        QVERIFY(notificationText(notifier.sent.last()).title.contains("is reached"));
+        QVERIFY(notifier.sent.last().critical());
         QCOMPARE(service.notifyBudgets(budgets), 0);
         // Nothing is said when no reserve is set, however full the plan.
         FakeNotifier quiet;
@@ -3084,7 +3177,7 @@ class AllotTests : public QObject {
         Budgets capped;
         capped.setDefaultBudget(Budget::of({{"fake.week", 12}}));
         QVERIFY(service.notifyBudgets(capped) > 0);
-        QVERIFY(toQt(notifier.sent.last().title).contains("default"));
+        QVERIFY(notificationText(notifier.sent.last()).title.contains("default"));
     }
 
     void adviceNamesTheWindowThatBlocks() {
@@ -3093,7 +3186,7 @@ class AllotTests : public QObject {
         budgets.set("/p/a", Budget::of({{"fake.week", 90}, {"fake.day", 5}}));
         const Report r = w.reports.build(budgets);
         const ProjectUsage *a = r.find("/p/a");
-        const QString text = BudgetRules::sentence(*a, BudgetRules::judge(w.provider.info(), r, *a), true);
+        const QString text = rulingSentence(*a, BudgetRules::judge(w.provider.info(), r, *a), true);
         QVERIFY(text.contains("allot budget set /p/a --fake.day N"));
         QVERIFY(!text.contains("--fake.week N"));
     }
@@ -3108,7 +3201,7 @@ class AllotTests : public QObject {
         const Report r = w.reports.build(budgets);
         const ProviderInfo &info = w.provider.info();
         const ProjectUsage *a = r.find("/p/a");
-        const QString own = BudgetRules::sentence(*a, BudgetRules::judge(info, r, *a), true);
+        const QString own = rulingSentence(*a, BudgetRules::judge(info, r, *a), true);
         QVERIFY(own.contains("over its budget"));
         QVERIFY(own.contains("allot budget set /p/a --fake.week N"));
         QVERIFY(own.contains("reserve is reached"));
@@ -3117,18 +3210,18 @@ class AllotTests : public QObject {
         // A project the default budget holds, which isn't a reserve user.
         budgets.clear("/p/a");
         const Report d = w.reports.build(budgets);
-        const QString dflt = BudgetRules::sentence(*d.find("/p/a"), BudgetRules::judge(info, d, *d.find("/p/a")), true);
+        const QString dflt = rulingSentence(*d.find("/p/a"), BudgetRules::judge(info, d, *d.find("/p/a")), true);
         QVERIFY(dflt.contains("over the default budget"));
         QVERIFY(dflt.contains("allot budget default --fake.week N"));
         // A reserve user is held by the budget alone: 23 points of the plan is over 5 too.
         const ProjectUsage *b = d.find("/p/b");
-        const QVector<Ruling> forB = BudgetRules::judge(info, d, *b);
+        const std::vector<Ruling> forB = BudgetRules::judge(info, d, *b);
         for (const Ruling &ruling : forB)
-            QVERIFY(ruling.rule != "reserve");
+            QVERIFY(ruling.rule != Ruling::Rule::Reserve);
         // Under the lines there is nothing to say.
         const PlanWorld calm(10);
         const Report c = calm.reports.build(Budgets());
-        QVERIFY(BudgetRules::judge(info, c, *c.find("/p/a")).isEmpty());
+        QVERIFY(BudgetRules::judge(info, c, *c.find("/p/a")).empty());
     }
 
     void aFirstPromptInANewFolderIsHeldToTheDefaultBudget() {

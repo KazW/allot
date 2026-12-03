@@ -1,14 +1,27 @@
 #include "app/projectnames.h"
-#include "qtstd.h"
+
+#include <string>
+
+namespace {
+// What follows the last "/" (all of it when there is none).
+std::string leafOf(const std::string &path) {
+    const std::size_t slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+}
 
 // A worktree workspace (a bare repo in <name>/.repo, as mkws makes, or
 // <name>/.bare) puts every checkout in a folder named after its branch, so
 // "master" alone says nothing: name it "<name>/master".
-QString ProjectNames::displayName(const QString &path) const {
-    const qsizetype slash = path.lastIndexOf('/');
-    QString leaf = path.mid(slash + 1);
-    const QString parent = slash > 0 ? path.left(slash) : (slash == 0 ? QStringLiteral("/") : QString());
-    if (!parent.isEmpty() && m_workspaces.holdsCheckouts(toStd(parent)))
-        return parent.mid(parent.lastIndexOf('/') + 1) + "/" + leaf;
+std::string ProjectNames::displayName(const std::string &path) const {
+    const std::size_t slash = path.rfind('/');
+    std::string leaf = leafOf(path);
+    std::string parent;
+    if (slash == 0)
+        parent = "/";
+    else if (slash != std::string::npos)
+        parent = path.substr(0, slash);
+    if (!parent.empty() && m_workspaces.holdsCheckouts(parent))
+        return leafOf(parent) + "/" + leaf;
     return leaf;
 }
