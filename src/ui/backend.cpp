@@ -330,7 +330,7 @@ QString Backend::projectFolder(const QString &text) {
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime.budgets().clearBudget(toStd(project))); }
 
 bool Backend::rename(const QString &project, const QString &name) {
-    return finish(m_runtime.budgets().rename(toStd(project), toStd(name)));
+    return finish(m_runtime.budgets().rename(toStd(project), toStd(name.trimmed())));
 }
 
 bool Backend::merge(const QString &from, const QString &into) {

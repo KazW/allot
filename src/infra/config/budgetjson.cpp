@@ -24,6 +24,15 @@ std::map<std::string, std::string> readStrings(const QJsonObject &object) {
     return out;
 }
 
+// Names are user text: trimmed with Unicode rules (no-break and ideographic
+// spaces too) before the core, which trims ASCII, sees them.
+std::map<std::string, std::string> readNames(const QJsonObject &object) {
+    std::map<std::string, std::string> out;
+    for (auto it = object.begin(); it != object.end(); ++it)
+        out.insert_or_assign(toStd(it.key()), toStd(it.value().toString().trimmed()));
+    return out;
+}
+
 std::vector<std::string> readList(const QJsonArray &array) {
     std::vector<std::string> out;
     out.reserve(static_cast<std::size_t>(array.size()));
@@ -62,7 +71,7 @@ void readBudgetsJson(Budgets &budgets, const QJsonObject &json) {
     data.defaultBudget = readShares(json.value("default").toObject());
     data.reserve = readShares(json.value("reserve").toObject());
     data.reserveUsers = readList(json.value("reserveUsers").toArray());
-    data.names = readStrings(json.value("names").toObject());
+    data.names = readNames(json.value("names").toObject());
     data.merges = readStrings(json.value("merges").toObject());
     data.mergeOrder = readList(json.value("mergeOrder").toArray());
     budgets.load(data);
