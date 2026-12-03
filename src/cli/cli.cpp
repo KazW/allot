@@ -768,8 +768,9 @@ int calibration(const QStringList &args) {
     Context c;
     if (!c.runtime.open())
         return fail(c.runtime.error(), args.contains("--json"));
-    // Unreadable budgets leave the set empty: calibration doesn't use them.
-    static_cast<void>(c.runtime.budgets().load(c.budgets));
+    // Unreadable budgets fail open: calibration doesn't use them.
+    if (!c.runtime.budgets().load(c.budgets).ok())
+        c.budgets = Budgets();
     c.runtime.sync().importReadings();
     const std::string account = accountArg(c.runtime.provider().accounts(), args);
     if (args.contains("--check"))

@@ -57,8 +57,9 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     m_readings.record(readings);
 
     Budgets budgets;
-    // Unreadable budgets leave the set empty: the status line shows usage without them.
-    static_cast<void>(m_budgets.load(budgets));
+    // Unreadable budgets fail open: the status line shows usage without them.
+    if (!m_budgets.load(budgets).ok())
+        budgets = Budgets();
     return view(event, budgets, account);
 }
 

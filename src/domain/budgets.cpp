@@ -24,6 +24,8 @@ int indexOf(const std::vector<std::string> &list, const std::string &value) {
     return found == list.end() ? -1 : static_cast<int>(found - list.begin());
 }
 
+// ASCII blanks only: names from a file are trimmed with Unicode rules at the edge
+// (infra/config/budgetjson), before they get here.
 std::string trimmed(const std::string &text) {
     const auto blank = [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; };
     const auto first = std::find_if_not(text.begin(), text.end(), blank);
@@ -51,6 +53,8 @@ void Budgets::load(const BudgetsData &loaded) {
     m_reserve = validShares(loaded.reserve, Budget::validReserve);
     std::copy_if(loaded.reserveUsers.begin(), loaded.reserveUsers.end(), std::back_inserter(m_reserveUsers),
                  [&](const std::string &user) { return !user.empty() && !contains(m_reserveUsers, user); });
+    // A set, not a sequence: the file's order must not decide equality.
+    std::sort(m_reserveUsers.begin(), m_reserveUsers.end());
     for (const auto &[project, label] : loaded.names)
         if (!trimmed(label).empty())
             m_names.insert_or_assign(project, trimmed(label));
@@ -207,8 +211,10 @@ bool Budgets::isReserveUser(const std::string &project) const {
 
 void Budgets::setReserveUser(const std::string &project, bool allowed) {
     if (allowed) {
-        if (!contains(m_reserveUsers, project))
+        if (!contains(m_reserveUsers, project)) {
             m_reserveUsers.push_back(project);
+            std::sort(m_reserveUsers.begin(), m_reserveUsers.end());
+        }
         return;
     }
     // Not a reserve user means none of the merged group is: the marks that
