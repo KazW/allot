@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -70,16 +71,14 @@ struct ProviderInfo {
     Prices prices;
 
     [[nodiscard]] const WindowSpec *window(const std::string &windowId) const {
-        for (const WindowSpec &w : windows)
-            if (w.id == windowId)
-                return &w;
-        return nullptr;
+        const auto found = std::find_if(windows.cbegin(), windows.cend(),
+                                        [&windowId](const WindowSpec &w) { return w.id == windowId; });
+        return found != windows.cend() ? &*found : nullptr;
     }
     // The primary window (the first when none says it is).
     [[nodiscard]] const WindowSpec &primary() const {
-        for (const WindowSpec &w : windows)
-            if (w.primary)
-                return w;
-        return windows.front();
+        const auto found =
+            std::find_if(windows.cbegin(), windows.cend(), [](const WindowSpec &w) { return w.primary; });
+        return found != windows.cend() ? *found : windows.front();
     }
 };

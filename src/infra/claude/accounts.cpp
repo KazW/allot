@@ -67,7 +67,8 @@ Accounts ClaudeAccounts::accounts() const {
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject registry = QJsonDocument::fromJson(file.readAll()).object();
         active = registry.value("active").toString();
-        for (const auto &value : registry.value("accounts").toArray()) {
+        const auto valueList = registry.value("accounts").toArray();
+        for (const auto &value : valueList) {
             const QJsonObject o = value.toObject();
             Account account{toStd(o.value("id").toString()), toStd(o.value("label").toString()),
                             toStd(o.value("home").toString()), toStd(o.value("plan").toString()),
@@ -94,10 +95,11 @@ std::string ClaudeAccounts::forHome(const Accounts &accounts, const QString &hom
     if (home.isEmpty())
         return accounts.primary();
     const QString wanted = canonical(home);
-    for (const auto &account : accounts.all())
-        if (canonical(toQt(account.home)) == wanted)
-            return account.id;
-    return {};
+    const auto &all = accounts.all();
+    const auto found = std::find_if(all.cbegin(), all.cend(), [&wanted](const Account &account) {
+        return canonical(toQt(account.home)) == wanted;
+    });
+    return found != all.cend() ? found->id : std::string();
 }
 
 std::string ClaudeAccounts::currentAccount() const {
@@ -120,9 +122,11 @@ std::string ClaudeAccounts::commandLineAccount() const {
 
 std::map<std::string, std::vector<SessionSpan>> ClaudeAccounts::sessionSpans() const {
     std::map<std::string, std::vector<SessionSpan>> spans;
-    for (const auto &account : accounts().all()) {
+    const auto all = accounts().all();
+    for (const auto &account : all) {
         const QDir dir(toQt(account.home) + "/session-env");
-        for (const QFileInfo &entry : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo &entry : entries) {
             QDateTime born = entry.birthTime();
             if (!born.isValid())
                 born = entry.lastModified();

@@ -16,4 +16,9 @@ if (( ${#missing[@]} )); then
   echo "doctor: install with: omarchy-pkg-add base-devel qt6-base qt6-declarative qt6-svg qt6-wayland" >&2
   exit 1
 fi
+# The linters that must match the system LLVM and Qt (mise.toml). Only
+# `mise run lint` needs them, so a missing one is a note, not a failure.
+for tool in clang-tidy clang-format clazy-standalone; do
+  command -v "$tool" >/dev/null || echo "doctor: $tool is missing: \`mise run lint\` needs it (pacman -S clang clazy)" >&2
+done
 echo "doctor: $(qmake6 -query QT_VERSION | sed 's/^/Qt /'), $(g++ -dumpfullversion | sed 's/^/GCC /')"

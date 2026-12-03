@@ -23,6 +23,11 @@ struct CivilDate {
 // own (C++17), so the adapter answers from the system's.
 class Zone {
   public:
+    Zone() = default;
+    Zone(const Zone &) = delete;
+    Zone &operator=(const Zone &) = delete;
+    Zone(Zone &&) = delete;
+    Zone &operator=(Zone &&) = delete;
     virtual ~Zone() = default;
     // The moment a date stands for: its noon in the zone, so that on the day of
     // a reset the week it names is the one that mostly lies on that day.
@@ -42,7 +47,7 @@ struct Span {
 // one every `length` after (and before) it.
 Span holding(std::int64_t phase, std::int64_t length, std::int64_t moment);
 // The week `weeks` before (negative) or after (positive) a span.
-Span shifted(const Span &span, std::int64_t length, int weeks);
+Span shifted(Span span, std::int64_t length, int weeks);
 
 // "0", "-1", "-2" (steps back) or "2026-11-24" (the week holding that date,
 // in the zone); empty when the text is neither. Steps forward are refused:

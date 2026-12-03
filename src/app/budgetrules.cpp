@@ -7,6 +7,8 @@
 std::vector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Report &report,
                                        const ProjectUsage &project) {
     std::vector<Ruling> found;
+    // Each window can give a budget ruling and a reserve ruling.
+    found.reserve(provider.windows.size() * 2);
     for (const WindowSpec &w : provider.windows) {
         const WindowUsage u = project.usage(w.id);
         const WindowState *state = report.window(w.id);

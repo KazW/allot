@@ -18,12 +18,12 @@ constexpr std::int64_t FirstMonday = 4 * Day;
 struct Row {
     std::string project, family, model;
     Tokens tokens;
-    double units;
-    std::int64_t ts;
+    double units = 0;
+    std::int64_t ts = 0;
 };
 
 // The week the query names, never later than this one.
-Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, std::int64_t phase, std::int64_t length) {
+Weeks::Span querySpan(const WeekQuery &query, Weeks::Span thisWeek, std::int64_t phase, std::int64_t length) {
     if (query.week.at == 0)
         return Weeks::shifted(thisWeek, length, query.week.offset);
     // A negative moment is no request: it means the current week, as before.
@@ -32,13 +32,14 @@ Weeks::Span querySpan(const WeekQuery &query, const Weeks::Span &thisWeek, std::
 
 // Whose usage is wanted: one account's, of one provider.
 struct AccountScope {
+    AccountScope() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const std::string &provider;
     const std::string &account;
     const Attribution &attribution;
 };
 
 // The week's responses from this account, each under the project it counts for now.
-std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, const Weeks::Span &span,
+std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, Weeks::Span span,
                           const Budgets &budgets) {
     std::vector<Row> rows;
     for (const Message &m : reader.messages(scope.provider, span.start)) {
@@ -54,13 +55,14 @@ std::vector<Row> weekRows(const UsageReader &reader, const AccountScope &scope, 
 // level at its end is the highest one: a status line can repeat an older,
 // lower header.
 std::vector<Reading> weekReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
-                                  const Weeks::Span &span) {
+                                  Weeks::Span span) {
     std::vector<Reading> readings;
     ReadingQuery wanted;
     wanted.provider = scope.provider;
     wanted.window = window.id;
     wanted.since = span.start;
-    for (const Reading &r : reader.readings(wanted)) {
+    const auto rList = reader.readings(wanted);
+    for (const Reading &r : rList) {
         if (r.resetsAt <= 0 || std::llabs(r.resetsAt - span.end) > ResetSlack)
             continue;
         std::string owner = r.account;
@@ -127,7 +129,7 @@ double splitPercent(WeekReport &report, double local) {
 }
 
 // Each project's display name, merges, scaled percent and share of the tokens.
-void nameAndScale(WeekTally &tally, const Budgets &budgets, const ProjectNames &names, double scale,
+void nameAndScale(WeekTally &tally, const Budgets &budgets, ProjectNames names, double scale,
                   std::int64_t totalTokens) {
     for (auto &[path, project] : tally.projects) {
         std::string name = budgets.name(path);

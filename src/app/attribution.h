@@ -24,13 +24,13 @@ class Attribution {
     [[nodiscard]] std::string account(const std::string &session, std::int64_t ts) const;
     // Whether an account could have answered at ts: it existed, and hadn't
     // hit its weekly limit.
-    [[nodiscard]] bool available(const std::string &account, std::int64_t ts) const;
+    [[nodiscard]] bool available(const std::string &candidate, std::int64_t ts) const;
     // The account whose weekly schedule a reset time matches.
     [[nodiscard]] std::string owner(std::int64_t resetsAt) const;
     // A moment the account's primary window resets at (its schedule repeats
     // from there, both ways); 0 when none is known.
-    [[nodiscard]] std::int64_t phase(const std::string &account) const {
-        const auto found = m_phase.find(account);
+    [[nodiscard]] std::int64_t phase(const std::string &id) const {
+        const auto found = m_phase.find(id);
         return found != m_phase.end() ? found->second : 0;
     }
 

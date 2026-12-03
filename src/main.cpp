@@ -30,6 +30,7 @@ int main(int argc, char *argv[]) {
     std::set_new_handler([] { std::abort(); });
 
     QStringList args;
+    args.reserve(argc);
     for (int i = 1; i < argc; ++i)
         args << QString::fromLocal8Bit(
             argv[i]);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv is a C array.
@@ -81,7 +82,7 @@ int main(int argc, char *argv[]) {
     // `mise run sandbox:window` sets ALLOT_SCREENSHOT=<file>: once the window
     // has settled, save a picture of it and quit. Normal runs never set it.
     if (qEnvironmentVariableIsSet("ALLOT_SCREENSHOT")) {
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         // ALLOT_SCREENSHOT_WEEK=N also steps back N weeks first, a step every
         // 1.5 seconds so each one's report has arrived before the next.
         const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
