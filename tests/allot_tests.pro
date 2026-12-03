@@ -3,7 +3,7 @@ CONFIG += c++17 testcase
 TARGET = allot_tests
 TEMPLATE = app
 
-include(../core.pri)
+include(../edges.pri)
 
 SOURCES += allot_tests.cpp
 include(../warnings.pri)

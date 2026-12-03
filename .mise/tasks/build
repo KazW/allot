@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build build/allot with qmake6 and make"
+#MISE description="Build build/app/allot (and the allot-core library it links) with qmake6 and make"
 set -euo pipefail
 
 # Plain bash on purpose: pkgbuild/PKGBUILD runs this script directly, and
@@ -22,7 +22,7 @@ if [[ ! -f version.h || $(<version.h) != "$header" ]]; then
 fi
 # make doesn't notice a changed flag: when the files that set them change,
 # drop the old objects so the new flags reach every one.
-key=$(cat "$root/hardening.pri" "$root/core.pri" "$root/allot.pro" | sha256sum | cut -c1-12)
+key=$(cat "$root/hardening.pri" "$root/warnings.pri" "$root/edges.pri" "$root/allot.pro" "$root/core/core.pro" "$root/app/app.pro" | sha256sum | cut -c1-12)
 if [[ $(cat flags.key 2>/dev/null || true) != "$key" ]]; then
   if [[ -f Makefile ]]; then
     make clean --no-print-directory >/dev/null 2>&1 || { echo "make clean failed: stale objects remain" >&2; exit 1; }
@@ -30,6 +30,7 @@ if [[ $(cat flags.key 2>/dev/null || true) != "$key" ]]; then
   printf '%s\n' "$key" >flags.key
 fi
 # -Werror only where ALLOT_WERROR=1 (CI and lint); a package build never sets it.
+# sub-app builds the core library first and leaves the tests alone.
 qmake6 "ALLOT_WERROR=${ALLOT_WERROR:-0}" "$root/allot.pro" >/dev/null
-make -j"${ALLOT_JOBS:-4}" --no-print-directory >/dev/null
-echo "Built $root/build/allot"
+make -j"${ALLOT_JOBS:-4}" --no-print-directory sub-app >/dev/null
+echo "Built $root/build/app/allot"

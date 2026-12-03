@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run build/allot with ARGS in a sandbox (never your data): mise run sandbox -- [--name N] [--bin PATH] [--seed DIR] ARGS"
+#MISE description="Run build/app/allot with ARGS in a sandbox (never your data): mise run sandbox -- [--name N] [--bin PATH] [--seed DIR] ARGS"
 #MISE depends=["build"]
 set -euo pipefail
 
@@ -10,12 +10,12 @@ set -euo pipefail
 #   --name N     keep the sandbox in build/sandbox/N between runs; set data up
 #                with one run, query it with the next. Default: a fresh temp
 #                directory, deleted when allot exits.
-#   --bin PATH   run this binary (a baseline build, say) instead of build/allot
+#   --bin PATH   run this binary (a baseline build, say) instead of build/app/allot
 #   --seed DIR   copy fixtures in first: DIR/projects/ (transcripts), and
 #                DIR/budgets.json, omarchy-claude.json, accounts.json
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 # ALLOT_BIN (set by the shell tests) names the binary under test, e.g. a sanitized build.
-bin="${ALLOT_BIN:-$root/build/allot}" name="" seed=""
+bin="${ALLOT_BIN:-$root/build/app/allot}" name="" seed=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --name) name="${2:?--name needs a value}"; shift 2 ;;
