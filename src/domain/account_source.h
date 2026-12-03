@@ -11,6 +11,11 @@
 // session was running as at the time.
 class AccountSource {
   public:
+    AccountSource() = default;
+    AccountSource(const AccountSource &) = delete;
+    AccountSource &operator=(const AccountSource &) = delete;
+    AccountSource(AccountSource &&) = delete;
+    AccountSource &operator=(AccountSource &&) = delete;
     virtual ~AccountSource() = default;
     [[nodiscard]] virtual Accounts accounts() const = 0;
     // The account this process runs as: the agent passes its own to hooks and

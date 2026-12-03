@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -67,14 +68,15 @@ void Budgets::fromJson(const QJsonObject &o) {
     m_names = readNames(o.value("names").toObject());
     // A hand-edited file could hold a loop; drop the link that closes it so
     // resolve() always ends.
-    const QJsonObject merges = o.value("merges").toObject();
-    for (auto it = merges.begin(); it != merges.end(); ++it) {
+    const QJsonObject mergeObject = o.value("merges").toObject();
+    for (auto it = mergeObject.begin(); it != mergeObject.end(); ++it) {
         const QString into = it.value().toString();
         if (!into.isEmpty() && it.key() != into && resolve(into) != it.key())
             m_merges.insert(it.key(), into);
     }
-    // Files from before the order was kept list merges alphabetically.
-    for (const auto &v : o.value("mergeOrder").toArray())
+    // Files from before the order was kept list mergeObject alphabetically.
+    const auto vList = o.value("mergeOrder").toArray();
+    for (const auto &v : vList)
         if (m_merges.contains(v.toString()) && !m_order.contains(v.toString()))
             m_order.append(v.toString());
     QStringList rest = m_merges.keys();
@@ -89,8 +91,8 @@ QJsonObject Budgets::toJson() const {
     QJsonObject projects;
     for (auto it = m_budgets.begin(); it != m_budgets.end(); ++it)
         projects.insert(it.key(), sharesJson(it.value()));
-    const QJsonObject names = stringMapJson(m_names);
-    const QJsonObject merges = stringMapJson(m_merges);
+    const QJsonObject nameObject = stringMapJson(m_names);
+    const QJsonObject mergeObject = stringMapJson(m_merges);
     QJsonObject o{{"projects", projects}};
     if (m_default.isSet())
         o.insert("default", sharesJson(m_default));
@@ -101,10 +103,10 @@ QJsonObject Budgets::toJson() const {
         users.sort();
         o.insert("reserveUsers", QJsonArray::fromStringList(users));
     }
-    if (!names.isEmpty())
-        o.insert("names", names);
-    if (!merges.isEmpty()) {
-        o.insert("merges", merges);
+    if (!nameObject.isEmpty())
+        o.insert("names", nameObject);
+    if (!mergeObject.isEmpty()) {
+        o.insert("merges", mergeObject);
         o.insert("mergeOrder", QJsonArray::fromStringList(m_order));
     }
     return o;
@@ -119,11 +121,11 @@ void Budgets::set(const QString &project, const Budget &budget) {
 
 void Budgets::clear(const QString &project) { m_budgets.remove(project); }
 
-void Budgets::setName(const QString &project, const QString &name) {
-    if (name.trimmed().isEmpty())
+void Budgets::setName(const QString &project, const QString &display) {
+    if (display.trimmed().isEmpty())
         m_names.remove(project);
     else
-        m_names.insert(project, name.trimmed());
+        m_names.insert(project, display.trimmed());
 }
 
 QString Budgets::resolve(const QString &project) const {
@@ -137,8 +139,9 @@ QString Budgets::resolve(const QString &project) const {
 QStringList Budgets::mergedInto(const QString &target) const {
     QStringList found;
     QStringList level{target};
+    QStringList next;
     while (!level.isEmpty()) {
-        QStringList next;
+        next.clear();
         for (const QString &parent : level)
             for (auto it = m_merges.begin(); it != m_merges.end(); ++it)
                 if (it.value() == parent && !found.contains(it.key()) && !next.contains(it.key()))
@@ -163,10 +166,10 @@ QString Budgets::governing(const QString &project) const {
     QString root = resolve(project);
     if (m_budgets.value(root).isSet())
         return root;
-    for (const QString &member : mergedInto(root))
-        if (m_budgets.value(member).isSet())
-            return member;
-    return {};
+    const auto memberList = mergedInto(root);
+    const auto withBudget = std::find_if(memberList.cbegin(), memberList.cend(),
+                                         [this](const QString &member) { return m_budgets.value(member).isSet(); });
+    return withBudget != memberList.cend() ? *withBudget : QString();
 }
 
 Budget Budgets::effective(const QString &project) const {
@@ -221,6 +224,7 @@ void Budgets::setReserveUser(const QString &project, bool allowed) {
     // would still make it one are dropped with it.
     const QString root = resolve(project);
     m_reserveUsers.removeAll(root);
-    for (const QString &member : mergedInto(root))
+    const auto memberList = mergedInto(root);
+    for (const QString &member : memberList)
         m_reserveUsers.removeAll(member);
 }

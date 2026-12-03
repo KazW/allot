@@ -15,7 +15,7 @@ inline std::string toStd(const QString &text) { return text.toStdString(); }
 // is bound by its adapter (nullopt is NULL), not through this.
 inline QString toQt(std::string_view text) {
     if (text.empty())
-        return QStringLiteral("");
+        return {QLatin1String("")};
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
 }
 

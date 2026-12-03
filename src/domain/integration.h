@@ -40,6 +40,11 @@ struct SetupResult {
 // agent tells a hook or the status line.
 class Integration {
   public:
+    Integration() = default;
+    Integration(const Integration &) = delete;
+    Integration &operator=(const Integration &) = delete;
+    Integration(Integration &&) = delete;
+    Integration &operator=(Integration &&) = delete;
     virtual ~Integration() = default;
     [[nodiscard]] virtual SetupStatus status() const = 0;
     virtual SetupResult connect(const SetupRequest &request) = 0;

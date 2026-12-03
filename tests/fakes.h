@@ -29,6 +29,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <utility>
 
 // A clock that says whatever the test set it to.
 class FakeClock : public Clock {
@@ -128,7 +129,7 @@ class FakeUsageStore : public UsageStore {
     }
 
     bool insertReading(const Reading &reading) override {
-        for (const Reading &r : stored)
+        for (const Reading &r : std::as_const(stored))
             if (r.provider == reading.provider && r.ts == reading.ts && r.source == reading.source
                 && r.window == reading.window)
                 return false;
@@ -137,7 +138,7 @@ class FakeUsageStore : public UsageStore {
     }
 
     void recordSession(const SessionAccount &session) override {
-        for (const SessionAccount &s : sessions)
+        for (const SessionAccount &s : std::as_const(sessions))
             if (s.provider == session.provider && s.session == session.session && s.account == session.account)
                 return;
         sessions.append(session);

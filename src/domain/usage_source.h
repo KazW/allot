@@ -32,6 +32,11 @@ using BatchSink = std::function<int(const ScanBatch &)>;
 // Reading is incremental: after the first run it only costs what was appended.
 class UsageSource {
   public:
+    UsageSource() = default;
+    UsageSource(const UsageSource &) = delete;
+    UsageSource &operator=(const UsageSource &) = delete;
+    UsageSource(UsageSource &&) = delete;
+    UsageSource &operator=(UsageSource &&) = delete;
     virtual ~UsageSource() = default;
     virtual ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) = 0;
     // One unit of record, when something else already knows which changed.
