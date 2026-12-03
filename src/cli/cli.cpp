@@ -1026,8 +1026,10 @@ QString takeProvider(QStringList &args, QString &problem) {
     const qsizetype at = args.indexOf("--provider");
     if (at < 0)
         return Runtime::defaultProviderId();
-    const QString id = args.value(at + 1);
-    args.remove(at, at + 1 < args.size() ? 2 : 1);
+    // A following option isn't the id: leave it for the command (--json says how to report the error).
+    const bool given = at + 1 < args.size() && !args[at + 1].startsWith("--");
+    const QString id = given ? args[at + 1] : QString();
+    args.remove(at, given ? 2 : 1);
     if (!Runtime::knows(id))
         problem = "--provider takes " + Runtime::providerIds().join(", ") + (id.isEmpty() ? "" : "; not " + id);
     return id;
