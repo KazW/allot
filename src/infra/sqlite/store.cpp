@@ -61,135 +61,132 @@ SqliteStore::~SqliteStore() {
         QSqlDatabase::removeDatabase(m_name);
 }
 
+namespace {
+
+// The shares reports gave the projects, by window. Plain tables that nothing
+// older reads, so they need no version of their own.
+constexpr std::array kShareTables{
+    "CREATE TABLE IF NOT EXISTS share_windows(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
+    " start INTEGER NOT NULL, PRIMARY KEY(provider, account, window))",
+    "CREATE TABLE IF NOT EXISTS shares(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
+    " project TEXT NOT NULL, percent REAL NOT NULL, PRIMARY KEY(provider, account, window, project))",
+    "CREATE TABLE IF NOT EXISTS share_units(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
+    " project TEXT NOT NULL, family TEXT NOT NULL, units REAL NOT NULL,"
+    " PRIMARY KEY(provider, account, window, project, family))",
+};
+
+// files: how far each transcript has been read, so a scan only reads what was
+// appended since. projects: transcript folder -> project path. messages: one
+// row per API response (Claude Code writes a response several times while it
+// streams; the id keeps one). readings: the plan's official utilization over
+// time, which the calibration fits against.
+constexpr std::array kSchema{
+    "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER)",
+    "CREATE TABLE IF NOT EXISTS projects(key TEXT PRIMARY KEY, path TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, project TEXT NOT NULL,"
+    " session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER, cw5m INTEGER, cw1h INTEGER, cr INTEGER)",
+    "CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts)",
+    "CREATE INDEX IF NOT EXISTS messages_project_ts ON messages(project, ts)",
+    "CREATE TABLE IF NOT EXISTS readings(ts INTEGER NOT NULL, source TEXT NOT NULL, window TEXT NOT NULL,"
+    " percent REAL NOT NULL, resets_at INTEGER, PRIMARY KEY(ts, source, window))",
+    "CREATE INDEX IF NOT EXISTS readings_window_ts ON readings(window, ts)",
+    "CREATE TABLE IF NOT EXISTS notified(project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
+    " PRIMARY KEY(project, window, resets_at, level))",
+    "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
+};
+
+// Version 2: readings know their session and account (the switcher runs two
+// accounts over the same transcripts), and session_accounts records which
+// account each session ran as, from when.
+constexpr std::array kAccounts{
+    "ALTER TABLE readings ADD COLUMN session TEXT",
+    "ALTER TABLE readings ADD COLUMN account TEXT",
+    "CREATE TABLE IF NOT EXISTS session_accounts(session TEXT NOT NULL, account TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(session, account))",
+    // Version 1 readings couldn't tell accounts or stale sessions apart.
+    "DELETE FROM readings",
+    "DELETE FROM meta WHERE key LIKE 'fit.%'",
+    // Read every transcript again for the "you've hit your limit" lines.
+    "DELETE FROM files",
+    "PRAGMA user_version=2",
+};
+
+// Version 3: usage, readings, sessions, alerts and the scan bookkeeping belong
+// to a provider. Everything recorded before was Claude Code's, so the column's
+// default (and the copies below) name it. The tables whose primary key has to
+// gain the provider (messages, readings, session accounts, alerts, projects)
+// are rebuilt, the same way for a fresh database as for an old one, since both
+// pass through here; the fits cached in meta are dropped, since they were
+// keyed without it and refit within minutes. All or nothing: a half-migrated
+// database would be unreadable.
+constexpr std::array kProviders{
+    "CREATE TABLE messages_v3(provider TEXT NOT NULL, id TEXT NOT NULL, ts INTEGER NOT NULL,"
+    " project TEXT NOT NULL, session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER,"
+    " cw5m INTEGER, cw1h INTEGER, cr INTEGER, PRIMARY KEY(provider, id))",
+    "INSERT INTO messages_v3 SELECT 'claude', id, ts, project, session, model, family, input, output,"
+    " cw5m, cw1h, cr FROM messages",
+    "DROP TABLE messages",
+    "ALTER TABLE messages_v3 RENAME TO messages",
+    "CREATE INDEX messages_provider_ts ON messages(provider, ts)",
+    "CREATE INDEX messages_project_ts ON messages(project, ts)",
+    "ALTER TABLE files ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
+    "CREATE TABLE session_accounts_v3(provider TEXT NOT NULL, session TEXT NOT NULL, account TEXT NOT NULL,"
+    " since INTEGER NOT NULL, PRIMARY KEY(provider, session, account))",
+    "INSERT INTO session_accounts_v3 SELECT 'claude', session, account, since FROM session_accounts",
+    "DROP TABLE session_accounts",
+    "ALTER TABLE session_accounts_v3 RENAME TO session_accounts",
+    "CREATE TABLE readings_v3(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
+    " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
+    " PRIMARY KEY(provider, ts, source, window))",
+    "INSERT INTO readings_v3 SELECT 'claude', ts, source, window, percent, resets_at, session, account"
+    " FROM readings",
+    "DROP TABLE readings",
+    "ALTER TABLE readings_v3 RENAME TO readings",
+    "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+    "CREATE TABLE notified_v3(provider TEXT NOT NULL, project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
+    " PRIMARY KEY(provider, project, window, resets_at, level))",
+    "INSERT INTO notified_v3 SELECT 'claude', project, window, resets_at, level FROM notified",
+    "DROP TABLE notified",
+    "ALTER TABLE notified_v3 RENAME TO notified",
+    "CREATE TABLE projects_v3(provider TEXT NOT NULL, key TEXT NOT NULL, path TEXT NOT NULL,"
+    " PRIMARY KEY(provider, key))",
+    "INSERT INTO projects_v3 SELECT 'claude', key, path FROM projects",
+    "DROP TABLE projects",
+    "ALTER TABLE projects_v3 RENAME TO projects",
+    "DELETE FROM meta WHERE key LIKE 'fit.%'",
+    "PRAGMA user_version=3",
+};
+
+// Runs each statement; false, with the database's message, at the first that fails.
+template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
+    const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
+                                            [&q](const char *statement) { return !q.exec(statement); });
+    if (failed == statements.cend())
+        return true;
+    *error = q.lastError().text();
+    return false;
+}
+
+}  // namespace
+
 bool SqliteStore::migrate() {
     QSqlQuery q(m_db);
     run(q, "PRAGMA journal_mode=WAL");
     run(q, "PRAGMA synchronous=NORMAL");
     run(q, "PRAGMA user_version");
     const int version = q.next() ? q.value(0).toInt() : 0;
-    // The shares reports gave the projects, by window. Plain tables that
-    // nothing older reads, so they need no version of their own.
-    const std::array shareTables{
-        "CREATE TABLE IF NOT EXISTS share_windows(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
-        " start INTEGER NOT NULL, PRIMARY KEY(provider, account, window))",
-        "CREATE TABLE IF NOT EXISTS shares(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
-        " project TEXT NOT NULL, percent REAL NOT NULL, PRIMARY KEY(provider, account, window, project))",
-        "CREATE TABLE IF NOT EXISTS share_units(provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,"
-        " project TEXT NOT NULL, family TEXT NOT NULL, units REAL NOT NULL,"
-        " PRIMARY KEY(provider, account, window, project, family))",
-    };
-    const auto *const failedShareTables = std::find_if(shareTables.cbegin(), shareTables.cend(),
-                                                       [&q](const char *statement) { return !q.exec(statement); });
-    if (failedShareTables != shareTables.cend()) {
-        m_error = q.lastError().text();
+    if (!execAll(q, kShareTables, &m_error))
         return false;
-    }
     if (version >= 3)
         return true;
-
-    // files: how far each transcript has been read, so a scan only reads
-    // what was appended since. projects: transcript folder -> project path.
-    // messages: one row per API response (Claude Code writes a response
-    // several times while it streams; the id keeps one). readings: the plan's
-    // official utilization over time, which the calibration fits against.
-    const std::array schema{
-        "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, size INTEGER, offset INTEGER)",
-        "CREATE TABLE IF NOT EXISTS projects(key TEXT PRIMARY KEY, path TEXT NOT NULL)",
-        "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, ts INTEGER NOT NULL, project TEXT NOT NULL,"
-        " session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER, cw5m INTEGER, cw1h INTEGER, cr INTEGER)",
-        "CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts)",
-        "CREATE INDEX IF NOT EXISTS messages_project_ts ON messages(project, ts)",
-        "CREATE TABLE IF NOT EXISTS readings(ts INTEGER NOT NULL, source TEXT NOT NULL, window TEXT NOT NULL,"
-        " percent REAL NOT NULL, resets_at INTEGER, PRIMARY KEY(ts, source, window))",
-        "CREATE INDEX IF NOT EXISTS readings_window_ts ON readings(window, ts)",
-        "CREATE TABLE IF NOT EXISTS notified(project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
-        " PRIMARY KEY(project, window, resets_at, level))",
-        "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
-    };
-    // Version 2: readings know their session and account (the switcher
-    // runs two accounts over the same transcripts), and session_accounts
-    // records which account each session ran as, from when.
-    const std::array accounts{
-        "ALTER TABLE readings ADD COLUMN session TEXT",
-        "ALTER TABLE readings ADD COLUMN account TEXT",
-        "CREATE TABLE IF NOT EXISTS session_accounts(session TEXT NOT NULL, account TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(session, account))",
-        // Version 1 readings couldn't tell accounts or stale sessions apart.
-        "DELETE FROM readings",
-        "DELETE FROM meta WHERE key LIKE 'fit.%'",
-        // Read every transcript again for the "you've hit your limit" lines.
-        "DELETE FROM files",
-        "PRAGMA user_version=2",
-    };
-    if (version < 1) {
-        const auto *const failedSchema =
-            std::find_if(schema.cbegin(), schema.cend(), [&q](const char *statement) { return !q.exec(statement); });
-        if (failedSchema != schema.cend()) {
-            m_error = q.lastError().text();
-            return false;
-        }
-    }
-    if (version < 2) {
-        const auto *const failedAccounts = std::find_if(accounts.cbegin(), accounts.cend(),
-                                                        [&q](const char *statement) { return !q.exec(statement); });
-        if (failedAccounts != accounts.cend()) {
-            m_error = q.lastError().text();
-            return false;
-        }
-    }
-
-    // Version 3: usage, readings, sessions, alerts and the scan bookkeeping
-    // belong to a provider. Everything recorded before was Claude Code's, so
-    // the column's default (and the copies below) name it. The two tables
-    // whose primary key has to gain the provider (messages, readings, session
-    // accounts, alerts, projects) are rebuilt, the same way for a fresh database
-    // as for an old one, since both pass through here; the fits cached
-    // in meta are dropped, since they were keyed without it and refit within
-    // minutes. All or nothing: a half-migrated database would be unreadable.
-    const std::array providers{
-        "CREATE TABLE messages_v3(provider TEXT NOT NULL, id TEXT NOT NULL, ts INTEGER NOT NULL,"
-        " project TEXT NOT NULL, session TEXT, model TEXT, family TEXT, input INTEGER, output INTEGER,"
-        " cw5m INTEGER, cw1h INTEGER, cr INTEGER, PRIMARY KEY(provider, id))",
-        "INSERT INTO messages_v3 SELECT 'claude', id, ts, project, session, model, family, input, output,"
-        " cw5m, cw1h, cr FROM messages",
-        "DROP TABLE messages",
-        "ALTER TABLE messages_v3 RENAME TO messages",
-        "CREATE INDEX messages_provider_ts ON messages(provider, ts)",
-        "CREATE INDEX messages_project_ts ON messages(project, ts)",
-        "ALTER TABLE files ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'",
-        "CREATE TABLE session_accounts_v3(provider TEXT NOT NULL, session TEXT NOT NULL, account TEXT NOT NULL,"
-        " since INTEGER NOT NULL, PRIMARY KEY(provider, session, account))",
-        "INSERT INTO session_accounts_v3 SELECT 'claude', session, account, since FROM session_accounts",
-        "DROP TABLE session_accounts",
-        "ALTER TABLE session_accounts_v3 RENAME TO session_accounts",
-        "CREATE TABLE readings_v3(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
-        " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
-        " PRIMARY KEY(provider, ts, source, window))",
-        "INSERT INTO readings_v3 SELECT 'claude', ts, source, window, percent, resets_at, session, account"
-        " FROM readings",
-        "DROP TABLE readings",
-        "ALTER TABLE readings_v3 RENAME TO readings",
-        "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
-        "CREATE TABLE notified_v3(provider TEXT NOT NULL, project TEXT, window TEXT, resets_at INTEGER, level INTEGER,"
-        " PRIMARY KEY(provider, project, window, resets_at, level))",
-        "INSERT INTO notified_v3 SELECT 'claude', project, window, resets_at, level FROM notified",
-        "DROP TABLE notified",
-        "ALTER TABLE notified_v3 RENAME TO notified",
-        "CREATE TABLE projects_v3(provider TEXT NOT NULL, key TEXT NOT NULL, path TEXT NOT NULL,"
-        " PRIMARY KEY(provider, key))",
-        "INSERT INTO projects_v3 SELECT 'claude', key, path FROM projects",
-        "DROP TABLE projects",
-        "ALTER TABLE projects_v3 RENAME TO projects",
-        "DELETE FROM meta WHERE key LIKE 'fit.%'",
-        "PRAGMA user_version=3",
-    };
+    if (version < 1 && !execAll(q, kSchema, &m_error))
+        return false;
+    if (version < 2 && !execAll(q, kAccounts, &m_error))
+        return false;
     if (!q.exec("BEGIN IMMEDIATE")) {
         m_error = q.lastError().text();
         return false;
     }
-    const auto *const failedProviders =
-        std::find_if(providers.cbegin(), providers.cend(), [&q](const char *statement) { return !q.exec(statement); });
-    if (failedProviders != providers.cend()) {
-        m_error = q.lastError().text();
+    if (!execAll(q, kProviders, &m_error)) {
         run(q, "ROLLBACK");
         return false;
     }
@@ -469,11 +466,105 @@ bool SqliteStore::clearShares(const std::string &providerId) {
     return tx.exec("COMMIT");
 }
 
+namespace {
+
+// The window whose shares are written: the three keys every statement binds.
+struct ShareKey {
+    QString provider;
+    QString account;
+    QString window;
+    void bind(QSqlQuery &q) const {
+        q.addBindValue(provider);
+        q.addBindValue(account);
+        q.addBindValue(window);
+    }
+};
+
+// When the stored window started; nothing if none is stored.
+std::optional<std::int64_t> storedWindowStart(const QSqlDatabase &db, const ShareKey &key) {
+    QSqlQuery q(db);
+    prepare(q, "SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
+    key.bind(q);
+    std::optional<std::int64_t> stored;
+    if (q.exec() && q.next())
+        stored = q.value(0).toLongLong();
+    q.finish();
+    return stored;
+}
+
+// Drops the stored shares of a window that was replaced by a later one.
+bool dropWindowShares(const QSqlDatabase &db, const ShareKey &key) {
+    bool allWritten = true;
+    QSqlQuery q(db);
+    for (const char *table : {"shares", "share_units"}) {
+        prepare(q, QString("DELETE FROM %1 WHERE provider = ? AND account = ? AND window = ?").arg(table));
+        key.bind(q);
+        allWritten = q.exec() && allWritten;
+        q.finish();
+    }
+    return allWritten;
+}
+
+bool writeWindowStart(const QSqlDatabase &db, const ShareKey &key, std::int64_t start) {
+    QSqlQuery q(db);
+    prepare(q, "INSERT INTO share_windows(provider, account, window, start) VALUES(?, ?, ?, ?)"
+               " ON CONFLICT(provider, account, window) DO UPDATE SET start = excluded.start");
+    key.bind(q);
+    q.addBindValue(sqlInt(start));
+    const bool written = q.exec();
+    q.finish();
+    return written;
+}
+
+// What is stored now (nothing, for a window that was just replaced), read
+// under the write lock. False when it could not all be read.
+bool readStoredShares(const QSqlDatabase &db, const ShareKey &key, WindowShares *current) {
+    QSqlQuery q(db);
+    prepare(q, "SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
+    key.bind(q);
+    if (q.exec())
+        while (q.next())
+            current->projects[toStd(q.value(0).toString())].percent = q.value(1).toDouble();
+    const bool read = q.lastError().type() == QSqlError::NoError;
+    q.finish();
+    return read;
+}
+
+// Writes each project's share and its counted units, never lowering either.
+bool writeProjectShares(const QSqlDatabase &db, const ShareKey &key, const WindowShares &shares,
+                        const std::map<std::string, double> &percents) {
+    bool allWritten = true;
+    QSqlQuery q(db);
+    for (const auto &[project, share] : shares.projects) {
+        prepare(q, "INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
+                   " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
+                   " percent = max(percent, excluded.percent)");
+        key.bind(q);
+        q.addBindValue(toQt(project));
+        q.addBindValue(percents.at(project));
+        allWritten = q.exec() && allWritten;
+        q.finish();
+        for (const auto &[family, units] : share.counted) {
+            prepare(q, "INSERT INTO share_units(provider, account, window, project, family, units)"
+                       " VALUES(?, ?, ?, ?, ?, ?)"
+                       " ON CONFLICT(provider, account, window, project, family) DO UPDATE SET"
+                       " units = max(units, excluded.units)");
+            key.bind(q);
+            q.addBindValue(toQt(project));
+            q.addBindValue(toQt(family));
+            q.addBindValue(units);
+            allWritten = q.exec() && allWritten;
+            q.finish();
+        }
+    }
+    return allWritten;
+}
+
+}  // namespace
+
 WindowShares SqliteStore::saveShares(const std::string &providerId, const std::string &accountId,
                                      const std::string &windowId, const WindowShares &shares, double reading) {
-    const QString provider = toQt(providerId);
-    const QString account = toQt(accountId);
-    const QString window = toQt(windowId);
+    const ShareKey key{toQt(providerId), toQt(accountId), toQt(windowId)};
     // The daemon, the hook, the status line, MCP and the window all report in
     // processes of their own, so a writer can be working from a report that
     // is older than what is stored. Every value is written as the larger of
@@ -490,87 +581,29 @@ WindowShares SqliteStore::saveShares(const std::string &providerId, const std::s
     // Shares worked out before a repair of the usage rows carry the old
     // attribution: the save is refused (not an error), and the next report
     // saves fresh ones.
-    if (shareGeneration(provider) != shares.generation) {
+    if (shareGeneration(key.provider) != shares.generation) {
         run(tx, "ROLLBACK");
         return shares;
     }
-    const auto bind = [&](QSqlQuery &q) {
-        q.addBindValue(provider);
-        q.addBindValue(account);
-        q.addBindValue(window);
-    };
-    bool allWritten = true;
-    QSqlQuery q(m_db);
-    prepare(q, "SELECT start FROM share_windows WHERE provider = ? AND account = ? AND window = ?");
-    bind(q);
-    std::int64_t stored = 0;
-    bool known = false;
-    if (q.exec() && q.next()) {
-        known = true;
-        stored = q.value(0).toLongLong();
-    }
-    q.finish();
-    const bool same = known && std::llabs(stored - shares.start) <= 2LL * 3600 * 1000;
-    if (known && !same && stored > shares.start) {
+    const std::optional<std::int64_t> stored = storedWindowStart(m_db, key);
+    const bool same = stored && std::llabs(*stored - shares.start) <= 2LL * 3600 * 1000;
+    if (stored && !same && *stored > shares.start) {
         run(tx, "ROLLBACK");
         return shares;
     }
-    if (known && !same) {
-        for (const char *table : {"shares", "share_units"}) {
-            prepare(q, QString("DELETE FROM %1 WHERE provider = ? AND account = ? AND window = ?").arg(table));
-            bind(q);
-            allWritten = q.exec() && allWritten;
-            q.finish();
-        }
-    }
-    if (!same) {
-        prepare(q, "INSERT INTO share_windows(provider, account, window, start) VALUES(?, ?, ?, ?)"
-                   " ON CONFLICT(provider, account, window) DO UPDATE SET start = excluded.start");
-        bind(q);
-        q.addBindValue(sqlInt(shares.start));
-        allWritten = q.exec() && allWritten;
-        q.finish();
-    }
-    // What is stored now (nothing, for a window that was just replaced), read
-    // under the write lock: the room the reading leaves is what these shares
-    // were not already spent against by another report.
+    bool allWritten = !stored || same || dropWindowShares(m_db, key);
+    allWritten = (same || writeWindowStart(m_db, key, shares.start)) && allWritten;
+    // The room the reading leaves is what these shares were not already spent
+    // against by another report.
     WindowShares current;
-    prepare(q, "SELECT project, percent FROM shares WHERE provider = ? AND account = ? AND window = ?");
-    bind(q);
-    if (q.exec())
-        while (q.next())
-            current.projects[toStd(q.value(0).toString())].percent = q.value(1).toDouble();
     // Without all of what is stored the room can't be worked out: store
     // nothing rather than something over the reading.
-    const bool read = q.lastError().type() == QSqlError::NoError;
-    q.finish();
-    if (!read) {
+    if (!readStoredShares(m_db, key, &current)) {
         run(tx, "ROLLBACK");
         return failed;
     }
     const std::map<std::string, double> percents = roomedPercents(current, shares, reading);
-    for (const auto &[project, share] : shares.projects) {
-        prepare(q, "INSERT INTO shares(provider, account, window, project, percent) VALUES(?, ?, ?, ?, ?)"
-                   " ON CONFLICT(provider, account, window, project) DO UPDATE SET"
-                   " percent = max(percent, excluded.percent)");
-        bind(q);
-        q.addBindValue(toQt(project));
-        q.addBindValue(percents.at(project));
-        allWritten = q.exec() && allWritten;
-        q.finish();
-        for (const auto &[family, units] : share.counted) {
-            prepare(q, "INSERT INTO share_units(provider, account, window, project, family, units)"
-                       " VALUES(?, ?, ?, ?, ?, ?)"
-                       " ON CONFLICT(provider, account, window, project, family) DO UPDATE SET"
-                       " units = max(units, excluded.units)");
-            bind(q);
-            q.addBindValue(toQt(project));
-            q.addBindValue(toQt(family));
-            q.addBindValue(units);
-            allWritten = q.exec() && allWritten;
-            q.finish();
-        }
-    }
+    allWritten = writeProjectShares(m_db, key, shares, percents) && allWritten;
     // Read back what is stored while the write lock still holds, so another
     // process replacing the window after the commit can't be returned as ours.
     // (loadShares' own BEGIN is refused inside this transaction, and it reads
@@ -658,38 +691,35 @@ std::map<std::string, std::string> SqliteStore::projectFolders(const std::string
     return projects;
 }
 
-int SqliteStore::commit(const ScanBatch &batch) {
-    if (!m_db.transaction())
-        return -1;
-    // All or nothing: one failed write undoes the batch, including the file's
-    // offset, so the next scan reads the same lines again instead of losing them.
-    const auto abandon = [this] {
-        static_cast<void>(m_db.rollback());  // nothing more to undo
-        return -1;
-    };
-    // Shares only grow within a window, so ones held from the old
-    // attribution would outlive the repair: drop them with it.
-    if (batch.reattributed && !dropShares(toQt(batch.provider)))
-        return abandon();
-    for (const ProjectLink &link : batch.projects) {
-        QSqlQuery q(m_db);
-        prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
-        q.addBindValue(toQt(batch.provider));
-        q.addBindValue(toQt(link.folder));
-        q.addBindValue(toQt(link.path));
-        if (!q.exec())
-            return abandon();
-        // Rows written before the folder's real path was known used the
-        // provisional name; move them over.
-        prepare(q, "UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
-        q.addBindValue(toQt(link.path));
-        q.addBindValue(toQt(batch.provider));
-        q.addBindValue(toQt(link.provisional));
-        if (!q.exec())
-            return abandon();
-    }
-    int stored = 0;
-    QSqlQuery insert(m_db);
+namespace {
+
+// Links each folder to its project, and moves the rows written under the
+// folder's provisional name.
+bool writeProjectLink(const QSqlDatabase &db, const ScanBatch &batch, const ProjectLink &link) {
+    QSqlQuery q(db);
+    prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
+    q.addBindValue(toQt(batch.provider));
+    q.addBindValue(toQt(link.folder));
+    q.addBindValue(toQt(link.path));
+    if (!q.exec())
+        return false;
+    // Rows written before the folder's real path was known used the
+    // provisional name; move them over.
+    prepare(q, "UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
+    q.addBindValue(toQt(link.path));
+    q.addBindValue(toQt(batch.provider));
+    q.addBindValue(toQt(link.provisional));
+    return q.exec();
+}
+
+bool writeProjectLinks(const QSqlDatabase &db, const ScanBatch &batch) {
+    return std::all_of(batch.projects.begin(), batch.projects.end(),
+                       [&](const ProjectLink &link) { return writeProjectLink(db, batch, link); });
+}
+
+// Stores the batch's responses; false if one is refused. `stored` counts them.
+bool writeMessages(const QSqlDatabase &db, const ScanBatch &batch, int *stored) {
+    QSqlQuery insert(db);
     prepare(
         insert,
         "INSERT OR REPLACE INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h,"
@@ -698,7 +728,7 @@ int SqliteStore::commit(const ScanBatch &batch) {
         // A response must name itself and its project; refusing it here keeps
         // the whole batch unstored, as the NOT NULL columns always did.
         if (m.id.empty() || m.project.empty())
-            return abandon();
+            return false;
         insert.addBindValue(toQt(batch.provider));
         insert.addBindValue(toQt(m.id));
         insert.addBindValue(sqlInt(m.ts));
@@ -712,9 +742,32 @@ int SqliteStore::commit(const ScanBatch &batch) {
         insert.addBindValue(sqlInt(m.tokens.cacheWrite1h));
         insert.addBindValue(sqlInt(m.tokens.cacheRead));
         if (!insert.exec())
-            return abandon();
-        ++stored;
+            return false;
+        ++*stored;
     }
+    return true;
+}
+
+}  // namespace
+
+int SqliteStore::commit(const ScanBatch &batch) {
+    if (!m_db.transaction())
+        return -1;
+    // All or nothing: one failed write undoes the batch, including the file's
+    // offset, so the next scan reads the same lines again instead of losing them.
+    const auto abandon = [this] {
+        static_cast<void>(m_db.rollback());  // nothing more to undo
+        return -1;
+    };
+    // Shares only grow within a window, so ones held from the old
+    // attribution would outlive the repair: drop them with it.
+    if (batch.reattributed && !dropShares(toQt(batch.provider)))
+        return abandon();
+    if (!writeProjectLinks(m_db, batch))
+        return abandon();
+    int stored = 0;
+    if (!writeMessages(m_db, batch, &stored))
+        return abandon();
     for (const Reading &reading : batch.readings) {
         bool failed = false;
         writeReading(reading, &failed);

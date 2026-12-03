@@ -194,11 +194,12 @@ either way.
 All three run inside `mise run lint` (as `lint:tidy`, `lint:clazy`,
 `lint:cppcheck`) and in CI. Any finding is an error.
 
-clang-tidy keeps the root `.clang-tidy`. It gains, for the whole of `src/`:
-`readability-function-size` (60 lines, 5 parameters, nesting 4, 50 statements,
-15 branches), `readability-function-cognitive-complexity` (25) and
-`readability-avoid-nested-conditional-operator`, which the root switches off
-today. `src/domain/.clang-tidy` and `src/app/.clang-tidy` inherit the root
+clang-tidy keeps the root `.clang-tidy`. For the whole of `src/`, core and
+edges alike, `src/.clang-tidy` enforces `readability-function-size` (60 lines,
+5 parameters, nesting 4, 50 statements, 15 branches) and
+`readability-function-cognitive-complexity` (25); `tests/` keeps the root
+profile, which has neither. `readability-avoid-nested-conditional-operator`
+stays off in the root for now. `src/domain/.clang-tidy` and `src/app/.clang-tidy` inherit the root
 (`InheritParentConfig: true`) and add the core-only checks:
 
 ```yaml
@@ -556,6 +557,7 @@ lands. Every pull request that turns on a standard rule also updates
    CONTRIBUTING.md; fix or document what they find. Done: 5.3 lists the checks
    and what is left out.
 5. Turn the function-size and complexity limits on for the edges; split the
-   functions over them. Add the extra compiler flags (5.1) alongside.
+   functions over them. Done: `src/.clang-tidy` enforces them for all of `src/`
+   with no deviation. The extra compiler flags (5.1) are separate.
 6. MISRA checker and rule-number mapping: pending the maintainer's purchase
    (section 7).

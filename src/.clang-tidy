@@ -1,0 +1,14 @@
+# The function limits of docs/code-standards.md rule C4 for all of src (the
+# core and the edges): a function is at most 60 lines, nesting depth 4, 50
+# statements, 15 branches, 5 parameters and cognitive complexity 25. tests/
+# keeps the root profile, which has no limits.
+InheritParentConfig: true
+Checks: >
+  readability-function-cognitive-complexity
+CheckOptions:
+  readability-function-cognitive-complexity.Threshold: 25
+  readability-function-size.LineThreshold: 60
+  readability-function-size.StatementThreshold: 50
+  readability-function-size.BranchThreshold: 15
+  readability-function-size.NestingThreshold: 4
+  readability-function-size.ParameterThreshold: 5
