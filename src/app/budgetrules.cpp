@@ -1,5 +1,7 @@
 #include "app/budgetrules.h"
 
+#include "domain/contract.h"
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +16,8 @@ std::vector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Repor
         const WindowState *state = report.window(w.id);
         const std::string_view budgetState = u.budgetState();
         if (budgetState == "over" || budgetState == "near") {
+            // The state only says so for a window with a budget and an estimate.
+            ALLOT_EXPECT(u.budget >= 0 && u.percent >= 0);
             Ruling r;
             r.rule = u.budgetDefault ? Ruling::Rule::Default : Ruling::Rule::Own;
             r.window = w.id;
@@ -28,6 +32,8 @@ std::vector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Repor
             found.push_back(r);
         }
         if (state && (u.reserve == "reached" || u.reserve == "near")) {
+            // A reserve is only near or reached where one is held and the plan's level is known.
+            ALLOT_EXPECT(state->reserve >= 0 && state->current >= 0);
             Ruling r;
             r.rule = Ruling::Rule::Reserve;
             r.window = w.id;
@@ -40,5 +46,7 @@ std::vector<Ruling> BudgetRules::judge(const ProviderInfo &provider, const Repor
             found.push_back(r);
         }
     }
+    // At most a budget ruling and a reserve ruling for each window.
+    ALLOT_EXPECT(found.size() <= provider.windows.size() * 2);
     return found;
 }

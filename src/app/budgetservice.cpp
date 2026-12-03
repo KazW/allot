@@ -1,8 +1,13 @@
 #include "app/budgetservice.h"
 
+#include "domain/contract.h"
+
+#include <algorithm>
 #include <string>
 
 BudgetEdit BudgetService::edit(const std::function<BudgetError(Budgets &)> &change) {
+    // Calling an empty function would not return.
+    ALLOT_EXPECT(static_cast<bool>(change));
     BudgetEdit result;
     Budgets budgets;
     if (const Outcome loaded = m_store.load(budgets); !loaded.ok()) {
@@ -13,6 +18,10 @@ BudgetEdit BudgetService::edit(const std::function<BudgetError(Budgets &)> &chan
     result.error = change(budgets);
     if (!result.ok())
         return result;
+    // What is stored never holds a merge loop, which a load would have to drop.
+    ALLOT_EXPECT(std::all_of(budgets.merges().cbegin(), budgets.merges().cend(), [&budgets](const auto &link) {
+        return link.first != link.second && budgets.resolve(link.second) != link.first;
+    }));
     if (budgets == result.before)
         return result;
     if (const Outcome saved = m_store.save(budgets); !saved.ok()) {
@@ -28,6 +37,9 @@ BudgetEdit BudgetService::setBudget(const std::string &project, const Budget &bu
         if (b.merges().count(project) > 0)
             return {BudgetError::Kind::MergedBudget, project, b.resolve(project), {}};
         b.set(project, budget);
+        // A budget with a share is stored whole; an empty one removes the entry.
+        ALLOT_EXPECT(b.get(project).isSet() == budget.isSet());
+        ALLOT_EXPECT(b.get(project).shares.size() == budget.shares.size());
         return {};
     });
 }
@@ -42,6 +54,9 @@ BudgetEdit BudgetService::changeShares(const std::string &project, const ShareCh
         for (const auto &[window, percent] : shares)
             budget.setShare(window, percent);
         b.set(project, budget);
+        // Only the windows named change: the project keeps what it had in the others.
+        ALLOT_EXPECT(b.get(project).isSet() == budget.isSet());
+        ALLOT_EXPECT(b.get(project).shares.size() == budget.shares.size());
         return {};
     });
 }
@@ -59,6 +74,8 @@ BudgetEdit BudgetService::changeDefault(const ShareChanges &shares) {
         for (const auto &[window, percent] : shares)
             budget.setShare(window, percent);
         b.setDefaultBudget(budget);
+        ALLOT_EXPECT(b.defaultBudget().isSet() == budget.isSet());
+        ALLOT_EXPECT(b.defaultBudget().shares.size() == budget.shares.size());
         return {};
     });
 }
@@ -76,6 +93,8 @@ BudgetEdit BudgetService::changeReserve(const ShareChanges &shares) {
         for (const auto &[window, percent] : shares)
             reserve.setShare(window, percent);
         b.setReserve(reserve);
+        ALLOT_EXPECT(b.reserve().isSet() == reserve.isSet());
+        ALLOT_EXPECT(b.reserve().shares.size() == reserve.shares.size());
         return {};
     });
 }
@@ -97,6 +116,9 @@ BudgetEdit BudgetService::changeLimits(const ShareChanges &defaultShares, const 
         for (const auto &[window, percent] : reserveShares)
             reserve.setShare(window, percent);
         b.setReserve(reserve);
+        // Both are stored, as one change.
+        ALLOT_EXPECT(b.defaultBudget().shares.size() == budget.shares.size());
+        ALLOT_EXPECT(b.reserve().shares.size() == reserve.shares.size());
         return {};
     });
 }
@@ -106,6 +128,9 @@ BudgetEdit BudgetService::setReserveUser(const std::string &project, bool allowe
         if (b.merges().count(project) > 0)
             return {BudgetError::Kind::MergedReserveUse, project, b.resolve(project), {}};
         b.setReserveUser(project, allowed);
+        // The mark is what was asked for, and the list stays sorted.
+        ALLOT_EXPECT(b.isReserveUser(project) == allowed);
+        ALLOT_EXPECT(std::is_sorted(b.reserveUsers().cbegin(), b.reserveUsers().cend()));
         return {};
     });
 }
@@ -115,6 +140,9 @@ BudgetEdit BudgetService::rename(const std::string &project, const std::string &
         if (b.merges().count(project) > 0)
             return {BudgetError::Kind::MergedRename, project, b.resolve(project), {}};
         b.setName(project, name);
+        // The name kept is the one given, trimmed; a blank one goes back to the folder's.
+        ALLOT_EXPECT(b.name(project).size() <= name.size());
+        ALLOT_EXPECT(name.find(b.name(project)) != std::string::npos);
         return {};
     });
 }
@@ -130,6 +158,9 @@ MergeEdit BudgetService::merge(const std::string &from, const std::string &into)
                     {}};
         result.root = b.resolve(into);
         result.governing = b.governing(result.root);
+        // The project now counts under the root of the one it joined, whose budget may be another's.
+        ALLOT_EXPECT(b.resolve(from) == result.root);
+        ALLOT_EXPECT(result.governing.empty() || b.resolve(result.governing) == result.root);
         return {};
     });
     return result;
