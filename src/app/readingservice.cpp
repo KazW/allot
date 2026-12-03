@@ -5,6 +5,10 @@
 int ReadingService::record(const std::vector<Reading> &readings) {
     int written = 0;
     for (Reading r : readings) {
+        // A reading with numbers that can't be real is dropped: it would only
+        // mislead the calibration.
+        if (!r.plausible())
+            continue;
         r.provider = m_provider;
         // Polled sources repeat themselves; only a change (or five minutes)
         // is worth a row. A limit message is a fact, and always counts.

@@ -47,8 +47,13 @@ std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::v
 }
 
 std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength) {
+    // Readings come from outside (plan, transcripts, stored rows): one with a
+    // number that can't be real is skipped, not trusted.
+    readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading &r) { return !r.plausible(); }),
+                   readings.end());
     std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
     // A window has a length: a zero one would put every start at its reset.
+    // Provider declarations are program constants (a test pins them), not input.
     ALLOT_EXPECT(windowLength > 0);
     std::vector<Step> out;
     std::int64_t resetsAt = 0;
@@ -78,7 +83,9 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
             continue;
         level = r.percent;
         if (level - anchor >= minStep) {
-            // A step climbs, and ends no earlier than it began.
+            // A step climbs (a reading is a new high, and percents are finite) and
+            // ends no earlier than it began (the readings are sorted by time, and
+            // a start is never later than the reading that opens the window).
             ALLOT_EXPECT(level > anchor && r.ts >= anchorAt);
             out.push_back({anchorAt, r.ts, level - anchor, resetsAt});
             anchor = level;

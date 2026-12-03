@@ -22,6 +22,7 @@
 #include "app/notificationservice.h"
 #include "app/projectnames.h"
 #include "app/readingservice.h"
+#include "infra/time.h"
 #include "app/reportservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
@@ -295,7 +296,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(2).toString(), QString("/work/app"));
 
         // Only the appended line is read next time, and a half-written line waits.
-        write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + R"({"type":"assist)", true);
+        write(file, assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7) + "{\"type\":\"assist", true);
         const ScanResult second = scanner.scanAll();
         QCOMPARE(second.messages, 1);
         q.exec("SELECT COUNT(*) FROM messages");
@@ -399,6 +400,89 @@ class AllotTests : public QObject {
         QCOMPARE(steps.size(), 1);
         QCOMPARE(steps[0].from, reset - (7LL * 24 * Hour));
         QCOMPARE(steps[0].delta, 40.0);
+    }
+
+    // Readings are outside data. Numbers that can't be real never reach the
+    // two contract checks in steps(): they are skipped, and the rest still
+    // make their steps.
+    void stepsSkipReadingsWithImpossibleNumbers() {
+        const std::int64_t reset = 1000 * Hour;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        const std::int64_t min = std::numeric_limits<std::int64_t>::min();
+        const std::int64_t max = std::numeric_limits<std::int64_t>::max();
+        const std::vector<Reading> readings{reading(10 * Hour, "session", 10, reset, "statusline"),
+                                            reading(11 * Hour, "session", nan, reset, "statusline"),
+                                            reading(11 * Hour, "session", inf, reset, "statusline"),
+                                            reading(11 * Hour, "session", -inf, reset, "statusline"),
+                                            reading(min, "session", 50, reset, "statusline"),
+                                            reading(max, "session", 60, reset, "statusline"),
+                                            reading(11 * Hour, "session", 50, min, "statusline"),
+                                            reading(11 * Hour, "session", 60, max, "statusline"),
+                                            reading(12 * Hour, "session", 11, reset, "statusline")};
+        const auto steps = Calibration::steps(readings, 1.0, Week);
+        QCOMPARE(steps.size(), 1);
+        QCOMPARE(steps[0].from, 10 * Hour);
+        QCOMPARE(steps[0].to, 12 * Hour);
+        QCOMPARE(steps[0].delta, 1.0);
+    }
+
+    // The clock can move backwards: readings stamped out of order, or before
+    // their window began, are sorted and anchored, and no step ends before it
+    // began.
+    void stepsSurviveAClockThatWentBackwards() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::vector<Reading> readings{reading(14 * Hour, "session", 12, reset, "statusline"),
+                                            reading(10 * Hour, "session", 10, reset, "statusline"),
+                                            reading(12 * Hour, "session", 11, reset, "statusline"),
+                                            reading(0, "session", 5, reset, "statusline"),
+                                            reading(reset - Week - Hour, "session", 20, reset, "statusline")};
+        for (const Calibration::Step &step : Calibration::steps(readings, 1.0, Week)) {
+            QVERIFY(step.delta > 0);
+            QVERIFY(step.to >= step.from);
+        }
+        // A reading that predates its own window starts one, instead of being a step.
+        const auto early = Calibration::steps({reading(1 * Hour, "weekly", 40, reset, "omarchy")}, 1.0, Week);
+        QCOMPARE(early.size(), 0);
+        // An unknown reset (0) is not a window with a start before the epoch.
+        QCOMPARE(Calibration::steps({reading(5 * Hour, "weekly", 40, 0, "omarchy")}, 1.0, Week).size(), 0);
+        // A step threshold at or below zero cannot make a step that doesn't climb.
+        for (const double minStep : {0.0, -5.0, std::numeric_limits<double>::quiet_NaN()})
+            for (const Calibration::Step &step : Calibration::steps(readings, minStep, Week))
+                QVERIFY(step.delta > 0);
+    }
+
+    // The window length is a provider's declaration, a program constant: every
+    // window of the providers allot has is longer than zero.
+    void declaredWindowsHaveALength() {
+        for (const WindowSpec &w : ClaudeProvider::describe().windows)
+            QVERIFY(w.length > 0);
+        for (const WindowSpec &w : FakeProvider().info().windows)
+            QVERIFY(w.length > 0);
+    }
+
+    // A reading with numbers that can't be real is refused where it enters.
+    void readingServiceRefusesImpossibleReadings() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        ReadingService service(store, "claude");
+        const std::int64_t reset = 1000 * Hour;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        QCOMPARE(
+            service.record({reading(10 * Hour, "weekly", nan, reset, "omarchy"),
+                            reading(-1, "weekly", 5, reset, "omarchy"), reading(10 * Hour, "weekly", 5, -1, "omarchy"),
+                            reading(10 * Hour, "weekly", 5, std::numeric_limits<std::int64_t>::max(), "omarchy"),
+                            reading(10 * Hour, "weekly", 5, reset, "omarchy")}),
+            1);
+    }
+
+    // A reset time from a plan record that is not a time (too big, or not a
+    // number) reads as unknown, not as an out-of-range conversion.
+    void resetTimesOutOfRangeAreUnknown() {
+        QCOMPARE(Times::parse(QJsonValue(1e300)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(-1e300)), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(QStringLiteral("1e300"))), std::int64_t(0));
+        QCOMPARE(Times::parse(QJsonValue(1700000000)), std::int64_t(1700000000000));
     }
 
     void readsLimitMessages() {

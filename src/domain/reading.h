@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -21,4 +22,14 @@ struct Reading {
     std::string session;        // the agent session it came from, when known
     std::string account;        // the account it describes; empty: the session's account at ts
     std::string provider;       // whose plan it is; the reading service sets it
+
+    // The latest time a reading can name: the end of the year 9999, so that
+    // subtracting a window length from it, or two of them, can't overflow.
+    static constexpr std::int64_t MaxTime = 253402300799999LL;
+    // Whether the numbers can be real: a plan's reading comes from outside
+    // (a status line, a message, a stored row), and the calibration trusts
+    // only what is finite and in range. A reset of 0 means "not known".
+    [[nodiscard]] bool plausible() const {
+        return std::isfinite(percent) && ts >= 0 && ts <= MaxTime && resetsAt >= 0 && resetsAt <= MaxTime;
+    }
 };
