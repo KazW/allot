@@ -779,6 +779,47 @@ class AllotTests : public QObject {
         QCOMPARE(resaved.readAll(), known);
     }
 
+    // Names are user text and were trimmed with Unicode rules: the edge does
+    // that, the core trims ASCII.
+    void namesAreTrimmedWithUnicodeRulesAtTheEdge() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("budgets.json");
+        write(path, QString::fromUtf8(R"({"names":{"/a":"  plain  ","/b":"　　Wide　","/c":" ",
+                                  "/d":"  　"}})")
+                        .toUtf8());
+        Budgets budgets;
+        QVERIFY(loadBudgets(budgets, path));
+        QCOMPARE(budgets.name("/a"), std::string("plain"));
+        QCOMPARE(budgets.name("/b"), std::string("Wide"));
+        QCOMPARE(budgets.name("/c"), std::string());  // only a no-break space: blank
+        QCOMPARE(budgets.name("/d"), std::string());
+        QCOMPARE(budgets.names().size(), std::size_t(2));
+    }
+
+    // The reserve users are a set: the file's order doesn't decide equality.
+    // The merge order is a sequence: it does.
+    void reserveUsersIgnoreFileOrderButMergeOrderDoesNot() {
+        BudgetsData one;
+        one.reserveUsers = {"/b", "/a"};
+        one.merges = {{"/x", "/a"}, {"/y", "/a"}};
+        one.mergeOrder = {"/x", "/y"};
+        BudgetsData other = one;
+        other.reserveUsers = {"/a", "/b"};
+        Budgets first;
+        first.load(one);
+        Budgets second;
+        second.load(other);
+        QVERIFY(first == second);
+        QCOMPARE(first.reserveUsers(), (std::vector<std::string>{"/a", "/b"}));
+        first.setReserveUser("/c", true);
+        first.setReserveUser("/0", true);
+        QCOMPARE(first.reserveUsers(), (std::vector<std::string>{"/0", "/a", "/b", "/c"}));
+        other.mergeOrder = {"/y", "/x"};
+        Budgets reordered;
+        reordered.load(other);
+        QVERIFY(!(second == reordered));
+    }
+
     void budgetsRoundTripAtomically() {
         const QTemporaryDir dir;
         Budgets budgets;
