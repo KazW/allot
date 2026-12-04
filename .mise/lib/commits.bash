@@ -57,7 +57,7 @@ run_check() {
   shift
   case ${1:-} in
     --commit-msg)
-      [[ -f ${2:-} ]] || { echo "usage: --commit-msg FILE" >&2; return 2; }
+      [[ -f ${2:-} ]] || { echo "usage: --commit-msg FILE [--amend]" >&2; return 2; }
       # Drop git's comment lines and everything under the scissors line.
       message="$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$2")"
       other="" merge=0
@@ -66,6 +66,14 @@ run_check() {
       if [[ $message =~ ^(fixup!|squash!|amend!)[[:space:]] ]]; then merge=${merge/0/2}; fi
       old=HEAD
       git rev-parse -q --verify HEAD >/dev/null || old=$empty_tree
+      # Amending replaces HEAD, so the change is against HEAD's parent (and an
+      # amended merge is still a merge).
+      if [[ ${3:-} == --amend && $old == HEAD ]]; then
+        old="HEAD^"
+        git rev-parse -q --verify "$old" >/dev/null || old=$empty_tree
+        if other="$(git rev-parse -q --verify HEAD^2)"; then merge=1; else other=""; fi
+        if [[ $message =~ ^(fixup!|squash!|amend!)[[:space:]] ]]; then merge=${merge/0/2}; fi
+      fi
       OLD=$old NEW="" OTHER=$other MERGE=$merge "$check" "the staged change" "$old" "" "$message" || status=1
       ;;
     --range)
