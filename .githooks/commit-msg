@@ -2,5 +2,12 @@
 # Conventional Commits, and the user's approval for rule changes. The checks
 # are mise tasks, which CI runs too; install the hooks with `mise run hooks:install`.
 set -euo pipefail
-mise run lint:standards -- --commit-msg "$1"
-mise run lint:surfaces -- --commit-msg "$1"
+# git does not say it is amending; the change then is the one against the
+# amended commit's parent, so the checks need to know. The parent process is
+# `git commit`.
+amend=()
+if tr '\0' '\n' <"/proc/$PPID/cmdline" 2>/dev/null | grep -qx -e --amend; then
+  amend=(--amend)
+fi
+mise run lint:standards -- --commit-msg "$1" "${amend[@]}"
+mise run lint:surfaces -- --commit-msg "$1" "${amend[@]}"

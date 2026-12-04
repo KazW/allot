@@ -110,6 +110,17 @@ refused "a .clang-tidy limit raised without the trailer is refused" "fix: relax 
 allowed "the same with the trailer is allowed" "fix: relax the function size$approval"
 reset_to_base
 
+# Amending: the replacement commit is the one checked, against its parent.
+amend_out="$work/amend"
+amend() { git commit -q --amend -m "$1" >"$amend_out" 2>&1; }
+sed -i 's/Threshold: 60/Threshold: 90/' src/.clang-tidy
+git add -A
+git commit -q -m "fix: relax the function size$approval"
+refutes "an amend that drops the approval trailer is refused" amend "fix: relax the function size"
+holds "the refusal says why" grep -q "explicit approval" "$amend_out"
+holds "an amend that keeps the trailer is allowed" amend "fix: relax the size$approval"
+reset_to_base
+
 echo '# looser' >>.clang-tidy
 git add -A
 refused "the root .clang-tidy is gated too" "fix: relax tidy" "explicit approval"
