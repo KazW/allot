@@ -4,9 +4,9 @@
 set -euo pipefail
 # git does not say it is amending; the change then is the one against the
 # amended commit's parent, so the checks need to know. The parent process is
-# `git commit`.
+# `git commit`, which accepts any unambiguous prefix of --amend.
 amend=()
-if tr '\0' '\n' <"/proc/$PPID/cmdline" 2>/dev/null | grep -qx -e --amend; then
+if tr '\0' '\n' <"/proc/$PPID/cmdline" 2>/dev/null | grep -qxE -e '--am(e(n(d)?)?)?'; then
   amend=(--amend)
 fi
 mise run lint:standards -- --commit-msg "$1" "${amend[@]}"
