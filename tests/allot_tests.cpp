@@ -40,6 +40,7 @@
 #include "infra/agy/projects.h"
 #include "infra/agy/provider.h"
 #include "infra/agy/scanner.h"
+#include "infra/agy/jsonfile.h"
 #include "infra/agy/setup.h"
 #include "infra/agy/summaries.h"
 #include "infra/claude/accounts.h"
@@ -2298,6 +2299,53 @@ class AllotTests : public QObject {
         const QJsonObject kept =
             QJsonDocument::fromJson(readFile(dir.filePath("gemini/config/mcp_config.json"))).object();
         QCOMPARE(kept.value("mcpServers").toObject().keys(), QStringList{"docs"});
+    }
+
+    // agy migrates its config by creating mcp_config.json as an empty file. That
+    // is an empty object, not an unreadable one: setup works, status sees it,
+    // and remove leaves agy's file in place (as an empty object).
+    void agyTreatsAnEmptyConfigFileAsAnEmptyObject_data() {
+        QTest::addColumn<QByteArray>("content");
+        QTest::newRow("zero bytes") << QByteArray();
+        QTest::newRow("whitespace") << QByteArray(" \n\t\n");
+    }
+
+    void agyTreatsAnEmptyConfigFileAsAnEmptyObject() {
+        QFETCH(QByteArray, content);  // NOLINT(misc-const-correctness): QFETCH declares it
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_AGY_DIR", dir.filePath("gemini"));
+        env.set("HOME", dir.filePath("home"));
+        QDir().mkpath(dir.filePath("gemini/config"));
+        const QString path = dir.filePath("gemini/config/mcp_config.json");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(content);
+        }
+        const AgyJson::Loaded loaded = AgyJson::load(path);
+        QVERIFY(loaded.exists);
+        QVERIFY(loaded.error.isEmpty());
+        QVERIFY(loaded.object.isEmpty());
+        AgySetup setup;
+        const SetupResult first = setup.connect({"/usr/bin/allot", false});
+        QVERIFY2(first.ok(), first.error.c_str());
+        QVERIFY(setup.status().connected());
+        QVERIFY(QJsonDocument::fromJson(readFile(path)).object().value("mcpServers").toObject().contains("allot"));
+        QVERIFY(setup.disconnect().ok());
+        QVERIFY(QFile::exists(path));
+        const QJsonDocument after = QJsonDocument::fromJson(readFile(path));
+        QVERIFY(after.isObject());
+        QVERIFY(after.object().isEmpty());
+    }
+
+    void agyStillRefusesAMalformedConfigFile() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("mcp_config.json");
+        write(path, "{");
+        QVERIFY(!AgyJson::load(path).error.isEmpty());
+        write(path, "[1]");
+        QVERIFY(!AgyJson::load(path).error.isEmpty());
     }
 
     // The fit never sees an official percentage fall in Claude's plans; agy

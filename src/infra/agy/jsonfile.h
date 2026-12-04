@@ -12,11 +12,13 @@ struct Loaded {
     QString error;  // set when the file is there but is not a JSON object allot can read
 };
 
-// A file that is not readable JSON is left alone: the error says so.
+// A file that is not readable JSON is left alone: the error says so. An empty
+// or whitespace-only file (agy creates its config that way) is an empty object.
 Loaded load(const QString &path);
 // Writes the object (indented) through a temporary file and a rename. The
 // first time a file that already exists is written, a copy of it is kept as
-// <path>.allot-backup. An empty object removes the file instead: allot only
-// ever leaves one empty when it took out the last of its own entries.
+// <path>.allot-backup. An empty object removes the file only when no backup
+// exists (allot created it); a file that was there before allot, such as agy's
+// own empty one, stays as an empty object.
 bool store(const QString &path, const QJsonObject &object, QString *error);
 }

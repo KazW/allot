@@ -324,7 +324,10 @@ or not a file, the hook skips `scanUnit` and reads what the daemon has).
 (else `conversationId`), transcript = `transcriptPath`, directories = `cwd`
 then `workspacePaths`, readings empty. `connect()` adds allot's entry to the `PreInvocation` list under an `"allot"`
 key in `~/.gemini/config/hooks.json` and `disconnect()` removes that entry (and
-the key or file only when nothing else is left in it). A user's other hooks are
+the key, or the file when allot created it, only when nothing else is left in
+it; a file that was there before allot, such as agy's own, stays as `{}`). An
+empty or whitespace-only config file, which agy creates when it migrates its
+config, counts as `{}`; content that isn't JSON is left alone and reported. A user's other hooks are
 never touched. The SetupParts are `hook`, `server` and `skill`, without a
 status line (see below). Built: the "first call of a turn" rules are in
 `src/infra/agy/hook.cpp` (`AgyHook::phaseOf`), the notes in
