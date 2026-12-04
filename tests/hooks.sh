@@ -113,12 +113,13 @@ reset_to_base
 # Amending: the replacement commit is the one checked, against its parent.
 amend_out="$work/amend"
 # shellcheck disable=SC2329 # called through holds and refutes
-amend() { git commit -q --amend -m "$1" >"$amend_out" 2>&1; }
+amend() { git commit -q "${amend_flag:---amend}" -m "$1" >"$amend_out" 2>&1; }
 sed -i 's/Threshold: 60/Threshold: 90/' src/.clang-tidy
 git add -A
 git commit -q -m "fix: relax the function size$approval"
 refutes "an amend that drops the approval trailer is refused" amend "fix: relax the function size"
 holds "the refusal says why" grep -q "explicit approval" "$amend_out"
+amend_flag=--am refutes "an abbreviated --am is an amend too" amend "fix: relax the function size"
 holds "an amend that keeps the trailer is allowed" amend "fix: relax the size$approval"
 reset_to_base
 
