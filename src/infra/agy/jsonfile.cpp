@@ -22,12 +22,14 @@ Loaded load(const QString &path) {
     QJsonDocument doc;
     if (file.size() <= MaxConfigBytes && file.open(QIODevice::ReadOnly)) {
         const QByteArray bytes = file.readAll();
-        // agy creates its config as an empty file when it migrates: that is an
-        // empty object, not unreadable JSON.
-        // Only when the whole file was read: a failed read is not an empty file.
-        if (bytes.size() == file.size() && bytes.trimmed().isEmpty())
-            return loaded;
-        doc = QJsonDocument::fromJson(bytes, &parse);
+        // A failed read is unreadable, not empty (a zero-size file can fail too).
+        if (file.error() == QFileDevice::NoError) {
+            // agy creates its config as an empty file when it migrates: that is an
+            // empty object, not unreadable JSON.
+            if (bytes.trimmed().isEmpty())
+                return loaded;
+            doc = QJsonDocument::fromJson(bytes, &parse);
+        }
     }
     if (!doc.isObject())
         loaded.error = QStringLiteral("%1 isn't readable JSON, so allot left it alone").arg(path);

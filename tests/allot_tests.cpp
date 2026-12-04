@@ -2339,6 +2339,17 @@ class AllotTests : public QObject {
         QVERIFY(after.object().isEmpty());
     }
 
+    // Not readable at all (here a folder where the file should be) is an error,
+    // never an empty object.
+    void agyRefusesAConfigPathItCannotRead() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("mcp_config.json");
+        QVERIFY(QDir().mkpath(path));
+        const AgyJson::Loaded loaded = AgyJson::load(path);
+        QVERIFY(loaded.exists);
+        QVERIFY(!loaded.error.isEmpty());
+    }
+
     void agyStillRefusesAMalformedConfigFile() {
         const QTemporaryDir dir;
         const QString path = dir.filePath("mcp_config.json");

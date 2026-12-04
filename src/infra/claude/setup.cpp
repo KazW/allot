@@ -23,12 +23,16 @@ QJsonObject readJson(const QString &path, bool *ok = nullptr, QString *error = n
     if (!file.exists())
         return {};
     QJsonParseError parse;
-    QByteArray bytes;
-    if (file.open(QIODevice::ReadOnly))
-        bytes = file.readAll();
-    if (file.isOpen() && bytes.size() == file.size() && bytes.trimmed().isEmpty())
-        return {};  // an empty file (read in full) is an empty object
-    const QJsonDocument doc = file.isOpen() ? QJsonDocument::fromJson(bytes, &parse) : QJsonDocument();
+    QJsonDocument doc;
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray bytes = file.readAll();
+        // A failed read is unreadable, not empty (a zero-size file can fail too).
+        if (file.error() == QFileDevice::NoError) {
+            if (bytes.trimmed().isEmpty())
+                return {};  // an empty file is an empty object
+            doc = QJsonDocument::fromJson(bytes, &parse);
+        }
+    }
     if (doc.isNull() || !doc.isObject()) {
         if (ok)
             *ok = false;
