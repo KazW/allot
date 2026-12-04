@@ -107,8 +107,7 @@ Item {
             if (!chart.known) {
                 ctx.fillStyle = chart.empty
                 ctx.beginPath()
-                ctx.arc(cx, cy, outer, 0, Math.PI * 2)
-                ctx.arc(cx, cy, inner, Math.PI * 2, 0, true)
+                Model.ringPath(ctx, cx, cy, outer, inner, -Math.PI / 2, 1.5 * Math.PI)
                 ctx.fill()
                 return
             }
@@ -132,9 +131,7 @@ Item {
                     ctx.globalAlpha = !dim || i === chart.focused ? 1 : 0.6
                     ctx.fillStyle = chart.colorFor(i)
                     ctx.beginPath()
-                    ctx.arc(cx, cy, outer + pulled, from, to)
-                    ctx.arc(cx, cy, inner + pulled, to, from, true)
-                    ctx.closePath()
+                    Model.ringPath(ctx, cx, cy, outer + pulled, inner + pulled, from, to)
                     ctx.fill()
                     if (chart.slices[i].kind === "left")
                         left = { from: from, to: to, pulled: pulled }
@@ -162,9 +159,7 @@ Item {
                     // focused), so the ring's own color shows through.
                     ctx.save()
                     ctx.beginPath()
-                    ctx.arc(cx, cy, outer + left.pulled, from, left.to)
-                    ctx.arc(cx, cy, inner + left.pulled, left.to, from, true)
-                    ctx.closePath()
+                    Model.ringPath(ctx, cx, cy, outer + left.pulled, inner + left.pulled, from, left.to)
                     ctx.clip()
                     ctx.globalAlpha = 0.55
                     ctx.lineWidth = 1.5

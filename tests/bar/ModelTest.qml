@@ -91,7 +91,7 @@ Item {
     arcs = []; fills = 0
     Model.paint(ctx, { cx: 100, cy: 100, outer: ring.outer, inner: ring.inner, pull: ring.pull, slices: [], focused: -1,
                        known: false, color: function() { return "red" }, over: "red", empty: "gray" })
-    check("no readings paints one empty ring", fills === 1 && arcs.length === 2)
+    check("no readings paints one empty ring", fills === 1 && arcs.length === 4 && arcs.every(function(a) { return near(a.r, ring.outer) || near(a.r, ring.inner) }))
 
     // Hit testing: the segments only, not the hollow center or the outside.
     var hit = function(x, y, known, focused) {

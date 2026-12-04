@@ -20,7 +20,7 @@ keeps the data between runs, `--seed DIR` copies fixtures in, `--bin PATH`
 runs another build, e.g. a baseline, in the same sandbox);
 `mise run sandbox:window -- --shot FILE` shows the window (`ALLOT_SCREENSHOT_WEEK=N` in
 front of it steps back N weeks first);
-`mise run sandbox:bar -- --shot FILE [--focus N]` renders the bar panel's donut (Model.js painting on made-up data; Panel.qml itself needs Omarchy's shell);
+`mise run sandbox:bar -- --shot FILE [--focus N] [--used PERCENT]` renders the bar panel's donut (Model.js painting on made-up data; Panel.qml itself needs Omarchy's shell);
 `mise run sandbox:demo -- --shot FILE` does the same on made-up, calibrated,
 connected data (how the README screenshot is made). They run inside
 `tests/sandbox.bash`, which refuses to start if anything points at your real

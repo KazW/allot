@@ -24,3 +24,18 @@ for open in "" limits add budget; do
   problems="$(sandbox_qt_problems <"$sandbox/stderr")"
   [[ -z $problems ]] || fail "the window ${open:+with $open }warned: $problems"
 done
+
+# Pixels: the donut chart's hole stays clear when one segment covers the whole
+# turn (0% used, one project at 100%, no readings, focused, over budget, with
+# the reserve's hatching). The chart and Model.js are copied side by side, the
+# way the resource file presents them to the app.
+root=$(cd "$(dirname "$0")/../.." && pwd)
+chartdir="$sandbox/chart"
+mkdir -p "$chartdir"
+cp "$root/src/ui/DonutChart.qml" "$root/omarchy-plugin/Model.js" "$root/tests/window/WindowRingTest.qml" "$chartdir/"
+status=0
+output=$(QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout -k 2 30 qml6 "$chartdir/WindowRingTest.qml" -- --dir "$sandbox" 2>&1) || status=$?
+grep 'window donut' <<<"$output" >&2 || true
+((status == 0)) || fail "window ring test exited $status: $output"
+grep -q 'PASS window donut' <<<"$output" || fail "window ring test didn't run: $output"
+if grep -q 'FAIL \|Error\|error' <<<"$output"; then fail "window ring: $output"; fi
