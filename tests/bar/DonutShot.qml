@@ -16,7 +16,9 @@ Item {
   readonly property int focused: Number(argument("--focus") || -1)
 
   function usage(percent, budget, state) { return { percent: percent, budget: budget, state: state } }
-  readonly property var plan: Model.slices({
+  // --used N shows an account at N% used with no projects, instead of the made-up ones.
+  readonly property bool bare: argument("--used") !== ""
+  readonly property var plan: bare ? Model.slices({ weekly: { known: true, percent: Number(argument("--used")) }, projects: [] }, "weekly") : Model.slices({
     weekly: { known: true, percent: 65, elsewhere: 4 },
     projects: [
       { name: "storefront", path: "/d/storefront", weekly: usage(24, 40, "ok") },

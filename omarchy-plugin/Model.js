@@ -180,6 +180,24 @@ function hoverAt(o) {
   return candidate >= 0 && at(candidate) === candidate ? candidate : -1
 }
 
+// Adds one ring segment (an arc of the band between `inner` and `outer`
+// radii, from angle `from` to `to`) to the context's current path. A segment
+// that is a whole turn is added as two half rings: Qt Quick's Canvas does not
+// cut the hole when the inner circle is traced back over a full turn, so the
+// donut would fill in.
+function ringPath(ctx, cx, cy, outer, inner, from, to) {
+  var turn = Math.PI * 2
+  var parts = to - from >= turn - 1e-6 ? 2 : 1
+  var step = (to - from) / parts
+  for (var i = 0; i < parts; i++) {
+    var a = from + i * step, b = a + step
+    if (i > 0) ctx.moveTo(cx + outer * Math.cos(a), cy + outer * Math.sin(a))
+    ctx.arc(cx, cy, outer, a, b)
+    ctx.arc(cx, cy, inner, b, a, true)
+    ctx.closePath()
+  }
+}
+
 // Paints the donut from slices() onto a 2D canvas context for the bar panel.
 //   o: { cx, cy, outer, inner, pull, slices, focused, dim, color(i), over, known, empty }
 // Channels are cut between segments, the focused one is pulled out (with dim,
@@ -190,8 +208,7 @@ function paint(ctx, o) {
   if (!o.known) {
     ctx.fillStyle = o.empty
     ctx.beginPath()
-    ctx.arc(o.cx, o.cy, o.outer, 0, turn)
-    ctx.arc(o.cx, o.cy, o.inner, turn, 0, true)
+    ringPath(ctx, o.cx, o.cy, o.outer, o.inner, -Math.PI / 2, -Math.PI / 2 + turn)
     ctx.fill()
     return
   }
@@ -212,9 +229,7 @@ function paint(ctx, o) {
       ctx.globalAlpha = !dim || i === o.focused ? 1 : 0.6
       ctx.fillStyle = o.color(i)
       ctx.beginPath()
-      ctx.arc(o.cx, o.cy, o.outer + pulled, from, to)
-      ctx.arc(o.cx, o.cy, o.inner + pulled, to, from, true)
-      ctx.closePath()
+      ringPath(ctx, o.cx, o.cy, o.outer + pulled, o.inner + pulled, from, to)
       ctx.fill()
       if (o.slices[i].state === "over") {
         ctx.globalAlpha = 1

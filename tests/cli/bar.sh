@@ -9,6 +9,12 @@ output=$(QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 qml6 "$root/tests/b
 grep -q '^.*PASS ' <<<"$output" || fail "model test didn't run: $output"
 if grep -q 'FAIL \|Error\|error' <<<"$output"; then fail "model: $output"; fi
 
+# Pixels: a segment covering the whole turn still leaves the donut's hole clear.
+output=$(QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 qml6 "$root/tests/bar/BarRingTest.qml" -- --dir "$sandbox" 2>&1) || true
+grep 'bar donut' <<<"$output" >&2 || true
+grep -q 'PASS bar donut' <<<"$output" || fail "bar ring test didn't run: $output"
+if grep -q 'FAIL \|Error\|error' <<<"$output"; then fail "bar ring: $output"; fi
+
 if command -v omarchy-plugin-validate >/dev/null; then
   omarchy-plugin-validate "$root/omarchy-plugin" >/dev/null || fail "manifest is invalid"
 fi
