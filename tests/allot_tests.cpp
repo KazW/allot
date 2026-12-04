@@ -47,6 +47,7 @@
 #include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
+#include "infra/claude/setup.h"
 #include "infra/config/budgetfile.h"
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
@@ -2348,6 +2349,36 @@ class AllotTests : public QObject {
         const AgyJson::Loaded loaded = AgyJson::load(path);
         QVERIFY(loaded.exists);
         QVERIFY(!loaded.error.isEmpty());
+    }
+
+    // A read that fails after the file opened is not an empty file. On Linux
+    // /proc/self/mem opens read-only, then readAll() fails with EIO and the
+    // size is 0 (should the open itself fail here, the error path is the same).
+    void configReadsThatFailAreUnreadableNotEmpty() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_AGY_DIR", dir.filePath("gemini"));
+        env.set("ALLOT_CLAUDE_DIR", dir.filePath("claude"));
+        env.set("HOME", dir.filePath("home"));
+        QDir().mkpath(dir.filePath("gemini/config"));
+        QDir().mkpath(dir.filePath("claude"));
+        const QString agyFile = dir.filePath("gemini/config/mcp_config.json");
+        const QString claudeFile = dir.filePath("claude/settings.json");
+        QVERIFY(QFile::link("/proc/self/mem", agyFile));
+        QVERIFY(QFile::link("/proc/self/mem", claudeFile));
+        QVERIFY(!AgyJson::load(agyFile).error.isEmpty());
+        AgySetup agy;
+        const SetupResult agyResult = agy.connect({"/usr/bin/allot", false});
+        QVERIFY(!agyResult.ok());
+        QVERIFY(QString::fromStdString(agyResult.error).contains("isn't readable JSON"));
+        const SetupResult claudeResult = ClaudeSetup().disconnect();
+        QVERIFY(!claudeResult.ok());
+        QVERIFY(QString::fromStdString(claudeResult.error).contains("isn't readable JSON"));
+        for (const QString &file : {agyFile, claudeFile}) {
+            QCOMPARE(QFileInfo(file).symLinkTarget(), QStringLiteral("/proc/self/mem"));
+            QVERIFY(!QFile::exists(file + ".allot-backup"));
+        }
+        QVERIFY(!QFile::exists(dir.filePath("gemini/config/hooks.json")));
     }
 
     void agyStillRefusesAMalformedConfigFile() {
