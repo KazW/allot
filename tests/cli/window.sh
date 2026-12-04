@@ -33,7 +33,9 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 chartdir="$sandbox/chart"
 mkdir -p "$chartdir"
 cp "$root/src/ui/DonutChart.qml" "$root/omarchy-plugin/Model.js" "$root/tests/window/WindowRingTest.qml" "$chartdir/"
-output=$(QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout -k 2 30 qml6 "$chartdir/WindowRingTest.qml" -- --dir "$sandbox" 2>&1) || true
+status=0
+output=$(QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout -k 2 30 qml6 "$chartdir/WindowRingTest.qml" -- --dir "$sandbox" 2>&1) || status=$?
 grep 'window donut' <<<"$output" >&2 || true
+((status == 0)) || fail "window ring test exited $status: $output"
 grep -q 'PASS window donut' <<<"$output" || fail "window ring test didn't run: $output"
 if grep -q 'FAIL \|Error\|error' <<<"$output"; then fail "window ring: $output"; fi
