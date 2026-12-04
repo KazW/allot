@@ -20,8 +20,17 @@ Loaded load(const QString &path) {
     loaded.exists = true;
     QJsonParseError parse;
     QJsonDocument doc;
-    if (file.size() <= MaxConfigBytes && file.open(QIODevice::ReadOnly))
-        doc = QJsonDocument::fromJson(file.readAll(), &parse);
+    if (file.size() <= MaxConfigBytes && file.open(QIODevice::ReadOnly)) {
+        const QByteArray bytes = file.readAll();
+        // A failed read is unreadable, not empty (a zero-size file can fail too).
+        if (file.error() == QFileDevice::NoError) {
+            // agy creates its config as an empty file when it migrates: that is an
+            // empty object, not unreadable JSON.
+            if (bytes.trimmed().isEmpty())
+                return loaded;
+            doc = QJsonDocument::fromJson(bytes, &parse);
+        }
+    }
     if (!doc.isObject())
         loaded.error = QStringLiteral("%1 isn't readable JSON, so allot left it alone").arg(path);
     else
@@ -30,7 +39,9 @@ Loaded load(const QString &path) {
 }
 
 bool store(const QString &path, const QJsonObject &object, QString *error) {
-    if (object.isEmpty()) {
+    // A file that had content or was agy's own (allot kept a backup of it) stays,
+    // as an empty object; only a file allot itself created goes.
+    if (object.isEmpty() && !QFile::exists(path + ".allot-backup")) {
         if (QFile::exists(path) && !QFile::remove(path)) {
             *error = QStringLiteral("Can't remove %1").arg(path);
             return false;

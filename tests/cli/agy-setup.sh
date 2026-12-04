@@ -82,6 +82,21 @@ if allot agy setup 2>"$sandbox/err" >/dev/null; then fail "wrote over a hooks fi
 grep -q "isn't readable JSON" "$sandbox/err" || fail "refusal doesn't say why: $(cat "$sandbox/err")"
 expect "the file was left alone" "$(cat "$hooks")" "{"
 
+# agy creates mcp_config.json as an empty (0-byte) file when it migrates its
+# config. That is an empty object: setup connects, and remove keeps agy's file.
+mv -f "$servers.allot-backup" "$sandbox/servers.old-backup"
+mv -f "$hooks.allot-backup" "$sandbox/hooks.old-backup"
+: >"$servers"
+echo '{}' >"$hooks"
+allot agy setup >/dev/null || fail "setup failed on an empty config file"
+expect "empty file gets the server" "$(jq -r .mcpServers.allot.command "$servers")" "$ALLOT_BIN"
+allot agy status >/dev/null || fail "not connected after setup on an empty file"
+allot agy remove >/dev/null || fail "remove failed on an empty config file"
+[[ -f $servers ]] || fail "remove deleted the config file agy created"
+expect "the empty file stays an empty object" "$(jq -c . "$servers")" "{}"
+mv "$servers.allot-backup" "$sandbox/servers.empty-backup"
+mv "$hooks.allot-backup" "$sandbox/hooks.empty-backup"
+
 # Ownership is the executable and its arguments, not the word allot in them: a
 # foreign entry under allot's own key and event, or a server with allot's
 # arguments but another command, is neither reported nor removed.

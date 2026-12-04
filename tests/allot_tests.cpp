@@ -40,12 +40,14 @@
 #include "infra/agy/projects.h"
 #include "infra/agy/provider.h"
 #include "infra/agy/scanner.h"
+#include "infra/agy/jsonfile.h"
 #include "infra/agy/setup.h"
 #include "infra/agy/summaries.h"
 #include "infra/claude/accounts.h"
 #include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
+#include "infra/claude/setup.h"
 #include "infra/config/budgetfile.h"
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
@@ -2298,6 +2300,94 @@ class AllotTests : public QObject {
         const QJsonObject kept =
             QJsonDocument::fromJson(readFile(dir.filePath("gemini/config/mcp_config.json"))).object();
         QCOMPARE(kept.value("mcpServers").toObject().keys(), QStringList{"docs"});
+    }
+
+    // agy migrates its config by creating mcp_config.json as an empty file. That
+    // is an empty object, not an unreadable one: setup works, status sees it,
+    // and remove leaves agy's file in place (as an empty object).
+    void agyTreatsAnEmptyConfigFileAsAnEmptyObject_data() {
+        QTest::addColumn<QByteArray>("content");
+        QTest::newRow("zero bytes") << QByteArray();
+        QTest::newRow("whitespace") << QByteArray(" \n\t\n");
+    }
+
+    void agyTreatsAnEmptyConfigFileAsAnEmptyObject() {
+        QFETCH(QByteArray, content);  // NOLINT(misc-const-correctness): QFETCH declares it
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_AGY_DIR", dir.filePath("gemini"));
+        env.set("HOME", dir.filePath("home"));
+        QDir().mkpath(dir.filePath("gemini/config"));
+        const QString path = dir.filePath("gemini/config/mcp_config.json");
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(content);
+        }
+        const AgyJson::Loaded loaded = AgyJson::load(path);
+        QVERIFY(loaded.exists);
+        QVERIFY(loaded.error.isEmpty());
+        QVERIFY(loaded.object.isEmpty());
+        AgySetup setup;
+        const SetupResult first = setup.connect({"/usr/bin/allot", false});
+        QVERIFY2(first.ok(), first.error.c_str());
+        QVERIFY(setup.status().connected());
+        QVERIFY(QJsonDocument::fromJson(readFile(path)).object().value("mcpServers").toObject().contains("allot"));
+        QVERIFY(setup.disconnect().ok());
+        QVERIFY(QFile::exists(path));
+        const QJsonDocument after = QJsonDocument::fromJson(readFile(path));
+        QVERIFY(after.isObject());
+        QVERIFY(after.object().isEmpty());
+    }
+
+    // Not readable at all (here a folder where the file should be) is an error,
+    // never an empty object.
+    void agyRefusesAConfigPathItCannotRead() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("mcp_config.json");
+        QVERIFY(QDir().mkpath(path));
+        const AgyJson::Loaded loaded = AgyJson::load(path);
+        QVERIFY(loaded.exists);
+        QVERIFY(!loaded.error.isEmpty());
+    }
+
+    // A read that fails after the file opened is not an empty file. On Linux
+    // /proc/self/mem opens read-only, then readAll() fails with EIO and the
+    // size is 0 (should the open itself fail here, the error path is the same).
+    void configReadsThatFailAreUnreadableNotEmpty() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_AGY_DIR", dir.filePath("gemini"));
+        env.set("ALLOT_CLAUDE_DIR", dir.filePath("claude"));
+        env.set("HOME", dir.filePath("home"));
+        QDir().mkpath(dir.filePath("gemini/config"));
+        QDir().mkpath(dir.filePath("claude"));
+        const QString agyFile = dir.filePath("gemini/config/mcp_config.json");
+        const QString claudeFile = dir.filePath("claude/settings.json");
+        QVERIFY(QFile::link("/proc/self/mem", agyFile));
+        QVERIFY(QFile::link("/proc/self/mem", claudeFile));
+        QVERIFY(!AgyJson::load(agyFile).error.isEmpty());
+        AgySetup agy;
+        const SetupResult agyResult = agy.connect({"/usr/bin/allot", false});
+        QVERIFY(!agyResult.ok());
+        QVERIFY(QString::fromStdString(agyResult.error).contains("isn't readable JSON"));
+        const SetupResult claudeResult = ClaudeSetup().disconnect();
+        QVERIFY(!claudeResult.ok());
+        QVERIFY(QString::fromStdString(claudeResult.error).contains("isn't readable JSON"));
+        for (const QString &file : {agyFile, claudeFile}) {
+            QCOMPARE(QFileInfo(file).symLinkTarget(), QStringLiteral("/proc/self/mem"));
+            QVERIFY(!QFile::exists(file + ".allot-backup"));
+        }
+        QVERIFY(!QFile::exists(dir.filePath("gemini/config/hooks.json")));
+    }
+
+    void agyStillRefusesAMalformedConfigFile() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("mcp_config.json");
+        write(path, "{");
+        QVERIFY(!AgyJson::load(path).error.isEmpty());
+        write(path, "[1]");
+        QVERIFY(!AgyJson::load(path).error.isEmpty());
     }
 
     // The fit never sees an official percentage fall in Claude's plans; agy
