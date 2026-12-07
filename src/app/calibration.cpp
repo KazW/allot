@@ -122,56 +122,89 @@ bool contradicted(const std::vector<Reading> &sorted, std::size_t at) {
 }
 
 namespace {
-// The best rising chain that ends at one reading.
+// One way to end a rising chain at a reading. A chain is judged against its
+// own highest level (a stale status line sits a point or two under that, never
+// further), so which chain is best depends on where it tops out: a shorter
+// chain with a lower top can win later, and each reading keeps every chain
+// that no other beats on both length and top.
 struct Chain {
     std::size_t count = 0;
     std::size_t plan = 0;  // how many of them are the plan's own record
-    std::size_t prev = 0;  // the member before it; its own index when it starts the chain
+    double top = 0;        // the highest level in it
+    std::size_t prev = 0;  // the member the chain came from; its own index when it starts there
+    std::size_t prevState = 0;
 };
 
-// Whether a chain can go from a reading at `before` to r. A status line can be
+// Chains kept for one reading at most, so the work stays quadratic however
+// the readings fall.
+constexpr std::size_t ChainsPerReading = 8;
+
+[[nodiscard]] bool better(const Chain &a, const Chain &b) {
+    return std::tie(a.count, a.plan) > std::tie(b.count, b.plan);
+}
+
+// Whether a chain topping out at `top` can go on with r. A status line can be
 // a point or two behind the plan (ContradictionGap), so a session's reading
-// may sit that far under the one before it; the plan's own record is the
-// account's truth and may not.
-[[nodiscard]] bool follows(double before, const Reading &r) {
-    return r.percent >= before - (r.session.empty() ? 0 : ContradictionGap);
+// may sit that far under the top; the plan's own record is the account's truth
+// and may not.
+[[nodiscard]] bool follows(double top, const Reading &r) {
+    return r.percent >= top - (r.session.empty() ? 0 : ContradictionGap);
+}
+
+// Keeps the chains no other beats on count (and the plan's share) and top
+// together: sorted by top, each one must be better than every lower one.
+void keepUnbeaten(std::vector<Chain> &chains) {
+    std::sort(chains.begin(), chains.end(),
+              [](const Chain &a, const Chain &b) { return a.top != b.top ? a.top < b.top : better(a, b); });
+    std::vector<Chain> kept;
+    kept.reserve(chains.size());
+    std::copy_if(chains.cbegin(), chains.cend(), std::back_inserter(kept),
+                 [&kept](const Chain &c) { return kept.empty() || better(c, kept.back()); });
+    if (kept.size() > ChainsPerReading)
+        kept.erase(kept.begin(), kept.end() - static_cast<std::ptrdiff_t>(ChainsPerReading));
+    ALLOT_EXPECT(!kept.empty() && kept.size() <= ChainsPerReading);
+    chains = std::move(kept);
 }
 
 // The longest chain among members [from, to) of one window (`members` are
 // indexes into `sorted`), marked in `inChain` at the members' positions. Ties
-// go to the chain with more of the plan's own record. O(n^2) in the window's
-// readings, which number a few thousand at most.
+// go to the chain with more of the plan's own record. Quadratic in the
+// window's readings, which number a few thousand at most.
 void markLongestRise(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members, std::size_t from,
                      std::size_t to, std::vector<bool> &inChain) {
     ALLOT_EXPECT(from < to && to <= members.size() && inChain.size() == members.size());
-    std::vector<Chain> best(to - from);
+    std::vector<std::vector<Chain>> ending(to - from);
     std::size_t last = 0;
-    for (std::size_t j = 0; j < best.size(); ++j) {
+    std::size_t lastState = 0;
+    for (std::size_t j = 0; j < ending.size(); ++j) {
         const Reading &r = sorted[members[from + j]];
         const std::size_t own = r.session.empty() ? 1U : 0U;
-        Chain here{1, own, j};
-        for (std::size_t i = 0; i < j; ++i) {
-            if (!follows(sorted[members[from + i]].percent, r))
-                continue;
-            const std::size_t count = best[i].count + 1;
-            const std::size_t plan = best[i].plan + own;
-            if (std::tie(count, plan) > std::tie(here.count, here.plan))
-                here = {count, plan, i};
-        }
-        best[j] = here;
-        if (std::tie(here.count, here.plan) >= std::tie(best[last].count, best[last].plan))
-            last = j;
+        std::vector<Chain> chains{Chain{1, own, r.percent, j, 0}};
+        for (std::size_t i = 0; i < j; ++i)
+            for (std::size_t k = 0; k < ending[i].size(); ++k)
+                if (follows(ending[i][k].top, r))
+                    chains.push_back(
+                        {ending[i][k].count + 1, ending[i][k].plan + own, std::max(ending[i][k].top, r.percent), i, k});
+        keepUnbeaten(chains);
+        ending[j] = chains;
+        for (std::size_t k = 0; k < chains.size(); ++k)
+            if (!better(ending[last][lastState], chains[k])) {
+                last = j;
+                lastState = k;
+            }
     }
-    // Each step goes to an earlier member, so the walk ends within best.size() steps.
+    // Each step goes to an earlier member, so the walk ends within ending.size() steps.
     std::size_t at = last;
-    for (std::size_t step = 0; step < best.size(); ++step) {
+    std::size_t state = lastState;
+    for (std::size_t step = 0; step < ending.size(); ++step) {
         inChain[from + at] = true;
-        if (best[at].prev == at)
+        const Chain &c = ending[at][state];
+        if (c.prev == at)
             break;
-        at = best[at].prev;
+        at = c.prev;
+        state = c.prevState;
     }
-    // The chain is at least one reading.
-    ALLOT_EXPECT(best[last].count >= 1 && best[last].count <= best.size());
+    ALLOT_EXPECT(ending[last][lastState].count >= 1 && ending[last][lastState].count <= ending.size());
 }
 
 // Where the window's readings split into runs that each rise. The plan's own

@@ -2582,6 +2582,26 @@ class AllotTests : public QObject {
         QCOMPARE(Calibration::credible(kept, Week).size(), kept.size());
     }
 
+    // A chain is held to its own highest level, not just the reading before:
+    // readings that slip a little at a time don't carry a high one along, so
+    // the climb after them still shows in the steps.
+    void readingsThatSlipAPointAtATimeDoNotHideTheClimbAfterThem() {
+        const std::int64_t reset = 1000 * Hour;
+        std::vector<Reading> readings;
+        const std::vector<double> levels{12, 9, 6, 3, 4, 5, 6, 7, 8, 9};
+        readings.reserve(levels.size());
+        std::int64_t at = reset - Week + Hour;
+        for (const double level : levels) {
+            Reading r = reading(at, "weekly", level, reset, "statusline");
+            r.session = "s";
+            readings.push_back(r);
+            at += Hour;
+        }
+        const auto kept = Calibration::credible(readings, Week);
+        QVERIFY(std::none_of(kept.cbegin(), kept.cend(), [](const Reading &r) { return r.percent == 12; }));
+        QVERIFY(Calibration::steps(readings, 1.0, Week).size() >= 4);  // up to the 6, then 7, 8 and 9
+    }
+
     // Antigravity end to end on fixtures: the runtime offers it once it looks
     // installed, the daemon's steps read its transcript and poll its plan, and
     // the report names its four windows with the plan's readings.
