@@ -14,6 +14,7 @@
 #include <string>
 #include <iterator>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -27,14 +28,6 @@ void reportShareFailure(bool saving) {
                                : "allot: can't read the held shares; reports go on without them\n");
 }
 
-struct Row {
-    std::int64_t ts = 0;
-    std::string origin, project, family, model;  // origin: the project before any merge
-    Tokens tokens;
-    double units = 0;
-    std::string session;
-};
-
 // Whose usage is wanted: one account's, of one provider.
 struct AccountScope {
     AccountScope() = delete;  // an aggregate, filled by brace initialisation (C++17)
@@ -43,33 +36,14 @@ struct AccountScope {
     const Attribution &attribution;
 };
 
-std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, std::int64_t since,
-                          const Budgets *budgets = nullptr) {
-    // A row is stored under a provider, and read back by its name.
-    ALLOT_EXPECT(!scope.provider.empty());
-    std::vector<Row> rows;
-    const auto messages = reader.messages(scope.provider, since);
-    rows.reserve(messages.size());
-    for (const Message &m : messages) {
-        Row r{m.ts,
-              m.project,
-              m.project,
-              m.family.value_or(""),
-              m.model.value_or(""),
-              m.tokens,
-              0,
-              m.session.value_or("")};
-        if (scope.attribution.account(r.session, r.ts) != scope.account)
-            continue;
-        if (budgets)
-            r.project = budgets->resolve(r.project);
-        r.units = r.tokens.units();
-        rows.push_back(r);
-    }
-    // Rows are only ever left out.
-    ALLOT_EXPECT(rows.size() <= messages.size());
-    return rows;
+// Whether a response was made by the account wanted.
+[[nodiscard]] bool belongs(const AccountScope &scope, const Message &m) {
+    return scope.attribution.account(m.session.value_or(""), m.ts) == scope.account;
 }
+
+// How far back the responses reach: the current windows and the history the
+// calibration learns from (limit hits included).
+constexpr std::int64_t HistoryLength = 31LL * 24 * 3600 * 1000;
 
 std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope &scope, const WindowSpec &window,
                                   std::int64_t since) {
@@ -99,7 +73,8 @@ std::vector<Reading> loadReadings(const UsageReader &reader, const AccountScope 
     return Calibration::credible(std::move(kept), window.length);
 }
 
-// What a window's fit is made from.
+// What a window's fit is made from. `usage` is null when the cached fit is
+// still good, and then it is not used.
 struct FitInputs {
     FitInputs() = delete;  // an aggregate, filled by brace initialisation (C++17)
     const std::string &provider;
@@ -107,27 +82,22 @@ struct FitInputs {
     const WindowSpec &window;
     const Prices &prices;
     const std::vector<Reading> &readings;
-    const std::vector<Row> &rows;
+    const Calibration::Usage &usage;
 };
 
-Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit) {
+// Whether a fit cached at some moment is still the one to use.
+[[nodiscard]] bool stillGood(const CachedFit &cached, std::int64_t now, bool refit) {
+    return !refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty();
+}
+
+Fit cachedFit(FitCache &cache, const FitInputs &in, const CachedFit &cached, std::int64_t now) {
     const std::string &provider = in.provider;
     const std::string &account = in.account;
     const WindowSpec &window = in.window;
-    const std::vector<Row> &rows = in.rows;
     ALLOT_EXPECT(window.length > 0);
-    const CachedFit cached = cache.load(provider, account, window.id);
-    if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty())
-        return cached.fit;
-    std::vector<Sample> samples;
-    samples.reserve(rows.size());
-    for (const auto &r : rows)
-        if (window.counts(r.family))
-            samples.push_back({r.ts, r.family, r.units});
-    const Fit fit = Calibration::fit(window, in.prices, in.readings, samples, 1.0);
+    const Fit fit = Calibration::fit(window, in.prices, in.readings, in.usage, 1.0);
     // A fit is of the window it was asked for, from the responses that count in it.
     ALLOT_EXPECT(fit.window == window.id);
-    ALLOT_EXPECT(samples.size() <= rows.size());
     // Shares only grow, so ones held from a fit that was far off would stay
     // far off for the week. Within a window's run the rate drifts by less than
     // a factor of two, so a bigger move means the earlier fit was wrong: the
@@ -359,29 +329,105 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
 // A window that starts with the next response and has ended: the one running
 // now began with the first response after the last window's reset (or, when
 // that window has run out too, with the first one after its end), and no
-// response before that counts.
-std::int64_t startOfUseWindow(const std::vector<Row> &rows, const WindowSpec &spec, std::int64_t since,
-                              std::int64_t now) {
-    // Only a window that starts with a response, and has a length, is found this way.
-    ALLOT_EXPECT(spec.reset == WindowSpec::Reset::OnUse);
-    ALLOT_EXPECT(spec.length > 0);
-    std::vector<std::int64_t> times;
-    for (const auto &r : rows)
-        if (r.ts >= since && r.ts <= now && spec.counts(r.family))
-            times.push_back(r.ts);
-    std::sort(times.begin(), times.end());
-    std::int64_t start = since;
-    std::int64_t end = 0;  // 0: no window has started since the reset
-    for (const std::int64_t t : std::as_const(times))
-        if (end == 0 || t >= end) {
-            start = t;
-            end = t + spec.length;
+// response before that counts. Responses come oldest first, so the answer is
+// folded as they pass.
+class UseWindowFold {
+  public:
+    // `wanted` is whether the window's start is to be found at all.
+    UseWindowFold(const WindowSpec &spec, std::int64_t since, std::int64_t now, bool wanted)
+        : m_spec(spec), m_since(since), m_now(now), m_start(since), m_wanted(wanted) {
+        // Only a window that starts with a response, and has a length, is found this way.
+        ALLOT_EXPECT(!wanted || spec.reset == WindowSpec::Reset::OnUse);
+        ALLOT_EXPECT(spec.length > 0);
+    }
+    [[nodiscard]] bool wanted() const { return m_wanted; }
+    void add(std::int64_t ts, const std::string &family) {
+        if (!m_wanted || ts < m_since || ts > m_now || !m_spec.counts(family))
+            return;
+        // Oldest first: a response before the last one seen would have been a different window.
+        ALLOT_EXPECT(ts >= m_last);
+        m_last = ts;
+        if (m_end == 0 || ts >= m_end) {
+            m_start = ts;
+            m_end = ts + m_spec.length;
         }
-    // None has started, or the last has ended too: nothing is running, so nothing counts.
-    const std::int64_t found = end == 0 || end <= now ? now + 1 : start;
-    // The answer is a moment of a response in [since, now], or just past now.
-    ALLOT_EXPECT(found == now + 1 || (found >= since && found <= now));
-    return found;
+    }
+    [[nodiscard]] std::int64_t since() const { return m_since; }
+    [[nodiscard]] std::int64_t found() const {
+        // None has started, or the last has ended too: nothing is running, so nothing counts.
+        const std::int64_t found = m_end == 0 || m_end <= m_now ? m_now + 1 : m_start;
+        // The answer is a moment of a response in [since, now], or just past now.
+        ALLOT_EXPECT(found == m_now + 1 || (found >= m_since && found <= m_now));
+        return found;
+    }
+
+  private:
+    const WindowSpec &m_spec;
+    std::int64_t m_since;
+    std::int64_t m_now;
+    std::int64_t m_start;
+    bool m_wanted;
+    std::int64_t m_end = 0;  // 0: no window has started since the reset
+    std::int64_t m_last = 0;
+};
+}
+
+namespace {
+// A window's share of the first pass over the responses: the running totals its
+// fit is made from, and where the window running now began.
+struct Prepared {
+    Prepared() = delete;  // an aggregate, filled by brace initialisation (C++17)
+    const WindowSpec &spec;
+    std::vector<Reading> readings;
+    CachedFit cached;
+    Calibration::Usage usage;  // only filled when the cached fit is not good
+    bool fits;                 // whether it is
+    UseWindowFold useWindow;   // only looks when the start has to be inferred
+};
+
+// The first pass: every response of the account goes to each window that
+// wants it, and none is kept.
+class FirstPass : public MessageVisitor {
+  public:
+    FirstPass(const AccountScope &scope, std::vector<Prepared> &parts) : m_scope(scope), m_parts(parts) {}
+    void visit(const Message &m) override {
+        // A pass with no window to fold into would read the history for nothing.
+        ALLOT_EXPECT(!m_parts.empty());
+        if (!belongs(m_scope, m))
+            return;
+        const std::string family = m.family.value_or("");
+        const double units = m.tokens.units();
+        for (Prepared &part : m_parts) {
+            if (!part.spec.counts(family))
+                continue;
+            if (part.fits)
+                part.usage.add(m.ts, family, units);
+            part.useWindow.add(m.ts, family);
+        }
+    }
+
+  private:
+    const AccountScope &m_scope;
+    std::vector<Prepared> &m_parts;
+};
+
+// Whether any window needs the responses for its fit or its start.
+[[nodiscard]] bool wantsResponses(const std::vector<Prepared> &parts) {
+    return std::any_of(parts.cbegin(), parts.cend(), [](const Prepared &p) { return p.fits || p.useWindow.wanted(); });
+}
+
+// Runs the first pass, then turns each window's sums into running totals.
+void foldFirstPass(const UsageReader &reader, const AccountScope &scope, std::vector<Prepared> &parts,
+                   std::int64_t since) {
+    // A response is stored under a provider, and read back by its name.
+    ALLOT_EXPECT(!scope.provider.empty());
+    if (!wantsResponses(parts))
+        return;
+    FirstPass pass(scope, parts);
+    forEachMessage(reader, scope.provider, since, pass);
+    for (Prepared &part : parts)
+        if (part.fits)
+            part.usage.finish();
 }
 }
 
@@ -390,14 +436,14 @@ CalibrationData ReportService::calibrationData(const std::string &account, const
     const std::int64_t now = m_clock.now();
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
     const std::int64_t since = now - (30LL * 24 * 3600 * 1000);
-    CalibrationData data;
     const std::string provider = m_provider.info().id;
     const AccountScope scope{provider, account, attribution};
-    data.readings = loadReadings(m_reader, scope, window, since);
-    for (const Row &r : loadRows(m_reader, scope, since - (8LL * 24 * 3600 * 1000)))
-        if (window.counts(r.family))
-            data.samples.push_back({r.ts, r.family, r.units});
-    return data;
+    std::vector<Prepared> parts;
+    std::vector<Reading> readings = loadReadings(m_reader, scope, window, since);
+    parts.push_back(
+        {window, readings, {}, Calibration::Usage(readings, 1.0, window.length), true, {window, since, now, false}});
+    foldFirstPass(m_reader, scope, parts, since - (8LL * 24 * 3600 * 1000));
+    return {std::move(readings), std::move(parts.front().usage)};
 }
 
 namespace {
@@ -419,7 +465,6 @@ struct BuildContext {
     const Budgets &budgets;
     const ReportRequest &request;
     const Attribution &attribution;
-    const std::vector<Row> *rows = nullptr;
     std::string account;
     std::string primaryId;
     std::int64_t now = 0;
@@ -547,15 +592,17 @@ Projects collectProjects(const BuildContext &ctx) {
 }
 
 // Fits the window and reads its state off the readings.
-void readWindow(const BuildContext &ctx, WindowState &w, const std::vector<Reading> &readings) {
-    // The responses were loaded before any window is read.
-    ALLOT_EXPECT(ctx.rows != nullptr);
+void readWindow(const BuildContext &ctx, WindowState &w, const Prepared &prepared) {
+    const std::vector<Reading> &readings = prepared.readings;
     const std::string provider = ctx.provider.info().id;
-    w.fit = cachedFit(ctx.cache, {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows},
-                      ctx.now, ctx.request.refit);
+    w.fit = stillGood(prepared.cached, ctx.now, ctx.request.refit)
+                ? prepared.cached.fit
+                : cachedFit(ctx.cache,
+                            {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, prepared.usage},
+                            prepared.cached, ctx.now);
     fillWindow(w, readings, ctx.now);
     if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.empty())
-        w.start = startOfUseWindow(*ctx.rows, w.spec, w.start, ctx.now);
+        w.start = prepared.useWindow.found();
     // A window worked out from its first response still resets a length
     // later; alerts are told apart by that time, so each one gets its own.
     // It stays unknown: no reading says so.
@@ -569,10 +616,61 @@ void readWindow(const BuildContext &ctx, WindowState &w, const std::vector<Readi
     ALLOT_EXPECT(!w.inferredActive || (w.spec.reset == WindowSpec::Reset::OnUse && !w.known));
 }
 
+// What a window's tally folds the responses into, and by what rules.
+struct TallyFold {
+    TallyFold() = delete;  // an aggregate, filled by brace initialisation (C++17)
+    const BuildContext &ctx;
+    const WindowState &window;
+    const AccountScope &scope;
+    std::int64_t unitsFrom;
+    Tally &tally;
+    Projects &projects;
+};
+
+// The second pass for one window: each response of the account that counts
+// in it is priced by the fit and added to its project.
+class TallyPass : public MessageVisitor {
+  public:
+    explicit TallyPass(const TallyFold &fold) : m_fold(fold) {}
+    void visit(const Message &m) override {
+        // The window has a length: the fit it prices by was made for one.
+        ALLOT_EXPECT(m_fold.window.spec.length > 0);
+        const BuildContext &ctx = m_fold.ctx;
+        const WindowState &w = m_fold.window;
+        const std::string family = m.family.value_or("");
+        if (m.ts > ctx.now || !w.spec.counts(family) || !belongs(m_fold.scope, m))
+            return;
+        Tally &t = m_fold.tally;
+        const double units = m.tokens.units();
+        if (m.ts >= m_fold.unitsFrom)
+            t.units[m.project][family] += units;
+        if (m.ts < w.start)
+            return;
+        const std::string project = ctx.budgets.resolve(m.project);
+        const double pct = w.fit.percentFor(family, units, ctx.provider.info().prices);
+        t.estimate[project] += pct;
+        t.original[m.project] += pct;
+        t.local += pct;
+        if (m.ts > w.readingAt)
+            t.sinceReading += pct;
+        // Rows and totals are separate reads: a project that a rename or scan
+        // committed in between has rows here and no total, so it starts here,
+        // named and marked like any other.
+        ProjectUsage &p = m_fold.projects[project];
+        if (p.path.empty())
+            describeProject(ctx, project, p);
+        p.windows[w.spec.id].tokens += m.tokens;
+        if (w.spec.primary)
+            p.primaryByModel[m.model.value_or("")] += m.tokens;
+    }
+
+  private:
+    TallyFold m_fold;
+};
+
 // Each project's cost in this window, in the fit's percentage points (or
 // prior price units until it's calibrated).
 Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &projects) {
-    ALLOT_EXPECT(ctx.rows != nullptr);
     Tally t;
     // Retained counts were made from the stored window's start; resets drift
     // between sources, so count units from that same boundary.
@@ -583,29 +681,11 @@ Tally tallyWindow(const BuildContext &ctx, const WindowState &w, Projects &proje
         reportShareFailure(false);
     const std::int64_t unitsFrom =
         t.before.start > 0 && std::llabs(t.before.start - w.start) <= 2LL * 3600 * 1000 ? t.before.start : w.start;
-    for (const auto &r : *ctx.rows) {
-        if (r.ts > ctx.now || !w.spec.counts(r.family))
-            continue;
-        if (r.ts >= unitsFrom)
-            t.units[r.origin][r.family] += r.units;
-        if (r.ts < w.start)
-            continue;
-        const double pct = w.fit.percentFor(r.family, r.units, ctx.provider.info().prices);
-        t.estimate[r.project] += pct;
-        t.original[r.origin] += pct;
-        t.local += pct;
-        if (r.ts > w.readingAt)
-            t.sinceReading += pct;
-        // Rows and totals are separate reads: a project that a rename or scan
-        // committed in between has rows here and no total, so it starts here,
-        // named and marked like any other.
-        ProjectUsage &p = projects[r.project];
-        if (p.path.empty())
-            describeProject(ctx, r.project, p);
-        p.windows[w.spec.id].tokens += r.tokens;
-        if (w.spec.primary)
-            p.primaryByModel[r.model] += r.tokens;
-    }
+    const std::string provider = ctx.provider.info().id;
+    const AccountScope scope{provider, ctx.account, ctx.attribution};
+    TallyPass pass({ctx, w, scope, unitsFrom, t, projects});
+    // Nothing before either boundary counts, nor before the history reaches.
+    forEachMessage(ctx.reader, provider, std::max(ctx.now - HistoryLength, std::min(unitsFrom, w.start)), pass);
     // Merging only joins projects, so there are no more estimates than origins,
     // and a project that has an estimate is listed.
     ALLOT_EXPECT(t.estimate.size() <= t.original.size());
@@ -751,13 +831,11 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     return given;
 }
 
-void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
-    ALLOT_EXPECT(ctx.rows != nullptr);
+void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects, const Prepared &prepared) {
     ALLOT_EXPECT(w.spec.length > 0);
-    const std::string provider = ctx.provider.info().id;
-    const std::vector<Reading> readings =
-        loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec, ctx.now - (30LL * 24 * 3600 * 1000));
-    readWindow(ctx, w, readings);
+    // The window was prepared from its own spec.
+    ALLOT_EXPECT(prepared.spec.id == w.spec.id);
+    readWindow(ctx, w, prepared);
     const Tally tally = tallyWindow(ctx, w, projects);
     const double scale = scaleWindow(w, tally);
     // A window with no fixed run, where nothing says when it resets, has
@@ -800,28 +878,69 @@ void sortProjects(Report &report, const std::string &primary) {
 }
 }
 
+namespace {
+// Loads what a window's fit and start are worked out from, and says which of
+// the responses the first pass has to fold for it.
+Prepared prepareWindow(const BuildContext &ctx, const WindowState &w, const AccountScope &scope) {
+    ALLOT_EXPECT(w.spec.length > 0);
+    std::vector<Reading> readings = loadReadings(ctx.reader, scope, w.spec, ctx.now - (30LL * 24 * 3600 * 1000));
+    const CachedFit cached = ctx.cache.load(scope.provider, scope.account, w.spec.id);
+    // Where the window starts is read off the readings alone; only one that
+    // starts with the next response, and has none, needs the responses.
+    WindowState probe;
+    probe.spec = w.spec;
+    fillWindow(probe, readings, ctx.now);
+    const bool infer = !probe.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.empty();
+    const bool fits = !stillGood(cached, ctx.now, ctx.request.refit);
+    Calibration::Usage usage(readings, 1.0, w.spec.length);
+    return {w.spec, std::move(readings), cached, std::move(usage), fits, {w.spec, probe.start, ctx.now, infer}};
+}
+
+// The oldest response the first pass needs.
+std::int64_t firstPassSince(const std::vector<Prepared> &parts, std::int64_t now, std::int64_t startOfHistory) {
+    // History starts no later than now.
+    ALLOT_EXPECT(startOfHistory <= now);
+    std::int64_t since = now;
+    for (const Prepared &part : parts) {
+        if (part.fits)
+            since = std::min(since, startOfHistory);
+        if (part.useWindow.wanted())
+            since = std::min(since, part.useWindow.since());
+    }
+    // The pass starts within the history, and no later than now.
+    ALLOT_EXPECT(since <= now);
+    return std::max(since, startOfHistory);
+}
+}
+
 Report ReportService::build(const Budgets &budgets, const ReportRequest &request) const {
     // A provider declares at least one window, the first being the primary one by default.
     ALLOT_EXPECT(!m_provider.info().windows.empty());
     const std::int64_t now = m_clock.now();
     const std::string account = request.account.empty() ? m_provider.accounts().currentAccount() : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
-    // A month of this account's responses covers the current windows and
-    // the history the calibration learns from (limit hits included).
     const std::string provider = m_provider.info().id;
-    const std::vector<Row> rows =
-        loadRows(m_reader, {provider, account, attribution}, now - (31LL * 24 * 3600 * 1000), &budgets);
-    const BuildContext ctx{m_provider, m_reader,    m_cache, m_names, budgets,
-                           request,    attribution, &rows,   account, m_provider.info().primary().id,
-                           now};
+    const BuildContext ctx{
+        m_provider, m_reader, m_cache, m_names, budgets, request, attribution, account, m_provider.info().primary().id,
+        now};
     Report report = startReport(ctx);
+    // A month of this account's responses covers the current windows and
+    // the history the calibration learns from (limit hits included). They are
+    // folded a pass at a time and never held: first into each window's
+    // running totals, then by each window into its projects.
+    const AccountScope scope{provider, account, attribution};
+    std::vector<Prepared> prepared;
+    prepared.reserve(report.windows.size());
+    std::transform(report.windows.cbegin(), report.windows.cend(), std::back_inserter(prepared),
+                   [&](const WindowState &window) { return prepareWindow(ctx, window, scope); });
+    foldFirstPass(m_reader, scope, prepared, firstPassSince(prepared, now, now - HistoryLength));
     Projects projects = collectProjects(ctx);
     // Each merged path points straight at the project it ends up in, so a
     // chain resolves in one step.
     for (const auto &[from, into] : budgets.merges())
         report.merges.insert_or_assign(from, budgets.resolve(from));
-    for (WindowState &window : report.windows)
-        buildWindow(ctx, window, projects);
+    for (std::size_t i = 0; i < report.windows.size(); ++i)
+        buildWindow(ctx, report.windows[i], projects, prepared[i]);
     for (const auto &[path, project] : projects)
         report.projects.push_back(project);
     sortProjects(report, ctx.primaryId);
