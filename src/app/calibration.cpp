@@ -122,74 +122,97 @@ bool contradicted(const std::vector<Reading> &sorted, std::size_t at) {
 }
 
 namespace {
-// What the longest rising chain of a window's readings reaches at one of them.
+// The best rising chain that ends at one reading.
 struct Chain {
     std::size_t count = 0;
     std::size_t plan = 0;  // how many of them are the plan's own record
-    double top = 0;        // the highest level in the chain
     std::size_t prev = 0;  // the member before it; its own index when it starts the chain
 };
 
-// Whether the chain ending in `before` can go on with r. A status line can be
+// Whether a chain can go from a reading at `before` to r. A status line can be
 // a point or two behind the plan (ContradictionGap), so a session's reading
-// may sit that far under the chain's top; the plan's own record is the
+// may sit that far under the one before it; the plan's own record is the
 // account's truth and may not.
-[[nodiscard]] bool extends(const Chain &before, const Reading &r) {
-    const double slack = r.session.empty() ? 0 : ContradictionGap;
-    return r.percent >= before.top - slack;
+[[nodiscard]] bool follows(double before, const Reading &r) {
+    return r.percent >= before - (r.session.empty() ? 0 : ContradictionGap);
 }
 
-// The longest chain of one window's readings (`members`, indexes into
-// `sorted`) in which no reading falls below the chain's top by more than a
-// stale status line's gap, as a mark for each member. Ties go to the chain
-// with more of the plan's own record. O(n^2) in the window's readings, which
-// number a few thousand at most.
-std::vector<bool> longestRise(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members) {
-    ALLOT_EXPECT(!members.empty());
-    ALLOT_EXPECT(std::all_of(members.cbegin(), members.cend(), [&sorted](std::size_t m) { return m < sorted.size(); }));
-    const std::size_t n = members.size();
-    std::vector<Chain> best(n);
+// The longest chain among members [from, to) of one window (`members` are
+// indexes into `sorted`), marked in `inChain` at the members' positions. Ties
+// go to the chain with more of the plan's own record. O(n^2) in the window's
+// readings, which number a few thousand at most.
+void markLongestRise(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members, std::size_t from,
+                     std::size_t to, std::vector<bool> &inChain) {
+    ALLOT_EXPECT(from < to && to <= members.size() && inChain.size() == members.size());
+    std::vector<Chain> best(to - from);
     std::size_t last = 0;
-    for (std::size_t j = 0; j < n; ++j) {
-        const Reading &r = sorted[members[j]];
-        Chain here{1, r.session.empty() ? 1U : 0U, r.percent, j};
+    for (std::size_t j = 0; j < best.size(); ++j) {
+        const Reading &r = sorted[members[from + j]];
+        const std::size_t own = r.session.empty() ? 1U : 0U;
+        Chain here{1, own, j};
         for (std::size_t i = 0; i < j; ++i) {
-            if (!extends(best[i], r))
+            if (!follows(sorted[members[from + i]].percent, r))
                 continue;
             const std::size_t count = best[i].count + 1;
-            const std::size_t plan = best[i].plan + (r.session.empty() ? 1U : 0U);
+            const std::size_t plan = best[i].plan + own;
             if (std::tie(count, plan) > std::tie(here.count, here.plan))
-                here = {count, plan, std::max(best[i].top, r.percent), i};
+                here = {count, plan, i};
         }
         best[j] = here;
         if (std::tie(here.count, here.plan) >= std::tie(best[last].count, best[last].plan))
             last = j;
     }
-    std::vector<bool> inChain(n, false);
-    // Each step goes to an earlier member, so the walk ends within n steps.
+    // Each step goes to an earlier member, so the walk ends within best.size() steps.
     std::size_t at = last;
-    for (std::size_t step = 0; step < n; ++step) {
-        inChain[at] = true;
+    for (std::size_t step = 0; step < best.size(); ++step) {
+        inChain[from + at] = true;
         if (best[at].prev == at)
             break;
         at = best[at].prev;
     }
-    // The chain is at least one reading, and the walk ends where one began.
-    ALLOT_EXPECT(std::count(inChain.cbegin(), inChain.cend(), true) == static_cast<std::ptrdiff_t>(best[last].count));
-    return inChain;
+    // The chain is at least one reading.
+    ALLOT_EXPECT(best[last].count >= 1 && best[last].count <= best.size());
 }
 
-// Marks the members that stay: the chain, and the status lines a point or two
-// behind it, which are stale rather than wrong.
-std::vector<bool> keepsOfWindow(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members) {
-    std::vector<bool> keep = longestRise(sorted, members);
-    double top = -1;
+// Where the window's readings split into runs that each rise. The plan's own
+// record falling by more than a stale reading's gap is the plan resetting
+// (a provider can bank a reset that drops a window back to 0%): what was
+// reached before it stays true, so the runs are kept apart. Everything else
+// that falls is a reading that can't be true with the others, and the run it
+// is in drops it. Returns the member each run starts at, and the end.
+std::vector<std::size_t> runStarts(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members) {
+    std::vector<std::size_t> starts{0};
+    double planLevel = -1;
     for (std::size_t k = 0; k < members.size(); ++k) {
         const Reading &r = sorted[members[k]];
-        if (keep[k])
-            top = std::max(top, r.percent);
-        else if (top >= 0 && !r.session.empty() && r.percent <= top && r.percent >= top - ContradictionGap)
-            keep[k] = true;
+        if (!r.session.empty())
+            continue;
+        if (planLevel >= 0 && r.percent < planLevel - ContradictionGap)
+            starts.push_back(k);
+        planLevel = r.percent;
+    }
+    starts.push_back(members.size());
+    ALLOT_EXPECT(starts.size() >= 2 && starts.back() == members.size());
+    return starts;
+}
+
+// Marks the members of one window that stay: each run's chain, and the status
+// lines a point or two behind it, which are stale rather than wrong.
+std::vector<bool> keepsOfWindow(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members) {
+    std::vector<bool> keep(members.size(), false);
+    const std::vector<std::size_t> starts = runStarts(sorted, members);
+    for (std::size_t run = 0; run + 1 < starts.size(); ++run) {
+        if (starts[run] == starts[run + 1])
+            continue;
+        markLongestRise(sorted, members, starts[run], starts[run + 1], keep);
+        double top = -1;
+        for (std::size_t k = starts[run]; k < starts[run + 1]; ++k) {
+            const Reading &r = sorted[members[k]];
+            if (keep[k])
+                top = std::max(top, r.percent);
+            else if (top >= 0 && !r.session.empty() && r.percent <= top && r.percent >= top - ContradictionGap)
+                keep[k] = true;
+        }
     }
     ALLOT_EXPECT(keep.size() == members.size());
     return keep;
@@ -199,8 +222,12 @@ std::vector<bool> keepsOfWindow(const std::vector<Reading> &sorted, const std::v
 // the time-sorted list. A limit message is a fact and a reading with no reset
 // belongs to no window, so neither is in any.
 std::vector<std::vector<std::size_t>> windowsOf(const std::vector<Reading> &sorted) {
-    std::vector<std::vector<std::size_t>> windows;
+    constexpr auto None = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> owner(sorted.size(), None);
     std::vector<std::int64_t> resets;
+    resets.reserve(sorted.size());
+    std::vector<std::size_t> sizes;
+    sizes.reserve(sorted.size());
     for (std::size_t i = 0; i < sorted.size(); ++i) {
         const Reading &r = sorted[i];
         if (r.source == Sources::LimitHit || r.resetsAt <= 0)
@@ -208,13 +235,19 @@ std::vector<std::vector<std::size_t>> windowsOf(const std::vector<Reading> &sort
         const auto same = std::find_if(resets.cbegin(), resets.cend(), [&r](std::int64_t reset) {
             return std::llabs(reset - r.resetsAt) <= ResetSkew;
         });
+        owner[i] = static_cast<std::size_t>(same - resets.cbegin());
         if (same == resets.cend()) {
             resets.push_back(r.resetsAt);
-            windows.push_back({i});
-        } else {
-            windows[static_cast<std::size_t>(same - resets.cbegin())].push_back(i);
+            sizes.push_back(0);
         }
+        ++sizes[owner[i]];
     }
+    std::vector<std::vector<std::size_t>> windows(resets.size());
+    for (std::size_t w = 0; w < windows.size(); ++w)
+        windows[w].reserve(sizes[w]);
+    for (std::size_t i = 0; i < sorted.size(); ++i)
+        if (owner[i] != None)
+            windows[owner[i]].push_back(i);
     ALLOT_EXPECT(windows.size() == resets.size());
     return windows;
 }
@@ -224,9 +257,8 @@ std::vector<std::vector<std::size_t>> windowsOf(const std::vector<Reading> &sort
 // reading early on would otherwise hide every real one below it until the true
 // usage passed it). contradicted() only sees a glitch when others follow soon
 // after, from another origin; this sees one however far off the readings that
-// disagree with it are, so it also catches what no neighbour is near enough to
-// contradict. The older test stays because it speaks for a single plan reading
-// against a single session's, which a count of readings can't settle.
+// disagree with it are. The older test stays because it speaks for a single
+// plan reading against a single session's, which a count can't settle.
 std::vector<Reading> keepRising(const std::vector<Reading> &sorted) {
     std::vector<bool> drop(sorted.size(), false);
     for (const std::vector<std::size_t> &members : windowsOf(sorted)) {

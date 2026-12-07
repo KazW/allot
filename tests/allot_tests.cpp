@@ -2544,6 +2544,44 @@ class AllotTests : public QObject {
         QVERIFY(total >= 15.0 && total <= 20.0);
     }
 
+    // The same when the run after the reset ends below the peak before it:
+    // what was reached before the reset is not set aside for the longer run.
+    void aBankedResetKeepsThePeakBeforeIt() {
+        const std::int64_t reset = 200 * Hour;
+        std::vector<Reading> readings;
+        const std::vector<double> levels{5, 10, 15, 0, 3, 6, 9, 12};
+        readings.reserve(levels.size());
+        std::int64_t at = 40 * Hour;
+        for (const double level : levels) {
+            readings.push_back(reading(at, "agy.gemini.weekly", level, reset, "agy-usage"));
+            at += Hour;
+        }
+        QCOMPARE(Calibration::credible(readings, Week).size(), readings.size());
+        double total = 0;
+        for (const auto &step : Calibration::steps(readings, 1.0, Week))
+            total += step.delta;
+        QVERIFY(total >= 15.0);
+    }
+
+    // A stale status line leaves the run it belongs to intact: [38 42 43 40 37 38 39]
+    // from one session keeps the 40 that a greedy chain would lose.
+    void aSessionsSlowRiseKeepsItsLowerReadings() {
+        const std::int64_t reset = 1000 * Hour;
+        std::vector<Reading> readings;
+        const std::vector<double> levels{38, 42, 43, 40, 37, 38, 39};
+        readings.reserve(levels.size());
+        std::int64_t at = reset - Week + Hour;
+        for (const double level : levels) {
+            Reading r = reading(at, "weekly", level, reset, "statusline");
+            r.session = "s";
+            readings.push_back(r);
+            at += Hour;
+        }
+        const auto kept = Calibration::credible(readings, Week);
+        QVERIFY(std::any_of(kept.cbegin(), kept.cend(), [](const Reading &r) { return r.percent == 40; }));
+        QCOMPARE(Calibration::credible(kept, Week).size(), kept.size());
+    }
+
     // Antigravity end to end on fixtures: the runtime offers it once it looks
     // installed, the daemon's steps read its transcript and poll its plan, and
     // the report names its four windows with the plan's readings.
