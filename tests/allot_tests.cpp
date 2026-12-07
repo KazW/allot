@@ -584,6 +584,66 @@ class AllotTests : public QObject {
         QVERIFY(messagesOf(store, "claude", 1000 + count).empty());
     }
 
+    // A traversal reads one snapshot: a response stored again under a later time
+    // while it runs (by the daemon, say) is not delivered a second time.
+    void aTraversalOfTheStoreReadsOneSnapshot() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        const int count = (static_cast<int>(MessagePageSize) * 2) + 10;
+        QVERIFY(store.db().transaction());
+        QSqlQuery fill(store.db());
+        QVERIFY(fill.prepare("INSERT INTO messages(provider, id, ts, project, input, output, cw5m, cw1h, cr)"
+                             " VALUES('claude', ?, ?, '/p', 1, 2, 3, 4, 5)"));
+        for (int i = 0; i < count; ++i) {
+            fill.addBindValue(QString("m%1").arg(i));
+            fill.addBindValue(1000 + i);
+            QVERIFY(fill.exec());
+        }
+        QVERIFY(store.db().commit());
+        class Restore : public MessageVisitor {
+          public:
+            explicit Restore(const QString &where) : other(QSqlDatabase::addDatabase("QSQLITE", "second")) {
+                other.setDatabaseName(where);
+                static_cast<void>(other.open());
+            }
+            void close() {
+                other.close();
+                other = QSqlDatabase();
+                QSqlDatabase::removeDatabase("second");
+            }
+            // The first response delivered is stored again, later than all the others.
+            void visit(const Message &m) override {
+                ids.push_back(m.id);
+                if (stored)
+                    return;
+                stored = true;
+                QSqlQuery q(other);
+                replaced =
+                    q.exec("INSERT OR REPLACE INTO messages(provider, id, ts, project, input, output, cw5m, cw1h,"
+                           " cr) VALUES('claude', '"
+                           + QString::fromStdString(m.id) + "', 90000, '/p', 1, 2, 3, 4, 5)");
+            }
+            QSqlDatabase other;
+            bool stored = false;
+            bool replaced = false;
+            std::vector<std::string> ids;
+        } restore(path);
+        QVERIFY(restore.other.isOpen());
+        forEachMessage(store, "claude", 0, restore);
+        QVERIFY(restore.replaced);
+        restore.close();
+        const std::set<std::string> once(restore.ids.begin(), restore.ids.end());
+        QCOMPARE(static_cast<int>(restore.ids.size()), count);
+        QCOMPARE(static_cast<int>(once.size()), count);
+        // The traversal is over: the store is out of its snapshot, and the next one sees the change.
+        QVERIFY(store.db().transaction());
+        QVERIFY(store.db().rollback());
+        QCOMPARE(messagesOf(store, "claude", 90000).size(), std::size_t(1));
+    }
+
     void parsesAssistantResponses() {
         Message m;
         QString cwd;

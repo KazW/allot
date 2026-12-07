@@ -60,6 +60,7 @@ struct MessageCursor {
     std::string id;             // that response's id, which tells responses of one time apart
     std::size_t delivered = 0;  // responses delivered so far
     bool started = false;       // whether `ts` and `id` name a response delivered
+    bool snapshot = false;      // whether the reader holds a snapshot open until the empty page
 };
 
 // The most responses a page holds.
@@ -79,7 +80,8 @@ class UsageReader {
     // MessagePageSize, oldest first, responses of one time in no particular
     // order but always the same one) and moves the cursor past them; an empty
     // page means there are no more. A reader holds no more than a page, and
-    // does not keep the cursor between calls, so callers use forEachMessage.
+    // may hold one snapshot of the store from the first page to the empty one,
+    // so a caller reads to the end: it uses forEachMessage.
     virtual void nextMessages(const std::string &provider, MessageCursor &cursor, std::vector<Message> &page) const = 0;
     [[nodiscard]] virtual std::vector<ProjectTotal> projectTotals(const std::string &provider) const = 0;
     // When a session last answered; 0 when it never has.

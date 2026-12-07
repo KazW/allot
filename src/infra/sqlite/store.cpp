@@ -241,6 +241,14 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
 
 void SqliteStore::nextMessages(const std::string &provider, MessageCursor &cursor, std::vector<Message> &page) const {
     page.clear();
+    // One read snapshot for the whole traversal, from its first page to its
+    // empty one: a response stored again meanwhile (under a later time) must not
+    // be delivered a second time. A deferred transaction takes its snapshot at
+    // its first read, and is ended with the traversal.
+    QSqlDatabase connection = m_db;  // another handle of the same connection, which a const reader may begin on
+    if (!cursor.started)
+        cursor.snapshot =
+            connection.transaction();  // false inside a transaction of someone else's, which already holds one
     QSqlQuery q(m_db);
     // Without this the driver keeps every row it has read, which is the history
     // this call exists to not hold.
@@ -267,8 +275,12 @@ void SqliteStore::nextMessages(const std::string &provider, MessageCursor &curso
         m.id = toStd(q.value(10).toString());
         page.push_back(std::move(m));
     }
-    if (page.empty())
+    if (page.empty()) {
+        if (cursor.snapshot)
+            static_cast<void>(connection.commit());  // the traversal is over
+        cursor.snapshot = false;
         return;
+    }
     cursor.ts = page.back().ts;
     cursor.id = page.back().id;
     cursor.started = true;
