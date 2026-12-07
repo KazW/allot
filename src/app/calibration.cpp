@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <iterator>
 #include <numeric>
+#include <tuple>
 #include <utility>
 
 namespace Calibration {
@@ -88,11 +89,17 @@ constexpr int Contradictors = 3;
 [[nodiscard]] bool sameOrigin(const Reading &a, const Reading &b) {
     return a.session == b.session && a.source == b.source;
 }
+}
 
-// Whether the readings that follow r contradict it: at least Contradictors
-// from another origin, within ContradictionSpan, all far below it. A single
-// one near it, or too few, and it may be right.
-[[nodiscard]] bool contradicted(const std::vector<Reading> &sorted, std::size_t at) {
+// Whether the readings that follow r contradict it: from another origin,
+// within ContradictionSpan, all far below it (one near it and it may be
+// right). Three such readings do it. So does one of the plan's own record
+// (no session): a status line that wakes after hours idle is dated by the
+// session's last response, so it files the plan's level of now in the past,
+// and the plan's record, read all along, is what shows that level was not
+// reached then. A session's reading is never set aside by fewer than three
+// of other sessions', and a reading of the plan's record only by three.
+bool contradicted(const std::vector<Reading> &sorted, std::size_t at) {
     // `at` is a reading of the list, and the ones after it are the later ones.
     ALLOT_EXPECT(at < sorted.size());
     ALLOT_EXPECT(at == 0 || sorted[at - 1].ts <= sorted[at].ts);
@@ -100,6 +107,7 @@ constexpr int Contradictors = 3;
     if (r.source == Sources::LimitHit)
         return false;
     int below = 0;
+    int belowInThePlansRecord = 0;
     for (std::size_t i = at + 1; i < sorted.size() && sorted[i].ts - r.ts <= ContradictionSpan; ++i) {
         const Reading &other = sorted[i];
         if (sameOrigin(r, other) || std::llabs(other.resetsAt - r.resetsAt) > ResetSkew)
@@ -107,9 +115,10 @@ constexpr int Contradictors = 3;
         if (other.percent > r.percent - ContradictionGap)
             return false;
         ++below;
+        if (other.session.empty())
+            ++belowInThePlansRecord;
     }
-    return below >= Contradictors;
-}
+    return below >= Contradictors || (belowInThePlansRecord > 0 && !r.session.empty());
 }
 
 namespace {
@@ -144,7 +153,13 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
     // number that can't be real is skipped, not trusted.
     readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading &r) { return !r.plausible(); }),
                    readings.end());
-    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+    // Readings at one instant sort the same whatever order they came in: a
+    // session's before the plan's record (so the record, which can contradict
+    // it, comes after), then by session, source and level.
+    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) {
+        return std::make_tuple(a.ts, a.session.empty(), a.session, a.source, a.percent)
+               < std::make_tuple(b.ts, b.session.empty(), b.session, b.source, b.percent);
+    });
     ALLOT_EXPECT(windowLength > 0);
     // Setting one reading aside can leave another contradicted (or alone in a
     // window), so passes repeat until nothing more goes: the result is its own

@@ -60,6 +60,7 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
 
   private:
     bool migrate();
+    bool upgrade(QSqlQuery &q, int version);
     [[nodiscard]] QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
 
