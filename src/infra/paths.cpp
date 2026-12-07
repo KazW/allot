@@ -19,6 +19,8 @@ QString stateDir() {
 
 QString database() { return stateDir() + "/allot.db"; }
 
+QString backups() { return stateDir() + "/backups"; }
+
 QString configDir() {
     return env("ALLOT_CONFIG_DIR").isEmpty() ? xdg("XDG_CONFIG_HOME", "/.config") + "/allot" : env("ALLOT_CONFIG_DIR");
 }

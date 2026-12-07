@@ -40,8 +40,8 @@ data. Never run `mise run run`: it opens the window on the user's real data.
   - `domain/`: value types (usage, readings, budgets, the report, the fit),
     the pure rules on them, and the ports: abstract classes. Storage and
     system ports are `UsageReader`, `UsageWriter`, `FitCache`,
-    `NotificationLog`, `ScanLedger`, `BudgetStore`, `Notifier`, `Clock`,
-    `WorkspaceProbe`. A provider (an AI coding agent) is declared by
+    `NotificationLog`, `ScanLedger`, `BudgetStore`, `BackupStore`, `Notifier`,
+    `Clock`, `Calendar`, `DaemonProbe`, `WorkspaceProbe`. A provider (an AI coding agent) is declared by
     `ProviderInfo` (id, name, plan name, `WindowSpec`s, prices) and reached
     through `Provider`, which bundles one port per concern: `UsageSource`
     (new usage since a cursor), `PlanSource` (the plan's readings),
@@ -50,8 +50,8 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     Their names say nothing about Claude.
   - `app/`: the services that coordinate ports (`ReportService`,
     `ReadingService`, `SyncService`, `SessionService`, `BudgetService`,
-    `BudgetHistory`, `NotificationService`, `ProjectNames`, `Attribution`,
-    `Calibration`). The logic that isn't a pure rule lives here. Services
+    `BudgetHistory`, `NotificationService`, `BackupService`, `ProjectNames`,
+    `Attribution`, `Calibration`). The logic that isn't a pure rule lives here. Services
     take a `Provider` and loop over its windows; none names one.
   - `infra/`: adapters: `sqlite/` (the store; rows carry a provider column,
     schema migrations by `user_version`), `config/` (budgets.json),

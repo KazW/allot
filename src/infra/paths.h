@@ -10,6 +10,8 @@ namespace Paths {
 // allot's own state: ALLOT_STATE_DIR or $XDG_STATE_HOME/allot.
 QString stateDir();
 QString database();
+// The copies of the database: a backups folder in the state directory.
+QString backups();
 // allot's config: ALLOT_CONFIG_DIR or $XDG_CONFIG_HOME/allot.
 QString configDir();
 QString budgets();

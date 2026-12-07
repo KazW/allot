@@ -61,10 +61,13 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
   private:
     bool migrate();
     bool upgrade(QSqlQuery &q, int version);
+    // The copy of the database that has to exist before a migration touches it.
+    bool backUpBeforeMigrating(int version);
     [[nodiscard]] QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
 
     QString m_name;
+    QString m_path;
     QString m_error;
     QSqlDatabase m_db;
 };

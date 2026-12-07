@@ -1,5 +1,7 @@
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -8,14 +10,22 @@
 #include <QSqlQuery>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
+#include <QProcess>
+#include <QScopeGuard>
+#include <QThread>
+#include <QTimeZone>
+#include <QUuid>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
 #include <unistd.h>
+#include <atomic>
+#include <thread>
 #include <cstdint>
 #include <limits>
 
 #include "app/attribution.h"
+#include "app/backupservice.h"
 #include "app/budgetservice.h"
 #include "app/budgethistory.h"
 #include "app/budgetrules.h"
@@ -52,7 +62,10 @@
 #include "infra/omarchy/theme.h"
 #include "infra/omarchy/translator.h"
 #include "infra/claude/plan.h"
+#include "infra/sqlite/backupkit.h"
+#include "infra/sqlite/backups.h"
 #include "infra/sqlite/store.h"
+#include "infra/system/calendar.h"
 #include "infra/system/zone.h"
 #include "infra/config/budgetjson.h"
 #include "budgettext.h"
@@ -93,6 +106,64 @@ class Scan {
     ScanLedger &m_ledger;
     Scanner m_scanner;
 };
+
+// The backup service on fakes, a clock set to a moment it names.
+struct BackupRig {
+    explicit BackupRig(std::int64_t now, std::int64_t zoneOffset = 0) : clock(now), calendar(zoneOffset) {}
+    FakeBackupStore store;
+    FakeClock clock;
+    FakeCalendar calendar;
+    FakeDaemonProbe daemon;
+    BackupService service{{store, clock, calendar, daemon}};
+};
+
+// A UTC midnight, from which the backup tests count their days.
+const std::int64_t Midnight = 20000 * Day;
+
+// The answer to one query, from a database file opened read-only on a connection of its own.
+QVariant scalar(const QString &file, const QString &sql) {
+    const QString name = "scalar-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QVariant answer;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", name);
+        db.setDatabaseName(file);
+        db.setConnectOptions("QSQLITE_OPEN_READONLY");
+        if (db.open()) {
+            QSqlQuery q(db);
+            if (q.exec(sql) && q.next())
+                answer = q.value(0);
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+    return answer;
+}
+
+// A backup as a plain database file: zstd's copies are unpacked beside it.
+QString unpacked(const BackupEntry &entry) {
+    if (!entry.compressed)
+        return toQt(entry.path);
+    const QString out = toQt(entry.path) + ".unpacked";
+    QProcess zstd;
+    zstd.start("zstd", {"-d", "-q", "-f", "-o", out, toQt(entry.path)});
+    return zstd.waitForFinished(60000) && zstd.exitCode() == 0 ? out : QString();
+}
+
+// A database holding one reading, closed again, at schema version 3 so the
+// next open has a migration to run.
+void makeOldDatabase(const QString &path) {
+    SqliteStore store(path);
+    QVERIFY(store.ok());
+    Reading r;
+    r.provider = "claude";
+    r.ts = 5;
+    r.source = "statusline";
+    r.window = "weekly";
+    r.percent = 62;
+    QVERIFY(store.insertReading(r));
+    QSqlQuery q(store.db());
+    QVERIFY(q.exec("PRAGMA user_version=3"));
+}
 
 const ProviderInfo &claudeInfo() {
     static const ProviderInfo info = ClaudeProvider::describe();
@@ -5446,6 +5517,514 @@ class AllotTests : public QObject {
         expectAbort(runForDeath([&] { static_cast<void>(ReadingService(store, "").record({})); }),
                     "!m_provider.empty()");
         QCOMPARE(ReadingService(store, "fake").record({}), 0);
+    }
+
+    // The backup service, on fakes: the schedule, retention, and what comes first.
+    void theFirstTickOfANewLocalDayMakesTheDailyBackup() {
+        BackupRig rig(Midnight + (10 * Hour));
+        rig.store.add("old", BackupKind::Daily, rig.clock.now() - (2 * Hour));
+        QVERIFY(rig.service.tick().ok());  // startup: the newest copy is two hours old
+        rig.clock.set(Midnight + (23 * Hour));
+        QVERIFY(rig.service.tick().ok());
+        QVERIFY(rig.store.log.empty());
+        rig.clock.set(Midnight + Day + Minute);
+        QVERIFY(rig.service.tick().ok());
+        QCOMPARE(rig.store.log.size(), std::size_t(1));
+        QVERIFY(rig.service.tick().ok());  // the same day: nothing more
+        QCOMPARE(rig.store.log.size(), std::size_t(1));
+        rig.clock.set(Midnight + (2 * Day) + Minute);
+        QVERIFY(rig.service.tick().ok());
+        QCOMPARE(rig.store.log.front(), std::string("create"));
+        QCOMPARE(std::count(rig.store.log.begin(), rig.store.log.end(), std::string("create")), std::ptrdiff_t(2));
+    }
+
+    // The day is the person's own: seven hours behind UTC, midnight is 07:00 UTC.
+    void theNewDayIsTheLocalOne() {
+        const std::int64_t zone = -7 * Hour;
+        BackupRig rig(Midnight + Day + (6 * Hour) + (59 * Minute), zone);
+        rig.store.add("old", BackupKind::Daily, rig.clock.now() - Hour);
+        QVERIFY(rig.service.tick().ok());
+        rig.clock.set(Midnight + Day + (6 * Hour) + (59 * Minute) + 30'000);  // still 23:59 there
+        QVERIFY(rig.service.tick().ok());
+        QVERIFY(rig.store.log.empty());
+        rig.clock.set(Midnight + Day + (7 * Hour) + Minute);  // 00:01 there, the next day
+        QVERIFY(rig.service.tick().ok());
+        QCOMPARE(rig.store.log.size(), std::size_t(1));
+    }
+
+    void startupBacksUpWhenTheNewestBackupIsOverADayOldOrThereIsNone() {
+        BackupRig none(Midnight + (10 * Hour));
+        QVERIFY(none.service.tick().ok());
+        QCOMPARE(none.store.log.size(), std::size_t(1));
+
+        BackupRig stale(Midnight + (10 * Hour));
+        stale.store.add("old", BackupKind::Daily, stale.clock.now() - Day - Minute);
+        QVERIFY(stale.service.tick().ok());
+        QCOMPARE(stale.store.log.size(), std::size_t(1));
+
+        // A copy a migration just made counts as the newest, whatever its kind.
+        BackupRig fresh(Midnight + (10 * Hour));
+        fresh.store.add("old", BackupKind::Daily, fresh.clock.now() - (3 * Day));
+        fresh.store.add("migration", BackupKind::PreMigration, fresh.clock.now() - Hour, 3);
+        QVERIFY(fresh.service.tick().ok());
+        QVERIFY(fresh.store.log.empty());
+    }
+
+    void noDailyBackupIsAttemptedWithoutADatabase() {
+        BackupRig rig(Midnight + (10 * Hour));
+        rig.store.hasDatabase = false;
+        QVERIFY(rig.service.tick().ok());
+        QVERIFY(rig.store.log.empty());
+    }
+
+    void aFailedDailyBackupIsReportedAndTriedAgainAfterTenMinutes() {
+        BackupRig rig(Midnight + (10 * Hour));
+        rig.store.createError = "disk full";
+        const BackupResult failed = rig.service.tick();
+        QVERIFY(failed.problem == BackupProblem::BackupFailed);
+        QCOMPARE(failed.detail, std::string("disk full"));
+        rig.clock.set(rig.clock.now() + (5 * Minute));
+        QVERIFY(rig.service.tick().ok());  // too soon to try again
+        QCOMPARE(rig.store.log.size(), std::size_t(1));
+        rig.store.createError.clear();
+        rig.clock.set(rig.clock.now() + (6 * Minute));
+        QVERIFY(rig.service.tick().ok());
+        QCOMPARE(rig.store.log.size(), std::size_t(2));
+        QCOMPARE(rig.store.entries.size(), std::size_t(1));
+        QVERIFY(rig.service.tick().ok());  // done for the day
+        QCOMPARE(rig.store.log.size(), std::size_t(2));
+    }
+
+    void retentionKeepsTheNewestOfEachKindAndDeletesOnlyAfterTheNewCopy() {
+        BackupRig rig(Midnight + (10 * Hour));
+        const std::int64_t now = rig.clock.now();
+        for (int i = 1; i <= 9; ++i)
+            rig.store.add("d" + std::to_string(i), BackupKind::Daily, now - (i * Hour));
+        for (int i = 1; i <= 4; ++i) {
+            rig.store.add("m" + std::to_string(i), BackupKind::PreMigration, now - (i * Hour), i);
+            rig.store.add("r" + std::to_string(i), BackupKind::PreRestore, now - (i * Hour));
+        }
+        const BackupMade made = rig.service.backUp(BackupKind::Daily);
+        QVERIFY(made.outcome.ok());
+        QVERIFY(made.pruneOutcome.ok());
+        QCOMPARE(rig.store.log.front(), std::string("create"));  // nothing was deleted before it
+        const std::vector<std::string> expected{"backup-1", "d1", "d2", "d3", "d4", "d5", "d6",
+                                                "m1",       "m2", "m3", "r1", "r2", "r3"};
+        QCOMPARE(rig.store.names(), expected);
+    }
+
+    void nothingIsDeletedWhenTheNewBackupFails() {
+        BackupRig rig(Midnight + (10 * Hour));
+        for (int i = 1; i <= 9; ++i)
+            rig.store.add("d" + std::to_string(i), BackupKind::Daily, rig.clock.now() - (i * Hour));
+        rig.store.createError = "no space";
+        QVERIFY(!rig.service.backUp(BackupKind::Daily).outcome.ok());
+        QCOMPARE(rig.store.entries.size(), std::size_t(9));
+        QCOMPARE(rig.store.log, std::vector<std::string>{"create"});
+    }
+
+    // A clock that ran behind sorts the copy just made below older ones: it is still kept.
+    void theNewCopyIsKeptEvenWhenOlderOnesCarryLaterTimes() {
+        BackupRig rig(Midnight + (10 * Hour));
+        for (int i = 1; i <= 7; ++i)
+            rig.store.add("d" + std::to_string(i), BackupKind::Daily, rig.clock.now() + (i * Hour));
+        const BackupMade made = rig.service.backUp(BackupKind::Daily);
+        QVERIFY(made.outcome.ok());
+        const std::vector<std::string> names = rig.store.names();
+        QVERIFY(std::find(names.begin(), names.end(), "backup-1") != names.end());
+    }
+
+    void aFailedDeletionIsReportedButTheBackupStands() {
+        BackupRig rig(Midnight + (10 * Hour));
+        for (int i = 1; i <= 8; ++i)
+            rig.store.add("d" + std::to_string(i), BackupKind::Daily, rig.clock.now() - Day - (i * Hour));
+        rig.store.removeError = "read-only";
+        const BackupResult ticked = rig.service.tick();
+        QVERIFY(ticked.problem == BackupProblem::PruneFailed);
+        QCOMPARE(ticked.detail, std::string("read-only"));
+        QVERIFY(rig.service.tick().ok());  // the day's copy is made: not retried
+    }
+
+    void aMigrationIsBackedUpFirstAndStopsWhenTheBackupFails() {
+        BackupRig rig(Midnight + (10 * Hour));
+        QVERIFY(rig.service.beforeMigration(3).ok());
+        QCOMPARE(rig.store.entries.size(), std::size_t(1));
+        QVERIFY(rig.store.entries.front().kind == BackupKind::PreMigration);
+        QCOMPARE(rig.store.entries.front().version, 3);
+
+        BackupRig broken(Midnight + (10 * Hour));
+        broken.store.add("d1", BackupKind::Daily, broken.clock.now() - Hour);
+        broken.store.createError = "disk full";
+        const BackupResult stopped = broken.service.beforeMigration(3);
+        QVERIFY(stopped.problem == BackupProblem::MigrationBackupFailed);
+        QCOMPARE(stopped.detail, std::string("disk full"));
+        QVERIFY(backupProblemText(stopped).contains("before migrating"));
+        QVERIFY(backupProblemText(stopped).contains("disk full"));
+        QCOMPARE(broken.store.log, std::vector<std::string>{"create"});
+    }
+
+    void restoreIsRefusedWhileTheDaemonRuns() {
+        BackupRig rig(Midnight + (10 * Hour));
+        rig.daemon.active = true;
+        const BackupResult refused = rig.service.restore("/b/x.db");
+        QVERIFY(refused.problem == BackupProblem::DaemonRunning);
+        QVERIFY(backupProblemText(refused).contains("daemon is running"));
+        QVERIFY(rig.store.log.empty());
+    }
+
+    void restoreKeepsTheCurrentDatabaseBeforeReplacingIt() {
+        BackupRig rig(Midnight + (10 * Hour));
+        QVERIFY(rig.service.restore("/b/x.db").ok());
+        const std::vector<std::string> expected{"create", "restore:/b/x.db"};
+        QCOMPARE(rig.store.log, expected);
+        QVERIFY(rig.store.entries.front().kind == BackupKind::PreRestore);
+
+        BackupRig failing(Midnight + (10 * Hour));
+        failing.store.createError = "disk full";
+        const BackupResult stopped = failing.service.restore("/b/x.db");
+        QVERIFY(stopped.problem == BackupProblem::KeepFailed);
+        QVERIFY(backupProblemText(stopped).contains("nothing was restored"));
+        QCOMPARE(failing.store.log, std::vector<std::string>{"create"});
+
+        BackupRig fresh(Midnight + (10 * Hour));
+        fresh.store.hasDatabase = false;  // nothing to keep on a machine that never had one
+        QVERIFY(fresh.service.restore("/b/x.db").ok());
+        QCOMPARE(fresh.store.log, std::vector<std::string>{"restore:/b/x.db"});
+    }
+
+    // The adapter: SQLite's copy of a database that is being written to, the
+    // names and the listing, restoring, and the copy before a migration.
+    void aBackupOfALiveDatabaseIsConsistentWhileItIsBeingWritten() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        SqliteStore store(path);
+        QVERIFY(store.ok());
+        QSqlQuery setup(store.db());
+        QVERIFY(setup.exec("CREATE TABLE pairs(id INTEGER PRIMARY KEY, grp INTEGER NOT NULL)"));
+
+        // Every transaction adds two rows of one group: a copy taken between
+        // the halves of one would show a group of one.
+        std::atomic<bool> stop{false};
+        std::atomic<int> written{0};
+        std::thread writer([&] {
+            const QString name = "writer-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", name);
+                db.setDatabaseName(path);
+                db.setConnectOptions("QSQLITE_BUSY_TIMEOUT=5000");
+                if (db.open()) {
+                    QSqlQuery q(db);
+                    for (int group = 1; !stop; ++group) {
+                        static_cast<void>(q.exec("BEGIN IMMEDIATE"));
+                        static_cast<void>(q.exec(QStringLiteral("INSERT INTO pairs(grp) VALUES(%1)").arg(group)));
+                        static_cast<void>(q.exec(QStringLiteral("INSERT INTO pairs(grp) VALUES(%1)").arg(group)));
+                        static_cast<void>(q.exec("COMMIT"));
+                        written = group;
+                    }
+                }
+                db.close();
+            }
+            QSqlDatabase::removeDatabase(name);
+        });
+        const auto stopWriter = qScopeGuard([&] {
+            stop = true;
+            writer.join();
+        });
+        QElapsedTimer waited;
+        waited.start();
+        while (written < 20 && waited.elapsed() < 20'000)
+            QThread::msleep(1);
+        QVERIFY2(written >= 20, "the writer never got going");
+
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const std::int64_t at = QDateTime(QDate(2026, 12, 7), QTime(3, 15), QTimeZone::utc()).toMSecsSinceEpoch();
+        const int liveVersion = scalar(path, "PRAGMA user_version").toInt();
+        for (int i = 0; i < 3; ++i) {
+            const BackupMade made = backups.create(BackupKind::Daily, 0, at + (static_cast<std::int64_t>(i) * 1000));
+            QVERIFY2(made.outcome.ok(), made.outcome.error.c_str());
+            const QString copy = unpacked(made.entry);
+            QVERIFY(!copy.isEmpty());
+            QCOMPARE(scalar(copy, "PRAGMA integrity_check").toString(), QString("ok"));
+            QCOMPARE(scalar(copy, "PRAGMA user_version").toInt(), liveVersion);
+            QVERIFY(scalar(copy, "SELECT COUNT(*) FROM pairs").toInt() >= 40);
+            QCOMPARE(scalar(copy, "SELECT COUNT(*) FROM pairs").toInt() % 2, 0);
+            QCOMPARE(
+                scalar(copy, "SELECT COUNT(*) FROM (SELECT grp FROM pairs GROUP BY grp HAVING COUNT(*) <> 2)").toInt(),
+                0);
+            QVERIFY(scalar(copy, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'messages'").toInt() == 1);
+        }
+        QCOMPARE(backups.list().size(), std::size_t(3));
+        // Only finished copies are in the folder.
+        const QStringList files = QDir(dir.filePath("backups")).entryList(QDir::Files);
+        for (const QString &name : files)
+            QVERIFY2(!name.endsWith(".tmp"), qPrintable(name));
+    }
+
+    void backupNamesAreTheLocalTimeInTheSystemZoneDatabase() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        {
+            const SqliteStore store(path);
+            QVERIFY(store.ok());
+        }
+        // Midnight UTC is half past five in the morning in Kolkata.
+        const std::int64_t at = QDateTime(QDate(2026, 12, 7), QTime(0, 0), QTimeZone::utc()).toMSecsSinceEpoch();
+        SqliteBackups backups(path, dir.filePath("backups"), QTimeZone("Asia/Kolkata"));
+        const BackupMade daily = backups.create(BackupKind::Daily, 0, at);
+        const BackupMade migration = backups.create(BackupKind::PreMigration, 3, at + 1000);
+        const BackupMade restore = backups.create(BackupKind::PreRestore, 0, at + 2000);
+        QVERIFY(daily.outcome.ok() && migration.outcome.ok() && restore.outcome.ok());
+        const QString name = toQt(daily.entry.name);
+        QVERIFY2(name == "allot-20261207-053000.db" || name == "allot-20261207-053000.db.zst", qPrintable(name));
+        // Named for the schema the copy holds, which for this fresh database is the current one.
+        const int held = scalar(path, "PRAGMA user_version").toInt();
+        QVERIFY(toQt(migration.entry.name).startsWith("allot-20261207-053001-pre-v" + QString::number(held) + ".db"));
+        QVERIFY(toQt(restore.entry.name).startsWith("allot-20261207-053002-pre-restore.db"));
+
+        // Read back from the names alone: kind, schema version and moment.
+        const std::vector<BackupEntry> listed = backups.list();
+        QCOMPARE(listed.size(), std::size_t(3));
+        QVERIFY(listed[0].kind == BackupKind::PreRestore);
+        QVERIFY(listed[1].kind == BackupKind::PreMigration);
+        QCOMPARE(listed[1].version, held);
+        QCOMPARE(listed[2].at, at);
+        QVERIFY(listed[2].size > 0);
+
+        // The same moment named in New York's zone is the evening before.
+        SqliteBackups newYork(path, dir.filePath("ny"), QTimeZone("America/New_York"));
+        QVERIFY(toQt(newYork.create(BackupKind::Daily, 0, at).entry.name).startsWith("allot-20261206-190000.db"));
+    }
+
+    void aStrayFileAndAnUnfinishedCopyAreNotListed() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.filePath("backups")));
+        for (const char *name : {"allot-20261207-000000.db.tmp", "allot-20261207-000000.db.zst.tmp", "notes.txt",
+                                 "allot-bad.db", "allot-20261340-000000.db"}) {
+            QFile file(dir.filePath(QString("backups/") + name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        const SqliteBackups backups(dir.filePath("allot.db"), dir.filePath("backups"));
+        QVERIFY(backups.list().empty());
+        QVERIFY(!backups.databaseExists());
+    }
+
+    void restoreReplacesTheDatabaseAndTheOldLogGoesWithIt() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const BackupMade made = backups.create(BackupKind::Daily, 0, 1'800'000'000'000);
+        QVERIFY(made.outcome.ok());
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 6;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 70;
+            QVERIFY(store.insertReading(r));
+        }
+        // A log left from the database being replaced must not be replayed onto the copy.
+        QFile log(path + "-wal");
+        QVERIFY(log.open(QIODevice::WriteOnly));
+        log.write("stale");
+        log.close();
+
+        QVERIFY2(backups.restore(made.entry.name).ok(), "restore by name");
+        QVERIFY(!QFileInfo::exists(path + "-wal"));
+        QVERIFY(!QFileInfo::exists(path + ".restoring"));
+        QCOMPARE(scalar(path, "SELECT COUNT(*) FROM readings").toInt(), 1);
+        QCOMPARE(scalar(path, "PRAGMA user_version").toInt(), 3);
+        QCOMPARE(scalar(path, "PRAGMA integrity_check").toString(), QString("ok"));
+    }
+
+    void restoreRefusesWhatIsNotADatabaseOrIsNotThere() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        QFile junk(dir.filePath("junk.db"));
+        QVERIFY(junk.open(QIODevice::WriteOnly));
+        junk.write("this is not a database, only text that is long enough to have a header of sorts");
+        junk.close();
+        QVERIFY(!backups.restore(toStd(dir.filePath("junk.db"))).ok());
+        QVERIFY(!backups.restore(toStd(dir.filePath("missing.db"))).ok());
+        QVERIFY(!backups.restore("allot-20260101-000000.db").ok());
+        QVERIFY(!QFileInfo::exists(path + ".restoring"));
+        QCOMPARE(scalar(path, "SELECT COUNT(*) FROM readings").toInt(), 1);
+        // A SQLite file that isn't allot's is refused too.
+        {
+            QSqlDatabase other = QSqlDatabase::addDatabase("QSQLITE", "other");
+            other.setDatabaseName(dir.filePath("other.db"));
+            QVERIFY(other.open());
+            QSqlQuery q(other);
+            QVERIFY(q.exec("CREATE TABLE unrelated(x)"));
+            other.close();
+        }
+        QSqlDatabase::removeDatabase("other");
+        const Outcome refused = backups.restore(toStd(dir.filePath("other.db")));
+        QVERIFY(!refused.ok());
+        QVERIFY(refused.error.find("allot database") != std::string::npos);
+    }
+
+    void aMigrationIsBackedUpBeforeItRuns() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        {
+            const SqliteStore store(path);
+            QVERIFY2(store.ok(), qPrintable(store.error()));
+        }
+        QVERIFY(scalar(path, "PRAGMA user_version").toInt() > 3);
+        const SqliteBackups backups(path, dir.filePath("backups"));
+        const std::vector<BackupEntry> listed = backups.list();
+        QCOMPARE(listed.size(), std::size_t(1));
+        QVERIFY(listed.front().kind == BackupKind::PreMigration);
+        QCOMPARE(listed.front().version, 3);
+        // It holds the database as it was: the old version, with its reading.
+        const QString copy = unpacked(listed.front());
+        QCOMPARE(scalar(copy, "PRAGMA user_version").toInt(), 3);
+        QCOMPARE(scalar(copy, "SELECT COUNT(*) FROM readings").toInt(), 1);
+    }
+
+    void aMigrationThatCannotBeBackedUpDoesNotRun() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        QFile blocker(dir.filePath("backups"));  // a file where the folder has to be
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        const SqliteStore store(path);
+        QVERIFY(!store.ok());
+        QVERIFY2(store.error().contains("before migrating"), qPrintable(store.error()));
+        QCOMPARE(scalar(path, "PRAGMA user_version").toInt(), 3);
+        QCOMPARE(scalar(path, "SELECT COUNT(*) FROM readings").toInt(), 1);
+    }
+
+    void aNewDatabaseIsNotBackedUp() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        {
+            const SqliteStore store(dir.filePath("allot.db"));
+            QVERIFY(store.ok());
+        }
+        QVERIFY(!QFileInfo::exists(dir.filePath("backups")));
+        // Opened again at the current version, nothing migrates and nothing is copied.
+        {
+            const SqliteStore store(dir.filePath("allot.db"));
+            QVERIFY(store.ok());
+        }
+        QVERIFY(!QFileInfo::exists(dir.filePath("backups")));
+    }
+
+    void aFailedBackupThatTookTimeIsRetriedTenMinutesAfterItFailed() {
+        BackupRig rig(Midnight + (10 * Hour));
+        rig.store.createError = "slow disk";
+        rig.store.clock = &rig.clock;
+        rig.store.takes = 10 * Minute;  // it fails ten minutes after it began
+        QVERIFY(rig.service.tick().problem == BackupProblem::BackupFailed);
+        rig.clock.set(rig.clock.now() + (5 * Minute));
+        QVERIFY(rig.service.tick().ok());  // five minutes after the failure: too soon
+        QCOMPARE(rig.store.log.size(), std::size_t(1));
+    }
+
+    void restoringTheOldestPreRestoreCopyKeepsItUntilTheRestoreIsDone() {
+        BackupRig rig(Midnight + (10 * Hour));
+        for (int i = 1; i <= 3; ++i)
+            rig.store.add("r" + std::to_string(i), BackupKind::PreRestore, rig.clock.now() - (i * Hour));
+        QVERIFY(rig.service.restore("/backups/r3").ok());  // the oldest, named by its path
+        const std::vector<std::string> names = rig.store.names();
+        QVERIFY(std::find(names.begin(), names.end(), "r3") != names.end());
+        QCOMPARE(rig.store.log.back(), std::string("restore:/backups/r3"));
+    }
+
+    void aRestoresCopyOfTheSameSecondIsADistinctSnapshot() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const std::int64_t at = 1'800'000'000'000;
+        const BackupMade first = backups.create(BackupKind::PreRestore, 0, at);
+        QVERIFY(first.outcome.ok());
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            QVERIFY(q.exec("INSERT INTO meta VALUES('later', 'yes')"));
+        }
+        const BackupMade second = backups.create(BackupKind::PreRestore, 0, at);
+        QVERIFY(second.outcome.ok());
+        QVERIFY(first.entry.name != second.entry.name);
+        QCOMPARE(scalar(unpacked(first.entry), "SELECT COUNT(*) FROM meta WHERE key = 'later'").toInt(), 0);
+        QCOMPARE(scalar(unpacked(second.entry), "SELECT COUNT(*) FROM meta WHERE key = 'later'").toInt(), 1);
+    }
+
+    void aCopyBeforeAMigrationIsNamedForTheSchemaItHolds() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        // The caller read another version before the copy: the file says what it holds.
+        const BackupMade made = backups.create(BackupKind::PreMigration, 1, 1'800'000'000'000);
+        QVERIFY(made.outcome.ok());
+        QCOMPARE(made.entry.version, 3);
+        QVERIFY(toQt(made.entry.name).contains("-pre-v3.db"));
+    }
+
+    void restoreMakesTheDatabaseFolderAndRefusesAFileThatLacksTables() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = dir.filePath("from/allot.db");
+        QVERIFY(QDir().mkpath(dir.filePath("from")));
+        {
+            const SqliteStore store(source);
+            QVERIFY(store.ok());
+        }
+        SqliteBackups elsewhere(dir.filePath("state/allot.db"), dir.filePath("state/backups"));
+        QVERIFY2(elsewhere.restore(toStd(source)).ok(), "a machine that never had a database");
+        QVERIFY(QFileInfo::exists(dir.filePath("state/allot.db")));
+        QVERIFY(QDir(dir.filePath("state")).entryList({"restore-check-*"}, QDir::Dirs).isEmpty());
+
+        // A file at the current schema with only one of allot's tables is not a backup of allot's.
+        const QString thin = dir.filePath("thin.db");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "thin");
+            db.setDatabaseName(thin);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec("CREATE TABLE messages(x)"));
+            QVERIFY(
+                q.exec(QStringLiteral("PRAGMA user_version=%1").arg(scalar(source, "PRAGMA user_version").toInt())));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("thin");
+        const Outcome refused = elsewhere.restore(toStd(thin));
+        QVERIFY(!refused.ok());
+        QVERIFY2(refused.error.find("lacks the table") != std::string::npos, refused.error.c_str());
+    }
+
+    void theCalendarFollowsTheZoneDatabaseThroughADaylightSavingChange() {
+        const SystemCalendar utc{QTimeZone::utc()};
+        const SystemCalendar newYork{QTimeZone("America/New_York")};
+        const auto at = [](int month, int day, int hour, int minute) {
+            return QDateTime(QDate(2026, month, day), QTime(hour, minute), QTimeZone::utc()).toMSecsSinceEpoch();
+        };
+        // 2026-11-01 is the 25-hour day clocks fall back: it lasts to 05:00 UTC.
+        QCOMPARE(newYork.dayOf(at(11, 2, 4, 59)), newYork.dayOf(at(11, 1, 4, 0)));
+        QCOMPARE(newYork.dayOf(at(11, 2, 5, 0)), newYork.dayOf(at(11, 1, 4, 0)) + 1);
+        // At 01:00 UTC it is still the evening before in New York, and already the day after in UTC.
+        QCOMPARE(utc.dayOf(at(11, 2, 1, 0)), newYork.dayOf(at(11, 2, 1, 0)) + 1);
     }
 
     void anExpectationThatHoldsDoesNothing() {

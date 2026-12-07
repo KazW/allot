@@ -1,6 +1,7 @@
 #include "infra/sqlite/store.h"
 
 #include "infra/paths.h"
+#include "infra/sqlite/backupkit.h"
 #include "qtstd.h"
 #include "qtjson.h"
 
@@ -40,6 +41,7 @@ QVariant sqlInt(std::int64_t value) { return {static_cast<qlonglong>(value)}; }
 
 SqliteStore::SqliteStore(const QString &path) : m_name("allot-" + QUuid::createUuid().toString(QUuid::WithoutBraces)) {
     const QString file = path.isEmpty() ? Paths::database() : path;
+    m_path = file;
     if (!QDir().mkpath(QFileInfo(file).absolutePath())) {
         m_error = QStringLiteral("Can't create %1").arg(QFileInfo(file).absolutePath());
         return;
@@ -203,7 +205,25 @@ bool SqliteStore::migrate() {
     return upgrade(q, version);
 }
 
+// A database that has never held allot's data has nothing to keep. One that has
+// is copied before the first statement that changes its data or its version
+// (the empty share tables made on the way in don't count). If the copy can't
+// be made the migration doesn't run.
+bool SqliteStore::backUpBeforeMigrating(int version) {
+    QSqlQuery q(m_db);
+    run(q, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'");
+    if (!q.next())
+        return true;
+    BackupKit backups(m_path);
+    const BackupResult saved = backups.service().beforeMigration(std::max(version, 0));
+    if (!saved.ok())
+        m_error = backupProblemText(saved);
+    return saved.ok();
+}
+
 bool SqliteStore::upgrade(QSqlQuery &q, int version) {
+    if (!backUpBeforeMigrating(version))
+        return false;
     if (version < 1 && !execAll(q, kSchema, &m_error))
         return false;
     if (version < 2 && !execAll(q, kAccounts, &m_error))
