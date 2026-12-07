@@ -37,6 +37,10 @@ HEADERS += \
     $$PWD/src/infra/claude/models.h \
     $$PWD/src/infra/claude/provider.h \
     $$PWD/src/infra/sqlite/store.h \
+    $$PWD/src/infra/sqlite/backups.h \
+    $$PWD/src/infra/sqlite/backupkit.h \
+    $$PWD/src/infra/system/calendar.h \
+    $$PWD/src/infra/system/daemonprobe.h \
     $$PWD/src/infra/claude/hookinput.h \
     $$PWD/src/infra/claude/scanner.h \
     $$PWD/src/infra/config/budgetfile.h \
@@ -80,6 +84,10 @@ SOURCES += \
     $$PWD/src/infra/claude/models.cpp \
     $$PWD/src/infra/claude/provider.cpp \
     $$PWD/src/infra/sqlite/store.cpp \
+    $$PWD/src/infra/sqlite/backups.cpp \
+    $$PWD/src/infra/sqlite/backupkit.cpp \
+    $$PWD/src/infra/system/calendar.cpp \
+    $$PWD/src/infra/system/daemonprobe.cpp \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/infra/claude/scanner.cpp \
     $$PWD/src/infra/config/budgetfile.cpp \
