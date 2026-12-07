@@ -480,7 +480,7 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
     return out;
 }
 
-Usage::Usage(const std::vector<Reading> &readings, double minStep, std::int64_t windowLength) {
+Usage::Usage(const std::vector<Reading> &readings, double minStep, std::int64_t windowLength) : m_minStep(minStep) {
     ALLOT_EXPECT(windowLength > 0);
     const std::vector<Step> found = steps(readings, minStep, windowLength);
     m_moments.reserve(2 * found.size());
@@ -607,6 +607,8 @@ std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, cons
 std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
                                  const Usage &usage, StepLimits limits) {
     ALLOT_EXPECT(window.length > 0);
+    // The steps cut here must end at the moments the usage was folded for.
+    ALLOT_EXPECT(usage.minStep() == limits.minStep);
     const std::vector<Step> all = steps(readings, limits.minStep, window.length);
     std::vector<Check> checks;
     for (std::size_t held = 0; held < all.size(); ++held) {
@@ -648,6 +650,8 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
 Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings, const Usage &usage,
         double minStep) {
     ALLOT_EXPECT(window.length > 0);
+    // The steps cut here must end at the moments the usage was folded for.
+    ALLOT_EXPECT(usage.minStep() == minStep);
     Fit result;
     result.window = window.id;
 

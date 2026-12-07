@@ -37,7 +37,9 @@ for ((p = 0; p < projects; p++)); do
 done
 allot budget set "$sandbox/work/proj0" --weekly 30 --session 20 >/dev/null
 
-ALLOT_TICK_MS=3000 ALLOT_TICK_LIMIT="$ticks" "$ALLOT_BIN" daemon 2>"$sandbox/daemon.err" &
+# The daemon runs one tick more than is watched: it exits at its last tick, and a
+# peak is only read while the process lives, so the ticks watched are never the last.
+ALLOT_TICK_MS=3000 ALLOT_TICK_LIMIT="$((ticks + 1))" "$ALLOT_BIN" daemon 2>"$sandbox/daemon.err" &
 daemon=$!
 # A failure ends the daemon too, so a hung tick doesn't outlive the test.
 fail() {
@@ -56,12 +58,19 @@ private_kb() { awk '/^(Pss_Anon|Swap):/ { kb += $2 } END { print kb }' "/proc/$d
 peak_kb() { awk '/^VmHWM:/ { hwm = $2 } /^RssFile:/ { file = $2 } END { print hwm - file }' "/proc/$daemon/status"; }
 cpu() { awk '{ print $14 + $15 }' "/proc/$daemon/stat"; }
 
+# Every wait below ends by this time, so a tick that hangs fails the soak (and
+# kills the daemon) instead of holding the job: the ticks' own interval, and
+# half a minute of work for each.
+limit=$((SECONDS + 60 + ((ticks + 1) * 33)))
+
 # Wait until the daemon has used no CPU for 0.4 s, then print its size. A
-# daemon that stops while it is looked at (its last tick) prints nothing.
+# daemon that stops while it is looked at (its last tick), or does not stop
+# using CPU before the deadline, prints nothing.
 idle_kb() {
   local before after
   before="$(cpu)" || return 1
   while sleep 0.4; do
+    ((SECONDS < limit)) || return 1
     after="$(cpu)" || return 1
     [[ $after != "$before" ]] || { private_kb; return 0; }
     before="$after"
@@ -71,7 +80,7 @@ idle_kb() {
 echo "tick private_kb"
 samples=()
 peak_now=0
-for ((t = 1; t < ticks; t++)); do
+for ((t = 1; t <= ticks; t++)); do
   # Past the previous tick's work: the sample is of the idle wait before the next tick.
   kb="$(idle_kb)" || break
   samples+=("$kb")
@@ -79,18 +88,28 @@ for ((t = 1; t < ticks; t++)); do
   echo "$t $kb"
   sleep 3
 done
+# The extra tick runs now. Read the peak until the daemon is gone: the mark only
+# rises, so the last read before it exits covers every tick, the last included.
+while kill -0 "$daemon" 2>/dev/null; do
+  ((SECONDS < limit)) || fail "the daemon did not exit within its ticks"
+  if mark="$(peak_kb 2>/dev/null)" && ((mark > peak_now)); then peak_now=$mark; fi
+  sleep 0.2
+done
 status=0
 wait "$daemon" || status=$?
 [[ $status -eq 0 ]] || { cat "$sandbox/daemon.err" >&2; fail "daemon exited with status $status"; }
 # A tick that failed (no database, no budgets) is counted and still exits 0, and
-# has nothing to retain: the only line on stderr may be the tick count.
-[[ $(grep -vc "ticks$" "$sandbox/daemon.err" || true) -eq 0 ]] || { cat "$sandbox/daemon.err" >&2; fail "daemon wrote to stderr"; }
+# has nothing to retain: the tick count must be the whole of stderr.
 ((${#samples[@]} >= 3)) || fail "only ${#samples[@]} idle samples: the daemon finished too soon to judge"
+[[ "$(<"$sandbox/daemon.err")" == "allot daemon: $((ticks + 1)) ticks" ]] || { cat "$sandbox/daemon.err" >&2; fail "daemon did not finish $((ticks + 1)) ticks, or wrote to stderr"; }
 
-last="${samples[-1]}" warm="${samples[1]}"
+last="${samples[-1]}" warm="${samples[1]}" biggest=0
+for kb in "${samples[@]}"; do
+  ((kb <= biggest)) || biggest=$kb
+done
 echo "idle after warm-up ${warm} KB, last ${last} KB, peak ${peak_now} KB"
 if [[ -n $ceiling ]]; then
-  ((last <= ceiling)) || fail "the idle daemon holds $last KB (ceiling $ceiling KB)"
+  ((biggest <= ceiling)) || fail "the idle daemon held $biggest KB at some tick (ceiling $ceiling KB)"
 fi
 if [[ -n $peak ]]; then
   ((peak_now <= peak)) || fail "the daemon's peak was $peak_now KB (bound $peak KB) over $ticks ticks"
