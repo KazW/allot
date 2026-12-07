@@ -16,12 +16,16 @@
 #   ALLOT_SOAK_FRESH_KB  fail if a fresh server (after its first answer) is bigger
 #   ALLOT_SOAK_IDLE_KB   likewise, between the fresh server and its biggest sample: the
 #                        history a request reads must not stay with the process
+#   ALLOT_SOAK_PEAK_KB   fail if the biggest the server has ever been (see peak_kb) is more
+#                        than this: a request must not read the history into memory
+#                        and give it back, which a sample taken between requests can't see
 # shellcheck source=tests/cli/lib.bash
 source "$(dirname "$0")/../cli/lib.bash"
 
 calls="${ALLOT_SOAK_CALLS:-600}" samples="${ALLOT_SOAK_SAMPLES:-10}"
 projects="${ALLOT_SOAK_PROJECTS:-30}" messages="${ALLOT_SOAK_MESSAGES:-400}"
 bound="${ALLOT_SOAK_BOUND_KB:-}" idle="${ALLOT_SOAK_IDLE_KB:-}" fresh="${ALLOT_SOAK_FRESH_KB:-}"
+peak="${ALLOT_SOAK_PEAK_KB:-}"
 
 # History: <messages> assistant messages per project, spread over five weeks,
 # in a few sessions, with several models.
@@ -54,6 +58,13 @@ fail() {
 
 # Private memory in KB: anonymous pages resident plus those swapped out.
 private_kb() { awk '/^(Pss_Anon|Swap):/ { kb += $2 } END { print kb }' "/proc/$server/smaps_rollup"; }
+
+# The biggest the process has been, as private memory in KB: the kernel's
+# high-water mark of resident pages (VmHWM, which no sampling can miss) less the
+# file-backed ones (RssFile: libraries and the binary, the same size however
+# much work is done and different on every machine). It is read at the end, and
+# the mark never falls, so it covers every request or tick before it.
+peak_kb() { awk '/^VmHWM:/ { hwm = $2 } /^RssFile:/ { file = $2 } END { print hwm - file }' "/proc/$server/status"; }
 
 id=0
 # request <method> [params json]: send it and read the one-line response.
@@ -103,7 +114,8 @@ for ((i = 1; i <= calls; i++)); do
   fi
 done
 last_kb="$(private_kb)"
-echo "fresh start ${first_kb} KB, after warm-up ${warm_kb:-$first_kb} KB, end ${last_kb} KB"
+peak_now="$(peak_kb)"
+echo "fresh start ${first_kb} KB, after warm-up ${warm_kb:-$first_kb} KB, end ${last_kb} KB, peak ${peak_now} KB"
 # stdin closes: the server ends, and a sanitizer's report on the way out is its status.
 eval "exec ${SERVER[1]}>&-"
 status=0
@@ -112,6 +124,9 @@ wait "$server" || status=$?
 if [[ -n $idle ]]; then
   held=$((peak_kb - first_kb))
   ((held <= idle)) || fail "the server held $held KB more than when it started (bound $idle KB) at some sample of $calls requests"
+fi
+if [[ -n $peak ]]; then
+  ((peak_now <= peak)) || fail "the server's peak was $peak_now KB (bound $peak KB) over $calls requests"
 fi
 if [[ -n $bound ]]; then
   grew=$((last_kb - ${warm_kb:-$first_kb}))

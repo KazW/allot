@@ -10,13 +10,15 @@
 #   ALLOT_SOAK_PROJECTS  seeded projects (default 30), each with
 #   ALLOT_SOAK_MESSAGES  this many messages over five weeks (default 1500)
 #   ALLOT_SOAK_IDLE_KB   ceiling for the idle daemon (unset: only printed)
+#   ALLOT_SOAK_PEAK_KB   ceiling for the biggest the daemon has ever been (see peak_kb), a tick's
+#                        work included, which the idle samples between ticks can't see
 #   ALLOT_SOAK_BOUND_KB  most it may grow between the second idle sample and
 #                        the last (unset: only printed)
 # shellcheck source=tests/cli/lib.bash
 source "$(dirname "$0")/../cli/lib.bash"
 
 ticks="${ALLOT_SOAK_TICKS:-6}" projects="${ALLOT_SOAK_PROJECTS:-30}" messages="${ALLOT_SOAK_MESSAGES:-1500}"
-ceiling="${ALLOT_SOAK_IDLE_KB:-}" bound="${ALLOT_SOAK_BOUND_KB:-}"
+ceiling="${ALLOT_SOAK_IDLE_KB:-}" bound="${ALLOT_SOAK_BOUND_KB:-}" peak="${ALLOT_SOAK_PEAK_KB:-}"
 
 now="$(date +%s)"
 for ((p = 0; p < projects; p++)); do
@@ -45,6 +47,13 @@ fail() {
 }
 
 private_kb() { awk '/^(Pss_Anon|Swap):/ { kb += $2 } END { print kb }' "/proc/$daemon/smaps_rollup"; }
+
+# The biggest the process has been, as private memory in KB: the kernel's
+# high-water mark of resident pages (VmHWM, which no sampling can miss) less the
+# file-backed ones (RssFile: libraries and the binary, the same size however
+# much work is done and different on every machine). It is read at the end, and
+# the mark never falls, so it covers every request or tick before it.
+peak_kb() { awk '/^VmHWM:/ { hwm = $2 } /^RssFile:/ { file = $2 } END { print hwm - file }' "/proc/$daemon/status"; }
 cpu() { awk '{ print $14 + $15 }' "/proc/$daemon/stat"; }
 
 # Wait until the daemon has used no CPU for 0.4 s, then print its size. A
@@ -61,10 +70,12 @@ idle_kb() {
 
 echo "tick private_kb"
 samples=()
+peak_now=0
 for ((t = 1; t < ticks; t++)); do
   # Past the previous tick's work: the sample is of the idle wait before the next tick.
   kb="$(idle_kb)" || break
   samples+=("$kb")
+  peak_now="$(peak_kb)"
   echo "$t $kb"
   sleep 3
 done
@@ -77,9 +88,12 @@ wait "$daemon" || status=$?
 ((${#samples[@]} >= 3)) || fail "only ${#samples[@]} idle samples: the daemon finished too soon to judge"
 
 last="${samples[-1]}" warm="${samples[1]}"
-echo "idle after warm-up ${warm} KB, last ${last} KB"
+echo "idle after warm-up ${warm} KB, last ${last} KB, peak ${peak_now} KB"
 if [[ -n $ceiling ]]; then
   ((last <= ceiling)) || fail "the idle daemon holds $last KB (ceiling $ceiling KB)"
+fi
+if [[ -n $peak ]]; then
+  ((peak_now <= peak)) || fail "the daemon's peak was $peak_now KB (bound $peak KB) over $ticks ticks"
 fi
 if [[ -n $bound ]]; then
   ((last - warm <= bound)) || fail "the daemon grew by $((last - warm)) KB over $ticks ticks (bound $bound KB)"
