@@ -87,6 +87,8 @@ run_check() {
         git rev-parse -q --verify "$old" >/dev/null || old=$empty_tree
         label="$(git log -1 --format='%h %s' "$commit")"
         message="$(git log -1 --format=%B "$commit")"
+        # As in --commit-msg: an autosquash commit's subject is git's, but its change is checked.
+        if [[ $message =~ ^(fixup!|squash!|amend!)[[:space:]] ]]; then merge=${merge/0/2}; fi
         OLD=$old NEW=$commit OTHER=$other MERGE=$merge "$check" "$label" "$old" "$commit" "$message" || status=1
       done <<<"$commits"
       ;;

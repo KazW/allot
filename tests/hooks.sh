@@ -253,6 +253,16 @@ git checkout -q main
 git branch -q -D nohooks
 reset_to_base
 
+# ---- CI: an autosquash commit passes --range as it passes the hook
+git checkout -q -b autosquash "$base"
+echo "x" >>README.md; git add -A; git commit -q --no-verify -m "fixup! docs: tweak the readme"
+holds "--range allows an autosquash subject, as the hook does" "$repo/.mise/tasks/lint/standards" --range "$base..HEAD"
+sed -i "s/Threshold: 60/Threshold: 90/" src/.clang-tidy; git add -A; git commit -q --no-verify -m "fixup! fix: relax the function size"
+refutes "--range still refuses an autosquash rule change without the trailer" "$repo/.mise/tasks/lint/standards" --range "$base..HEAD"
+git checkout -q main
+git branch -q -D autosquash
+reset_to_base
+
 # ---- merges: what a resolution changes is checked, git's message is not
 tidy_line() { sed -i "s/Threshold: 60/Threshold: $1/" src/.clang-tidy; }
 trailer=$'\n\nStandards-Approved: the user approved this in the review'

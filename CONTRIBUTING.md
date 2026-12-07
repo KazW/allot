@@ -58,7 +58,9 @@ changelog: short, imperative, and about what changes for someone using allot.
 ## Git hooks
 
 Run `mise run hooks:install` once per clone; it sets `core.hooksPath` to the
-tracked `.githooks/` for every worktree. Each hook only calls mise tasks, and
+tracked `.githooks/` for every worktree. The path is relative, so a worktree
+checked out at a revision without `.githooks/` runs no hooks; CI still checks
+its commits. Each hook only calls mise tasks, and
 CI runs the same tasks. It checks every commit's message and trailers
 (`lint:standards`, `lint:surfaces`), so a commit made without the hooks still
 fails there; formatting, lint and tests run on the pull request's final tree.
