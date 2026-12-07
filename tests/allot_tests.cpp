@@ -573,11 +573,14 @@ class AllotTests : public QObject {
         QCOMPARE(static_cast<int>(ids.size()), count);
         QVERIFY(std::is_sorted(all.begin(), all.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; }));
         // From the middle of a moment's responses, a start names the moment.
-        const std::int64_t from = 1000 + 500;
+        const std::int64_t from = 1000 + 100;
         const std::vector<Message> later = messagesOf(store, "claude", from);
         QCOMPARE(
             static_cast<int>(later.size()),
             static_cast<int>(std::count_if(all.begin(), all.end(), [](const Message &m) { return m.ts >= from; })));
+        // The start is inclusive, and the subset is neither everything nor nothing.
+        QVERIFY(!later.empty() && later.size() < all.size());
+        QCOMPARE(later.front().ts, from);
         QVERIFY(messagesOf(store, "claude", 1000 + count).empty());
     }
 
@@ -5457,6 +5460,16 @@ class AllotTests : public QObject {
             runForDeath([&] { static_cast<void>(Calibration::crossValidate(empty, Prices{}, {}, usage, {1.0, 1.0})); }),
             "window.length > 0");
         expectAbort(runForDeath([] { const Calibration::Usage none({}, 1.0, 0); }), "windowLength > 0");
+        // A usage is folded for the steps of one minimum rise, and fit and check must ask for it.
+        WindowSpec weekly;
+        weekly.id = "weekly";
+        weekly.length = 7LL * 24 * Hour;
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::fit(weekly, Prices{}, {}, usage, 0.5)); }),
+                    "usage.minStep() == minStep");
+        expectAbort(runForDeath([&] {
+                        static_cast<void>(Calibration::crossValidate(weekly, Prices{}, {}, usage, {0.5, 0.5}));
+                    }),
+                    "usage.minStep() == limits.minStep");
     }
 
     void aLeastSquaresProblemNeedsATargetForEveryRow() {

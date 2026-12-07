@@ -37,6 +37,9 @@ class Usage {
     // Turns the sums of the gaps between the moments into running totals.
     void finish();
     [[nodiscard]] const std::vector<std::string> &families() const { return m_families; }
+    // The smallest rise a step counts at, which the moments were cut for: `fit`
+    // and `crossValidate` must be asked for the same one.
+    [[nodiscard]] double minStep() const { return m_minStep; }
     // Every family's cost between the moments a step began and ended, weighted
     // by API price, in millions of units.
     [[nodiscard]] std::vector<double> row(const Step &step, const Prices &prices) const;
@@ -46,6 +49,7 @@ class Usage {
     std::vector<std::int64_t> m_moments;            // sorted, each once
     std::vector<std::string> m_families;            // sorted, each once
     std::vector<std::vector<double>> m_cumulative;  // by family, then by moment
+    double m_minStep;
     bool m_finished = false;
 };
 
