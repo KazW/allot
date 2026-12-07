@@ -191,6 +191,9 @@ allot project unmerge ~/Work/old-app
 allot project list               # every name and merge
 allot calibration [--check]      # the fitted rate; --check tests it against past limit hits
 allot accounts                   # the Claude accounts, * marks the one new sessions use
+allot backup                     # copy the database to the backups folder now; prints the path
+allot backups                    # the copies, with their sizes (--json for scripts)
+allot restore FILE               # put a copy back (a path, or a name from `allot backups`)
 allot claude setup | remove | status
 ```
 
@@ -293,11 +296,44 @@ systemctl --user enable --now allot
 allot claude setup
 ```
 
+## Backups
+
+The database is the only copy of the plan's readings (the transcripts hold
+the messages, but nothing can read the readings again), so allot keeps copies
+in `~/.local/state/allot/backups/`:
+
+- the daemon makes one a day, at its first tick of a new local day (and at
+  start-up when the newest copy is more than 24 hours old). `allot backup`
+  makes one by hand and counts as one of the daily copies;
+- before a schema migration, the store makes one named `-pre-vN`, where N is
+  the version the copy holds (the one it is about to leave). If that copy
+  can't be made, the migration doesn't run and the error says why;
+- `allot restore FILE` keeps the current database as a `-pre-restore` copy
+  first.
+
+Copies are named `allot-YYYYMMDD-HHMMSS.db` in local time (from the system's
+time zone database), with `.zst` added when `zstd` is installed (an optional
+dependency of the package; the database compresses well). Each is a consistent snapshot, made with
+SQLite's `VACUUM INTO` while the daemon and the hooks go on writing, and
+written under a temporary name and renamed when whole. The newest 7 daily
+copies, 3 pre-migration copies, and 3 pre-restore copies are kept; older ones
+are deleted only after a new copy has succeeded.
+
+`allot restore` refuses to run while the daemon does: stop it first
+(`systemctl --user stop allot`), close the window, restore, then start the
+daemon again. It checks the copy (a copy made at this version must have all
+of allot's tables), folds the old database's log into it, and replaces the
+database in one atomic rename. It does not stop a status line or hook that
+happens to run during those few moments: one that already had the old database
+open writes to the file being replaced, so that one reading is lost, and the
+next one is recorded as usual.
+
 ## Files
 
 | Path | What |
 | --- | --- |
 | `~/.config/allot/budgets.json` | Budgets, by project path |
 | `~/.local/state/allot/allot.db` | Responses, plan readings, calibration (SQLite), one set of rows per provider |
+| `~/.local/state/allot/backups/` | Copies of `allot.db` (see Backups) |
 | `~/.local/state/allot/agy-usage.json` | The last `agy usage --json` answer, refreshed by the daemon |
 | `~/.gemini/antigravity-cli` | Antigravity's transcripts, which allot reads (`ALLOT_AGY_DIR` moves `~/.gemini`) |

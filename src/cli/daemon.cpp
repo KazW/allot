@@ -39,6 +39,13 @@ void Daemon::runOnce() {
     const QStringList ids = Runtime::providerIds();
     for (const QString &id : ids)
         runProvider(id, m_omarchyModified[id]);
+    // After the providers, whose runtimes open (and so create or migrate) the database.
+    backUp();
+}
+
+void Daemon::backUp() {
+    if (const BackupResult backed = m_backups.service().tick(); !backed.ok())
+        QTextStream(stderr) << "allot daemon: " << backupProblemText(backed) << Qt::endl;
 }
 
 void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {

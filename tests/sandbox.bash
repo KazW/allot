@@ -27,10 +27,11 @@ SANDBOX_UNSET_VARS=(
 )
 
 # Commands allot starts that reach the user's session. Each is replaced by a
-# stub on PATH that only appends its arguments to $SANDBOX_ROOT/stub.log.
+# stub on PATH that only appends its arguments to $SANDBOX_ROOT/stub.log and
+# exits 1 (for systemctl: no unit is active, so a restore may go on).
 SANDBOX_STUBS=(
   notify-send hyprctl omarchy-font-current omarchy-shell omarchy-restart-shell
-  omarchy-plugin-enable omarchy-plugin-disable
+  omarchy-plugin-enable omarchy-plugin-disable systemctl
 )
 
 # The account database's home, not $HOME: HOME may already be wrong.

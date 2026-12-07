@@ -66,7 +66,11 @@ HEADERS += \
     $$PWD/../src/domain/scan_ledger.h \
     $$PWD/../src/domain/integration.h \
     $$PWD/../src/domain/project_resolver.h \
-    $$PWD/../src/domain/workspace_probe.h
+    $$PWD/../src/domain/workspace_probe.h \
+    $$PWD/../src/domain/backup_store.h \
+    $$PWD/../src/domain/calendar.h \
+    $$PWD/../src/domain/daemon_probe.h \
+    $$PWD/../src/app/backupservice.h
 
 SOURCES += \
     $$PWD/../src/domain/contract.cpp \
@@ -88,4 +92,5 @@ SOURCES += \
     $$PWD/../src/app/syncservice.cpp \
     $$PWD/../src/app/projectnames.cpp \
     $$PWD/../src/app/notificationservice.cpp \
+    $$PWD/../src/app/backupservice.cpp \
     $$PWD/../src/domain/integration.cpp
