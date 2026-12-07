@@ -55,6 +55,26 @@ A release is tagged `vX.Y.Z`, gets a GitHub release with the changelog, and
 is published to the AUR. Write the subject as you'd want it in that
 changelog: short, imperative, and about what changes for someone using allot.
 
+## Git hooks
+
+Run `mise run hooks:install` once per clone; it sets `core.hooksPath` to the
+tracked `.githooks/` for every worktree. The path is relative, so a worktree
+checked out at a revision without `.githooks/` runs no hooks; CI still checks
+its commits. Each hook only calls mise tasks, and
+CI runs the same tasks. It checks every commit's message and trailers
+(`lint:standards`, `lint:surfaces`), so a commit made without the hooks still
+fails there; formatting, lint and tests run on the pull request's final tree.
+
+| Hook | Enforces |
+| --- | --- |
+| `commit-msg` | the subject is a Conventional Commit (`lint:standards`); a commit that touches a rule or a gate (a deviation or rule table in `docs/code-standards.md`, a `.clang-tidy`, `.clang-format`, `.qmllint.ini`, a lint or test gate (`.mise/tasks/lint*`, `test/`, `test-*`), `.coderabbit.yaml`, `.githooks/`) carries a `Standards-Approved: maintainer, <date>: <the change approved>` trailer (the change in the committer's words, never a quote), because rule changes need the user's explicit approval; a chart change on `src/ui/DonutChart.qml` or `omarchy-plugin/Panel.qml` alone (`omarchy-plugin/Model.js` counts for both) carries a `Surfaces: <reason>` trailer (`lint:surfaces`) |
+| `pre-commit` | the staged C++ is formatted (`lint:format -- --staged`) |
+| `pre-push` | `mise run lint` and `mise run test`, and `mise run test:memory` when that task exists; there is no way to skip it |
+
+CI runs `lint:standards` and `lint:surfaces` over a pull request's commits
+(`--range BASE..HEAD`). `mise run test-hooks` proves each hook refuses what it
+should in a throwaway repository.
+
 ## Building and testing
 
 Tools are pinned with [mise](https://mise.jdx.dev/) (`mise.toml`); Qt 6 and a
@@ -65,7 +85,7 @@ Qt); cppcheck is pinned by mise. Tasks are scripts in `.mise/tasks/`:
 
 ```bash
 mise run build     # build/app/allot (and the allot-core library it links)
-mise run test      # Qt unit tests and the CLI tests
+mise run test      # Qt unit tests, the CLI tests, and the rest of the suites (including the hooks)
 mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs

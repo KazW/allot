@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Test the git hooks: each refuses what it should and allows what it should, in a throwaway repo"
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+# Run from a hook, git's variables name the caller's repository; clear them
+# before this task or the suite touches any other one.
+while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
+bash "$root/tests/hooks.sh"
+
+# Run from inside a hook, git variables name the caller's repository; the
+# fixtures must neither see them nor touch that repository. A decoy stands in.
+decoy="$(mktemp -d)"
+trap 'rm -rf "$decoy"' EXIT
+git init -q -b main "$decoy"
+git -C "$decoy" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m "chore: decoy"
+before="$(git -C "$decoy" rev-parse HEAD)"
+GIT_DIR="$decoy/.git" GIT_WORK_TREE="$decoy" GIT_INDEX_FILE="$decoy/.git/index" bash "$root/tests/hooks.sh" >/dev/null ||
+  { echo "FAIL the suite fails with GIT_DIR and friends set" >&2; exit 1; }
+[[ "$(git -C "$decoy" rev-parse HEAD)" == "$before" && -z "$(git -C "$decoy" status --porcelain)" ]] ||
+  { echo "FAIL the suite touched the caller's repository" >&2; exit 1; }
+echo "ok   the suite ignores the caller's GIT_DIR and friends"

@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="Check the C++ against .clang-format (fix with: ALLOT_FORMAT_FIX=1 mise run lint:format)"
+#MISE description="Check the C++ against .clang-format (fix with: ALLOT_FORMAT_FIX=1 mise run lint:format; --staged checks the staged files as staged)"
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+if [[ ${1:-} == --staged ]]; then
+  # The pre-commit hook: the index's content of each staged C++ file, which is
+  # what will be committed whatever the working tree holds.
+  failed=0
+  while IFS= read -r -d '' f; do
+    git show ":$f" | clang-format --assume-filename="$f" --dry-run --Werror - ||
+      { echo "lint:format: $f is not formatted (clang-format -i $f, then stage it again)" >&2; failed=1; }
+  done < <(git diff --cached --name-only --diff-filter=ACMR -z -- 'src/*.cpp' 'src/*.h' 'tests/*.cpp' 'tests/*.h')
+  exit "$failed"
+fi
 files=$(find src tests \( -name "*.cpp" -o -name "*.h" \) | sort)
 if [[ ${ALLOT_FORMAT_FIX:-0} == 1 ]]; then
   # shellcheck disable=SC2086 # the file names have no spaces

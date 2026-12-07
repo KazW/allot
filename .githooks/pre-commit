@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The staged C++ is formatted. (The surfaces check needs the commit message, so
+# it runs in commit-msg.)
+set -euo pipefail
+mise run lint:format -- --staged

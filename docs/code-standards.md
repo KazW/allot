@@ -575,3 +575,21 @@ lands. Every pull request that turns on a standard rule also updates
    with no deviation. The extra compiler flags (5.1) are separate.
 6. MISRA checker and rule-number mapping: pending the maintainer's purchase
    (section 7).
+
+## 9. Changing the rules
+
+The rules and the gates that enforce them are the maintainer's to change, not
+an agent's and not a contributor's to relax so a build passes. A commit that
+touches one carries a trailer that dates the maintainer's approval and names
+the change approved, in the committer's words (it never quotes the maintainer):
+
+    Standards-Approved: maintainer, <YYYY-MM-DD>: <the change approved>
+
+That covers a deviation (a `D<n>` entry) or a table of rules in this document,
+any `.clang-tidy`, `.clang-format` or `.qmllint.ini`, the lint and test gates
+in `.mise/tasks/lint*`, `.mise/tasks/test/` and `.mise/tasks/test-*`, `.coderabbit.yaml`, and the git
+hooks. `mise run lint:standards` checks it: the commit-msg hook (see
+CONTRIBUTING.md) refuses the commit, and CI refuses the pull request if any
+commit lacks the trailer. The check cannot know the approval is real; the
+trailer puts the claim in the log, where review can see it. Never raise a
+limit, add a deviation or switch a check off to make a build pass: ask first.
