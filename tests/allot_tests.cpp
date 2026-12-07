@@ -868,15 +868,17 @@ class AllotTests : public QObject {
         QCOMPARE(Calibration::credible(sameInstant, Week).size(), std::size_t(1));
         std::reverse(sameInstant.begin(), sameInstant.end());
         QCOMPARE(Calibration::credible(sameInstant, Week).size(), std::size_t(1));
-        // Another session's lower reading alone is no proof against a session's.
+        // Readings that can't all be true leave one out: with another session's
+        // lower reading in the plan's place, the two disagree and one goes.
         std::vector<Reading> sessionsOnly = readings;
         sessionsOnly[2].session = "y";
         sessionsOnly[2].source = "statusline";
-        QCOMPARE(Calibration::credible(sessionsOnly, Week).size(), sessionsOnly.size());
+        QCOMPARE(Calibration::credible(sessionsOnly, Week).size(), sessionsOnly.size() - 1);
         // The plan's own reading stays when a session's, just after, is lower.
         const auto plan =
             Calibration::credible({from(t, 50, "", "omarchy"), from(t + (5 * Minute), 30, "x", "statusline")}, Week);
-        QCOMPARE(plan.size(), std::size_t(2));
+        QCOMPARE(plan.size(), std::size_t(1));
+        QVERIFY(plan.front().session.empty());
     }
 
     // One session once reported 12% while four others, a minute later, said 7%
@@ -905,20 +907,24 @@ class AllotTests : public QObject {
         std::vector<Reading> real = readings;
         for (std::size_t i = 2; i < 5; ++i)
             real[i].percent = 12;
+        real[5].percent = 13;
+        real[6].percent = 14;
         QCOMPARE(Calibration::credible(real, Week).size(), real.size());
-        // Two readings below are not enough to call one a glitch, nor is a gap of two points.
+        // Even two readings below are a glitch's undoing, for the later ones
+        // agree with them; a gap of two points is a lag, not a glitch.
         std::vector<Reading> two = readings;
         two.erase(two.begin() + 4);
-        QCOMPARE(Calibration::credible(two, Week).size(), two.size());
+        QCOMPARE(Calibration::credible(two, Week).size(), two.size() - 1);
         std::vector<Reading> near = readings;
         near[1].percent = 9;
         QCOMPARE(Calibration::credible(near, Week).size(), near.size());
-        // Another session's lag after a quarter of an hour doesn't count: it may simply be stale.
+        // The span that limits a contradiction doesn't limit the rise: the 12
+        // is still the odd one out when the others come later.
         std::vector<Reading> late = readings;
         late[2].ts = t + (40 * Minute);
         late[3].ts = t + (41 * Minute);
         late[4].ts = t + (42 * Minute);
-        QCOMPARE(Calibration::credible(late, Week).size(), late.size());
+        QCOMPARE(Calibration::credible(late, Week).size(), late.size() - 1);
     }
 
     // Filtering what was already filtered changes nothing, however the
@@ -2538,6 +2544,64 @@ class AllotTests : public QObject {
         QVERIFY(total >= 15.0 && total <= 20.0);
     }
 
+    // The same when the run after the reset ends below the peak before it:
+    // what was reached before the reset is not set aside for the longer run.
+    void aBankedResetKeepsThePeakBeforeIt() {
+        const std::int64_t reset = 200 * Hour;
+        std::vector<Reading> readings;
+        const std::vector<double> levels{5, 10, 15, 0, 3, 6, 9, 12};
+        readings.reserve(levels.size());
+        std::int64_t at = 40 * Hour;
+        for (const double level : levels) {
+            readings.push_back(reading(at, "agy.gemini.weekly", level, reset, "agy-usage"));
+            at += Hour;
+        }
+        QCOMPARE(Calibration::credible(readings, Week).size(), readings.size());
+        double total = 0;
+        for (const auto &step : Calibration::steps(readings, 1.0, Week))
+            total += step.delta;
+        QVERIFY(total >= 15.0);
+    }
+
+    // A stale status line leaves the run it belongs to intact: [38 42 43 40 37 38 39]
+    // from one session keeps the 40 that a greedy chain would lose.
+    void aSessionsSlowRiseKeepsItsLowerReadings() {
+        const std::int64_t reset = 1000 * Hour;
+        std::vector<Reading> readings;
+        const std::vector<double> levels{38, 42, 43, 40, 37, 38, 39};
+        readings.reserve(levels.size());
+        std::int64_t at = reset - Week + Hour;
+        for (const double level : levels) {
+            Reading r = reading(at, "weekly", level, reset, "statusline");
+            r.session = "s";
+            readings.push_back(r);
+            at += Hour;
+        }
+        const auto kept = Calibration::credible(readings, Week);
+        QVERIFY(std::any_of(kept.cbegin(), kept.cend(), [](const Reading &r) { return r.percent == 40; }));
+        QCOMPARE(Calibration::credible(kept, Week).size(), kept.size());
+    }
+
+    // A chain is held to its own highest level, not just the reading before:
+    // readings that slip a little at a time don't carry a high one along, so
+    // the climb after them still shows in the steps.
+    void readingsThatSlipAPointAtATimeDoNotHideTheClimbAfterThem() {
+        const std::int64_t reset = 1000 * Hour;
+        std::vector<Reading> readings;
+        const std::vector<double> levels{12, 9, 6, 3, 4, 5, 6, 7, 8, 9};
+        readings.reserve(levels.size());
+        std::int64_t at = reset - Week + Hour;
+        for (const double level : levels) {
+            Reading r = reading(at, "weekly", level, reset, "statusline");
+            r.session = "s";
+            readings.push_back(r);
+            at += Hour;
+        }
+        const auto kept = Calibration::credible(readings, Week);
+        QVERIFY(std::none_of(kept.cbegin(), kept.cend(), [](const Reading &r) { return r.percent == 12; }));
+        QVERIFY(Calibration::steps(readings, 1.0, Week).size() >= 4);  // up to the 6, then 7, 8 and 9
+    }
+
     // Antigravity end to end on fixtures: the runtime offers it once it looks
     // installed, the daemon's steps read its transcript and poll its plan, and
     // the report names its four windows with the plan's readings.
@@ -3372,6 +3436,94 @@ class AllotTests : public QObject {
         }
         const WindowState *week = last.window("fake.week");
         QVERIFY2(week->elsewhere < 1.0, qPrintable(QString("elsewhere is %1 of 64").arg(week->elsewhere)));
+    }
+
+    // One wrong high reading early in a window used to hide every real one
+    // below it: the level only rose, so the whole climb up to the wrong
+    // number was ignored and one step held two days of usage. Usage never goes
+    // down within a window, so readings that can't all be true are not.
+    void aStrayHighReadingDoesNotHideTheRealClimb() {
+        PlanWeek w;
+        const std::int64_t day = 24 * Hour;
+        const auto session = [&](std::int64_t ts, double percent) {
+            w.read(ts, percent);
+            w.store.stored.last().session = "other";
+            w.store.stored.last().source = "statusline";
+        };
+        // Another account's levels, filed under this week's reset.
+        session(w.start + (4 * Hour), 64);
+        session(w.start + day, 5);
+        session(w.start + day + Hour, 62);
+        session(w.start + day + (2 * Hour), 4);
+        // From day 2 the plan's own record reads every half hour: 1 to 90 over two days.
+        std::vector<Sample> samples;
+        samples.reserve(96);
+        for (std::int64_t k = 0; k < 96; ++k) {
+            const std::int64_t at = w.start + (2 * day) + (k * 30 * Minute);
+            w.read(at, 1 + (89.0 * static_cast<double>(k) / 95));
+            w.store.stored.last().source = "omarchy";
+            w.store.responses.append(PlanWeek::response(at - (5 * Minute), "/p/a", 1));
+            samples.push_back({at - (5 * Minute), "any", 1000});
+        }
+        const std::vector<Reading> readings(w.store.stored.cbegin(), w.store.stored.cend());
+        const WindowSpec &week = w.provider.info().windows.front();
+        const auto steps = Calibration::steps(readings, 0.5, week.length);
+        QVERIFY(steps.size() > 80);
+        QVERIFY(steps.front().to >= w.start + (2 * day));
+        const Fit fit = Calibration::fit(week, w.provider.info().prices, readings, samples, 0.5);
+        QVERIFY(fit.calibrated);
+        QVERIFY2(fit.rmse < 0.1, qPrintable(QString("rmse is %1").arg(fit.rmse)));
+        const FakeClock clock(w.start + (4 * day) + Hour);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Report report = reports.build(Budgets());
+        const WindowState *state = report.window("fake.week");
+        QVERIFY(state);
+        QCOMPARE(state->current, 90.0);
+        QVERIFY2(state->elsewhere < 2.0, qPrintable(QString("elsewhere is %1 of 90").arg(state->elsewhere)));
+    }
+
+    // A status line a point or two behind the plan is stale, not wrong: it
+    // doesn't knock out the true readings around it, however many there are.
+    void staleLowReadingsDoNotCostTheTrueHighOnes() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t t = reset - Week + (10 * Hour);
+        const auto from = [&](std::int64_t ts, double percent, const char *session, const char *source) {
+            Reading r = reading(ts, "weekly", percent, reset, source);
+            r.session = session;
+            return r;
+        };
+        const std::vector<Reading> readings{from(t, 58, "x", "statusline"),
+                                            from(t + Hour, 60, "", "omarchy"),
+                                            from(t + (2 * Hour), 58, "x", "statusline"),
+                                            from(t + (3 * Hour), 59, "x", "statusline"),
+                                            from(t + (4 * Hour), 58, "x", "statusline"),
+                                            from(t + (5 * Hour), 58, "x", "statusline"),
+                                            from(t + (6 * Hour), 61, "", "omarchy")};
+        QCOMPARE(Calibration::credible(readings, Week).size(), readings.size());
+        // Further behind than that, and it is not a lag.
+        std::vector<Reading> far = readings;
+        far[2].percent = 40;
+        far[3].percent = 40;
+        const auto kept = Calibration::credible(far, Week);
+        QCOMPARE(kept.size(), std::size_t(5));
+        for (const Reading &r : kept)
+            QVERIFY(r.percent >= 58);
+    }
+
+    // The plan's own record alone is already a rising run: nothing changes.
+    void aWindowOfThePlansRecordAloneIsUnchanged() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t t = reset - Week + Hour;
+        std::vector<Reading> readings;
+        readings.reserve(41);
+        for (std::int64_t k = 0; k < 40; ++k)
+            readings.push_back(
+                reading(t + (k * 20 * Minute), "weekly", std::floor(static_cast<double>(k) / 3), reset, "omarchy"));
+        const auto kept = Calibration::credible(readings, Week);
+        QCOMPARE(kept.size(), readings.size());
+        // A limit message is kept even where it doesn't fit the rise.
+        readings.push_back(reading(t + (30 * Hour), "weekly", 3, reset, "limit"));
+        QCOMPARE(Calibration::credible(readings, Week).size(), readings.size());
     }
 
     // A project first seen after others hold shares only gets what is left of
@@ -4225,7 +4377,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 4);
+        QCOMPARE(q.value(0).toInt(), 5);
     }
 
     // Fits and shares worked out while backdated readings stood are dropped
@@ -4279,7 +4431,60 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 4);
+        QCOMPARE(q.value(0).toInt(), 5);
+    }
+
+    // Fits and shares worked out while a stray high reading hid the real ones
+    // are dropped the same way.
+    void openingAVersionFourDatabaseDropsFitsAndSharesAndBumpsTheGeneration() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("v4.db");
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 5;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 62;
+            QVERIFY(store.insertReading(r));
+            QSqlQuery q(store.db());
+            for (const char *sql : {"INSERT INTO meta VALUES('fit.claude.main.weekly', '{}')",
+                                    "INSERT INTO meta VALUES('fit.claude.main.weekly.at', '99')",
+                                    "INSERT INTO meta VALUES('share_generation.claude', '4')",
+                                    "INSERT INTO meta VALUES('other', 'kept')"})
+                QVERIFY2(q.exec(sql), sql);
+            QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("PRAGMA user_version=4"));
+        }
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        QCOMPARE(store.load("claude", "main", "weekly").at, std::int64_t(0));
+        QSqlQuery meta(store.db());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.claude'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("5"));
+        // A provider whose shares were never dropped had no generation: it has one now.
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("1"));
+        QVERIFY(store.loadShares("other", "main", "weekly").projects.empty());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("kept"));
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        ReadingQuery query;
+        query.provider = "claude";
+        query.window = "weekly";
+        QCOMPARE(store.readings(query).size(), 1);
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("PRAGMA user_version"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 5);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {
