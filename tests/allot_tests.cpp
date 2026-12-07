@@ -863,6 +863,11 @@ class AllotTests : public QObject {
         std::vector<Reading> real = readings;
         real[2].percent = 62;
         QCOMPARE(Calibration::credible(real, Week).size(), real.size());
+        // The order the readings arrive in changes nothing, equal times included.
+        std::vector<Reading> sameInstant{from(t, 62, "x", "statusline"), from(t, 35, "", "omarchy")};
+        QCOMPARE(Calibration::credible(sameInstant, Week).size(), std::size_t(1));
+        std::reverse(sameInstant.begin(), sameInstant.end());
+        QCOMPARE(Calibration::credible(sameInstant, Week).size(), std::size_t(1));
         // Another session's lower reading alone is no proof against a session's.
         std::vector<Reading> sessionsOnly = readings;
         sessionsOnly[2].session = "y";
@@ -3094,6 +3099,18 @@ class AllotTests : public QObject {
         rig.shows(62);
         rig.shows(62);
         QCOMPARE(rig.store.stored.size(), 2);
+        // The same holds when the plan's record, just after that response, was
+        // lower: that is what dated the first number now, and it does not
+        // date the repeat now again once the session has been read.
+        StatusLineRig behind(now);
+        behind.speaksAt(spoke);
+        behind.store.stored.append(behind.plan(spoke + (10 * Minute), 17, "omarchy", ""));
+        behind.shows(36);
+        QCOMPARE(behind.store.stored.size(), 2);
+        behind.clock.set(now + (6 * Minute));
+        behind.shows(36);
+        QCOMPARE(behind.store.stored.size(), 2);
+        QCOMPARE(behind.store.stored.last().ts, now);
         // A session that has never been read keeps its last response's time.
         StatusLineRig fresh(now);
         fresh.speaksAt(spoke);
@@ -4236,6 +4253,7 @@ class AllotTests : public QObject {
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("PRAGMA user_version=3"));
         }
         SqliteStore store(path);
@@ -4245,6 +4263,11 @@ class AllotTests : public QObject {
         QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.claude'"));
         QVERIFY(meta.next());
         QCOMPARE(meta.value(0).toString(), QString("5"));
+        // A provider whose shares were never dropped had no generation: it has one now.
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("1"));
+        QVERIFY(store.loadShares("other", "main", "weekly").projects.empty());
         QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'other'"));
         QVERIFY(meta.next());
         QCOMPARE(meta.value(0).toString(), QString("kept"));

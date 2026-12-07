@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <iterator>
 #include <numeric>
+#include <tuple>
 #include <utility>
 
 namespace Calibration {
@@ -152,7 +153,13 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
     // number that can't be real is skipped, not trusted.
     readings.erase(std::remove_if(readings.begin(), readings.end(), [](const Reading &r) { return !r.plausible(); }),
                    readings.end());
-    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+    // Readings at one instant sort the same whatever order they came in: a
+    // session's before the plan's record (so the record, which can contradict
+    // it, comes after), then by session, source and level.
+    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) {
+        return std::make_tuple(a.ts, a.session.empty(), a.session, a.source, a.percent)
+               < std::make_tuple(b.ts, b.session.empty(), b.session, b.source, b.percent);
+    });
     ALLOT_EXPECT(windowLength > 0);
     // Setting one reading aside can leave another contradicted (or alone in a
     // window), so passes repeat until nothing more goes: the result is its own

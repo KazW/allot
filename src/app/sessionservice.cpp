@@ -51,10 +51,15 @@ bool SessionService::newerThanItsResponse(const Reading &reading, const SessionE
     series.provider = m_provider.info().id;
     series.session = event.session;
     // The session already showed another number for this window, so this one
-    // came after it. The same number again is an idle session repeating itself.
-    if (const auto shown = m_store.latestReading(series))
+    // came after it. The same number again, already recorded since that
+    // response, is an idle session repeating itself: the contradiction that
+    // dated it now the first time is no reason to date it now again.
+    if (const auto shown = m_store.latestReading(series)) {
         if (std::abs(shown->percent - reading.percent) > 1e-9)
             return true;
+        if (shown->ts >= spoke)
+            return false;
+    }
     // Otherwise the plan's own readings after that response: this reading,
     // dated there, is set aside by the rule the calibration applies to it.
     ReadingQuery query;

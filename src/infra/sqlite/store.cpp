@@ -165,6 +165,12 @@ constexpr std::array kProviders{
 // decides which to trust.
 constexpr std::array kBackdatedReadings{
     "DELETE FROM meta WHERE key LIKE 'fit.%'",
+    // A provider whose shares were never dropped has no generation row, and
+    // a report holding its shares holds generation 0: give every provider
+    // one first, so the step after moves it.
+    "INSERT OR IGNORE INTO meta(key, value) SELECT DISTINCT 'share_generation.' || provider, '0' FROM"
+    " (SELECT provider FROM shares UNION SELECT provider FROM share_units UNION SELECT provider FROM share_windows"
+    " UNION SELECT provider FROM messages UNION SELECT provider FROM readings)",
     "DELETE FROM shares",
     "DELETE FROM share_units",
     "DELETE FROM share_windows",
