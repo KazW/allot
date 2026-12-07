@@ -239,13 +239,29 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
     run(q);
 }
 
-std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since) const {
-    std::vector<Message> rows;
+void SqliteStore::nextMessages(const std::string &provider, MessageCursor &cursor, std::vector<Message> &page) const {
+    page.clear();
+    // One read snapshot for the whole traversal, from its first page to its
+    // empty one: a response stored again meanwhile (under a later time) must not
+    // be delivered a second time. A deferred transaction takes its snapshot at
+    // its first read, and is ended with the traversal.
+    QSqlDatabase connection = m_db;  // another handle of the same connection, which a const reader may begin on
+    if (!cursor.started)
+        cursor.snapshot =
+            connection.transaction();  // false inside a transaction of someone else's, which already holds one
     QSqlQuery q(m_db);
-    prepare(q, "SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages"
-               " WHERE provider = ? AND ts >= ? ORDER BY ts");
+    // Without this the driver keeps every row it has read, which is the history
+    // this call exists to not hold.
+    q.setForwardOnly(true);
+    // The first page starts at a time; the rest start after the last response
+    // delivered, and the id tells apart responses of one time.
+    prepare(q, QString("SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session, id FROM messages"
+                       " WHERE provider = ? AND (ts, id) %1 (?, ?) ORDER BY ts, id LIMIT ?")
+                   .arg(cursor.started ? ">" : ">="));
     q.addBindValue(toQt(provider));
-    q.addBindValue(sqlInt(since));
+    q.addBindValue(sqlInt(cursor.ts));
+    q.addBindValue(toQt(cursor.id));
+    q.addBindValue(static_cast<qlonglong>(MessagePageSize));
     run(q);
     while (q.next()) {
         Message m;
@@ -256,9 +272,19 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
         m.tokens = {q.value(4).toLongLong(), q.value(5).toLongLong(), q.value(6).toLongLong(), q.value(7).toLongLong(),
                     q.value(8).toLongLong()};
         m.session = readOptionalText(q.value(9));
-        rows.push_back(m);
+        m.id = toStd(q.value(10).toString());
+        page.push_back(std::move(m));
     }
-    return rows;
+    if (page.empty()) {
+        if (cursor.snapshot)
+            static_cast<void>(connection.commit());  // the traversal is over
+        cursor.snapshot = false;
+        return;
+    }
+    cursor.ts = page.back().ts;
+    cursor.id = page.back().id;
+    cursor.started = true;
+    cursor.delivered += page.size();
 }
 
 std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider) const {

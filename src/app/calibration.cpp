@@ -225,61 +225,61 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
     return out;
 }
 
+Usage::Usage(const std::vector<Reading> &readings, double minStep, std::int64_t windowLength) : m_minStep(minStep) {
+    ALLOT_EXPECT(windowLength > 0);
+    const std::vector<Step> found = steps(readings, minStep, windowLength);
+    m_moments.reserve(2 * found.size());
+    for (const Step &step : found) {
+        m_moments.push_back(step.from);
+        m_moments.push_back(step.to);
+    }
+    std::sort(m_moments.begin(), m_moments.end());
+    m_moments.erase(std::unique(m_moments.begin(), m_moments.end()), m_moments.end());
+}
+
+void Usage::add(std::int64_t ts, const std::string &family, double units) {
+    // Samples are added before the sums become running totals.
+    ALLOT_EXPECT(!m_finished);
+    const auto known = std::lower_bound(m_families.begin(), m_families.end(), family);
+    const auto column = static_cast<std::ptrdiff_t>(known - m_families.begin());
+    if (known == m_families.end() || *known != family) {
+        m_families.insert(known, family);
+        m_cumulative.insert(m_cumulative.begin() + column, std::vector<double>(m_moments.size(), 0.0));
+    }
+    // A sample counts from the first moment at or after it; one after the last counts for no step.
+    const auto moment = std::lower_bound(m_moments.begin(), m_moments.end(), ts);
+    if (moment != m_moments.end())
+        m_cumulative[static_cast<std::size_t>(column)][static_cast<std::size_t>(moment - m_moments.begin())] += units;
+}
+
+void Usage::finish() {
+    ALLOT_EXPECT(!m_finished);
+    for (std::vector<double> &column : m_cumulative)
+        std::partial_sum(column.begin(), column.end(), column.begin());
+    m_finished = true;
+}
+
+double Usage::at(std::int64_t t, std::size_t family) const {
+    ALLOT_EXPECT(m_finished);
+    // Only the moments the steps were cut at are asked about.
+    const auto found = std::lower_bound(m_moments.begin(), m_moments.end(), t);
+    ALLOT_EXPECT(found != m_moments.end() && *found == t);
+    return m_cumulative[family][static_cast<std::size_t>(found - m_moments.begin())];
+}
+
+// One column: every family's cost weighted by its API price, in millions
+// of units. The plan's accounting is fitted as one scale on top of the
+// price ratios: a few weeks of limit hits can't pin down a weight per
+// model (they disagree by more than the models differ), but they do
+// pin down the scale, and what it can't explain is usage elsewhere.
+std::vector<double> Usage::row(const Step &step, const Prices &prices) const {
+    double weighted = 0;
+    for (std::size_t f = 0; f < m_families.size(); ++f)
+        weighted += prices.of(m_families[f]) * (at(step.to, f) - at(step.from, f));
+    return {weighted / 1e6};
+}
+
 namespace {
-// Each family's cost between two times, from running totals.
-struct Usage {
-    std::vector<std::string> families;  // sorted, each once
-    std::vector<std::int64_t> times;
-    std::vector<std::vector<double>> cumulative;  // by family, then by sample
-    const Prices &m_prices;
-
-    Usage(const std::vector<Sample> &given, const Prices &prices) : m_prices(prices) {
-        // at() searches the times, so they are put oldest first here rather
-        // than trusting the order the samples came in.
-        std::vector<Sample> samples(given);
-        std::stable_sort(samples.begin(), samples.end(), [](const Sample &a, const Sample &b) { return a.ts < b.ts; });
-        for (const auto &s : samples)
-            if (std::find(families.begin(), families.end(), s.family) == families.end())
-                families.push_back(s.family);
-        std::sort(families.begin(), families.end());
-        cumulative.resize(families.size());
-        for (auto &column : cumulative)
-            column.reserve(samples.size());
-        std::vector<double> running(families.size(), 0);
-        times.reserve(samples.size());
-        for (const auto &s : samples) {
-            const auto family =
-                static_cast<std::size_t>(std::find(families.begin(), families.end(), s.family) - families.begin());
-            running[family] += s.units;
-            times.push_back(s.ts);
-            for (std::size_t f = 0; f < families.size(); ++f)
-                cumulative[f].push_back(running[f]);
-        }
-        // A running total for every family at every sample, and each family once.
-        ALLOT_EXPECT(times.size() == given.size());
-        ALLOT_EXPECT(std::is_sorted(times.begin(), times.end()));
-        ALLOT_EXPECT(std::all_of(cumulative.cbegin(), cumulative.cend(), [&samples](const std::vector<double> &column) {
-            return column.size() == samples.size();
-        }));
-        ALLOT_EXPECT(std::adjacent_find(families.begin(), families.end()) == families.end());
-    }
-    [[nodiscard]] double at(std::int64_t t, std::size_t f) const {
-        const auto after = static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), t) - times.begin());
-        return after == 0 ? 0.0 : cumulative[f][after - 1];
-    }
-    // One column: every family's cost weighted by its API price, in millions
-    // of units. The plan's accounting is fitted as one scale on top of the
-    // price ratios: a few weeks of limit hits can't pin down a weight per
-    // model (they disagree by more than the models differ), but they do
-    // pin down the scale, and what it can't explain is usage elsewhere.
-    [[nodiscard]] std::vector<double> row(const Step &s) const {
-        double weighted = 0;
-        for (std::size_t f = 0; f < families.size(); ++f)
-            weighted += m_prices.of(families[f]) * (at(s.to, f) - at(s.from, f));
-        return {weighted / 1e6};
-    }
-};
-
 double dot(const std::vector<double> &a, const std::vector<double> &b) {
     double sum = 0;
     for (std::size_t i = 0; i < a.size(); ++i)
@@ -350,9 +350,10 @@ std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, cons
 }
 
 std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
-                                 const std::vector<Sample> &samples, StepLimits limits) {
+                                 const Usage &usage, StepLimits limits) {
     ALLOT_EXPECT(window.length > 0);
-    const Usage usage(samples, prices);
+    // The steps cut here must end at the moments the usage was folded for.
+    ALLOT_EXPECT(usage.minStep() == limits.minStep);
     const std::vector<Step> all = steps(readings, limits.minStep, window.length);
     std::vector<Check> checks;
     for (std::size_t held = 0; held < all.size(); ++held) {
@@ -366,7 +367,7 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
             if (i == held || std::llabs(all[i].resetsAt - all[held].resetsAt) > 2LL * 3600 * 1000
                 || (all[i].from < all[held].to && all[i].to > all[held].from))
                 continue;
-            const std::vector<double> row = usage.row(all[i]);
+            const std::vector<double> row = usage.row(all[i], prices);
             const double local = std::accumulate(row.cbegin(), row.cend(), 0.0);
             if (local > 0) {
                 rows.push_back(row);
@@ -381,7 +382,7 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
             int outliers = 0;
             double rmse = 0;
             const std::vector<double> x = robustFit(rows, deltas, &kept, &outliers, &rmse);
-            check.predicted = dot(usage.row(all[held]), x);
+            check.predicted = dot(usage.row(all[held], prices), x);
             check.trainedOn = kept;
         }
         checks.push_back(check);
@@ -391,12 +392,13 @@ std::vector<Check> crossValidate(const WindowSpec &window, const Prices &prices,
     return checks;
 }
 
-Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings,
-        const std::vector<Sample> &samples, double minStep) {
+Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Reading> &readings, const Usage &usage,
+        double minStep) {
     ALLOT_EXPECT(window.length > 0);
+    // The steps cut here must end at the moments the usage was folded for.
+    ALLOT_EXPECT(usage.minStep() == minStep);
     Fit result;
     result.window = window.id;
-    const Usage usage(samples, prices);
 
     // Only the latest window's steps: the allotment changes between weeks.
     std::vector<Step> all;
@@ -411,7 +413,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Readin
     std::vector<std::vector<double>> rows;
     std::vector<double> deltas;
     for (const auto &step : all) {
-        const std::vector<double> row = usage.row(step);
+        const std::vector<double> row = usage.row(step, prices);
         const double local = std::accumulate(row.cbegin(), row.cend(), 0.0);
         if (local <= 0)
             continue;  // Nothing local to attribute; it was all elsewhere.
@@ -423,7 +425,7 @@ Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Readin
     const std::vector<double> x = robustFit(rows, deltas, &kept, &result.outliers, &result.rmse);
     result.intervals = kept;
     const double scale = (x.empty() ? 0.0 : x.front()) / 1e6;
-    for (const auto &family : usage.families)
+    for (const auto &family : usage.families())
         result.perUnit.insert_or_assign(family, scale * prices.of(family));
     // One step already fixes the scale (the week so far: 0% at the reset to
     // the latest reading); "calibrated" means enough steps to also confirm
@@ -433,11 +435,11 @@ Fit fit(const WindowSpec &window, const Prices &prices, const std::vector<Readin
         // The prior: relative API prices. Only the ratios matter until the
         // fit takes over; the report scales them to the official percentage.
         result.perUnit.clear();
-        for (const auto &family : usage.families)
+        for (const auto &family : usage.families())
             result.perUnit.insert_or_assign(family, prices.of(family));
     }
     // A rate for each family the samples name, and no negative one.
-    ALLOT_EXPECT(result.perUnit.size() == usage.families.size());
+    ALLOT_EXPECT(result.perUnit.size() == usage.families().size());
     ALLOT_EXPECT(std::all_of(result.perUnit.cbegin(), result.perUnit.cend(),
                              [](const auto &entry) { return entry.second >= 0; }));
     return result;

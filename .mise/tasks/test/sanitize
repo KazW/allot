@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run the unit tests, the shell tests and a daemon soak under AddressSanitizer and UBSan (build/sanitize-*)"
+#MISE description="Run the unit tests, the shell tests and a daemon soak and an MCP server soak under AddressSanitizer and UBSan (build/sanitize-*)"
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -89,5 +89,9 @@ fi
 echo "test:sanitize: daemon soak"
 # shellcheck disable=SC2031 # as above
 bash "$root/tests/soak/daemon.sh" || { report_check; exit 1; }
+report_check
+echo "test:sanitize: MCP server soak"
+# shellcheck disable=SC2031 # as above
+ALLOT_SOAK_CALLS=120 ALLOT_SOAK_MESSAGES=100 bash "$root/tests/soak/mcp.sh" >/dev/null || { report_check; exit 1; }
 report_check
 echo "test:sanitize: no sanitizer reports"

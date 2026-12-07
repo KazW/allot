@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 #MISE description="Run all CI checks"
-#MISE depends=["lint", "test", "test:sanitize"]
+#MISE depends=["lint", "test", "test:memory", "test:sanitize"]
 set -euo pipefail

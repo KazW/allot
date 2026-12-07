@@ -57,13 +57,19 @@ class FakeUsageStore : public UsageStore {
     QVector<Reading> stored;
     QVector<SessionAccount> sessions;
 
-    [[nodiscard]] std::vector<Message> messages(const std::string & /*provider*/, std::int64_t since) const override {
+    void nextMessages(const std::string & /*provider*/, MessageCursor &cursor,
+                      std::vector<Message> &page) const override {
         std::vector<Message> found;
         for (const Message &m : responses)
-            if (m.ts >= since)
+            if (m.ts >= cursor.ts)
                 found.push_back(m);
-        std::sort(found.begin(), found.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; });
-        return found;
+        std::stable_sort(found.begin(), found.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; });
+        // Messages of this fake carry no ids, so a cursor counts what it has delivered.
+        page.clear();
+        for (std::size_t i = cursor.delivered; i < found.size() && page.size() < MessagePageSize; ++i)
+            page.push_back(found[i]);
+        cursor.delivered += page.size();
+        cursor.started = true;
     }
 
     [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string & /*provider*/) const override {

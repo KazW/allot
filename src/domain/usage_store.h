@@ -3,6 +3,7 @@
 #include "domain/reading.h"
 #include "domain/usage.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -35,6 +36,36 @@ struct ReadingQuery {
     double atLeast = -1;       // only readings at or above this percent
 };
 
+// Takes responses one at a time, so a total over weeks of history is folded as
+// the responses go by and none is kept: what a visitor holds is as big as the
+// number of its projects, models and windows, never the number of responses.
+class MessageVisitor {
+  public:
+    MessageVisitor() = default;
+    MessageVisitor(const MessageVisitor &) = delete;
+    MessageVisitor &operator=(const MessageVisitor &) = delete;
+    MessageVisitor(MessageVisitor &&) = delete;
+    MessageVisitor &operator=(MessageVisitor &&) = delete;
+    virtual ~MessageVisitor() = default;
+    // The message is a page's, and goes with the next page: copy what is
+    // needed, never keep the reference.
+    virtual void visit(const Message &message) = 0;
+};
+
+// How a reader pages through the responses of a provider, oldest first. A
+// fresh cursor names the time to start from; the reader that is handed it
+// moves it past what it delivered, and only that reader understands the rest.
+struct MessageCursor {
+    std::int64_t ts = 0;        // the time to start from; then the last response delivered
+    std::string id;             // that response's id, which tells responses of one time apart
+    std::size_t delivered = 0;  // responses delivered so far
+    bool started = false;       // whether `ts` and `id` name a response delivered
+    bool snapshot = false;      // whether the reader holds a snapshot open until the empty page
+};
+
+// The most responses a page holds.
+constexpr std::size_t MessagePageSize = 1000;
+
 // The read side of allot's record of usage: what the transcripts and the
 // plan's readings said. The windows and reports only read.
 class UsageReader {
@@ -45,8 +76,13 @@ class UsageReader {
     UsageReader(UsageReader &&) = delete;
     UsageReader &operator=(UsageReader &&) = delete;
     virtual ~UsageReader() = default;
-    // Every response since a time, oldest first. Message::id isn't filled.
-    [[nodiscard]] virtual std::vector<Message> messages(const std::string &provider, std::int64_t since) const = 0;
+    // Replaces `page` with the next responses of the provider (at most
+    // MessagePageSize, oldest first, responses of one time in no particular
+    // order but always the same one) and moves the cursor past them; an empty
+    // page means there are no more. A reader holds no more than a page, and
+    // may hold one snapshot of the store from the first page to the empty one,
+    // so a caller reads to the end: it uses forEachMessage.
+    virtual void nextMessages(const std::string &provider, MessageCursor &cursor, std::vector<Message> &page) const = 0;
     [[nodiscard]] virtual std::vector<ProjectTotal> projectTotals(const std::string &provider) const = 0;
     // When a session last answered; 0 when it never has.
     [[nodiscard]] virtual std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const = 0;
@@ -58,6 +94,11 @@ class UsageReader {
     [[nodiscard]] virtual std::optional<Reading> latestReading(const Reading &series) const = 0;
     [[nodiscard]] virtual std::vector<SessionAccount> sessionAccounts(const std::string &provider) const = 0;
 };
+
+// Shows every response of a provider since a time to the visitor, oldest first,
+// a page at a time: the history is never in memory whole.
+void forEachMessage(const UsageReader &reader, const std::string &provider, std::int64_t since,
+                    MessageVisitor &visitor);
 
 // The write side: what the status line, the hook and the importers record.
 class UsageWriter {
