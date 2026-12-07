@@ -73,7 +73,8 @@
 namespace {
 const std::int64_t Hour = 3600LL * 1000;
 const std::int64_t Minute = 60LL * 1000;
-const std::int64_t Week = 7LL * 24 * Hour;
+const std::int64_t Day = 24LL * Hour;
+const std::int64_t Week = 7 * Day;
 // Reads transcripts into a store the way SyncService does: a cursor from the
 // ledger, and every batch committed back to it.
 class Scan {
@@ -118,6 +119,56 @@ Reading reading(std::int64_t ts, const QString &window, double percent, std::int
     r.source = toStd(source);
     return r;
 }
+
+// A status line fires with the plan's numbers of now, before the response
+// that prompted it is scanned. Dated by the session's previous response,
+// hours back, those numbers put a level the plan had not reached yet
+// into the past.
+struct StatusLineRig {
+    FakeUsageStore store;
+    FakeScanLedger ledger;
+    FakeFitCache cache;
+    FakeProvider provider;
+    FakeWorkspaces workspaces;
+    FakeBudgetStore budgetStore;
+    FakeClock clock;
+    ProjectNames names{workspaces};
+    ReportService reports{provider, store, cache, names, clock};
+    ReadingService readings{store, "fake"};
+    SyncService sync{provider, ledger, readings};
+    BudgetService budgets{budgetStore};
+    SessionService sessions{provider, {sync, readings, reports, budgets}, store, clock};
+    SessionEvent event;
+
+    explicit StatusLineRig(std::int64_t now) : clock(now) { event.session = "s1"; }
+
+    void speaksAt(std::int64_t ts) {
+        Message m;
+        m.ts = ts;
+        m.session = "s1";
+        m.family = "any";
+        store.responses.append(m);
+    }
+    Reading plan(std::int64_t ts, double percent, const char *source = "statusline", const char *session = "s1") const {
+        Reading r;
+        r.ts = ts;
+        r.provider = "fake";
+        r.window = "fake.week";
+        r.percent = percent;
+        r.resetsAt = clock.now() + (3 * Day);
+        r.source = source;
+        r.session = session;
+        r.account = "main";
+        return r;
+    }
+    void shows(double percent) {
+        Reading r = plan(0, percent);
+        r.provider.clear();
+        r.account.clear();
+        event.readings = {r};
+        sessions.statusLine(event);
+    }
+};
 
 QByteArray assistantLine(const QString &id, const QString &ts, std::int64_t out, const QString &cwd = "/work/app",
                          const QString &model = "claude-opus-5-5", bool iterations = false) {
@@ -788,6 +839,41 @@ class AllotTests : public QObject {
         QCOMPARE(hit.size(), 2);
     }
 
+    // A status line that woke after hours idle was dated by the session's
+    // last response, putting the plan's level of now into the past. A
+    // reading the plan's own record contradicts a moment later is set aside
+    // on that record alone; a session's reading needs three, and a plan
+    // reading is never set aside by sessions' lower ones.
+    void aBackdatedReadingTheAccountsRecordContradictsIsSetAside() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t t = reset - Week + (10 * Hour);
+        const auto from = [&](std::int64_t ts, double percent, const char *session, const char *source) {
+            Reading r = reading(ts, "weekly", percent, reset, source);
+            r.session = session;
+            return r;
+        };
+        const std::vector<Reading> readings{from(t, 35, "", "omarchy"), from(t + Minute, 62, "x", "statusline"),
+                                            from(t + (10 * Minute), 35, "", "omarchy"),
+                                            from(t + (20 * Hour), 62, "", "omarchy")};
+        const auto kept = Calibration::credible(readings, Week);
+        QCOMPARE(kept.size(), std::size_t(3));
+        for (const Reading &r : kept)
+            QVERIFY(r.session.empty());
+        // A real step: the plan record agrees a moment later.
+        std::vector<Reading> real = readings;
+        real[2].percent = 62;
+        QCOMPARE(Calibration::credible(real, Week).size(), real.size());
+        // Another session's lower reading alone is no proof against a session's.
+        std::vector<Reading> sessionsOnly = readings;
+        sessionsOnly[2].session = "y";
+        sessionsOnly[2].source = "statusline";
+        QCOMPARE(Calibration::credible(sessionsOnly, Week).size(), sessionsOnly.size());
+        // The plan's own reading stays when a session's, just after, is lower.
+        const auto plan =
+            Calibration::credible({from(t, 50, "", "omarchy"), from(t + (5 * Minute), 30, "x", "statusline")}, Week);
+        QCOMPARE(plan.size(), std::size_t(2));
+    }
+
     // One session once reported 12% while four others, a minute later, said 7%
     // and kept saying it for hours. Readings only ever rise, so that one
     // reading would have been the level until the plan really reached 12%,
@@ -953,6 +1039,42 @@ class AllotTests : public QObject {
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 0);
         QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
+    }
+
+    // Readings backdated by a status line that woke after a quiet spell are
+    // false big steps: the fit must not read them as someone else's usage.
+    void aBackdatedSpikeDoesNotMakeTheFitSeeElsewhere() {
+        const FakeProvider provider;
+        const WindowSpec &week = provider.info().windows.front();
+        const std::int64_t reset = 200 * Hour;
+        const std::int64_t start = reset - Week;
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        // Two points an hour for 40 hours, read every twenty minutes by the plan's record.
+        readings.reserve(121);
+        samples.reserve(40);
+        for (std::int64_t third = 0; third < 120; ++third) {
+            Reading r = reading(start + (third * 20 * Minute), "fake.week",
+                                2.0 * std::floor(static_cast<double>(third) / 3), reset, "omarchy");
+            r.account = "main";
+            readings.push_back(r);
+        }
+        for (std::int64_t hour = 0; hour < 40; ++hour)
+            samples.push_back({start + (hour * Hour) + (Hour / 2), "any", 1e6});
+        const Fit clean = Calibration::fit(week, provider.info().prices, readings, samples, 0.5);
+        QVERIFY(clean.calibrated);
+        QCOMPARE(clean.outliers, 0);
+        // A session wakes at hour 60's level, dated 30 hours back.
+        Reading spike = reading(start + (5 * Hour) + Minute, "fake.week", 60, reset, "statusline");
+        spike.session = "x";
+        spike.account = "main";
+        readings.push_back(spike);
+        const Fit fit = Calibration::fit(week, provider.info().prices, readings, samples, 0.5);
+        QVERIFY(fit.calibrated);
+        QCOMPARE(fit.outliers, 0);
+        QVERIFY2(fit.rmse < 0.05, qPrintable(QString::number(fit.rmse)));
+        QVERIFY2(qAbs(fit.perUnit.at("any") - clean.perUnit.at("any")) < 1e-9,
+                 qPrintable(QString::number(fit.perUnit.at("any"))));
     }
 
     // A reading lags the usage it reports by minutes, so a busy step can carry
@@ -2905,6 +3027,82 @@ class AllotTests : public QObject {
         QCOMPARE(store.stored.last().ts, now);
     }
 
+    void aStatusLineThatChangedSinceTheSessionLastSpokeIsDatedNow() {
+        const std::int64_t now = 20 * Week;
+        const std::int64_t spoke = now - (20 * Hour);
+        StatusLineRig rig(now);
+        // The session spoke, and its headers then showed 35.
+        rig.speaksAt(spoke);
+        rig.store.stored.append(rig.plan(spoke, 35));
+        // It wakes with the plan at 62: that is of now, not of the day before.
+        rig.shows(62);
+        QCOMPARE(rig.store.stored.size(), 2);
+        QCOMPARE(rig.store.stored.last().percent, 62.0);
+        QCOMPARE(rig.store.stored.last().ts, now);
+    }
+
+    // The session's own earlier reading can be of a response before the last
+    // one, because the status line runs before the newest is scanned: the
+    // last response then has no reading at its time at all.
+    void aStatusLineAboveTheSessionsEarlierReadingIsDatedNowEvenWithNoneAtItsLastResponse() {
+        const std::int64_t now = 20 * Week;
+        const std::int64_t spoke = now - (5 * Hour);
+        StatusLineRig rig(now);
+        rig.speaksAt(spoke);
+        rig.store.stored.append(rig.plan(spoke - Hour, 17));
+        rig.shows(36);
+        QCOMPARE(rig.store.stored.size(), 2);
+        QCOMPARE(rig.store.stored.last().ts, now);
+    }
+
+    // With nothing of the session's own to compare, the plan's own readings
+    // soon after its last response say whether the numbers were already true.
+    void aFirstStatusLineAboveThePlansReadingsAfterTheSessionSpokeIsDatedNow() {
+        const std::int64_t now = 20 * Week;
+        const std::int64_t spoke = now - (5 * Hour);
+        StatusLineRig rig(now);
+        rig.speaksAt(spoke);
+        rig.store.stored.append(rig.plan(spoke + (10 * Minute), 17, "omarchy", ""));
+        rig.shows(36);
+        QCOMPARE(rig.store.stored.size(), 2);
+        QCOMPARE(rig.store.stored.last().ts, now);
+        // Numbers the plan agrees with keep the session's last response as their time.
+        StatusLineRig agreeing(now);
+        agreeing.speaksAt(spoke);
+        agreeing.store.stored.append(agreeing.plan(spoke + (10 * Minute), 36, "omarchy", ""));
+        agreeing.shows(36);
+        QCOMPARE(agreeing.store.stored.size(), 2);
+        QCOMPARE(agreeing.store.stored.last().ts, spoke);
+    }
+
+    // An idle session keeps showing what its last response showed; however
+    // often it is asked, that adds nothing.
+    void anIdleSessionRepeatingItsValueAddsNoReadings() {
+        const std::int64_t now = 20 * Week;
+        const std::int64_t spoke = now - (20 * Hour);
+        StatusLineRig rig(now);
+        rig.speaksAt(spoke);
+        rig.store.stored.append(rig.plan(spoke, 35));
+        rig.shows(35);
+        rig.clock.set(now + Hour);
+        rig.shows(35);
+        QCOMPARE(rig.store.stored.size(), 1);
+        // Once it has moved, repeating the new value adds nothing either.
+        rig.shows(62);
+        QCOMPARE(rig.store.stored.size(), 2);
+        rig.clock.set(now + (2 * Hour));
+        rig.shows(62);
+        rig.shows(62);
+        QCOMPARE(rig.store.stored.size(), 2);
+        // A session that has never been read keeps its last response's time.
+        StatusLineRig fresh(now);
+        fresh.speaksAt(spoke);
+        fresh.shows(35);
+        fresh.shows(35);
+        QCOMPARE(fresh.store.stored.size(), 1);
+        QCOMPARE(fresh.store.stored.first().ts, spoke);
+    }
+
     void projectNamesPrefixCheckoutsInAWorkspace() {
         FakeWorkspaces workspaces;
         workspaces.workspaces.insert("/w/app");
@@ -4010,7 +4208,55 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 3);
+        QCOMPARE(q.value(0).toInt(), 4);
+    }
+
+    // Fits and shares worked out while backdated readings stood are dropped
+    // when the database is opened by a build that sets those readings aside,
+    // so the correction shows at once; the readings themselves are kept.
+    void openingAVersionThreeDatabaseDropsFitsAndSharesAndBumpsTheGeneration() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("v3.db");
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 5;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 62;
+            QVERIFY(store.insertReading(r));
+            QSqlQuery q(store.db());
+            for (const char *sql : {"INSERT INTO meta VALUES('fit.claude.main.weekly', '{}')",
+                                    "INSERT INTO meta VALUES('fit.claude.main.weekly.at', '99')",
+                                    "INSERT INTO meta VALUES('share_generation.claude', '4')",
+                                    "INSERT INTO meta VALUES('other', 'kept')"})
+                QVERIFY2(q.exec(sql), sql);
+            QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
+            QVERIFY(q.exec("PRAGMA user_version=3"));
+        }
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        QCOMPARE(store.load("claude", "main", "weekly").at, std::int64_t(0));
+        QSqlQuery meta(store.db());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.claude'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("5"));
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("kept"));
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        ReadingQuery query;
+        query.provider = "claude";
+        query.window = "weekly";
+        QCOMPARE(store.readings(query).size(), 1);
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("PRAGMA user_version"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 4);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

@@ -4,6 +4,7 @@
 #include "domain/contract.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <cstdint>
 
@@ -44,6 +45,32 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
     return result;
 }
 
+bool SessionService::newerThanItsResponse(const Reading &reading, const SessionEvent &event, std::int64_t spoke) const {
+    ALLOT_EXPECT(spoke > 0);
+    Reading series = reading;
+    series.provider = m_provider.info().id;
+    series.session = event.session;
+    // The session already showed another number for this window, so this one
+    // came after it. The same number again is an idle session repeating itself.
+    if (const auto shown = m_store.latestReading(series))
+        if (std::abs(shown->percent - reading.percent) > 1e-9)
+            return true;
+    // Otherwise the plan's own readings after that response: this reading,
+    // dated there, is set aside by the rule the calibration applies to it.
+    ReadingQuery query;
+    query.provider = series.provider;
+    query.window = reading.window;
+    query.since = spoke;
+    series.ts = spoke;
+    std::vector<Reading> dated{series};
+    const std::vector<Reading> stored = m_store.readings(query);
+    std::copy_if(stored.cbegin(), stored.cend(), std::back_inserter(dated),
+                 [&reading](const Reading &other) { return other.account == reading.account; });
+    // The reading is first, as the others are no earlier than it.
+    ALLOT_EXPECT(std::all_of(dated.cbegin() + 1, dated.cend(), [spoke](const Reading &o) { return o.ts >= spoke; }));
+    return Calibration::contradicted(dated, 0);
+}
+
 SessionView SessionService::statusLine(const SessionEvent &event) {
     if (!event.transcript.empty())
         m_sync.scanUnit(event.transcript);
@@ -53,15 +80,18 @@ SessionView SessionService::statusLine(const SessionEvent &event) {
     const std::string account = m_provider.accounts().currentAccount();
     const std::int64_t now = m_clock.now();
     recordSession(event, account);
-    // The numbers are the headers of this session's last response, so they
-    // are dated by that response, not by now: an idle session keeps showing
-    // what was true when it last spoke.
+    // An idle session keeps showing the headers of its last response, so its
+    // numbers are dated by that response, not by now. A session that wakes
+    // shows the plan's numbers of now before its new response is scanned, so
+    // numbers that differ from what the session showed, or that the plan's
+    // record soon after that response contradicts, are of now.
     const std::int64_t spoke = m_store.lastMessageAt(m_provider.info().id, event.session);
     std::vector<Reading> readings;
     readings.reserve(event.readings.size());
     for (Reading reading : event.readings) {
-        reading.ts = spoke > 0 ? std::min(spoke, now) : now;
         reading.account = account;
+        const bool backdate = spoke > 0 && spoke < now && !newerThanItsResponse(reading, event, spoke);
+        reading.ts = backdate ? spoke : now;
         // A session resumed after its window rolled over shows current numbers
         // under an old response's date: they are of now. A header naming a
         // window that has not begun even by now is another plan's (a session

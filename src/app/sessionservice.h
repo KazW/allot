@@ -38,6 +38,9 @@ class SessionService {
     [[nodiscard]] std::optional<SessionView> promptSubmitted(const SessionEvent &event);
 
   private:
+    // Whether a status line's numbers are newer than the session's last response.
+    [[nodiscard]] bool newerThanItsResponse(const Reading &reading, const SessionEvent &event,
+                                            std::int64_t spoke) const;
     void recordSession(const SessionEvent &event, const std::string &account);
     [[nodiscard]] SessionView view(const SessionEvent &event, const Budgets &budgets, const std::string &account) const;
 

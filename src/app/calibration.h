@@ -45,6 +45,10 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
 // the sources' disagreement about a reset). A limit message never is.
 [[nodiscard]] bool predatesItsWindow(const Reading &r, std::int64_t windowLength);
 
+// Whether the readings after sorted[at] (sorted by time) contradict it: see
+// the rule in calibration.cpp. The status line asks it before dating a reading.
+[[nodiscard]] bool contradicted(const std::vector<Reading> &sorted, std::size_t at);
+
 // The readings that can be true of a window of this length, in time order.
 std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength);
 

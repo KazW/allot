@@ -156,6 +156,22 @@ constexpr std::array kProviders{
     "PRAGMA user_version=3",
 };
 
+// Version 4: a status line that woke after hours idle used to be dated by its
+// session's last response, putting the plan's level of now hours into the past,
+// and the calibration now sets such readings aside. The fits cached from
+// before, and the shares worked out from them, are dropped, and every share
+// generation moves on so that a running daemon drops what it holds too, so the
+// correction shows at once. The readings themselves are kept: the calibration
+// decides which to trust.
+constexpr std::array kBackdatedReadings{
+    "DELETE FROM meta WHERE key LIKE 'fit.%'",
+    "DELETE FROM shares",
+    "DELETE FROM share_units",
+    "DELETE FROM share_windows",
+    "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key LIKE 'share_generation.%'",
+    "PRAGMA user_version=4",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -176,8 +192,12 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 3)
+    if (version >= 4)
         return true;
+    return upgrade(q, version);
+}
+
+bool SqliteStore::upgrade(QSqlQuery &q, int version) {
     if (version < 1 && !execAll(q, kSchema, &m_error))
         return false;
     if (version < 2 && !execAll(q, kAccounts, &m_error))
@@ -186,7 +206,8 @@ bool SqliteStore::migrate() {
         m_error = q.lastError().text();
         return false;
     }
-    if (!execAll(q, kProviders, &m_error)) {
+    const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kBackdatedReadings, &m_error);
+    if (!done) {
         run(q, "ROLLBACK");
         return false;
     }
