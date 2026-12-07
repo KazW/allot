@@ -34,6 +34,7 @@
 #include "domain/week.h"
 #include "death.h"
 #include "fakes.h"
+#include "golden.h"
 #include "infra/agy/hook.h"
 #include "infra/agy/models.h"
 #include "infra/agy/plan.h"
@@ -445,6 +446,27 @@ void ageAgyCache(const QString &path) {
     write(path, QJsonDocument(state).toJson(QJsonDocument::Compact));
 }
 
+// What `allot calibration --check` finds for each window of an account.
+void recordChecks(golden::Record &out, golden::World &w, const std::string &account) {
+    const ReportService reports(w.provider, w.store, w.cache, w.names, w.clock);
+    for (const WindowSpec &window : w.provider.info().windows) {
+        const CalibrationData data = reports.calibrationData(account, window);
+        const QString at = "check." + QString::fromStdString(account + "." + window.id);
+        out.add(at + ".readings", static_cast<std::int64_t>(data.readings.size()));
+        const auto checks =
+            Calibration::crossValidate(window, w.provider.info().prices, data.readings, data.samples, {1.0, 1.0});
+        int n = 0;
+        for (const auto &c : checks) {
+            const QString k = at + "." + QString::number(n++);
+            out.add(k + ".from", c.step.from);
+            out.add(k + ".to", c.step.to);
+            out.add(k + ".delta", c.step.delta);
+            out.add(k + ".predicted", c.predicted);
+            out.add(k + ".trainedOn", c.trainedOn);
+        }
+    }
+}
+
 class AllotTests : public QObject {
     Q_OBJECT
 
@@ -452,6 +474,58 @@ class AllotTests : public QObject {
     explicit AllotTests(QObject *parent = nullptr) : QObject(parent) {}
 
   private Q_SLOTS:
+    // Every report of a seeded history, recorded before the reports stopped
+    // loading every response, and held to it since: the same text, with
+    // floating point within 1e-9.
+    void reportsMatchTheRecordedHistory() {
+        golden::World w;
+        golden::Record out;
+        const Budgets budgets = golden::World::budgets();
+        const ReportService reports(w.provider, w.store, w.cache, w.names, w.clock);
+        const WeekService weeks(w.provider, w.store, w.names, w.clock);
+        for (const char *name : {"main", "alt"}) {
+            const std::string account = name;
+            const QString at = QString::fromStdString(account);
+            w.cache.fits.clear();
+            w.cache.shares.clear();
+            w.clock.set(golden::Now);
+            golden::recordReport(out, "report." + at + ".fresh",
+                                 reports.build(budgets, {account, true, {"/w/api/sub", "/w/new"}}));
+            // The fit and the held shares of the first report are in the cache now.
+            w.clock.set(golden::Now + golden::Hour);
+            golden::recordReport(out, "report." + at + ".later", reports.build(budgets, {account, false, {}}));
+            w.clock.set(golden::Now);
+            for (int back = 0; back <= 4; ++back)
+                golden::recordWeek(out, "week." + at + "." + QString::number(back),
+                                   weeks.build(budgets, {account, {-back, 0}}));
+            recordChecks(out, w, account);
+        }
+        const QString path = QString::fromUtf8(ALLOT_TESTS_DIR) + "/golden/history.txt";
+        if (qEnvironmentVariableIsSet("ALLOT_GOLDEN_UPDATE")) {
+            QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(out.lines().join('\n').toUtf8() + "\n");
+            return;
+        }
+        const QStringList recorded = QString::fromUtf8(readFile(path)).split('\n', Qt::SkipEmptyParts);
+        QVERIFY2(!recorded.isEmpty(), qPrintable("no record at " + path));
+        QCOMPARE(out.lines().size(), recorded.size());
+        for (int i = 0; i < recorded.size(); ++i) {
+            const QStringList want = recorded.at(i).split('\t');
+            const QStringList got = out.lines().at(i).split('\t');
+            QCOMPARE(got.value(0), want.value(0));
+            bool wantNumber = false;
+            bool gotNumber = false;
+            const double a = want.value(1).toDouble(&wantNumber);
+            const double b = got.value(1).toDouble(&gotNumber);
+            if (wantNumber && gotNumber)
+                QVERIFY2(qAbs(a - b) <= 1e-9, qPrintable(want.value(0) + ": " + want.value(1) + " vs " + got.value(1)));
+            else
+                QCOMPARE(got.value(1), want.value(1));
+        }
+    }
+
     void parsesAssistantResponses() {
         Message m;
         QString cwd;
