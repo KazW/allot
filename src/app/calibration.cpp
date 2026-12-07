@@ -151,60 +151,83 @@ constexpr std::size_t ChainsPerReading = 8;
     return r.percent >= top - (r.session.empty() ? 0 : ContradictionGap);
 }
 
-// Keeps the chains no other beats on count (and the plan's share) and top
-// together: sorted by top, each one must be better than every lower one.
+// Keeps, in place, the chains no other beats on count (and the plan's share)
+// and top together: sorted by top, each one must be better than every lower
+// one. At most ChainsPerReading are left, the longest.
 void keepUnbeaten(std::vector<Chain> &chains) {
     std::sort(chains.begin(), chains.end(),
               [](const Chain &a, const Chain &b) { return a.top != b.top ? a.top < b.top : better(a, b); });
-    std::vector<Chain> kept;
-    kept.reserve(chains.size());
-    std::copy_if(chains.cbegin(), chains.cend(), std::back_inserter(kept),
-                 [&kept](const Chain &c) { return kept.empty() || better(c, kept.back()); });
-    if (kept.size() > ChainsPerReading)
-        kept.erase(kept.begin(), kept.end() - static_cast<std::ptrdiff_t>(ChainsPerReading));
-    ALLOT_EXPECT(!kept.empty() && kept.size() <= ChainsPerReading);
-    chains = std::move(kept);
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < chains.size(); ++i)
+        if (kept == 0 || better(chains[i], chains[kept - 1]))
+            chains[kept++] = chains[i];
+    chains.resize(kept);
+    if (kept > ChainsPerReading)
+        chains.erase(chains.begin(), chains.end() - static_cast<std::ptrdiff_t>(ChainsPerReading));
+    ALLOT_EXPECT(!chains.empty() && chains.size() <= ChainsPerReading);
+}
+
+// Adds to `chains` every way to go on with reading j (r) from the chains the
+// readings before it hold (stored, held[i] of them from i * ChainsPerReading).
+void extendEarlier(const std::vector<Chain> &stored, const std::vector<std::size_t> &held, std::size_t upTo,
+                   const Reading &r, std::vector<Chain> &chains) {
+    ALLOT_EXPECT(upTo < held.size());
+    ALLOT_EXPECT(stored.size() == held.size() * ChainsPerReading);
+    const std::size_t own = r.session.empty() ? 1U : 0U;
+    for (std::size_t from = 0; from < upTo; ++from) {
+        for (std::size_t state = 0; state < held[from]; ++state) {
+            const Chain &earlier = stored[(from * ChainsPerReading) + state];
+            if (follows(earlier.top, r))
+                chains.push_back(
+                    {earlier.count + 1, earlier.plan + own, std::max(earlier.top, r.percent), from, state});
+        }
+    }
 }
 
 // The longest chain among members [from, to) of one window (`members` are
 // indexes into `sorted`), marked in `inChain` at the members' positions. Ties
 // go to the chain with more of the plan's own record. Quadratic in the
-// window's readings, which number a few thousand at most.
+// window's readings, which number a few thousand at most; the storage for
+// every reading's chains, and the scratch list, is allocated before the loop.
 void markLongestRise(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members, std::size_t from,
                      std::size_t to, std::vector<bool> &inChain) {
     ALLOT_EXPECT(from < to && to <= members.size() && inChain.size() == members.size());
-    std::vector<std::vector<Chain>> ending(to - from);
+    const std::size_t n = to - from;
+    std::vector<Chain> stored(n * ChainsPerReading);  // a reading's chains start at its index times ChainsPerReading
+    std::vector<std::size_t> held(n, 0);              // how many of them it has
+    std::vector<Chain> chains;
+    chains.reserve(1 + (n * ChainsPerReading));
     std::size_t last = 0;
     std::size_t lastState = 0;
-    for (std::size_t j = 0; j < ending.size(); ++j) {
+    for (std::size_t j = 0; j < n; ++j) {
         const Reading &r = sorted[members[from + j]];
         const std::size_t own = r.session.empty() ? 1U : 0U;
-        std::vector<Chain> chains{Chain{1, own, r.percent, j, 0}};
-        for (std::size_t i = 0; i < j; ++i)
-            for (std::size_t k = 0; k < ending[i].size(); ++k)
-                if (follows(ending[i][k].top, r))
-                    chains.push_back(
-                        {ending[i][k].count + 1, ending[i][k].plan + own, std::max(ending[i][k].top, r.percent), i, k});
+        chains.clear();
+        chains.push_back(Chain{1, own, r.percent, j, 0});
+        extendEarlier(stored, held, j, r, chains);
         keepUnbeaten(chains);
-        ending[j] = chains;
-        for (std::size_t k = 0; k < chains.size(); ++k)
-            if (!better(ending[last][lastState], chains[k])) {
+        held[j] = chains.size();
+        for (std::size_t k = 0; k < chains.size(); ++k) {
+            stored[(j * ChainsPerReading) + k] = chains[k];
+            if (!better(stored[(last * ChainsPerReading) + lastState], chains[k])) {
                 last = j;
                 lastState = k;
             }
+        }
     }
-    // Each step goes to an earlier member, so the walk ends within ending.size() steps.
+    // Each step goes to an earlier member, so the walk ends within n steps.
     std::size_t at = last;
     std::size_t state = lastState;
-    for (std::size_t step = 0; step < ending.size(); ++step) {
+    for (std::size_t step = 0; step < n; ++step) {
         inChain[from + at] = true;
-        const Chain &c = ending[at][state];
+        const Chain &c = stored[(at * ChainsPerReading) + state];
         if (c.prev == at)
             break;
         at = c.prev;
         state = c.prevState;
     }
-    ALLOT_EXPECT(ending[last][lastState].count >= 1 && ending[last][lastState].count <= ending.size());
+    const Chain &longest = stored[(last * ChainsPerReading) + lastState];
+    ALLOT_EXPECT(longest.count >= 1 && longest.count <= n);
 }
 
 // Where the window's readings split into runs that each rise. The plan's own
