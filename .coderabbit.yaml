@@ -42,8 +42,12 @@ reviews:
         log or connection list. A loop that finishes a unit of work calls
         releaseFreedMemory() (src/infra/system/heap.h). lint is not what
         catches this: mise run test:memory is (docs/code-standards.md
-        5.5), and its bounds in .mise/tasks/test/memory may be lowered but
-        not raised without a written reason.
+        5.5), on resting size and on peak over at least 290,000 messages. Its
+        bounds in .mise/tasks/test/memory may be lowered freely but raised
+        only with the maintainer's explicit approval: flag any raised bound.
+        Flag anything that holds per-message data (a vector or map of
+        messages or rows over a window or the history): report code folds
+        each message as the reader hands it over (forEachMessage).
         clang-tidy, clazy and cppcheck all gate CI (lint:tidy, lint:clazy,
         lint:cppcheck): any finding fails, and a suppression of any of them
         needs a numbered deviation.
@@ -78,7 +82,10 @@ reviews:
         check them in review: a "loop bound:" comment names a bound that
         really holds (C2); a fallible function returns Outcome or an
         optional, never an error out-parameter (C7); no allocation inside a
-        per-sample loop, reserve up front (C3, D1); no custom template
+        per-sample loop, reserve up front (C3); after initialisation the core
+        allocates only in proportion to the number of projects, models,
+        accounts and windows, never to the length of the history, and nothing
+        holds per-message data (D1); no custom template
         without a marker comment naming the reason, no std::function in a
         hot path (C13). ALLOT_EXPECT is only
         for program-state invariants, preconditions and postconditions;
@@ -133,7 +140,10 @@ reviews:
         check them in review: a "loop bound:" comment names a bound that
         really holds (C2); a fallible function returns Outcome or an
         optional, never an error out-parameter (C7); no allocation inside a
-        per-sample loop, reserve up front (C3, D1); no custom template
+        per-sample loop, reserve up front (C3); after initialisation the core
+        allocates only in proportion to the number of projects, models,
+        accounts and windows, never to the length of the history, and nothing
+        holds per-message data (D1); no custom template
         without a marker comment naming the reason, no std::function in a
         hot path (C13). ALLOT_EXPECT is only
         for program-state invariants, preconditions and postconditions;

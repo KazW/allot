@@ -69,8 +69,7 @@ mise run test      # Qt unit tests and the CLI tests
 mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
-mise run test:memory   # the memory gate: the MCP server and the daemon must not grow or sit large
-mise run hooks:install # opt in: run that gate before every git push
+mise run test:memory   # the memory gate: the MCP server and the daemon must not grow, sit large or peak high
 mise run measure:mcp -- --calls 1000   # the MCP server's private memory over 1000 requests
 mise run sandbox -- status   # run build/app/allot on throwaway data (see AGENTS.md)
 mise run install   # build the Arch package and install it with pacman
