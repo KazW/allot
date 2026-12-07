@@ -71,6 +71,7 @@ HEADERS += \
 SOURCES += \
     $$PWD/../src/domain/contract.cpp \
     $$PWD/../src/domain/usage.cpp \
+    $$PWD/../src/domain/usage_store.cpp \
     $$PWD/../src/domain/fit.cpp \
     $$PWD/../src/domain/account.cpp \
     $$PWD/../src/domain/report.cpp \

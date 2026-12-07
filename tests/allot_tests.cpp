@@ -446,6 +446,27 @@ void ageAgyCache(const QString &path) {
     write(path, QJsonDocument(state).toJson(QJsonDocument::Compact));
 }
 
+// Every response of a reader since a time, for the tests that look at what a store holds.
+std::vector<Message> messagesOf(const UsageReader &reader, const std::string &provider, std::int64_t since) {
+    class Collect : public MessageVisitor {
+      public:
+        void visit(const Message &message) override { found.push_back(message); }
+        std::vector<Message> found;
+    } collect;
+    forEachMessage(reader, provider, since, collect);
+    return collect.found;
+}
+
+// The running totals a fit is made from, folded from samples.
+Calibration::Usage usageOf(const WindowSpec &window, const std::vector<Reading> &readings,
+                           const std::vector<Sample> &samples, double minStep) {
+    Calibration::Usage usage(readings, minStep, window.length);
+    for (const Sample &s : samples)
+        usage.add(s.ts, s.family, s.units);
+    usage.finish();
+    return usage;
+}
+
 // What `allot calibration --check` finds for each window of an account.
 void recordChecks(golden::Record &out, golden::World &w, const std::string &account) {
     const ReportService reports(w.provider, w.store, w.cache, w.names, w.clock);
@@ -454,7 +475,7 @@ void recordChecks(golden::Record &out, golden::World &w, const std::string &acco
         const QString at = "check." + QString::fromStdString(account + "." + window.id);
         out.add(at + ".readings", static_cast<std::int64_t>(data.readings.size()));
         const auto checks =
-            Calibration::crossValidate(window, w.provider.info().prices, data.readings, data.samples, {1.0, 1.0});
+            Calibration::crossValidate(window, w.provider.info().prices, data.readings, data.usage, {1.0, 1.0});
         int n = 0;
         for (const auto &c : checks) {
             const QString k = at + "." + QString::number(n++);
@@ -524,6 +545,40 @@ class AllotTests : public QObject {
             else
                 QCOMPARE(got.value(1), want.value(1));
         }
+    }
+
+    // The store hands responses over a page at a time, oldest first, with many
+    // of one time: none is repeated or missed across the pages, from any start.
+    void messagesPageThroughTheStoreWithoutRepeatsOrGaps() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SqliteStore store(dir.filePath("allot.db"));
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        const int count = (static_cast<int>(MessagePageSize) * 2) + 345;
+        QVERIFY(store.db().transaction());
+        QSqlQuery q(store.db());
+        QVERIFY(q.prepare("INSERT INTO messages(provider, id, ts, project, input, output, cw5m, cw1h, cr)"
+                          " VALUES('claude', ?, ?, '/p', 1, 2, 3, 4, 5)"));
+        for (int i = 0; i < count; ++i) {
+            q.addBindValue(QString("m%1").arg(i));
+            q.addBindValue(1000 + (i / 7));  // seven responses to each moment
+            QVERIFY(q.exec());
+        }
+        QVERIFY(store.db().commit());
+        const std::vector<Message> all = messagesOf(store, "claude", 0);
+        QCOMPARE(static_cast<int>(all.size()), count);
+        std::set<std::string> ids;
+        for (const Message &m : all)
+            ids.insert(m.id);
+        QCOMPARE(static_cast<int>(ids.size()), count);
+        QVERIFY(std::is_sorted(all.begin(), all.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; }));
+        // From the middle of a moment's responses, a start names the moment.
+        const std::int64_t from = 1000 + 500;
+        const std::vector<Message> later = messagesOf(store, "claude", from);
+        QCOMPARE(
+            static_cast<int>(later.size()),
+            static_cast<int>(std::count_if(all.begin(), all.end(), [](const Message &m) { return m.ts >= from; })));
+        QVERIFY(messagesOf(store, "claude", 1000 + count).empty());
     }
 
     void parsesAssistantResponses() {
@@ -778,7 +833,8 @@ class AllotTests : public QObject {
             t += Hour;
             readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
         }
-        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings,
+                                         usageOf(claudeWindow("weekly"), readings, samples, 0.5), 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 1);
         QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
@@ -804,7 +860,8 @@ class AllotTests : public QObject {
                     reading(base + ((i + 1) * Hour), "weekly", percent, reset - ((1 - w) * week), "statusline"));
             }
         }
-        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings,
+                                         usageOf(claudeWindow("weekly"), readings, samples, 0.5), 0.5);
         QVERIFY(fit.calibrated);
         QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 1e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
     }
@@ -1114,7 +1171,8 @@ class AllotTests : public QObject {
                 }
             }
         }
-        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings,
+                                         usageOf(claudeWindow("weekly"), readings, samples, 0.5), 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 0);
         QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 2e-8, qPrintable(QString::number(fit.perUnit.at("opus"))));
@@ -1140,7 +1198,8 @@ class AllotTests : public QObject {
         }
         for (std::int64_t hour = 0; hour < 40; ++hour)
             samples.push_back({start + (hour * Hour) + (Hour / 2), "any", 1e6});
-        const Fit clean = Calibration::fit(week, provider.info().prices, readings, samples, 0.5);
+        const Fit clean =
+            Calibration::fit(week, provider.info().prices, readings, usageOf(week, readings, samples, 0.5), 0.5);
         QVERIFY(clean.calibrated);
         QCOMPARE(clean.outliers, 0);
         // A session wakes at hour 60's level, dated 30 hours back.
@@ -1148,7 +1207,8 @@ class AllotTests : public QObject {
         spike.session = "x";
         spike.account = "main";
         readings.push_back(spike);
-        const Fit fit = Calibration::fit(week, provider.info().prices, readings, samples, 0.5);
+        const Fit fit =
+            Calibration::fit(week, provider.info().prices, readings, usageOf(week, readings, samples, 0.5), 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 0);
         QVERIFY2(fit.rmse < 0.05, qPrintable(QString::number(fit.rmse)));
@@ -1180,7 +1240,8 @@ class AllotTests : public QObject {
             t += Hour;
             readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
         }
-        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings, samples, 0.5);
+        const Fit fit = Calibration::fit(claudeWindow("weekly"), Claude.prices, readings,
+                                         usageOf(claudeWindow("weekly"), readings, samples, 0.5), 0.5);
         QVERIFY(fit.calibrated);
         QCOMPARE(fit.outliers, 0);
         QVERIFY2(qAbs(fit.perUnit.at("opus") - 2e-6) < 1e-9, qPrintable(QString::number(fit.perUnit.at("opus"))));
@@ -1309,7 +1370,8 @@ class AllotTests : public QObject {
 
     void uncalibratedFitUsesPriceRatios() {
         const Fit fit =
-            Calibration::fit(claudeWindow("weekly"), Claude.prices, {}, {{0, "opus", 10}, {1, "haiku", 10}}, 0.5);
+            Calibration::fit(claudeWindow("weekly"), Claude.prices, {},
+                             usageOf(claudeWindow("weekly"), {}, {{0, "opus", 10}, {1, "haiku", 10}}, 0.5), 0.5);
         QVERIFY(!fit.calibrated);
         QCOMPARE(fit.perUnit.at("opus") / fit.perUnit.at("haiku"), 5.0);
     }
@@ -4273,9 +4335,9 @@ class AllotTests : public QObject {
 
         SqliteStore store(path);
         QVERIFY2(store.ok(), qPrintable(store.error()));
-        QCOMPARE(store.messages("claude", 0).size(), 1);
-        QCOMPARE(store.messages("claude", 0).front().tokens.output, std::int64_t(2));
-        QVERIFY(store.messages("other", 0).empty());
+        QCOMPARE(messagesOf(store, "claude", 0).size(), 1);
+        QCOMPARE(messagesOf(store, "claude", 0).front().tokens.output, std::int64_t(2));
+        QVERIFY(messagesOf(store, "other", 0).empty());
         QCOMPARE(store.projectTotals("claude").size(), 1);
         QCOMPARE(store.projectFolders("claude").at("-a"), std::string("/p/a"));
         QVERIFY(store.projectFolders("other").empty());
@@ -4382,9 +4444,9 @@ class AllotTests : public QObject {
             r.percent = provider == "claude" ? 10 : 90;
             QVERIFY(store.insertReading(r));
         }
-        QCOMPARE(store.messages("claude", 0).size(), 1);
-        QCOMPARE(store.messages("claude", 0).front().tokens.output, std::int64_t(1));
-        QCOMPARE(store.messages("other", 0).front().tokens.output, std::int64_t(20));
+        QCOMPARE(messagesOf(store, "claude", 0).size(), 1);
+        QCOMPARE(messagesOf(store, "claude", 0).front().tokens.output, std::int64_t(1));
+        QCOMPARE(messagesOf(store, "other", 0).front().tokens.output, std::int64_t(20));
         // The same session and account under two providers are two records.
         store.recordSession({"s1", "main", 10, "claude"});
         store.recordSession({"s1", "main", 20, "other"});
@@ -4488,7 +4550,7 @@ class AllotTests : public QObject {
         batch.path = "/t/a";
         batch.messages = {empty, absent};
         QCOMPARE(store.commit(batch), 2);
-        const std::vector<Message> back = store.messages("claude", 0);
+        const std::vector<Message> back = messagesOf(store, "claude", 0);
         QCOMPARE(back.size(), 2);
         QVERIFY(back[0].session.has_value());
         QCOMPARE(back[0].session.value_or("x"), std::string());
@@ -4530,7 +4592,7 @@ class AllotTests : public QObject {
         batch.messages = {good, bad};
         QVERIFY(store.commit(batch) < 0);
         QCOMPARE(store.offset("/t/a"), std::int64_t(0));
-        QVERIFY(store.messages("claude", 0).empty());  // the good one was undone too
+        QVERIFY(messagesOf(store, "claude", 0).empty());  // the good one was undone too
 
         batch.messages = {good};
         QCOMPARE(store.commit(batch), 1);
@@ -5388,11 +5450,13 @@ class AllotTests : public QObject {
         empty.id = "weekly";
         expectAbort(runForDeath([&] { static_cast<void>(Calibration::credible({}, 0)); }), "windowLength > 0");
         expectAbort(runForDeath([&] { static_cast<void>(Calibration::steps({}, 1.0, 0)); }), "windowLength > 0");
-        expectAbort(runForDeath([&] { static_cast<void>(Calibration::fit(empty, Prices{}, {}, {}, 1.0)); }),
+        const Calibration::Usage usage({}, 1.0, Hour);
+        expectAbort(runForDeath([&] { static_cast<void>(Calibration::fit(empty, Prices{}, {}, usage, 1.0)); }),
                     "window.length > 0");
         expectAbort(
-            runForDeath([&] { static_cast<void>(Calibration::crossValidate(empty, Prices{}, {}, {}, {1.0, 1.0})); }),
+            runForDeath([&] { static_cast<void>(Calibration::crossValidate(empty, Prices{}, {}, usage, {1.0, 1.0})); }),
             "window.length > 0");
+        expectAbort(runForDeath([] { const Calibration::Usage none({}, 1.0, 0); }), "windowLength > 0");
     }
 
     void aLeastSquaresProblemNeedsATargetForEveryRow() {
@@ -5422,7 +5486,8 @@ class AllotTests : public QObject {
             readings.push_back(reading(t, "weekly", percent, reset, "statusline"));
         }
         const WindowSpec window = claudeWindow("weekly");
-        const Fit ordered = Calibration::fit(window, Claude.prices, readings, samples, 0.5);
+        const Fit ordered =
+            Calibration::fit(window, Claude.prices, readings, usageOf(window, readings, samples, 0.5), 0.5);
         QVERIFY(ordered.calibrated);
         QVERIFY(qAbs(ordered.perUnit.at("opus") - 2e-6) < 2e-8);
         const std::vector<Sample> backwards(samples.rbegin(), samples.rend());
@@ -5430,7 +5495,8 @@ class AllotTests : public QObject {
         for (std::size_t i = 0; i + 1 < shuffled.size(); i += 2)
             std::swap(shuffled[i], shuffled[shuffled.size() - 1 - i]);
         for (const std::vector<Sample> &other : {backwards, shuffled}) {
-            const Fit fit = Calibration::fit(window, Claude.prices, readings, other, 0.5);
+            const Fit fit =
+                Calibration::fit(window, Claude.prices, readings, usageOf(window, readings, other, 0.5), 0.5);
             QCOMPARE(fit.perUnit, ordered.perUnit);
             QCOMPARE(fit.intervals, ordered.intervals);
             QCOMPARE(fit.calibrated, ordered.calibrated);
