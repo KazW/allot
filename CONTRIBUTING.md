@@ -65,7 +65,7 @@ fails there; formatting, lint and tests run on the pull request's final tree.
 
 | Hook | Enforces |
 | --- | --- |
-| `commit-msg` | the subject is a Conventional Commit (`lint:standards`); a commit that touches a rule or a gate (a deviation or rule table in `docs/code-standards.md`, a `.clang-tidy`, `.clang-format`, `.qmllint.ini`, a lint or test gate (`.mise/tasks/lint*`, `test/`, `test-*`), `.coderabbit.yaml`, `.githooks/`) carries a `Standards-Approved: <what the user approved, quoted>` trailer, because rule changes need the user's explicit approval; a chart change on `src/ui/DonutChart.qml` or `omarchy-plugin/Panel.qml` alone (`omarchy-plugin/Model.js` counts for both) carries a `Surfaces: <reason>` trailer (`lint:surfaces`) |
+| `commit-msg` | the subject is a Conventional Commit (`lint:standards`); a commit that touches a rule or a gate (a deviation or rule table in `docs/code-standards.md`, a `.clang-tidy`, `.clang-format`, `.qmllint.ini`, a lint or test gate (`.mise/tasks/lint*`, `test/`, `test-*`), `.coderabbit.yaml`, `.githooks/`) carries a `Standards-Approved: maintainer, <date>: <the change approved>` trailer (the change in the committer's words, never a quote), because rule changes need the user's explicit approval; a chart change on `src/ui/DonutChart.qml` or `omarchy-plugin/Panel.qml` alone (`omarchy-plugin/Model.js` counts for both) carries a `Surfaces: <reason>` trailer (`lint:surfaces`) |
 | `pre-commit` | the staged C++ is formatted (`lint:format -- --staged`) |
 | `pre-push` | `mise run lint` and `mise run test`, and `mise run test:memory` when that task exists; there is no way to skip it |
 

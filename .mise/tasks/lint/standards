@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # Rules and gates are the user's to change. A commit that touches one needs a
-# `Standards-Approved: <what the user approved, quoted>` trailer. The check
+# `Standards-Approved: maintainer, <date>: <the change approved>` trailer. The check
 # can't know the approval is real; it makes skipping it a deliberate act that
 # shows in the log, and CI re-checks every commit of a pull request, so a
 # commit made without the hooks still fails.
@@ -55,8 +55,8 @@ check() {
       echo "standards: $label: refused. This change touches a rule or a gate:"
       while IFS= read -r f; do echo "  $f"; done <<<"$gated"
       echo "  Rule changes need the user's explicit approval. Ask for it, then add a trailer"
-      echo "  naming what was approved, quoted:"
-      echo "    Standards-Approved: <what the user approved>"
+      echo "  that dates the approval and names the change, in your own words (never quote the user):"
+      echo "    Standards-Approved: maintainer, <YYYY-MM-DD>: <the change approved>"
       echo "  Never raise a limit, add a deviation or switch a check off to make a build pass."
     } >&2
     return 1

@@ -72,7 +72,7 @@ allowed() {
 # reset_to_base: forget what the last test staged or committed.
 reset_to_base() { git reset -q --hard "$base"; }
 
-approval=$'\n\nStandards-Approved: the user said "raise it" in the review'
+approval=$'\n\nStandards-Approved: maintainer, 2026-01-02: raise the limit'
 
 # ---- commit-msg: Conventional Commits
 echo "// x" >>src/ui/DonutChart.qml

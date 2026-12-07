@@ -580,9 +580,10 @@ lands. Every pull request that turns on a standard rule also updates
 
 The rules and the gates that enforce them are the maintainer's to change, not
 an agent's and not a contributor's to relax so a build passes. A commit that
-touches one carries a trailer naming what the maintainer approved, quoted:
+touches one carries a trailer that dates the maintainer's approval and names
+the change approved, in the committer's words (it never quotes the maintainer):
 
-    Standards-Approved: <what the user approved>
+    Standards-Approved: maintainer, <YYYY-MM-DD>: <the change approved>
 
 That covers a deviation (a `D<n>` entry) or a table of rules in this document,
 any `.clang-tidy`, `.clang-format` or `.qmllint.ini`, the lint and test gates

@@ -118,8 +118,9 @@ data. Never run `mise run run`: it opens the window on the user's real data.
 - Run `mise run hooks:install` in a fresh clone. The git hooks (`.githooks/`)
   refuse a non-conventional commit, a commit that touches a rule or a gate
   (deviations, rule tables, `.clang-tidy`, lint and test gates,
-  `.coderabbit.yaml`, the hooks) without a `Standards-Approved: <what the user
-  approved, quoted>` trailer, and a one-sided chart change (window or bar
+  `.coderabbit.yaml`, the hooks) without a `Standards-Approved: maintainer,
+  <YYYY-MM-DD>: <the change approved>` trailer (your words, never a quote of
+  the user), and a one-sided chart change (window or bar
   alone) without `Surfaces: <reason>`; `pre-push` runs `lint` and `test`. Never
   write a `Standards-Approved` trailer the user hasn't earned: rule changes
   need their explicit approval, and CI re-checks every commit. Never skip a
