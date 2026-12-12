@@ -217,7 +217,11 @@ bool SqliteStore::migrate() {
 // be made the migration doesn't run.
 bool SqliteStore::backUpBeforeMigrating(int version) {
     QSqlQuery q(m_db);
-    run(q, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'");
+    // A probe that fails must not read as "no data": the migration would run without its copy.
+    if (!q.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'")) {
+        m_error = q.lastError().text();
+        return false;
+    }
     if (!q.next())
         return true;
     BackupKit backups(m_path);
