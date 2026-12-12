@@ -3510,6 +3510,38 @@ class AllotTests : public QObject {
             QVERIFY(r.percent >= 58);
     }
 
+    // The plan's record is the account's truth: where a status line disagrees
+    // with it, the line goes, however many of them there are. A run of stale
+    // lines far under the plan's level must not outvote its readings, and a
+    // line above what the record reads later was never reached.
+    void thePlansRecordOutranksStatusLinesThatDisagreeWithIt() {
+        const std::int64_t reset = 1000 * Hour;
+        const std::int64_t t = reset - Week + (10 * Hour);
+        const auto from = [&](std::int64_t ts, double percent, const char *session, const char *source) {
+            Reading r = reading(ts, "weekly", percent, reset, source);
+            r.session = session;
+            return r;
+        };
+        std::vector<Reading> readings{from(t, 40, "x", "statusline"), from(t + Hour, 60, "", "omarchy")};
+        readings.reserve(10);
+        // Six stale lines, well under the record's level, would form the longer chain.
+        for (std::int64_t k = 2; k < 8; ++k)
+            readings.push_back(from(t + (k * Hour), 45 + static_cast<double>(k), "x", "statusline"));
+        // One above what the record reads next.
+        readings.push_back(from(t + (4 * Hour) + Minute, 70, "y", "statusline"));
+        readings.push_back(from(t + (9 * Hour), 61, "", "omarchy"));
+        const auto kept = Calibration::credible(readings, Week);
+        std::vector<double> levels;
+        levels.reserve(kept.size());
+        for (const Reading &r : kept)
+            levels.push_back(r.percent);
+        QCOMPARE(levels, (std::vector<double>{40, 60, 61}));
+        // A line within a point or two of the record is stale, not wrong: it stays.
+        readings = {from(t, 58, "x", "statusline"), from(t + Hour, 60, "", "omarchy"),
+                    from(t + (2 * Hour), 58, "x", "statusline"), from(t + (3 * Hour), 61, "", "omarchy")};
+        QCOMPARE(Calibration::credible(readings, Week).size(), readings.size());
+    }
+
     // The plan's own record alone is already a rising run: nothing changes.
     void aWindowOfThePlansRecordAloneIsUnchanged() {
         const std::int64_t reset = 1000 * Hour;
@@ -4377,7 +4409,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 5);
+        QCOMPARE(q.value(0).toInt(), 6);
     }
 
     // Fits and shares worked out while backdated readings stood are dropped
@@ -4431,7 +4463,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 5);
+        QCOMPARE(q.value(0).toInt(), 6);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -4484,7 +4516,60 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 5);
+        QCOMPARE(q.value(0).toInt(), 6);
+    }
+
+    // Fits and shares worked out while stale status lines outvoted the plan's record
+    // are dropped the same way.
+    void openingAVersionFiveDatabaseDropsFitsAndSharesAndBumpsTheGeneration() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("v5.db");
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 5;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 62;
+            QVERIFY(store.insertReading(r));
+            QSqlQuery q(store.db());
+            for (const char *sql : {"INSERT INTO meta VALUES('fit.claude.main.weekly', '{}')",
+                                    "INSERT INTO meta VALUES('fit.claude.main.weekly.at', '99')",
+                                    "INSERT INTO meta VALUES('share_generation.claude', '4')",
+                                    "INSERT INTO meta VALUES('other', 'kept')"})
+                QVERIFY2(q.exec(sql), sql);
+            QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("PRAGMA user_version=5"));
+        }
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        QCOMPARE(store.load("claude", "main", "weekly").at, std::int64_t(0));
+        QSqlQuery meta(store.db());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.claude'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("5"));
+        // A provider whose shares were never dropped had no generation: it has one now.
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("1"));
+        QVERIFY(store.loadShares("other", "main", "weekly").projects.empty());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("kept"));
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        ReadingQuery query;
+        query.provider = "claude";
+        query.window = "weekly";
+        QCOMPARE(store.readings(query).size(), 1);
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("PRAGMA user_version"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 6);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

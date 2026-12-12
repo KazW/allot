@@ -252,24 +252,68 @@ std::vector<std::size_t> runStarts(const std::vector<Reading> &sorted, const std
     return starts;
 }
 
-// Marks the members of one window that stay: each run's chain, and the status
-// lines a point or two behind it, which are stale rather than wrong.
+// Whether the plan's own record, among members [from, to), disagrees with the
+// session's reading at k: it read higher before it (the reading is stale by more
+// than a lag) or lower after it (the level was never reached). The record is
+// the account's truth, so such a reading is the one that goes.
+[[nodiscard]] bool outranked(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members,
+                             std::size_t from, std::size_t to, std::size_t k) {
+    ALLOT_EXPECT(from <= k && k < to && to <= members.size());
+    const Reading &r = sorted[members[k]];
+    if (r.session.empty())
+        return false;
+    for (std::size_t j = from; j < to; ++j) {
+        const Reading &plan = sorted[members[j]];
+        if (!plan.session.empty())
+            continue;
+        if (j < k ? r.percent < plan.percent - ContradictionGap : r.percent > plan.percent)
+            return true;
+    }
+    return false;
+}
+
+// One run's members that stay: the chain among what the plan's record does not
+// outrank, and the status lines a point or two behind it, which are stale rather
+// than wrong. Marked in `keep` at the members' positions.
+void keepsOfRun(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members, std::size_t from,
+                std::size_t to, std::vector<bool> &keep) {
+    ALLOT_EXPECT(from < to && to <= members.size() && keep.size() == members.size());
+    std::vector<bool> out(members.size(), false);
+    std::vector<std::size_t> standing;
+    standing.reserve(to - from);
+    for (std::size_t k = from; k < to; ++k) {
+        out[k] = outranked(sorted, members, from, to, k);
+        if (!out[k])
+            standing.push_back(members[k]);
+    }
+    // The record's readings are never outranked, so something always stands
+    // when the run holds one; otherwise the run is all session lines and none is.
+    std::vector<bool> inChain(standing.size(), false);
+    if (!standing.empty())
+        markLongestRise(sorted, standing, 0, standing.size(), inChain);
+    double top = -1;
+    std::size_t at = 0;
+    for (std::size_t k = from; k < to; ++k) {
+        if (out[k])
+            continue;
+        const Reading &r = sorted[members[k]];
+        if (inChain[at++]) {
+            keep[k] = true;
+            top = std::max(top, r.percent);
+        } else if (top >= 0 && !r.session.empty() && r.percent <= top && r.percent >= top - ContradictionGap) {
+            keep[k] = true;
+        }
+    }
+    ALLOT_EXPECT(at == standing.size());
+}
+
+// Marks the members of one window that stay, run by run.
 std::vector<bool> keepsOfWindow(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members) {
     std::vector<bool> keep(members.size(), false);
     const std::vector<std::size_t> starts = runStarts(sorted, members);
-    for (std::size_t run = 0; run + 1 < starts.size(); ++run) {
-        if (starts[run] == starts[run + 1])
-            continue;
-        markLongestRise(sorted, members, starts[run], starts[run + 1], keep);
-        double top = -1;
-        for (std::size_t k = starts[run]; k < starts[run + 1]; ++k) {
-            const Reading &r = sorted[members[k]];
-            if (keep[k])
-                top = std::max(top, r.percent);
-            else if (top >= 0 && !r.session.empty() && r.percent <= top && r.percent >= top - ContradictionGap)
-                keep[k] = true;
-        }
-    }
+    for (std::size_t run = 0; run + 1 < starts.size(); ++run)
+        if (starts[run] < starts[run + 1])
+            keepsOfRun(sorted, members, starts[run], starts[run + 1], keep);
     ALLOT_EXPECT(keep.size() == members.size());
     return keep;
 }
