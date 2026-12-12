@@ -1088,6 +1088,76 @@ class AllotTests : public QObject {
                  qPrintable(QString::number(fit.perUnit.at("any"))));
     }
 
+    // Readings are whole percents, so each step's delta is a tick that the
+    // usage behind it only roughly matches. Fitting a line through those noisy
+    // steps pulls its slope down; the plan's scale is the points that rose
+    // over the cost that was spent, which is what an account with no usage
+    // elsewhere must come out as: local equal to its reading, within rounding.
+    void wholePercentReadingsDoNotMakeTheFitSeeElsewhere() {
+        const FakeProvider provider;
+        const WindowSpec &week = provider.info().windows.front();
+        const std::int64_t reset = 200 * Hour;
+        const std::int64_t start = reset - Week;
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        samples.reserve(480);
+        readings.reserve(480);
+        // Bursts of usage every ten minutes, at 1.7 points per million units, a
+        // reading every ten minutes of the floor of the plan's level, which lags
+        // the usage by up to a quarter of an hour.
+        const auto burst = [](std::int64_t slot) {
+            return (slot % 6 == 0) ? 1.5e6 : 0.1e6 + (0.2e6 * static_cast<double>((slot * 7) % 5));
+        };
+        for (std::int64_t slot = 0; slot < 480; ++slot) {
+            samples.push_back({start + (slot * 10 * Minute), "any", burst(slot)});
+            double seen = 0;
+            const std::int64_t lag = (slot * 5) % 3;  // slots behind: 0, 1 or 2
+            for (std::int64_t k = 0; k <= slot - lag; ++k)
+                seen += burst(k);
+            Reading r = reading(start + (slot * 10 * Minute) + (5 * Minute), "fake.week", std::floor(1.7 * seen / 1e6),
+                                reset, "omarchy");
+            r.account = "main";
+            readings.push_back(r);
+        }
+        double units = 0;
+        for (std::int64_t slot = 0; slot < 480; ++slot)
+            units += burst(slot);
+        const Fit fit = Calibration::fit(week, provider.info().prices, readings, samples, 1.0);
+        QVERIFY(fit.calibrated);
+        const double local = fit.perUnit.at("any") * units;
+        const double reading = readings.back().percent;
+        QVERIFY2(
+            qAbs(local - reading) < 1.5,
+            qPrintable(QString("local %1 of a reading of %2, %3 outliers").arg(local).arg(reading).arg(fit.outliers)));
+    }
+
+    // A jump the usage doesn't explain is still someone else's: neither
+    // neighbour makes up for it, so the scale leaves it out and it counts as elsewhere.
+    void aJumpWithNoLocalUsageStillShowsAsElsewhere() {
+        const FakeProvider provider;
+        const WindowSpec &week = provider.info().windows.front();
+        const std::int64_t reset = 200 * Hour;
+        const std::int64_t start = reset - Week;
+        std::vector<Sample> samples;
+        std::vector<Reading> readings;
+        samples.reserve(60);
+        readings.reserve(120);
+        double level = 0;
+        // Two points an hour from 1e6 units each hour, and 20 more points at hour 30 that the usage doesn't explain.
+        for (std::int64_t hour = 0; hour < 60; ++hour) {
+            samples.push_back({start + (hour * Hour) + (Hour / 2), "any", 1e6});
+            level += hour == 30 ? 22 : 2;
+            readings.push_back(reading(start + (hour * Hour) + (50 * Minute), "fake.week", level, reset, "omarchy"));
+        }
+        const Fit fit = Calibration::fit(week, provider.info().prices, readings, samples, 1.0);
+        QVERIFY(fit.calibrated);
+        QVERIFY2(qAbs((fit.perUnit.at("any") * 60e6) - 120) < 1.0,
+                 qPrintable(QString::number(fit.perUnit.at("any") * 60e6)));
+        QVERIFY2(
+            fit.outliers == 1,
+            qPrintable(QString("outliers %1 rmse %2 intervals %3").arg(fit.outliers).arg(fit.rmse).arg(fit.intervals)));
+    }
+
     // A reading lags the usage it reports by minutes, so a busy step can carry
     // some of its neighbour's points. The week still adds up, and so must the
     // rate: it is the points that rose over the cost that was spent, not what
@@ -4377,7 +4447,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 5);
+        QCOMPARE(q.value(0).toInt(), 6);
     }
 
     // Fits and shares worked out while backdated readings stood are dropped
@@ -4431,7 +4501,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 5);
+        QCOMPARE(q.value(0).toInt(), 6);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -4484,7 +4554,60 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 5);
+        QCOMPARE(q.value(0).toInt(), 6);
+    }
+
+    // Fits and shares worked out while the fit's scale came out low
+    // are dropped the same way.
+    void openingAVersionFiveDatabaseDropsFitsAndSharesAndBumpsTheGeneration() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("v5.db");
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 5;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 62;
+            QVERIFY(store.insertReading(r));
+            QSqlQuery q(store.db());
+            for (const char *sql : {"INSERT INTO meta VALUES('fit.claude.main.weekly', '{}')",
+                                    "INSERT INTO meta VALUES('fit.claude.main.weekly.at', '99')",
+                                    "INSERT INTO meta VALUES('share_generation.claude', '4')",
+                                    "INSERT INTO meta VALUES('other', 'kept')"})
+                QVERIFY2(q.exec(sql), sql);
+            QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
+            QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("PRAGMA user_version=5"));
+        }
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        QCOMPARE(store.load("claude", "main", "weekly").at, std::int64_t(0));
+        QSqlQuery meta(store.db());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.claude'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("5"));
+        // A provider whose shares were never dropped had no generation: it has one now.
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'share_generation.other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("1"));
+        QVERIFY(store.loadShares("other", "main", "weekly").projects.empty());
+        QVERIFY(meta.exec("SELECT value FROM meta WHERE key = 'other'"));
+        QVERIFY(meta.next());
+        QCOMPARE(meta.value(0).toString(), QString("kept"));
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        ReadingQuery query;
+        query.provider = "claude";
+        query.window = "weekly";
+        QCOMPARE(store.readings(query).size(), 1);
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("PRAGMA user_version"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 6);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

@@ -540,11 +540,28 @@ std::vector<double> robustFit(const std::vector<std::vector<double>> &rows, cons
         return x;
     };
     std::vector<double> x = solve(rows, deltas, rmse);
+    // The scale is the points that rose over the cost that was spent (the
+    // weighting above makes the fit exactly that ratio of totals), so the
+    // trimming must not lean one way. A reading lags the usage it reports,
+    // which moves points from one step to its neighbour: a step that rose too
+    // much sits next to one that rose too little. Dropping the first and
+    // keeping the second leaves a scale that is too low, and calls the
+    // difference elsewhere. A step that rose too much is an outlier only when
+    // neither neighbour made up for it; one that the next or the last one
+    // offsets stays, with its neighbour, so the totals still add up.
+    std::vector<double> excess(rows.size());
+    for (std::size_t r = 0; r < rows.size(); ++r)
+        excess[r] = deltas[r] - dot(rows[r], x);
+    const double limit = std::max(0.5, 2.5 * *rmse);
+    const auto offset = [&](std::size_t r, std::size_t neighbour) {
+        return neighbour < rows.size() && excess[r] + excess[neighbour] <= limit;
+    };
     std::vector<std::vector<double>> keptRows;
     std::vector<double> keptDeltas;
     *outliers = 0;
     for (std::size_t r = 0; r < rows.size(); ++r) {
-        if (deltas[r] - dot(rows[r], x) > std::max(0.5, 2.5 * *rmse)) {
+        const bool madeUp = (r > 0 && offset(r, r - 1)) || offset(r, r + 1);
+        if (excess[r] > limit && !madeUp) {
             ++*outliers;
             continue;
         }

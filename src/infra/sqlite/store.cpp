@@ -156,7 +156,7 @@ constexpr std::array kProviders{
     "PRAGMA user_version=3",
 };
 
-// Versions 4 and 5 are one correction each, with the same cure: the fits
+// Versions 4, 5 and 6 are one correction each, with the same cure: the fits
 // cached from before, and the shares worked out from them, are dropped, and
 // every share generation moves on so that a running daemon drops what it
 // holds too, so the correction shows at once. The readings themselves are
@@ -165,8 +165,10 @@ constexpr std::array kProviders{
 // session's last response, putting the plan's level of now hours into the
 // past, and the calibration set such readings aside.
 // Version 5: one wrong high reading early in a window hid every real reading
-// below it, and the calibration now keeps only readings that never fall. A
-// database that is still older has both done by this one pass.
+// below it, and the calibration now keeps only readings that never fall.
+// Version 6: the fit left out the steps that rose too much and kept the ones
+// that rose too little beside them, so its scale came out low; it no longer
+// does. A database that is still older has all of them done by this one pass.
 constexpr std::array kDerivedDropped{
     "DELETE FROM meta WHERE key LIKE 'fit.%'",
     // A provider whose shares were never dropped has no generation row, and
@@ -179,7 +181,7 @@ constexpr std::array kDerivedDropped{
     "DELETE FROM share_units",
     "DELETE FROM share_windows",
     "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key LIKE 'share_generation.%'",
-    "PRAGMA user_version=5",
+    "PRAGMA user_version=6",
 };
 
 // Runs each statement; false, with the database's message, at the first that fails.
@@ -202,7 +204,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 5)
+    if (version >= 6)
         return true;
     return upgrade(q, version);
 }
