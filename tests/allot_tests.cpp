@@ -6200,6 +6200,101 @@ class AllotTests : public QObject {
         QCOMPARE(saved, damaged);
     }
 
+    // A copy of the database with `extra` more tables, as a file that may be offered to restore.
+    static QString withExtraTables(const QString &from, const QString &to, int extra) {
+        QFile::copy(from, to);
+        const QString name = "extra-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(to);
+            if (db.open()) {
+                QSqlQuery q(db);
+                static_cast<void>(q.exec("BEGIN"));
+                for (int i = 0; i < extra; ++i)
+                    static_cast<void>(q.exec(QString("CREATE TABLE extra_%1(x)").arg(i)));
+                static_cast<void>(q.exec("COMMIT"));
+            }
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(name);
+        return to;
+    }
+
+    void aRestoreFileWithMoreTablesThanTheCapIsRefused() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const BackupMade made = backups.create(BackupKind::Daily, 0, 1'800'000'000'000);
+        QVERIFY(made.outcome.ok());
+        const QString plain = dir.filePath("plain.db");
+        if (made.entry.compressed) {
+            QProcess unpack;
+            unpack.start("zstd", {"-d", "-q", "-o", plain, toQt(made.entry.path)});
+            QVERIFY(unpack.waitForFinished());
+        } else {
+            QVERIFY(QFile::copy(toQt(made.entry.path), plain));
+        }
+        // Many tables, but within the cap, is still a database.
+        const QString roomy = withExtraTables(plain, dir.filePath("roomy.db"), 9'000);
+        QVERIFY2(backups.restore(toStd(roomy)).ok(), "within the cap");
+        // Past the cap it is not read at all, and what is there stays.
+        const QString flooded = withExtraTables(plain, dir.filePath("flooded.db"), 10'001);
+        const Outcome refused = backups.restore(toStd(flooded));
+        QVERIFY(!refused.ok());
+        QVERIFY2(refused.error.find("allot database") != std::string::npos, refused.error.c_str());
+        QCOMPARE(scalar(path, "SELECT COUNT(*) FROM readings").toInt(), 1);
+        QVERIFY(scalar(path, "SELECT COUNT(*) FROM extra_9500").isNull());
+    }
+
+    void aListingStopsAtTheCapAndSkipsNamesThatAreNotCopies() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(folder));
+        const auto touch = [&folder](const QString &name) {
+            QFile file(folder + "/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        };
+        for (int i = 0; i < 10'001; ++i)
+            touch("allot-"
+                  + QDateTime(QDate(2000, 1, 1), QTime(0, 0), QTimeZone::utc())
+                        .addSecs(i * 3600LL)
+                        .toString("yyyyMMdd-HHmmss")
+                  + ".db");
+        touch("notes.txt");
+        touch("allot-latest.db");
+        touch("allot-20260101-000000.db.bak");
+        const SqliteBackups backups(dir.filePath("allot.db"), folder, QTimeZone::utc());
+        const std::vector<BackupEntry> listed = backups.list();
+        QVERIFY(listed.size() <= 10'000);
+        QVERIFY(listed.size() >= 9'997);
+        for (const BackupEntry &entry : listed)
+            QVERIFY2(entry.name.rfind("allot-", 0) == 0 && entry.name.size() >= 20, entry.name.c_str());
+    }
+
+    void eachRestoreStagesUnderANameOfItsOwn() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const BackupMade made = backups.create(BackupKind::Daily, 0, 1'800'000'000'000);
+        QVERIFY(made.outcome.ok());
+        // A file at the old fixed staging path is not another restore's to rewrite or remove.
+        QFile stale(path + ".restoring");
+        QVERIFY(stale.open(QIODevice::WriteOnly));
+        stale.write("another run's bytes");
+        stale.close();
+        QVERIFY(backups.restore(made.entry.name).ok());
+        QVERIFY(backups.restore(made.entry.name).ok());
+        QVERIFY(QFileInfo::exists(path + ".restoring"));
+        QCOMPARE(QFileInfo(path + ".restoring").size(), qint64(19));
+        const QStringList left = QDir(dir.path()).entryList({"allot.db.restoring-*"}, QDir::Files | QDir::Hidden);
+        QVERIFY2(left.isEmpty(), qPrintable(left.join(',')));
+    }
+
     void aMigrationIsBackedUpBeforeItRuns() {
         const QTemporaryDir dir;
         QVERIFY(dir.isValid());
