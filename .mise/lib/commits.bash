@@ -50,7 +50,8 @@ trailer_value() {
 
 # run_check CALLBACK ARGS...: dispatch on the mode and return 1 if any
 # commit is refused. The callback gets OLD, NEW, OTHER (a merge's second
-# parent, else empty) and MERGE (1 for a merge, 2 for an autosquash commit: the subject is git's) in its environment. A merge
+# parent, else empty) and MERGE (1 for a merge, 2 for an autosquash commit: the subject is git's; a range also refuses one
+# as unsquashed) in its environment. A merge
 # is checked too, for what its resolution changed.
 run_check() {
   local check="$1" status=0 label old other message commit merge commits
@@ -87,8 +88,13 @@ run_check() {
         git rev-parse -q --verify "$old" >/dev/null || old=$empty_tree
         label="$(git log -1 --format='%h %s' "$commit")"
         message="$(git log -1 --format=%B "$commit")"
-        # As in --commit-msg: an autosquash commit's subject is git's, but its change is checked.
-        if [[ $message =~ ^(fixup!|squash!|amend!)[[:space:]] ]]; then merge=${merge/0/2}; fi
+        # Branches merge with their history, so an autosquash commit in a range
+        # would land as it is: it must be squashed first. Its change is still checked.
+        if [[ $message =~ ^(fixup!|squash!|amend!)[[:space:]] ]]; then
+          echo "$label: an autosquash commit; squash it (git rebase -i --autosquash) before it is pushed" >&2
+          status=1
+          merge=${merge/0/2}
+        fi
         OLD=$old NEW=$commit OTHER=$other MERGE=$merge "$check" "$label" "$old" "$commit" "$message" || status=1
       done <<<"$commits"
       ;;

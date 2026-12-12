@@ -27,7 +27,8 @@ public. Made-up names (`storefront`, `api`) work fine in examples.
   off, so every merged branch stays one merge on `master` (which keeps
   `git bisect --first-parent` useful) with its own commits intact beneath it.
   Those commits are what gets merged, so tidy them before review: rebase your
-  branch (`git rebase -i master`) to fold fixups into the commits they fix,
+  branch (`git rebase -i --autosquash master`) to fold fixups into the commits they fix
+  (CI and `pre-push` refuse an unsquashed `fixup!`, `squash!` or `amend!` commit),
   and force-push your branch (`git push --force-with-lease`). Rewriting your
   own branch is fine; only `master` is protected.
 - Workflows for pull requests from forks wait for a maintainer to approve

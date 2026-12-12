@@ -253,12 +253,12 @@ git checkout -q main
 git branch -q -D nohooks
 reset_to_base
 
-# ---- CI: an autosquash commit passes --range as it passes the hook
+# ---- CI: an autosquash commit must be squashed before it is pushed
 git checkout -q -b autosquash "$base"
 echo "x" >>README.md; git add -A; git commit -q --no-verify -m "fixup! docs: tweak the readme"
-holds "--range allows an autosquash subject, as the hook does" "$repo/.mise/tasks/lint/standards" --range "$base..HEAD"
-sed -i "s/Threshold: 60/Threshold: 90/" src/.clang-tidy; git add -A; git commit -q --no-verify -m "fixup! fix: relax the function size"
-refutes "--range still refuses an autosquash rule change without the trailer" "$repo/.mise/tasks/lint/standards" --range "$base..HEAD"
+refutes "--range refuses an unsquashed autosquash commit" "$repo/.mise/tasks/lint/standards" --range "$base..HEAD"
+git reset -q --soft "$base"; git commit -q --no-verify -m "docs: tweak the readme"
+holds "--range takes the same change once it is squashed" "$repo/.mise/tasks/lint/standards" --range "$base..HEAD"
 git checkout -q main
 git branch -q -D autosquash
 reset_to_base
