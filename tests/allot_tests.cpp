@@ -6046,7 +6046,7 @@ class AllotTests : public QObject {
         }
         QCOMPARE(backups.list().size(), std::size_t(3));
         // Only finished copies are in the folder.
-        const QStringList files = QDir(dir.filePath("backups")).entryList(QDir::Files);
+        const QStringList files = QDir(dir.filePath("backups")).entryList(QDir::Files | QDir::Hidden);
         for (const QString &name : files)
             QVERIFY2(!name.endsWith(".tmp"), qPrintable(name));
     }
@@ -6059,6 +6059,8 @@ class AllotTests : public QObject {
             const SqliteStore store(path);
             QVERIFY(store.ok());
         }
+        if (!QTimeZone("Asia/Kolkata").isValid() || !QTimeZone("America/New_York").isValid())
+            QSKIP("the tz database has no such zone");
         // Midnight UTC is half past five in the morning in Kolkata.
         const std::int64_t at = QDateTime(QDate(2026, 12, 7), QTime(0, 0), QTimeZone::utc()).toMSecsSinceEpoch();
         SqliteBackups backups(path, dir.filePath("backups"), QTimeZone("Asia/Kolkata"));
@@ -6163,6 +6165,39 @@ class AllotTests : public QObject {
         const Outcome refused = backups.restore(toStd(dir.filePath("other.db")));
         QVERIFY(!refused.ok());
         QVERIFY(refused.error.find("allot database") != std::string::npos);
+    }
+
+    void aDamagedLiveFileIsKeptAsBytesAndCanBeRestoredOver() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const BackupMade good = backups.create(BackupKind::Daily, 0, 1'800'000'000'000);
+        QVERIFY(good.outcome.ok());
+        const QByteArray damaged = "not a database, only bytes that SQLite can't open";
+        QFile live(path);
+        QVERIFY(live.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        live.write(damaged);
+        live.close();
+
+        const BackupMade kept = backups.create(BackupKind::PreRestore, 0, 1'800'000'100'000);
+        QVERIFY2(kept.outcome.ok(), kept.outcome.error.c_str());
+        QVERIFY(backups.restore(good.entry.name).ok());
+        QCOMPARE(scalar(path, "PRAGMA integrity_check").toString(), QString("ok"));
+        // What was there is still recoverable, byte for byte.
+        QByteArray saved;
+        if (kept.entry.compressed) {
+            QProcess unpack;
+            unpack.start("zstd", {"-dc", toQt(kept.entry.path)});
+            QVERIFY(unpack.waitForFinished());
+            saved = unpack.readAllStandardOutput();
+        } else {
+            QFile file(toQt(kept.entry.path));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            saved = file.readAll();
+        }
+        QCOMPARE(saved, damaged);
     }
 
     void aMigrationIsBackedUpBeforeItRuns() {
@@ -6305,6 +6340,8 @@ class AllotTests : public QObject {
     }
 
     void theCalendarFollowsTheZoneDatabaseThroughADaylightSavingChange() {
+        if (!QTimeZone("America/New_York").isValid())
+            QSKIP("the tz database has no such zone");
         const SystemCalendar utc{QTimeZone::utc()};
         const SystemCalendar newYork{QTimeZone("America/New_York")};
         const auto at = [](int month, int day, int hour, int minute) {

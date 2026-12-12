@@ -6,6 +6,7 @@
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -25,6 +26,9 @@
 namespace {
 constexpr int ProcessTimeoutMs = 10 * 60 * 1000;
 constexpr int BusyTimeoutMs = 5000;
+// More rows or files than a database of allot's has tables or a folder has backups.
+constexpr int MaxRows = 10'000;
+constexpr int MaxFolderEntries = 10'000;
 
 Outcome failure(const QString &message) { return Outcome::failure(toStd(message)); }
 
@@ -119,6 +123,18 @@ Outcome renameOver(const QString &from, const QString &to) {
     return error ? failure("Can't rename " + from + ": " + toQt(error.message())) : Outcome{};
 }
 
+// The first column of a query's rows. A file that isn't ours may hold any
+// number of tables: past the bound it is not one of ours, and nothing is read.
+std::optional<QStringList> readRows(QSqlQuery &q) {
+    QStringList rows;
+    for (int count = 0; q.next(); ++count) {
+        if (count >= MaxRows)
+            return std::nullopt;
+        rows.append(q.value(0).toString());
+    }
+    return rows;
+}
+
 // One column of a query's rows, from a database file opened read-only on a
 // connection of its own; nullopt when it can't be opened or the query fails.
 std::optional<QStringList> column(const QString &file, const QString &sql) {
@@ -130,11 +146,8 @@ std::optional<QStringList> column(const QString &file, const QString &sql) {
         db.setConnectOptions("QSQLITE_OPEN_READONLY");
         if (db.open()) {
             QSqlQuery q(db);
-            if (q.exec(sql)) {
-                rows = QStringList();
-                while (q.next())
-                    rows->append(q.value(0).toString());
-            }
+            if (q.exec(sql))
+                rows = readRows(q);
             q.finish();
         }
         db.close();
@@ -234,7 +247,14 @@ BackupMade SqliteBackups::create(BackupKind kind, int version, std::int64_t at) 
         static_cast<void>(QFile::remove(staged.plain));
         static_cast<void>(QFile::remove(staged.packed));
     });
-    const Outcome copied = vacuumInto(m_database, staged.plain);
+    Outcome copied = vacuumInto(m_database, staged.plain);
+    // A restore replaces what is there even if SQLite can't read it: its bytes are kept as they are,
+    // so the damaged file stays recoverable.
+    if (!copied.ok() && kind == BackupKind::PreRestore) {
+        static_cast<void>(QFile::remove(staged.plain));
+        if (QFile::copy(m_database, staged.plain))
+            copied = {};
+    }
     if (!copied.ok())
         return {copied, {}, {}};
     // A copy before a migration is named for the schema it holds, which may be newer than what the
@@ -273,10 +293,11 @@ BackupMade SqliteBackups::publish(BackupKind kind, int version, std::int64_t at,
 
 std::vector<BackupEntry> SqliteBackups::list() const {
     std::vector<BackupEntry> entries;
-    const QFileInfoList files = QDir(m_folder).entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    entries.reserve(static_cast<std::size_t>(files.size()));
-    for (const QFileInfo &file : files)
-        if (const std::optional<BackupEntry> entry = entryOf(file, m_zone))
+    // The folder is read one name at a time and only up to a bound: files that aren't copies are
+    // never pruned, so they must not decide how much work a listing is.
+    QDirIterator names(m_folder, QDir::Files | QDir::NoDotAndDotDot);
+    for (int seen = 0; seen < MaxFolderEntries && names.hasNext(); ++seen)
+        if (const std::optional<BackupEntry> entry = entryOf(QFileInfo(names.next()), m_zone))
             entries.push_back(*entry);
     std::sort(entries.begin(), entries.end(),
               [](const BackupEntry &a, const BackupEntry &b) { return a.at != b.at ? a.at > b.at : a.name > b.name; });
@@ -298,9 +319,9 @@ Outcome SqliteBackups::restore(const std::string &file) {
     const QString stateDir = QFileInfo(m_database).absolutePath();
     if (!QDir().mkpath(stateDir))
         return failure("Can't create " + stateDir);
-    const QString staged = m_database + ".restoring";
+    // A path of this run's own: another restore can't rewrite what this one has checked.
+    const QString staged = m_database + ".restoring-" + QUuid::createUuid().toString(QUuid::Id128);
     const auto cleanup = qScopeGuard([&] { static_cast<void>(QFile::remove(staged)); });
-    static_cast<void>(QFile::remove(staged));
     Outcome made;
     if (source.fileName().endsWith(".zst"))
         made = zstd({"-d", "-q", "-f", "-o", staged, source.absoluteFilePath()});
