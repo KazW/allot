@@ -38,6 +38,7 @@ class Attribution {
 
   private:
     // Construction steps, in order: each reads one kind of record.
+    void learnSession(const std::string &session, const std::vector<SessionSpan> &spans);
     void learnSpans(const AccountSource &accounts, const UsageReader &reader);
     void learnSchedules(const UsageReader &reader, const PlanSource &source);
     void learnBirths();
@@ -62,6 +63,8 @@ class Attribution {
     // Sessions whose record is in the home that holds the seated login, from
     // when: they belong to whoever sat there at the time, whatever rows say.
     std::map<std::string, std::int64_t> m_inSeatedHome;
+    // When such a session first ran in another home, after the shared one.
+    std::map<std::string, std::int64_t> m_pinnedFrom;
     std::vector<Seen> m_seats;
     std::map<std::string, std::vector<std::pair<std::int64_t, std::int64_t>>> m_exhausted;
 };

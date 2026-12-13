@@ -27,6 +27,12 @@ QString seatedHome() {
     return QDir::homePath() + "/.claude";
 }
 
+QString seatedState() {
+    if (!env("ALLOT_CLAUDE_DIR").isEmpty())
+        return env("ALLOT_CLAUDE_DIR") + "/.claude.json";
+    return QDir::homePath() + "/.claude.json";
+}
+
 QString parkedPrimaryHome() { return QFileInfo(omarchyAccounts()).path() + "/claude/.primary"; }
 
 QString projects() { return dir() + "/projects"; }

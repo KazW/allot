@@ -14,6 +14,9 @@ QString projects();
 // account seated there: ALLOT_CLAUDE_DIR, else ~/.claude. Unlike dir(), it
 // ignores CLAUDE_CONFIG_DIR, which a session pins to its own account's home.
 QString seatedHome();
+// The user-scope state file of the login in the shared home: ~/.claude.json,
+// or inside ALLOT_CLAUDE_DIR. Unlike state(), it ignores CLAUDE_CONFIG_DIR.
+QString seatedState();
 // Where the primary account's login waits while another account is seated,
 // beside the registry, as Omarchy's switcher keeps it.
 QString parkedPrimaryHome();

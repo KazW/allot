@@ -1379,16 +1379,143 @@ class AllotTests : public QObject {
         QCOMPARE(attribution.account("old", 500), std::string("work"));
     }
 
+    // Recording a seat can move earlier responses to another account, so the
+    // shares kept from before are dropped; seeing the same seat drops nothing.
+    void recordingASeatDropsTheShares() {
+        FakeProvider provider;
+        FakeUsageStore store;
+        FakeFitCache cache;
+        const FakeClock clock(5000);
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
+        SeatService(provider, store, cache, clock).observe();
+        QCOMPARE(cache.clears, 1);
+        SeatService(provider, store, cache, clock).observe();
+        QCOMPARE(cache.clears, 1);
+    }
+
+    // A store that can't write the seat leaves the caller going: nothing is
+    // asserted, and the next call tries again.
+    void aSeatThatCannotBeWrittenIsSkipped() {
+        class RefusingStore : public FakeUsageStore {
+          public:
+            void recordSeat(const SeatChange & /*change*/) override {}
+        };
+        FakeProvider provider;
+        RefusingStore store;
+        FakeFitCache cache;
+        const FakeClock clock(5000);
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
+        SeatService(provider, store, cache, clock).observe();
+        QVERIFY(store.seatChanges("fake").empty());
+        QCOMPARE(cache.clears, 0);
+    }
+
+    // The registry is read again before a switch is written: a seat that
+    // moved on meanwhile is not written as it was.
+    void aStaleSeatReadingIsNotWritten() {
+        class MovingAccounts : public FakeAccounts {
+          public:
+            mutable int reads = 0;
+            [[nodiscard]] Accounts accounts() const override {
+                ++reads;
+                const std::string seat = reads <= 1 ? "main" : "work";
+                return Accounts{
+                    {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", seat};
+            }
+        };
+        class Moving : public FakeProvider {
+          public:
+            MovingAccounts moving;
+            [[nodiscard]] const AccountSource &accounts() const override { return moving; }
+        };
+        const Moving provider;
+        FakeUsageStore store;
+        store.seats = {{0, "work", "fake"}};
+        FakeFitCache cache;
+        const FakeClock clock(5000);
+        SeatService(provider, store, cache, clock).observe();
+        QCOMPARE(store.seatChanges("fake").size(), std::size_t(1));
+    }
+
+    // A session that began in the shared home and later ran in another
+    // (resumed under a pinned account) is that account's from then on.
+    void aSessionResumedInAPinnedHomeBelongsToThatAccount() {
+        FakeProvider provider;
+        FakeUsageStore store;
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "main", "main"};
+        provider.account.spans["s"] = {{100, "main", true}, {1000, "work", false}};
+        store.seats = {{0, "main", "fake"}};
+        const Attribution attribution(provider.declared, store, provider.plan(), provider.accounts());
+        QCOMPARE(attribution.account("s", 500), std::string("main"));
+        QCOMPARE(attribution.account("s", 1500), std::string("work"));
+    }
+
+    // The login in the shared home keeps its profile in ~/.claude.json, and a
+    // process pinned to another account's home does not read that account's
+    // plan for it.
+    void theSeatedAccountsPlanIgnoresAPinnedHome() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("HOME", dir.filePath("home"));
+        qunsetenv("ALLOT_CLAUDE_DIR");
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        const QString parked = dir.filePath("accounts/claude/.primary");
+        env.set("CLAUDE_CONFIG_DIR", parked);
+        write(dir.filePath("home/.claude.json"), R"({"oauthAccount":{"planDisplayName":"Pro"}})");
+        write(parked + "/.claude.json", R"({"oauthAccount":{"planDisplayName":"Ultra"}})");
+        write(
+            dir.filePath("accounts/claude.json"),
+            QJsonDocument(
+                QJsonObject{{"seated", "work"},
+                            {"accounts",
+                             QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                        QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", dir.filePath("w")}}}}})
+                .toJson());
+        const Accounts known = ClaudeAccounts().accounts();
+        QCOMPARE(known.get("work").plan, std::string("Pro"));
+        QCOMPARE(known.get("main").plan, std::string("Ultra"));
+    }
+
+    // The MCP registration lives in each login's own state file: the shared
+    // home's is ~/.claude.json, and the parked primary's is inside its home.
+    void mcpIsLookedForInTheStateFileOfEachLogin() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("HOME", dir.filePath("home"));
+        qunsetenv("ALLOT_CLAUDE_DIR");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        const QString parked = dir.filePath("accounts/claude/.primary");
+        const QByteArray registered = R"({"mcpServers":{"allot":{}}})";
+        write(
+            dir.filePath("accounts/claude.json"),
+            QJsonDocument(
+                QJsonObject{{"seated", "work"},
+                            {"accounts",
+                             QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                        QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", dir.filePath("w")}}}}})
+                .toJson());
+        write(dir.filePath("home/.claude.json"), registered);
+        const auto mcp = [] { return ClaudeSetup().status().part("mcp")->done; };
+        QVERIFY(!mcp());  // the parked primary has none yet
+        write(parked + "/.claude.json", registered);
+        QVERIFY(mcp());
+    }
+
     // With no history, the primary sat in the shared home from the start
     // until its login was first moved out, then the account seated now.
     void seatHistoryStartsFromWhenThePrimaryWasParked() {
         FakeProvider provider;
         FakeUsageStore store;
         const FakeClock clock(5000);
+        FakeFitCache cache;
         provider.account.known = Accounts{
             {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
         provider.account.parkedAt = 1000;
-        SeatService(provider, store, clock).observe();
+        SeatService(provider, store, cache, clock).observe();
         const auto seats = store.seatChanges("fake");
         QCOMPARE(seats.size(), std::size_t(2));
         QCOMPARE(seats[0].account, std::string("main"));
@@ -1396,11 +1523,11 @@ class AllotTests : public QObject {
         QCOMPARE(seats[1].account, std::string("work"));
         QCOMPARE(seats[1].since, std::int64_t(1000));
         // Seeing the same seat again records nothing; a switch records now.
-        SeatService(provider, store, clock).observe();
+        SeatService(provider, store, cache, clock).observe();
         QCOMPARE(store.seatChanges("fake").size(), std::size_t(2));
         provider.account.known = Accounts{
             {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "main", "main"};
-        SeatService(provider, store, clock).observe();
+        SeatService(provider, store, cache, clock).observe();
         const auto after = store.seatChanges("fake");
         QCOMPARE(after.size(), std::size_t(3));
         QCOMPARE(after[2].account, std::string("main"));
@@ -1413,9 +1540,10 @@ class AllotTests : public QObject {
         FakeProvider provider;
         FakeUsageStore store;
         const FakeClock clock(5000);
+        FakeFitCache cache;
         provider.account.known = Accounts{
             {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
-        SeatService(provider, store, clock).observe();
+        SeatService(provider, store, cache, clock).observe();
         const auto seats = store.seatChanges("fake");
         QCOMPARE(seats.size(), std::size_t(2));
         QCOMPARE(seats[0].account, std::string("main"));
@@ -1425,7 +1553,7 @@ class AllotTests : public QObject {
         // The primary seated all along is one row.
         FakeUsageStore plain;
         provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}}, "main", "main"};
-        SeatService(provider, plain, clock).observe();
+        SeatService(provider, plain, cache, clock).observe();
         QCOMPARE(plain.seatChanges("fake").size(), std::size_t(1));
     }
 
@@ -1434,7 +1562,8 @@ class AllotTests : public QObject {
         const FakeProvider provider;
         FakeUsageStore store;
         const FakeClock clock(5000);
-        SeatService(provider, store, clock).observe();
+        FakeFitCache cache;
+        SeatService(provider, store, cache, clock).observe();
         QVERIFY(store.seatChanges("fake").empty());
     }
 

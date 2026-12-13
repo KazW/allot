@@ -60,8 +60,14 @@ QString quoted(const QString &path) { return path.contains(' ') ? "'" + path + "
 
 // Each account keeps its own user-scope MCP servers in its .claude.json
 // (the primary one beside ~/.claude), so allot is registered once per account.
-QString stateFile(const Account &account, const std::string &primary) {
-    return account.id == primary ? ClaudePaths::state() : toQt(account.home) + "/.claude.json";
+// Whether the account's login is in the shared home, which Claude Code runs
+// with no configuration directory given and keeps ~/.claude.json for.
+bool inSharedHome(const Account &account) {
+    return QDir::cleanPath(toQt(account.home)) == QDir::cleanPath(ClaudePaths::seatedHome());
+}
+
+QString stateFile(const Account &account) {
+    return inSharedHome(account) ? ClaudePaths::seatedState() : toQt(account.home) + "/.claude.json";
 }
 
 QStringList accountsWithoutMcp() {
@@ -69,7 +75,7 @@ QStringList accountsWithoutMcp() {
     QStringList missing;
     const auto &accountList = accounts.all();
     for (const auto &account : accountList)
-        if (!readJson(stateFile(account, accounts.primary())).value("mcpServers").toObject().contains("allot"))
+        if (!readJson(stateFile(account)).value("mcpServers").toObject().contains("allot"))
             missing << toQt(account.id);
     return missing;
 }
@@ -181,7 +187,7 @@ bool setUp(const ClaudeSetup &claude, const QString &binary, bool replaceStatusL
         for (const QString &id : withoutMcp) {
             const Account account = accounts.get(toStd(id));
             if (!runClaude({"mcp", "add", "--scope", "user", "allot", "--", binary, "mcp"}, error,
-                           toStd(id) == accounts.primary() ? QString() : toQt(account.home)))
+                           inSharedHome(account) ? QString() : toQt(account.home)))
                 return false;
             done->append(
                 QStringLiteral("Registered the allot MCP server for every %1 session").arg(toQt(account.label)));
@@ -221,7 +227,7 @@ bool removeMcp(QString *error, QStringList *done) {
         if (missing.contains(toQt(account.id)))
             return true;
         if (!runClaude({"mcp", "remove", "--scope", "user", "allot"}, error,
-                       account.id == accounts.primary() ? QString() : toQt(account.home)))
+                       inSharedHome(account) ? QString() : toQt(account.home)))
             return false;
         done->append(QStringLiteral("Removed the allot MCP server from %1").arg(toQt(account.label)));
         return true;

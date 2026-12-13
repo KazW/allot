@@ -24,7 +24,9 @@ QString canonical(const QString &path) {
 QJsonObject profile(const QString &home, bool defaultHome) {
     QString path = home + "/.config.json";
     if (!QFileInfo::exists(path))
-        path = defaultHome ? ClaudePaths::state() : home + "/.claude.json";
+        path = home + "/.claude.json";
+    if (defaultHome)
+        path = home == ClaudePaths::seatedHome() ? ClaudePaths::seatedState() : ClaudePaths::state();
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
