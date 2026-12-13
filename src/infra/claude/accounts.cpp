@@ -23,10 +23,11 @@ QString canonical(const QString &path) {
 // .config.json inside the home.
 QJsonObject profile(const QString &home, bool defaultHome) {
     QString path = home + "/.config.json";
-    if (!QFileInfo::exists(path))
-        path = home + "/.claude.json";
-    if (defaultHome)
+    // A legacy profile inside the home wins; otherwise the state file of the login.
+    if (!QFileInfo::exists(path) && defaultHome)
         path = home == ClaudePaths::seatedHome() ? ClaudePaths::seatedState() : ClaudePaths::state();
+    else if (!QFileInfo::exists(path))
+        path = home + "/.claude.json";
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};

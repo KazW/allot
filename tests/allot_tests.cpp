@@ -1486,6 +1486,26 @@ class AllotTests : public QObject {
         QCOMPARE(known.get("main").plan, std::string("Ultra"));
     }
 
+    // A legacy profile inside the shared home still names the plan when there
+    // is no state file, rather than the registry's older label.
+    void aLegacyProfileInTheSharedHomeKeepsItsPlan() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("HOME", dir.filePath("home"));
+        qunsetenv("ALLOT_CLAUDE_DIR");
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        write(dir.filePath("home/.claude/.config.json"), R"({"oauthAccount":{"planDisplayName":"Pro"}})");
+        write(dir.filePath("accounts/claude.json"),
+              QJsonDocument(
+                  QJsonObject{
+                      {"accounts",
+                       QJsonArray{QJsonObject{
+                           {"id", "main"}, {"label", "Main"}, {"home", ""}, {"plan", "Max"}, {"primary", true}}}}})
+                  .toJson());
+        QCOMPARE(ClaudeAccounts().accounts().get("main").plan, std::string("Pro"));
+    }
+
     // The MCP registration lives in each login's own state file: the shared
     // home's is ~/.claude.json, and the parked primary's is inside its home.
     void mcpIsLookedForInTheStateFileOfEachLogin() {
