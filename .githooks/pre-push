@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# What CI would say, before it has to: lint, test, and the memory gate once it
+# exists. There is no way to skip it; fix what it reports.
+set -euo pipefail
+
+# Deleting a branch pushes nothing to check.
+deleting=1
+while read -r _ local_sha _; do
+  [[ $local_sha =~ ^0+$ ]] || deleting=0
+done
+((deleting)) && exit 0
+
+mise run lint
+mise run test
+if mise tasks info test:memory >/dev/null 2>&1; then
+  mise run test:memory
+fi

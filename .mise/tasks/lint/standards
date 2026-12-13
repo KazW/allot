@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#MISE description="Check commit messages are Conventional Commits and that rule changes carry the user's approval (--commit-msg FILE | --range A..B)"
+set -euo pipefail
+
+# Rules and gates are the user's to change. A commit that touches one needs a
+# `Standards-Approved: maintainer, <date>: <the change approved>` trailer. The check
+# can't know the approval is real; it makes skipping it a deliberate act that
+# shows in the log, and CI re-checks every commit of a pull request, so a
+# commit made without the hooks still fails.
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+# shellcheck source=.mise/lib/commits.bash
+source "$root/.mise/lib/commits.bash"
+
+conventional='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: [^[:space:]].*'
+
+# rules_of: the part of docs/code-standards.md that is rule rather than prose:
+# every table row, all of section 6 (the deviations) and section 9 (this rule).
+rules_of() { awk '/^## /{s=($0 ~ /^## (6|9)\./)} s||/^\|/'; }
+
+# gated_files: what in the change is a rule or a gate, one reason per line.
+gated_files() {
+  local f
+  while IFS= read -r f; do
+    case $f in
+      .clang-tidy | */.clang-tidy | .clang-format | */.clang-format | .qmllint.ini | */.qmllint.ini | .coderabbit.yaml | \
+        .mise/tasks/lint* | .mise/tasks/test/* | .mise/tasks/test-* | .mise/tasks/hooks/* | .mise/lib/* | .githooks/*)
+        echo "$f" ;;
+      docs/code-standards.md)
+        if ! diff -q <(old_blob "$f" | rules_of) <(new_blob "$f" | rules_of) >/dev/null; then
+          echo "$f (a deviation or a rule table)"
+        fi ;;
+    esac
+  done < <(changed_files)
+}
+
+check() {
+  local label="$1" message="$4" subject gated approval
+  subject="$(printf '%s\n' "$message" | head -n 1)"
+  # A merge's or an autosquash commit's subject is git's, not a release note.
+  if ((!${MERGE:-0})) && [[ ! $subject =~ $conventional && ! $subject =~ ^Revert\ \" ]]; then
+    {
+      echo "standards: $label: the subject is not a Conventional Commit."
+      echo "  Got:      $subject"
+      echo "  Expected: type(scope)?: description, type one of feat fix docs style refactor perf test build ci chore revert"
+      echo "  The type decides the release; see CONTRIBUTING.md."
+    } >&2
+    return 1
+  fi
+  gated="$(gated_files)"
+  [[ -n $gated ]] || return 0
+  approval="$(trailer_value "$message" Standards-Approved)"
+  if ((${#approval} < 10)); then
+    {
+      echo "standards: $label: refused. This change touches a rule or a gate:"
+      while IFS= read -r f; do echo "  $f"; done <<<"$gated"
+      echo "  Rule changes need the user's explicit approval. Ask for it, then add a trailer"
+      echo "  that dates the approval and names the change, in your own words (never quote the user):"
+      echo "    Standards-Approved: maintainer, <YYYY-MM-DD>: <the change approved>"
+      echo "  Never raise a limit, add a deviation or switch a check off to make a build pass."
+    } >&2
+    return 1
+  fi
+}
+
+run_check check "$@"

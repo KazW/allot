@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#MISE description="Check a chart change reaches both surfaces, the window and the bar widget, or says why not (--commit-msg FILE | --range A..B)"
+set -euo pipefail
+
+# The donut is drawn twice: src/ui/DonutChart.qml in the window and
+# omarchy-plugin/Panel.qml in the bar, over omarchy-plugin/Model.js, which the
+# window compiles in too. A change to one drawing and not the other leaves the
+# surfaces disagreeing, so it needs a `Surfaces: <reason>` trailer. Only these
+# files count, and a change to nothing but comments does not.
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+# shellcheck source=.mise/lib/commits.bash
+source "$root/.mise/lib/commits.bash"
+
+# real_change PATH: true if the change to PATH adds or removes more than blank
+# lines and // comments. (grep . rather than grep -q: it reads the whole diff, so
+# the pipe never breaks under pipefail.)
+real_change() {
+  changed_lines "$1" | sed -E 's/^[+-][[:space:]]*//' | grep -vE '^(//.*)?$' | grep . >/dev/null
+}
+
+check() {
+  local label="$1" message="$4" window=0 bar=0 f reason
+  while IFS= read -r f; do
+    case $f in
+      src/ui/DonutChart.qml) real_change "$f" && window=1 ;;
+      omarchy-plugin/Panel.qml) real_change "$f" && bar=1 ;;
+      omarchy-plugin/Model.js) real_change "$f" && { window=1; bar=1; } ;;
+    esac
+  done < <(changed_files)
+  ((window == bar)) && return 0
+  reason="$(trailer_value "$message" Surfaces)"
+  ((${#reason} >= 10)) && return 0
+  {
+    echo "surfaces: $label: refused. The chart changed on one surface only:"
+    if ((window)); then
+      echo "  changed: src/ui/DonutChart.qml (window); unchanged: omarchy-plugin/Panel.qml (bar)"
+    else
+      echo "  changed: omarchy-plugin/Panel.qml (bar); unchanged: src/ui/DonutChart.qml (window)"
+    fi
+    echo "  Change both, or add a trailer saying why the other stays as it is:"
+    echo "    Surfaces: <reason>"
+  } >&2
+  return 1
+}
+
+run_check check "$@"

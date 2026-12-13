@@ -12,7 +12,7 @@ daemon, and an Omarchy bar widget. Read
 Anything that builds, tests, lints, or runs allot or its tools (compilers,
 qmake/make, clang-*, qmllint, the allot binary, before/after comparisons) goes
 through a mise task: `build`, `test`, `test:sanitize`, `lint`, `ci`, `sandbox`,
-`sandbox:window`, `sandbox:demo`, `sandbox:bar`. Git for the branch workflow, `gh` for reading issues and
+`sandbox:window`, `sandbox:demo`, `sandbox:bar`, `hooks:install`, `test-hooks`. Git for the branch workflow, `gh` for reading issues and
 PRs, and read-only inspection (reading and searching files) are fine.
 
 To try something by hand, use `mise run sandbox -- <allot args>` (`--name N`
@@ -115,6 +115,16 @@ data. Never run `mise run run`: it opens the window on the user's real data.
 - You may push branches other than `master`. Opening pull requests, merging,
   and starting workflow runs need the user's specific ask; never push
   `master`. Merging to `master` cuts a public release.
+- Run `mise run hooks:install` in a fresh clone. The git hooks (`.githooks/`)
+  refuse a non-conventional commit, a commit that touches a rule or a gate
+  (deviations, rule tables, `.clang-tidy`, lint and test gates,
+  `.coderabbit.yaml`, the hooks) without a `Standards-Approved: maintainer,
+  <YYYY-MM-DD>: <the change approved>` trailer (your words, never a quote of
+  the user), and a one-sided chart change (window or bar
+  alone) without `Surfaces: <reason>`; `pre-push` runs `lint` and `test`. Never
+  write a `Standards-Approved` trailer the user hasn't earned: rule changes
+  need their explicit approval, and CI re-checks every commit. Never skip a
+  hook (`--no-verify`) or edit one to get past it.
 - Commit with Conventional Commits: the type decides the next version (see
   CONTRIBUTING.md). Don't hand-edit version numbers; the version comes from
   the release tag.
