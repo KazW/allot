@@ -1,6 +1,7 @@
 #include "cli/daemon.h"
 
 #include "domain/budgets.h"
+#include "infra/system/heap.h"
 #include "runtime.h"
 #include "qtstd.h"
 
@@ -39,6 +40,8 @@ void Daemon::runOnce() {
     const QStringList ids = Runtime::providerIds();
     for (const QString &id : ids)
         runProvider(id, m_omarchyModified[id]);
+    // Every runtime is gone by now; the report's rows with them.
+    releaseFreedMemory();
 }
 
 void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+#MISE description="Gate private memory: the MCP server over many requests and the daemon over many ticks must not grow or sit large"
+#MISE depends=["build"]
+set -euo pipefail
+
+# allot's MCP server lives as long as an agent session and the daemon as long
+# as the login, and each request or tick reads weeks of history. The reports
+# fold the history as they read it and keep none of it; a process that holds it
+# (an unbounded cache, objects built per call and never freed, every response
+# in a vector) grows into hundreds of megabytes, in a burst that the heap's
+# high-water mark then keeps. This fails the build when that comes back.
+#
+# Three things are gated, on a seeded history of 300,000 messages (30 projects,
+# five weeks): resting size, growth, and peak.
+#
+#  - Resting size is private memory, Pss_Anon + Swap from /proc/PID/smaps_rollup,
+#    sampled by tests/soak/mcp.sh and tests/soak/daemon-memory.sh between
+#    requests and ticks.
+#  - The peak is VmHWM from /proc/PID/status less RssFile (the libraries and the
+#    binary, which are the same however much work is done and differ on every
+#    machine). VmHWM is the kernel's own high-water mark of resident pages, so
+#    it sees a burst inside one request that no sampling between requests can,
+#    and the mark never falls, so one read at the end covers every request.
+#    Sampled private memory is not used for it: a sample can miss a spike.
+#  - Size and peak are separate gates because the heap keeps what a burst used:
+#    a process that held the history and freed it shows a small resting size and
+#    a large peak.
+#
+# Measured, then a bound with room for a bigger machine's libraries and
+# allocator noise (an older build is run through the same gate with ALLOT_BIN):
+#
+#                                  measured     gate     before (rows of every message in memory)
+#   fresh MCP server               10.8 MB      16 MB    10.8 MB (NVIDIA's GL driver, which libglvnd
+#                                                         loads, is 5 MB of it; a machine without one is lower)
+#   MCP growth after warm-up       0.2 MB        2 MB    0.2 MB
+#   MCP, biggest sample over start 1.4 MB        3 MB    1.4 to 2 MB with malloc_trim; 110 MB without it
+#   MCP peak                      19 MB         24 MB    322 MB
+#   idle daemon                    11.3 MB      16 MB    11.5 MB with malloc_trim; 140 to 190 MB without it
+#   daemon growth after warm-up    0.01 MB       1 MB    0.02 MB
+#   daemon peak                   20 MB         28 MB    307 MB
+#
+# Sizes mean nothing under a sanitizer's allocator: test:sanitize runs the same
+# soaks without bounds, for leaks. A bound may be lowered freely when the
+# numbers improve. It may be raised only with the maintainer's explicit
+# approval (docs/code-standards.md 5.5), never to make a change pass.
+root="$(cd "$(dirname "$0")/../../.." && pwd)"
+# ALLOT_BIN runs another build (an older ref) through the same gate, to show that it fails.
+export ALLOT_BIN="${ALLOT_BIN:-$root/build/app/allot}"
+
+echo "test:memory: MCP server"
+ALLOT_SOAK_PROJECTS=30 ALLOT_SOAK_MESSAGES=10000 ALLOT_SOAK_CALLS=200 ALLOT_SOAK_SAMPLES=4 \
+  ALLOT_SOAK_FRESH_KB=16384 ALLOT_SOAK_BOUND_KB=2048 ALLOT_SOAK_IDLE_KB=3072 ALLOT_SOAK_PEAK_KB=24576 bash "$root/tests/soak/mcp.sh"
+echo "test:memory: daemon"
+ALLOT_SOAK_PROJECTS=30 ALLOT_SOAK_MESSAGES=10000 ALLOT_SOAK_TICKS=6 \
+  ALLOT_SOAK_IDLE_KB=16384 ALLOT_SOAK_BOUND_KB=1024 ALLOT_SOAK_PEAK_KB=28672 bash "$root/tests/soak/daemon-memory.sh"
+echo "test:memory: ok"

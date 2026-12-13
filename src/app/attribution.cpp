@@ -52,6 +52,7 @@ void Attribution::learnSession(const std::string &session, const std::vector<Ses
     const bool elsewhere =
         std::any_of(spans.cbegin(), spans.cend(), [](const SessionSpan &other) { return !other.seatedHome; });
     m_inSeatedHome.insert_or_assign(session, elsewhere ? shared : std::numeric_limits<std::int64_t>::min());
+    ALLOT_EXPECT(m_inSeatedHome.count(session) == 1);
     // A session that began in the shared home and later ran in another home
     // (resumed under a pinned account) belongs to that home's account from
     // then on, as the seat no longer says where it ran.

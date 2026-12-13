@@ -23,10 +23,11 @@ struct ReportRequest {
 };
 
 // The steps of one window of one account are fitted from these: the
-// readings, and the samples of cost behind them.
+// readings, and what the responses cost between the moments the steps began
+// and ended.
 struct CalibrationData {
     std::vector<Reading> readings;
-    std::vector<Sample> samples;
+    Calibration::Usage usage;
 };
 
 // Builds the reports: each project's share of the plan.

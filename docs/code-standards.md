@@ -348,10 +348,33 @@ whose preconditions are plainly unstated.
 
 ### 5.5 Dynamic checking
 
-`mise run test:sanitize` runs the tests and a daemon soak under ASan and UBSan
-and is part of CI. TSan for the daemon's threads is a later step. These cover
+`mise run test:sanitize` runs the tests and daemon and MCP server soaks under
+ASan and UBSan and is part of CI. TSan for the daemon's threads is a later step. These cover
 the part of CERT and Power of Ten (bounds, lifetime, overflow) that no static
 check proves.
+
+`mise run test:memory` gates the memory of the MCP server and the daemon and
+is part of CI. The MCP server lives as long as an agent session and the daemon
+as long as the login, and each request or tick reads weeks of history. The
+gate seeds a history of at least 290,000 messages and runs both over it. It
+fails if a fresh process is bigger than its ceiling, if its resting size
+(private memory, Pss_Anon plus Swap, sampled between requests and ticks) is
+more than a bound over its start, if that grows after warm-up, or if its peak
+is over a bound. The peak is the kernel's high-water mark of resident pages
+(`VmHWM`) less the file-backed ones (`RssFile`): a burst inside one request is
+invisible to sampling, and a freed heap is not a returned one, so a process
+that read the history and gave it back sits small and has a large peak. The
+bounds and what they were measured at are in the task's header
+(`.mise/tasks/test/memory`); an older build runs through the same gate with
+`ALLOT_BIN`, to show that it fails. A bound may be lowered freely when the
+numbers improve. It may be raised only with the maintainer's explicit
+approval, never to make a change pass. `mise run measure:mcp` prints the
+curve. A change that makes a long-lived process keep what a request or tick
+built (a cache with no bound or eviction, a per-call object that is never
+freed, an ever-growing list or log, a vector of messages) is a defect even if
+the gate still passes on its data: review for it (C3, D1), and call
+`releaseFreedMemory()` (`src/infra/system/heap.h`) when a long-lived loop
+finishes a unit of work.
 
 ### 5.6 `lint:core`
 
@@ -483,10 +506,15 @@ a deviation that stops being needed is deleted.
 
 **D1. Dynamic allocation after initialisation.**
 Rule: Power of Ten R3, JSF AV 206, MISRA's dynamic-memory rules. Scope: core.
-Reason: a desktop daemon reads logs of unbounded size, so its containers can't
-be sized at start-up. Risk control: no `new`/`delete`/smart pointers; owning
-containers are standard containers that `reserve` up front; no allocation
-inside a per-sample loop; ASan and the daemon soak watch for growth.
+Reason: the number of projects, models, accounts and windows is not known at
+start-up, so the containers that hold them can't be sized then. Risk control:
+the core allocates after initialisation only in proportion to the number of
+projects, models, accounts and windows, never to the length of the history;
+nothing holds per-message data (a report folds each message as the reader hands
+it over, `UsageReader::forEachMessage`); no `new`/`delete`/smart pointers;
+owning containers are standard containers; the memory gate (`mise run
+test:memory`: resting size and peak, over at least 290,000 messages) enforces
+it, and ASan and the daemon soak watch for growth.
 
 **D2. The `ALLOT_EXPECT` macro.**
 Rule: P10 R8, MISRA's function-like-macro rule. Scope: `src/domain/contract.h`

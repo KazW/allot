@@ -27,7 +27,7 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     [[nodiscard]] const QString &error() const { return m_error; }
     QSqlDatabase &db() { return m_db; }
 
-    [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override;
+    void nextMessages(const std::string &provider, MessageCursor &cursor, std::vector<Message> &page) const override;
     [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string &provider) const override;
     [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const override;
     [[nodiscard]] std::int64_t firstMessageAt(const std::string &provider) const override;
