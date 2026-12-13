@@ -1249,10 +1249,10 @@ class AllotTests : public QObject {
         env.set("ALLOT_CLAUDE_DIR", dir.filePath("shared"));
         const QString workHome = dir.filePath("work");
         const auto registry = [&](const QJsonObject &extra) {
-            QJsonObject o{{"active", "work"},
-                          {"accounts",
-                           QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
-                                      QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}};
+            QJsonObject o{
+                {"active", "work"},
+                {"accounts", QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                        QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}};
             for (auto it = extra.begin(); it != extra.end(); ++it)
                 o.insert(it.key(), it.value());
             write(dir.filePath("accounts/claude.json"), QJsonDocument(o).toJson());
@@ -1292,15 +1292,15 @@ class AllotTests : public QObject {
         qunsetenv("CLAUDE_CONFIG_DIR");
         qunsetenv("OMARCHY_AGENT_CLAUDE_HOME");
         const QString workHome = dir.filePath("work");
-        write(dir.filePath("accounts/claude.json"),
-              QJsonDocument(QJsonObject{
-                                {"active", "work"},
-                                {"seated", "work"},
-                                {"accounts",
-                                 QJsonArray{
-                                     QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
-                                     QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
-                  .toJson());
+        write(
+            dir.filePath("accounts/claude.json"),
+            QJsonDocument(
+                QJsonObject{{"active", "work"},
+                            {"seated", "work"},
+                            {"accounts",
+                             QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                        QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
+                .toJson());
         const ClaudeAccounts claude;
         QCOMPARE(claude.currentAccount(), std::string("work"));
         qputenv("OMARCHY_AGENT_CLAUDE_HOME", "");
@@ -1322,14 +1322,14 @@ class AllotTests : public QObject {
         env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
         env.set("ALLOT_CLAUDE_DIR", dir.filePath("shared"));
         const QString workHome = dir.filePath("work");
-        write(dir.filePath("accounts/claude.json"),
-              QJsonDocument(QJsonObject{
-                                {"seated", "work"},
-                                {"accounts",
-                                 QJsonArray{
-                                     QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
-                                     QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
-                  .toJson());
+        write(
+            dir.filePath("accounts/claude.json"),
+            QJsonDocument(
+                QJsonObject{{"seated", "work"},
+                            {"accounts",
+                             QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                        QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
+                .toJson());
         QDir().mkpath(dir.filePath("shared/session-env/s1"));
         QDir().mkpath(dir.filePath("accounts/claude/.primary/session-env/s2"));
         const ClaudeAccounts claude;
@@ -1350,8 +1350,8 @@ class AllotTests : public QObject {
         FakeProvider provider;
         FakeUsageStore store;
         const FakeClock clock(5000);
-        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
-                                          "work", "work"};
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
         provider.account.parkedAt = 1000;
         SeatService(provider, store, clock).observe();
         const auto seats = store.seatChanges("fake");
@@ -1363,8 +1363,8 @@ class AllotTests : public QObject {
         // Seeing the same seat again records nothing; a switch records now.
         SeatService(provider, store, clock).observe();
         QCOMPARE(store.seatChanges("fake").size(), std::size_t(2));
-        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
-                                          "main", "main"};
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "main", "main"};
         SeatService(provider, store, clock).observe();
         const auto after = store.seatChanges("fake");
         QCOMPARE(after.size(), std::size_t(3));
@@ -1378,8 +1378,8 @@ class AllotTests : public QObject {
         FakeProvider provider;
         FakeUsageStore store;
         const FakeClock clock(5000);
-        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
-                                          "work", "work"};
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
         SeatService(provider, store, clock).observe();
         const auto seats = store.seatChanges("fake");
         QCOMPARE(seats.size(), std::size_t(2));
@@ -1409,8 +1409,8 @@ class AllotTests : public QObject {
     void seatedHomeSessionsFollowTheSeatAcrossASwitch() {
         FakeProvider provider;
         FakeUsageStore store;
-        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
-                                          "work", "work"};
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
         provider.account.spans["shared"] = {{100, "work", true}};
         provider.account.spans["legacy"] = {{100, "work", false}};
         // Rows recorded under seating all said the account seated at the time of writing.

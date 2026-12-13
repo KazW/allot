@@ -48,8 +48,8 @@ void Attribution::learnSpans(const AccountSource &accounts, const UsageReader &r
                 continue;
             }
             // From its first moment when no other home ever held the session.
-            const bool elsewhere = std::any_of(spans.cbegin(), spans.cend(),
-                                                [](const SessionSpan &other) { return !other.seatedHome; });
+            const bool elsewhere =
+                std::any_of(spans.cbegin(), spans.cend(), [](const SessionSpan &other) { return !other.seatedHome; });
             const std::int64_t from = elsewhere ? span.since : std::numeric_limits<std::int64_t>::min();
             const auto known = m_inSeatedHome.find(session);
             if (known == m_inSeatedHome.end() || from < known->second)
