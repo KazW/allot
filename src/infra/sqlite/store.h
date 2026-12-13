@@ -34,9 +34,11 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query) const override;
     [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
+    [[nodiscard]] std::vector<SeatChange> seatChanges(const std::string &provider) const override;
     bool insertReading(const Reading &reading) override;
     bool writeReading(const Reading &reading, bool *failed);
     void recordSession(const SessionAccount &session) override;
+    void recordSeat(const SeatChange &change) override;
 
     [[nodiscard]] CachedFit load(const std::string &provider, const std::string &account,
                                  const std::string &window) const override;

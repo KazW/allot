@@ -23,6 +23,14 @@ struct SessionAccount {
     std::string provider;
 };
 
+// An account was seated (its login put in the shared home that every session
+// starts in) from a moment on.
+struct SeatChange {
+    std::int64_t since = 0;  // ms since epoch
+    std::string account;
+    std::string provider;
+};
+
 // Which readings to load: the ones of a window since a time, narrowed by the
 // optional fields.
 struct ReadingQuery {
@@ -57,6 +65,8 @@ class UsageReader {
     // the one given.
     [[nodiscard]] virtual std::optional<Reading> latestReading(const Reading &series) const = 0;
     [[nodiscard]] virtual std::vector<SessionAccount> sessionAccounts(const std::string &provider) const = 0;
+    // Who was seated since when, oldest first.
+    [[nodiscard]] virtual std::vector<SeatChange> seatChanges(const std::string &provider) const = 0;
 };
 
 // The write side: what the status line, the hook and the importers record.
@@ -71,6 +81,7 @@ class UsageWriter {
     // True when the reading was new.
     [[nodiscard]] virtual bool insertReading(const Reading &reading) = 0;
     virtual void recordSession(const SessionAccount &session) = 0;
+    virtual void recordSeat(const SeatChange &change) = 0;
 };
 
 // Both sides, for code that reads and records.

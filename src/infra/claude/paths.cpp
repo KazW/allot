@@ -1,6 +1,7 @@
 #include "infra/claude/paths.h"
 
 #include <QDir>
+#include <QFileInfo>
 
 namespace {
 QString env(const char *name) { return qEnvironmentVariable(name); }
@@ -19,6 +20,14 @@ QString dir() {
         return env("CLAUDE_CONFIG_DIR");
     return QDir::homePath() + "/.claude";
 }
+
+QString seatedHome() {
+    if (!env("ALLOT_CLAUDE_DIR").isEmpty())
+        return env("ALLOT_CLAUDE_DIR");
+    return QDir::homePath() + "/.claude";
+}
+
+QString parkedPrimaryHome() { return QFileInfo(omarchyAccounts()).path() + "/claude/.primary"; }
 
 QString projects() { return dir() + "/projects"; }
 QString settings() { return dir() + "/settings.json"; }

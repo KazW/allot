@@ -56,6 +56,7 @@ class FakeUsageStore : public UsageStore {
     QVector<Message> responses;
     QVector<Reading> stored;
     QVector<SessionAccount> sessions;
+    std::vector<SeatChange> seats;
 
     [[nodiscard]] std::vector<Message> messages(const std::string & /*provider*/, std::int64_t since) const override {
         std::vector<Message> found;
@@ -126,6 +127,23 @@ class FakeUsageStore : public UsageStore {
             if (s.provider == provider)
                 found.push_back(s);
         return found;
+    }
+
+    [[nodiscard]] std::vector<SeatChange> seatChanges(const std::string &provider) const override {
+        std::vector<SeatChange> found;
+        for (const SeatChange &s : seats)
+            if (s.provider == provider)
+                found.push_back(s);
+        std::sort(found.begin(), found.end(),
+                  [](const SeatChange &a, const SeatChange &b) { return a.since < b.since; });
+        return found;
+    }
+
+    void recordSeat(const SeatChange &change) override {
+        for (const SeatChange &s : std::as_const(seats))
+            if (s.provider == change.provider && s.since == change.since)
+                return;
+        seats.push_back(change);
     }
 
     bool insertReading(const Reading &reading) override {
@@ -280,10 +298,12 @@ class FakeAccounts : public AccountSource {
     QString current = "main";
     QString commandLine = "main";
     QHash<QString, QVector<SessionSpan>> spans;
+    std::int64_t parkedAt = 0;
 
     [[nodiscard]] Accounts accounts() const override { return known; }
     [[nodiscard]] std::string currentAccount() const override { return toStd(current); }
     [[nodiscard]] std::string commandLineAccount() const override { return toStd(commandLine); }
+    [[nodiscard]] std::int64_t primaryParkedAt() const override { return parkedAt; }
     [[nodiscard]] std::map<std::string, std::vector<SessionSpan>> sessionSpans() const override {
         std::map<std::string, std::vector<SessionSpan>> found;
         for (auto it = spans.begin(); it != spans.end(); ++it)

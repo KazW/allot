@@ -3,6 +3,7 @@
 #include "infra/claude/paths.h"
 #include "qtstd.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -60,40 +61,71 @@ QString ClaudeAccounts::planName(const QJsonObject &account, const QString &fall
     return renamed(fallback);
 }
 
+namespace {
+// Where an account's login is. Omarchy 4.6 and later seat one account's
+// login in the home every session starts in and keep the others where they
+// were (the primary's in a home of its own); before that, the primary's was
+// always there.
+QString loginHome(const Account &account, bool seating, const std::string &seated) {
+    if (!seating)
+        return account.home.empty() ? ClaudePaths::seatedHome() : toQt(account.home);
+    if (account.id == seated)
+        return ClaudePaths::seatedHome();
+    if (account.primary)
+        return ClaudePaths::parkedPrimaryHome();
+    return account.home.empty() ? ClaudePaths::seatedHome() : toQt(account.home);
+}
+
+std::vector<Account> readAccounts(const QJsonArray &entries) {
+    std::vector<Account> list;
+    for (const auto &value : entries) {
+        const QJsonObject o = value.toObject();
+        Account account{toStd(o.value("id").toString()), toStd(o.value("label").toString()),
+                        toStd(o.value("home").toString()), toStd(o.value("plan").toString()),
+                        o.value("primary").toBool()};
+        if (!account.id.empty())
+            list.push_back(account);
+    }
+    return list;
+}
+}
+
 Accounts ClaudeAccounts::accounts() const {
     std::vector<Account> list;
     QString active;
+    bool seating = false;
+    QString seatedKey;
     QFile file(ClaudePaths::omarchyAccounts());
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject registry = QJsonDocument::fromJson(file.readAll()).object();
         active = registry.value("active").toString();
-        const auto valueList = registry.value("accounts").toArray();
-        for (const auto &value : valueList) {
-            const QJsonObject o = value.toObject();
-            Account account{toStd(o.value("id").toString()), toStd(o.value("label").toString()),
-                            toStd(o.value("home").toString()), toStd(o.value("plan").toString()),
-                            o.value("primary").toBool()};
-            if (account.id.empty())
-                continue;
-            // The primary account keeps the login where the CLI put it.
-            const bool defaultHome = account.home.empty();
-            if (defaultHome)
-                account.home = toStd(QDir::homePath() + "/.claude");
-            // The registry's plan is from when the account was added, so it
-            // misses upgrades; Claude Code keeps its profile current.
-            account.plan = toStd(planName(profile(toQt(account.home), defaultHome), toQt(account.plan)));
-            list.push_back(account);
-        }
+        list = readAccounts(registry.value("accounts").toArray());
+        // A registry without the key is from before accounts were seated: the
+        // home every session starts in is the primary's.
+        seating = registry.contains("seated");
+        seatedKey = registry.value("seated").toString();
+    }
+    // A key naming no account seats the primary, as Omarchy reads it.
+    const std::string seated = seating ? Accounts(list, {}, toStd(seatedKey)).seated() : std::string();
+    for (Account &account : list) {
+        const QString home = loginHome(account, seating, seated);
+        // The login in the shared home keeps its profile in ~/.claude.json.
+        const bool defaultHome = home == ClaudePaths::seatedHome();
+        account.home = toStd(home);
+        // The registry's plan is from when the account was added, so it
+        // misses upgrades; Claude Code keeps its profile current.
+        account.plan = toStd(planName(profile(home, defaultHome), toQt(account.plan)));
     }
     if (list.empty())
         list.push_back(
             {"main", "Main", toStd(ClaudePaths::dir()), toStd(planName(profile(ClaudePaths::dir(), true))), true});
-    return {list, toStd(active)};
+    return {list, toStd(active), seated};
 }
 
 std::string ClaudeAccounts::forHome(const Accounts &accounts, const QString &home) {
+    // An empty home is the one every session starts in, which holds the seated login.
     if (home.isEmpty())
-        return accounts.primary();
+        return accounts.seated();
     const QString wanted = canonical(home);
     const auto &all = accounts.all();
     const auto found = std::find_if(all.cbegin(), all.cend(), [&wanted](const Account &account) {
@@ -111,7 +143,7 @@ std::string ClaudeAccounts::currentAccount() const {
                 return id;
         }
     }
-    return known.primary();
+    return known.seated();
 }
 
 std::string ClaudeAccounts::commandLineAccount() const {
@@ -122,19 +154,30 @@ std::string ClaudeAccounts::commandLineAccount() const {
 
 std::map<std::string, std::vector<SessionSpan>> ClaudeAccounts::sessionSpans() const {
     std::map<std::string, std::vector<SessionSpan>> spans;
-    const auto all = accounts().all();
+    const Accounts known = accounts();
+    const auto all = known.all();
     for (const auto &account : all) {
+        const bool seatedHome = known.seating() && account.id == known.seated();
         const QDir dir(toQt(account.home) + "/session-env");
         const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QFileInfo &entry : entries) {
             QDateTime born = entry.birthTime();
             if (!born.isValid())
                 born = entry.lastModified();
-            spans[toStd(entry.fileName())].push_back({born.toMSecsSinceEpoch(), account.id});
+            spans[toStd(entry.fileName())].push_back({born.toMSecsSinceEpoch(), account.id, seatedHome});
         }
     }
     for (auto &entry : spans)
         std::sort(entry.second.begin(), entry.second.end(),
                   [](const SessionSpan &a, const SessionSpan &b) { return a.since < b.since; });
     return spans;
+}
+
+std::int64_t ClaudeAccounts::primaryParkedAt() const {
+    // The folder is made the first time the primary's login moves out.
+    const QFileInfo parked(ClaudePaths::parkedPrimaryHome());
+    if (!parked.isDir())
+        return 0;
+    const QDateTime born = parked.birthTime().isValid() ? parked.birthTime() : parked.lastModified();
+    return born.toMSecsSinceEpoch();
 }

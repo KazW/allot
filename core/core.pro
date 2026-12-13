@@ -53,6 +53,7 @@ HEADERS += \
     $$PWD/../src/app/budgethistory.h \
     $$PWD/../src/app/sessionservice.h \
     $$PWD/../src/app/syncservice.h \
+    $$PWD/../src/app/seatservice.h \
     $$PWD/../src/app/projectnames.h \
     $$PWD/../src/app/notificationservice.h \
     $$PWD/../src/domain/notifier.h \
@@ -86,6 +87,7 @@ SOURCES += \
     $$PWD/../src/app/budgethistory.cpp \
     $$PWD/../src/app/sessionservice.cpp \
     $$PWD/../src/app/syncservice.cpp \
+    $$PWD/../src/app/seatservice.cpp \
     $$PWD/../src/app/projectnames.cpp \
     $$PWD/../src/app/notificationservice.cpp \
     $$PWD/../src/domain/integration.cpp

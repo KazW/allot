@@ -16,3 +16,9 @@ std::string Accounts::primary() const {
         return found->id;
     return m_accounts.empty() ? std::string("main") : m_accounts.front().id;
 }
+
+std::string Accounts::seated() const {
+    const bool known = std::any_of(m_accounts.cbegin(), m_accounts.cend(),
+                                   [this](const Account &account) { return account.id == m_seated; });
+    return known ? m_seated : primary();
+}

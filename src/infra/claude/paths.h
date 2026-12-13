@@ -10,6 +10,13 @@ namespace ClaudePaths {
 QString dir();
 // Where transcripts live: <dir>/projects.
 QString projects();
+// The home every Claude session starts in, which holds the login of the
+// account seated there: ALLOT_CLAUDE_DIR, else ~/.claude. Unlike dir(), it
+// ignores CLAUDE_CONFIG_DIR, which a session pins to its own account's home.
+QString seatedHome();
+// Where the primary account's login waits while another account is seated,
+// beside the registry, as Omarchy's switcher keeps it.
+QString parkedPrimaryHome();
 // Claude Code's settings file, where the hook and status line are registered.
 QString settings();
 // Claude Code's user-scope state file, where `claude mcp add -s user` writes.

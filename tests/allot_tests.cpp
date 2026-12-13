@@ -26,6 +26,7 @@
 #include "infra/time.h"
 #include "setuptext.h"
 #include "app/reportservice.h"
+#include "app/seatservice.h"
 #include "app/sessionservice.h"
 #include "app/syncservice.h"
 #include "app/weekservice.h"
@@ -1237,6 +1238,208 @@ class AllotTests : public QObject {
         QCOMPARE(attribution.account("other", hit - Hour), QString("main"));
         qunsetenv("ALLOT_ACCOUNTS");
         qunsetenv("ALLOT_OMARCHY_USAGE");
+    }
+
+    // Omarchy's switcher seats one account's login in the home every session
+    // starts in; the registry says which, and the others wait elsewhere.
+    void seatedAccountOwnsTheSharedHome() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        env.set("ALLOT_CLAUDE_DIR", dir.filePath("shared"));
+        const QString workHome = dir.filePath("work");
+        const auto registry = [&](const QJsonObject &extra) {
+            QJsonObject o{{"active", "work"},
+                          {"accounts",
+                           QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                      QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}};
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                o.insert(it.key(), it.value());
+            write(dir.filePath("accounts/claude.json"), QJsonDocument(o).toJson());
+        };
+        const ClaudeAccounts claude;
+        registry({{"seated", "work"}});
+        Accounts known = claude.accounts();
+        QVERIFY(known.seating());
+        QCOMPARE(known.seated(), std::string("work"));
+        QCOMPARE(known.get("work").home, toStd(dir.filePath("shared")));
+        QCOMPARE(known.get("main").home, toStd(dir.filePath("accounts/claude/.primary")));
+        // The primary seated: it is home, and the other has its own.
+        registry({{"seated", "main"}});
+        known = claude.accounts();
+        QCOMPARE(known.seated(), std::string("main"));
+        QCOMPARE(known.get("main").home, toStd(dir.filePath("shared")));
+        QCOMPARE(known.get("work").home, toStd(workHome));
+        // A key naming no account seats the primary, as Omarchy reads it.
+        registry({{"seated", "gone"}});
+        QCOMPARE(claude.accounts().seated(), std::string("main"));
+        // An older registry has no key: the shared home is the primary's.
+        registry({});
+        known = claude.accounts();
+        QVERIFY(!known.seating());
+        QCOMPARE(known.seated(), std::string("main"));
+        QCOMPARE(known.get("main").home, toStd(dir.filePath("shared")));
+        QCOMPARE(known.get("work").home, toStd(workHome));
+    }
+
+    // A session with no pin, or one pinned to the shared home (an empty
+    // OMARCHY_AGENT_CLAUDE_HOME), runs as whoever is seated.
+    void anEmptyPinIsTheSeatedAccount() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        env.set("ALLOT_CLAUDE_DIR", dir.filePath("shared"));
+        qunsetenv("CLAUDE_CONFIG_DIR");
+        qunsetenv("OMARCHY_AGENT_CLAUDE_HOME");
+        const QString workHome = dir.filePath("work");
+        write(dir.filePath("accounts/claude.json"),
+              QJsonDocument(QJsonObject{
+                                {"active", "work"},
+                                {"seated", "work"},
+                                {"accounts",
+                                 QJsonArray{
+                                     QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                     QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
+                  .toJson());
+        const ClaudeAccounts claude;
+        QCOMPARE(claude.currentAccount(), std::string("work"));
+        qputenv("OMARCHY_AGENT_CLAUDE_HOME", "");
+        QCOMPARE(claude.currentAccount(), std::string("work"));
+        // A session pinned to the parked primary's home is the primary.
+        env.set("OMARCHY_AGENT_CLAUDE_HOME", dir.filePath("accounts/claude/.primary"));
+        QCOMPARE(claude.currentAccount(), std::string("main"));
+        qunsetenv("OMARCHY_AGENT_CLAUDE_HOME");
+        env.set("CLAUDE_CONFIG_DIR", dir.filePath("shared"));
+        QCOMPARE(claude.currentAccount(), std::string("work"));
+    }
+
+    // Folders in the seated home are flagged, since they belong to whoever
+    // was seated; others are the account whose home holds them. The primary's
+    // parked home dates from when its login first moved out.
+    void flagsSessionFoldersOfTheSeatedHomeAndDatesThePark() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        env.set("ALLOT_CLAUDE_DIR", dir.filePath("shared"));
+        const QString workHome = dir.filePath("work");
+        write(dir.filePath("accounts/claude.json"),
+              QJsonDocument(QJsonObject{
+                                {"seated", "work"},
+                                {"accounts",
+                                 QJsonArray{
+                                     QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                     QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
+                  .toJson());
+        QDir().mkpath(dir.filePath("shared/session-env/s1"));
+        QDir().mkpath(dir.filePath("accounts/claude/.primary/session-env/s2"));
+        const ClaudeAccounts claude;
+        QVERIFY(claude.primaryParkedAt() > 0);
+        const auto spans = claude.sessionSpans();
+        QCOMPARE(spans.at("s1").size(), std::size_t(1));
+        QCOMPARE(spans.at("s1").front().account, std::string("work"));
+        QVERIFY(spans.at("s1").front().seatedHome);
+        QCOMPARE(spans.at("s2").front().account, std::string("main"));
+        QVERIFY(!spans.at("s2").front().seatedHome);
+        QDir(dir.filePath("accounts/claude")).removeRecursively();
+        QCOMPARE(claude.primaryParkedAt(), std::int64_t(0));
+    }
+
+    // With no history, the primary sat in the shared home from the start
+    // until its login was first moved out, then the account seated now.
+    void seatHistoryStartsFromWhenThePrimaryWasParked() {
+        FakeProvider provider;
+        FakeUsageStore store;
+        const FakeClock clock(5000);
+        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
+                                          "work", "work"};
+        provider.account.parkedAt = 1000;
+        SeatService(provider, store, clock).observe();
+        const auto seats = store.seatChanges("fake");
+        QCOMPARE(seats.size(), std::size_t(2));
+        QCOMPARE(seats[0].account, std::string("main"));
+        QCOMPARE(seats[0].since, std::int64_t(0));
+        QCOMPARE(seats[1].account, std::string("work"));
+        QCOMPARE(seats[1].since, std::int64_t(1000));
+        // Seeing the same seat again records nothing; a switch records now.
+        SeatService(provider, store, clock).observe();
+        QCOMPARE(store.seatChanges("fake").size(), std::size_t(2));
+        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
+                                          "main", "main"};
+        SeatService(provider, store, clock).observe();
+        const auto after = store.seatChanges("fake");
+        QCOMPARE(after.size(), std::size_t(3));
+        QCOMPARE(after[2].account, std::string("main"));
+        QCOMPARE(after[2].since, std::int64_t(5000));
+    }
+
+    // Without a parked primary there is nothing to date the first switch
+    // by: the primary was always seated, and a different seat is now's.
+    void seatHistoryWithoutAParkedPrimaryAssumesItAlwaysSat() {
+        FakeProvider provider;
+        FakeUsageStore store;
+        const FakeClock clock(5000);
+        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
+                                          "work", "work"};
+        SeatService(provider, store, clock).observe();
+        const auto seats = store.seatChanges("fake");
+        QCOMPARE(seats.size(), std::size_t(2));
+        QCOMPARE(seats[0].account, std::string("main"));
+        QCOMPARE(seats[0].since, std::int64_t(0));
+        QCOMPARE(seats[1].account, std::string("work"));
+        QCOMPARE(seats[1].since, std::int64_t(5000));
+        // The primary seated all along is one row.
+        FakeUsageStore plain;
+        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}}, "main", "main"};
+        SeatService(provider, plain, clock).observe();
+        QCOMPARE(plain.seatChanges("fake").size(), std::size_t(1));
+    }
+
+    // A switcher that doesn't seat leaves no history to keep.
+    void seatHistoryIsLeftEmptyWithoutSeating() {
+        FakeProvider provider;
+        FakeUsageStore store;
+        const FakeClock clock(5000);
+        SeatService(provider, store, clock).observe();
+        QVERIFY(store.seatChanges("fake").empty());
+    }
+
+    // A response from a session in the seated home belongs to the account
+    // seated when it was made, whatever the session's recorded rows say; a
+    // session in another home is still its own account's.
+    void seatedHomeSessionsFollowTheSeatAcrossASwitch() {
+        FakeProvider provider;
+        FakeUsageStore store;
+        provider.account.known = Accounts{{{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}},
+                                          "work", "work"};
+        provider.account.spans["shared"] = {{100, "work", true}};
+        provider.account.spans["legacy"] = {{100, "work", false}};
+        // Rows recorded under seating all said the account seated at the time of writing.
+        store.sessions = {{"shared", "work", 3000, "fake"}, {"legacy", "main", 3000, "fake"}};
+        store.seats = {{0, "main", "fake"}, {1000, "work", "fake"}, {2000, "main", "fake"}, {3000, "work", "fake"}};
+        const Attribution attribution(provider.declared, store, provider.plan(), provider.accounts());
+        QCOMPARE(attribution.account("shared", 500), std::string("main"));
+        QCOMPARE(attribution.account("shared", 1500), std::string("work"));
+        QCOMPARE(attribution.account("shared", 2500), std::string("main"));
+        QCOMPARE(attribution.account("shared", 3500), std::string("work"));
+        // Not in the seated home: the rows and folders decide, as before.
+        QCOMPARE(attribution.account("legacy", 2500), std::string("work"));
+        QCOMPARE(attribution.account("legacy", 3500), std::string("main"));
+    }
+
+    // The seat history is kept per provider, oldest first, one row a moment.
+    void storeKeepsTheSeatHistory() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("seats.db"));
+        QVERIFY(store.ok());
+        store.recordSeat({2000, "work", "claude"});
+        store.recordSeat({0, "main", "claude"});
+        store.recordSeat({2000, "other", "claude"});  // the same moment: kept as first written
+        store.recordSeat({5, "main", "other"});
+        const auto seats = store.seatChanges("claude");
+        QCOMPARE(seats.size(), std::size_t(2));
+        QCOMPARE(seats[0].account, std::string("main"));
+        QCOMPARE(seats[1].account, std::string("work"));
+        QCOMPARE(store.seatChanges("other").size(), std::size_t(1));
     }
 
     void uncalibratedFitUsesPriceRatios() {
@@ -4409,7 +4612,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 6);
+        QCOMPARE(q.value(0).toInt(), 7);
     }
 
     // Fits and shares worked out while backdated readings stood are dropped
@@ -4463,7 +4666,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 6);
+        QCOMPARE(q.value(0).toInt(), 7);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -4516,7 +4719,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 6);
+        QCOMPARE(q.value(0).toInt(), 7);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -4569,7 +4772,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 6);
+        QCOMPARE(q.value(0).toInt(), 7);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

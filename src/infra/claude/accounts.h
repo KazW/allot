@@ -20,16 +20,21 @@ class ClaudeAccounts : public AccountSource {
     static QString planName(const QJsonObject &oauthAccount, const QString &fallback = {});
 
     // Reads the registry; without Omarchy's switcher there is one account,
-    // "main", at ClaudePaths::dir().
+    // "main", at ClaudePaths::dir(). The registry's `seated` account has its
+    // login in ~/.claude, where every session starts, and the primary's
+    // waits in a home of its own while another is seated. A registry without
+    // `seated` is older: ~/.claude is the primary's.
     [[nodiscard]] Accounts accounts() const override;
     // Claude Code passes its CLAUDE_CONFIG_DIR to hooks and the status line,
     // and Omarchy's launcher pins OMARCHY_AGENT_CLAUDE_HOME (empty for the
-    // primary account).
+    // seated account). With neither, the seated account.
     [[nodiscard]] std::string currentAccount() const override;
     [[nodiscard]] std::string commandLineAccount() const override;
     // From every account's session-env/<session> folder, which Claude Code
     // creates the first time a session runs there.
+    // The seated account's folders are flagged, as they belong to whoever was seated.
     [[nodiscard]] std::map<std::string, std::vector<SessionSpan>> sessionSpans() const override;
+    [[nodiscard]] std::int64_t primaryParkedAt() const override;
 
   private:
     // The account a CLAUDE_CONFIG_DIR belongs to.
