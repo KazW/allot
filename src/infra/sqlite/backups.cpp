@@ -312,14 +312,13 @@ BackupMade SqliteBackups::publish(BackupKind kind, int version, std::int64_t at,
     // copy in the same second) gives way to the next second's, and the rename never replaces a file.
     for (int tries = 0; tries < MaxNameTries; ++tries, at += 1000) {
         const QString finalPath = m_folder + "/" + nameOf(kind, version, at, m_zone, staged.compress);
-        if (QFileInfo::exists(finalPath))
-            continue;
-        if (!QFile::rename(ready, finalPath) && !QFileInfo::exists(finalPath))
-            return {failure("Can't rename " + ready + " to " + finalPath), {}, {}};
-        if (!QFileInfo::exists(ready)) {
+        if (QFile::rename(ready, finalPath)) {
             const std::optional<BackupEntry> entry = entryOf(QFileInfo(finalPath), m_zone);
             return entry ? BackupMade{{}, *entry, {}} : BackupMade{failure("Can't read back " + finalPath), {}, {}};
         }
+        // The rename refuses a name another process took meanwhile; any other reason ends the try.
+        if (!QFileInfo::exists(finalPath))
+            return {failure("Can't rename " + ready + " to " + finalPath), {}, {}};
     }
     return {failure("No free name for a copy in " + m_folder), {}, {}};
 }
