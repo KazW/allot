@@ -156,14 +156,20 @@ constexpr std::array kProviders{
     "PRAGMA user_version=3",
 };
 
+// Versions 4, 5 and 6 are one correction each, with the same cure: the fits
+// cached from before, and the shares worked out from them, are dropped, and
+// every share generation moves on so that a running daemon drops what it
+// holds too, so the correction shows at once. The readings themselves are
+// kept: the calibration decides which to trust.
 // Version 4: a status line that woke after hours idle used to be dated by its
-// session's last response, putting the plan's level of now hours into the past,
-// and the calibration now sets such readings aside. The fits cached from
-// before, and the shares worked out from them, are dropped, and every share
-// generation moves on so that a running daemon drops what it holds too, so the
-// correction shows at once. The readings themselves are kept: the calibration
-// decides which to trust.
-constexpr std::array kBackdatedReadings{
+// session's last response, putting the plan's level of now hours into the
+// past, and the calibration set such readings aside.
+// Version 5: one wrong high reading early in a window hid every real reading
+// below it, and the calibration now keeps only readings that never fall.
+// Version 6: stale status lines outvoted the plan's own record, which now
+// outranks them where they disagree. A database that is still older has all
+// of them done by this one pass.
+constexpr std::array kDerivedDropped{
     "DELETE FROM meta WHERE key LIKE 'fit.%'",
     // A provider whose shares were never dropped has no generation row, and
     // a report holding its shares holds generation 0: give every provider
@@ -175,7 +181,7 @@ constexpr std::array kBackdatedReadings{
     "DELETE FROM share_units",
     "DELETE FROM share_windows",
     "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key LIKE 'share_generation.%'",
-    "PRAGMA user_version=4",
+    "PRAGMA user_version=6",
 };
 
 // Runs each statement; false, with the database's message, at the first that fails.
@@ -198,7 +204,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 4)
+    if (version >= 6)
         return true;
     return upgrade(q, version);
 }
@@ -212,7 +218,7 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
         m_error = q.lastError().text();
         return false;
     }
-    const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kBackdatedReadings, &m_error);
+    const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
