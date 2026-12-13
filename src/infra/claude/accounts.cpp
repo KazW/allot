@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QSet>
 #include <QJsonDocument>
 #include <algorithm>
 
@@ -153,19 +154,51 @@ std::string ClaudeAccounts::commandLineAccount() const {
     return accounts().active();
 }
 
+namespace {
+// The home each account has in the registry (those that have one): where its
+// sessions ran before its login was seated in the shared home.
+std::vector<std::pair<std::string, QString>> registryHomes() {
+    std::vector<std::pair<std::string, QString>> homes;
+    QFile file(ClaudePaths::omarchyAccounts());
+    if (!file.open(QIODevice::ReadOnly))
+        return homes;
+    const auto entries = QJsonDocument::fromJson(file.readAll()).object().value("accounts").toArray();
+    for (const Account &account : readAccounts(entries))
+        if (!account.home.empty())
+            homes.emplace_back(account.id, toQt(account.home));
+    return homes;
+}
+
+// Each session folder under a home's session-env, as a span for the account.
+void addSpans(std::map<std::string, std::vector<SessionSpan>> &spans, const QString &home, const std::string &account,
+              bool seatedHome) {
+    const QDir dir(home + "/session-env");
+    const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        QDateTime born = entry.birthTime();
+        if (!born.isValid())
+            born = entry.lastModified();
+        spans[toStd(entry.fileName())].push_back({born.toMSecsSinceEpoch(), account, seatedHome});
+    }
+}
+}
+
 std::map<std::string, std::vector<SessionSpan>> ClaudeAccounts::sessionSpans() const {
     std::map<std::string, std::vector<SessionSpan>> spans;
     const Accounts known = accounts();
     const auto &all = known.all();
+    // An account has its login's home and, once seated elsewhere, the home
+    // the registry gave it, which still holds its older sessions. No
+    // directory is read twice.
+    QSet<QString> scanned;
     for (const auto &account : all) {
-        const bool seatedHome = known.seating() && account.id == known.seated();
-        const QDir dir(toQt(account.home) + "/session-env");
-        const auto entries = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-        for (const QFileInfo &entry : entries) {
-            QDateTime born = entry.birthTime();
-            if (!born.isValid())
-                born = entry.lastModified();
-            spans[toStd(entry.fileName())].push_back({born.toMSecsSinceEpoch(), account.id, seatedHome});
+        scanned.insert(canonical(toQt(account.home)));
+        addSpans(spans, toQt(account.home), account.id, known.seating() && account.id == known.seated());
+    }
+    for (const auto &[id, home] : registryHomes()) {
+        if (!scanned.contains(canonical(home))) {
+            scanned.insert(canonical(home));
+            addSpans(spans, home, id, false);
         }
     }
     for (auto &entry : spans)

@@ -1344,6 +1344,41 @@ class AllotTests : public QObject {
         QCOMPARE(claude.primaryParkedAt(), std::int64_t(0));
     }
 
+    // The seated account's own home from the registry still holds its older
+    // sessions: they stay its own, unflagged, and no folder is read twice.
+    void anOlderHomeOfTheSeatedAccountKeepsItsSessions() {
+        const QTemporaryDir dir;
+        EnvGuard env;
+        env.set("ALLOT_ACCOUNTS", dir.filePath("accounts/claude.json"));
+        env.set("ALLOT_CLAUDE_DIR", dir.filePath("shared"));
+        const QString workHome = dir.filePath("accounts/claude/work");
+        write(
+            dir.filePath("accounts/claude.json"),
+            QJsonDocument(
+                QJsonObject{{"seated", "work"},
+                            {"accounts",
+                             QJsonArray{QJsonObject{{"id", "main"}, {"label", "Main"}, {"home", ""}, {"primary", true}},
+                                        QJsonObject{{"id", "work"}, {"label", "Work"}, {"home", workHome}}}}})
+                .toJson());
+        QDir().mkpath(workHome + "/session-env/old");
+        QDir().mkpath(dir.filePath("shared/session-env/new"));
+        const auto spans = ClaudeAccounts().sessionSpans();
+        QCOMPARE(spans.at("old").size(), std::size_t(1));
+        QCOMPARE(spans.at("old").front().account, std::string("work"));
+        QVERIFY(!spans.at("old").front().seatedHome);
+        QCOMPARE(spans.at("new").size(), std::size_t(1));
+        QVERIFY(spans.at("new").front().seatedHome);
+        // Attributed, the old session stays with Work whoever sat at the time.
+        FakeProvider provider;
+        FakeUsageStore store;
+        provider.account.known = Accounts{
+            {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", "work"};
+        provider.account.spans["old"] = {{100, "work", false}};
+        store.seats = {{0, "main", "fake"}, {1000, "work", "fake"}};
+        const Attribution attribution(provider.declared, store, provider.plan(), provider.accounts());
+        QCOMPARE(attribution.account("old", 500), std::string("work"));
+    }
+
     // With no history, the primary sat in the shared home from the start
     // until its login was first moved out, then the account seated now.
     void seatHistoryStartsFromWhenThePrimaryWasParked() {
