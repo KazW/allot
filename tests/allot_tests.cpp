@@ -5997,6 +5997,7 @@ class AllotTests : public QObject {
         // the halves of one would show a group of one.
         std::atomic<bool> stop{false};
         std::atomic<int> written{0};
+        std::atomic<bool> writerFailed{false};
         std::thread writer([&] {
             const QString name = "writer-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
             {
@@ -6006,10 +6007,15 @@ class AllotTests : public QObject {
                 if (db.open()) {
                     QSqlQuery q(db);
                     for (int group = 1; !stop; ++group) {
-                        static_cast<void>(q.exec("BEGIN IMMEDIATE"));
-                        static_cast<void>(q.exec(QStringLiteral("INSERT INTO pairs(grp) VALUES(%1)").arg(group)));
-                        static_cast<void>(q.exec(QStringLiteral("INSERT INTO pairs(grp) VALUES(%1)").arg(group)));
-                        static_cast<void>(q.exec("COMMIT"));
+                        const bool committed = q.exec("BEGIN IMMEDIATE")
+                                               && q.exec(QStringLiteral("INSERT INTO pairs(grp) VALUES(%1)").arg(group))
+                                               && q.exec(QStringLiteral("INSERT INTO pairs(grp) VALUES(%1)").arg(group))
+                                               && q.exec("COMMIT");
+                        if (!committed) {
+                            writerFailed = true;
+                            static_cast<void>(q.exec("ROLLBACK"));
+                            break;
+                        }
                         written = group;
                     }
                 }
@@ -6030,9 +6036,18 @@ class AllotTests : public QObject {
         SqliteBackups backups(path, dir.filePath("backups"));
         const std::int64_t at = QDateTime(QDate(2026, 12, 7), QTime(3, 15), QTimeZone::utc()).toMSecsSinceEpoch();
         const int liveVersion = scalar(path, "PRAGMA user_version").toInt();
+        int before = written;
         for (int i = 0; i < 3; ++i) {
             const BackupMade made = backups.create(BackupKind::Daily, 0, at + (static_cast<std::int64_t>(i) * 1000));
             QVERIFY2(made.outcome.ok(), made.outcome.error.c_str());
+            // The writer is still committing between the copies, not stopped or failing.
+            QVERIFY2(!writerFailed, "the writer's statements failed");
+            QElapsedTimer progressed;
+            progressed.start();
+            while (written <= before && progressed.elapsed() < 20'000)
+                QThread::msleep(1);
+            QVERIFY2(written > before, "the writer stopped committing");
+            before = written;
             const QString copy = unpacked(made.entry);
             QVERIFY(!copy.isEmpty());
             QCOMPARE(scalar(copy, "PRAGMA integrity_check").toString(), QString("ok"));
@@ -6151,6 +6166,7 @@ class AllotTests : public QObject {
         QVERIFY(!backups.restore(toStd(dir.filePath("missing.db"))).ok());
         QVERIFY(!backups.restore("allot-20260101-000000.db").ok());
         QVERIFY(!QFileInfo::exists(path + ".restoring"));
+        QVERIFY(QDir(dir.path()).entryList({"allot.db.restoring-*"}, QDir::Files | QDir::Hidden).isEmpty());
         QCOMPARE(scalar(path, "SELECT COUNT(*) FROM readings").toInt(), 1);
         // A SQLite file that isn't allot's is refused too.
         {
@@ -6293,6 +6309,179 @@ class AllotTests : public QObject {
         QCOMPARE(QFileInfo(path + ".restoring").size(), qint64(19));
         const QStringList left = QDir(dir.path()).entryList({"allot.db.restoring-*"}, QDir::Files | QDir::Hidden);
         QVERIFY2(left.isEmpty(), qPrintable(left.join(',')));
+    }
+
+    // Unpacks a copy to a plain file, or returns its path when it is one.
+    static QString plainCopyOf(const BackupEntry &entry, const QString &to) {
+        if (!entry.compressed)
+            return QFile::copy(toQt(entry.path), to) ? to : QString();
+        QProcess unpack;
+        unpack.start("zstd", {"-d", "-q", "-o", to, toQt(entry.path)});
+        return unpack.waitForFinished() && unpack.exitCode() == 0 ? to : QString();
+    }
+
+    void aRepeatedLocalHourKeepsBothInstants() {
+        if (!QTimeZone("America/New_York").isValid())
+            QSKIP("the tz database has no such zone");
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"), QTimeZone("America/New_York"));
+        // 01:30 happens twice in New York on 1 November 2026: at 05:30 and again at 06:30 UTC.
+        const auto utc = [](int hour) {
+            return QDateTime(QDate(2026, 11, 1), QTime(hour, 30), QTimeZone::utc()).toMSecsSinceEpoch();
+        };
+        const BackupMade first = backups.create(BackupKind::Daily, 0, utc(5));
+        const BackupMade second = backups.create(BackupKind::Daily, 0, utc(6));
+        QVERIFY2(first.outcome.ok() && second.outcome.ok(), second.outcome.error.c_str());
+        QVERIFY(first.entry.name != second.entry.name);
+        QCOMPARE(first.entry.at, utc(5));
+        QCOMPARE(second.entry.at, utc(6));
+        const std::vector<BackupEntry> listed = backups.list();
+        QCOMPARE(listed.size(), std::size_t(2));
+        QCOMPARE(listed[0].at, utc(6));
+        QCOMPARE(listed[1].at, utc(5));
+    }
+
+    void aNameWithATimeThatDoesNotExistIsNotACopy() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(folder));
+        for (const char *name : {"allot-20261207-250000.db", "allot-20261207-126000.db", "allot-20261340-010101.db"}) {
+            QFile file(folder + "/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        const SqliteBackups backups(dir.filePath("allot.db"), folder, QTimeZone::utc());
+        QVERIFY(backups.list().empty());
+    }
+
+    void twoCopiesInTheSameSecondAreTwoCopies() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"), QTimeZone::utc());
+        const std::int64_t at = 1'800'000'000'000;
+        const BackupMade first = backups.create(BackupKind::Daily, 0, at);
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 9;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 80;
+            QVERIFY(store.insertReading(r));
+        }
+        const BackupMade second = backups.create(BackupKind::Daily, 0, at);
+        QVERIFY(first.outcome.ok() && second.outcome.ok());
+        QVERIFY(first.entry.path != second.entry.path);
+        // (Opening the store migrated it, which kept a copy of its own.)
+        const std::vector<BackupEntry> listed = backups.list();
+        QCOMPARE(std::count_if(listed.begin(), listed.end(),
+                               [](const BackupEntry &e) { return e.kind == BackupKind::Daily; }),
+                 2);
+        const QString copy = plainCopyOf(second.entry, dir.filePath("second.db"));
+        QCOMPARE(scalar(copy, "SELECT COUNT(*) FROM readings").toInt(), 2);
+        // The first stays what it was.
+        const QString older = plainCopyOf(first.entry, dir.filePath("first.db"));
+        QCOMPARE(scalar(older, "SELECT COUNT(*) FROM readings").toInt(), 1);
+    }
+
+    void hiddenFilesCountTowardTheListingCap() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(folder));
+        const auto touch = [&folder](const QString &name) {
+            QFile file(folder + "/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        };
+        const QDateTime base(QDate(2000, 1, 1), QTime(0, 0), QTimeZone::utc());
+        for (int i = 0; i < 10'000; ++i) {
+            touch("allot-" + base.addSecs(i * 3600LL).toString("yyyyMMdd-HHmmss") + ".db");
+            touch(QString(".hidden-%1").arg(i));
+        }
+        const SqliteBackups backups(dir.filePath("allot.db"), folder, QTimeZone::utc());
+        // Twenty thousand names, of which the first ten thousand are looked at.
+        QVERIFY(backups.list().size() < 10'000);
+    }
+
+    void aReadOnlyBackupIsRestoredWritable() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const BackupMade made = backups.create(BackupKind::Daily, 0, 1'800'000'000'000);
+        QVERIFY(made.outcome.ok());
+        QVERIFY(QFile::setPermissions(toQt(made.entry.path), QFileDevice::ReadOwner));
+        QVERIFY2(backups.restore(made.entry.name).ok(), "restore");
+        const QFileInfo restored(path);
+        QVERIFY(restored.permission(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+    }
+
+    void aSourceWithItsNewestRowsStillInTheLogIsRestoredWhole() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString source = dir.filePath("from/allot.db");
+        QVERIFY(QDir().mkpath(dir.filePath("from")));
+        makeOldDatabase(source);
+        // Held open, so the row it adds is in the -wal file and not yet in the database file.
+        SqliteStore holder(source);
+        QVERIFY(holder.ok());
+        Reading r;
+        r.provider = "claude";
+        r.ts = 9;
+        r.source = "statusline";
+        r.window = "weekly";
+        r.percent = 90;
+        QVERIFY(holder.insertReading(r));
+        QVERIFY(QFileInfo(source + "-wal").size() > 0);
+
+        SqliteBackups elsewhere(dir.filePath("state/allot.db"), dir.filePath("state/backups"));
+        QVERIFY2(elsewhere.restore(toStd(source)).ok(), "restore");
+        QCOMPARE(scalar(dir.filePath("state/allot.db"), "SELECT COUNT(*) FROM readings").toInt(), 2);
+    }
+
+    void aRestoreStopsWhenTheLogCannotBeFoldedIn() {
+        const QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath("allot.db");
+        makeOldDatabase(path);
+        SqliteBackups backups(path, dir.filePath("backups"));
+        const BackupMade made = backups.create(BackupKind::Daily, 0, 1'800'000'000'000);
+        QVERIFY(made.outcome.ok());
+        {
+            SqliteStore store(path);
+            QVERIFY(store.ok());
+            // A reader that holds an older snapshot keeps the log from being emptied.
+            QSqlDatabase reader = QSqlDatabase::addDatabase("QSQLITE", "slow-reader");
+            reader.setDatabaseName(path);
+            QVERIFY(reader.open());
+            QSqlQuery hold(reader);
+            QVERIFY(hold.exec("BEGIN"));
+            QVERIFY(hold.exec("SELECT COUNT(*) FROM readings"));
+            QVERIFY(hold.next());
+            Reading r;
+            r.provider = "claude";
+            r.ts = 9;
+            r.source = "statusline";
+            r.window = "weekly";
+            r.percent = 91;
+            QVERIFY(store.insertReading(r));
+
+            const Outcome refused = backups.restore(made.entry.name);
+            QVERIFY(!refused.ok());
+            hold.finish();
+            reader.close();
+        }
+        QSqlDatabase::removeDatabase("slow-reader");
+        // Nothing was replaced and the log, with the newest row in it, is still there.
+        QCOMPARE(scalar(path, "SELECT COUNT(*) FROM readings").toInt(), 2);
     }
 
     void aMigrationIsBackedUpBeforeItRuns() {
