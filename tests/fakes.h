@@ -16,6 +16,7 @@
 #include "domain/notification_log.h"
 #include "domain/notifier.h"
 #include "domain/project_resolver.h"
+#include "domain/project_key_store.h"
 #include "domain/scan_ledger.h"
 #include "domain/usage_source.h"
 #include "domain/usage_store.h"
@@ -370,12 +371,41 @@ class FakeProjects : public ProjectResolver {
     }
 };
 
-// Folders the test calls worktree workspaces.
+// Folders the test calls worktree workspaces, and the repositories it says
+// folders are checkouts of.
 class FakeWorkspaces : public WorkspaceProbe {
   public:
     QSet<QString> workspaces;
+    QHash<QString, QString> repositories;
+    mutable int asked = 0;  // how many times a repository was looked up
     [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override {
         return workspaces.contains(toQt(directory));
+    }
+    [[nodiscard]] std::string repositoryName(const std::string &directory) const override {
+        ++asked;
+        return toStd(repositories.value(toQt(directory)));
+    }
+};
+
+// Project keys held in memory; unkeyed lists the paths the test says usage was recorded under.
+class FakeProjectKeys : public ProjectKeyStore {
+  public:
+    std::map<std::string, std::string> keys;
+    std::vector<std::string> recorded;
+    int added = 0;  // how many times keys were added
+    [[nodiscard]] std::map<std::string, std::string> projectKeys() const override { return keys; }
+    [[nodiscard]] std::vector<std::string> unkeyedProjects() const override {
+        std::vector<std::string> found;
+        for (const std::string &path : recorded)
+            if (keys.count(path) == 0)
+                found.push_back(path);
+        return found;
+    }
+    [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &given) override {
+        ++added;
+        for (const auto &entry : given)
+            keys.insert(entry);
+        return true;
     }
 };
 

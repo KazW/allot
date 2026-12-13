@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/projectkeys.h"
 #include "app/readingservice.h"
 #include "domain/provider.h"
 #include "domain/scan_ledger.h"
@@ -11,8 +12,9 @@
 // plan's own polling have written since it last looked.
 class SyncService {
   public:
-    SyncService(Provider &provider, ScanLedger &ledger, ReadingService &readings)
-        : m_provider(provider), m_ledger(ledger), m_readings(readings) {}
+    // With keys, every project path the scans find is given its key.
+    SyncService(Provider &provider, ScanLedger &ledger, ReadingService &readings, ProjectKeys *keys = nullptr)
+        : m_provider(provider), m_ledger(ledger), m_readings(readings), m_keys(keys) {}
 
     // Reads the new usage, with progress for a first run that reads gigabytes.
     ScanResult scan(const ScanProgress &progress = {});
@@ -39,4 +41,5 @@ class SyncService {
     Provider &m_provider;
     ScanLedger &m_ledger;
     ReadingService &m_readings;
+    ProjectKeys *m_keys;
 };

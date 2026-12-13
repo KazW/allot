@@ -30,10 +30,10 @@ expect "refused edits change nothing" "$(jq -c .reserve "$ALLOT_CONFIG_DIR/budge
 infra="$sandbox/work/infra"
 allot reserve allow "$infra" --json >"$sandbox/out"
 expect "allowed" "$(jq -r .reserveUser "$sandbox/out")" true
-expect "listed" "$(allot reserve --json | jq -r '.reserveUsers[0]')" "$infra"
-[[ $(allot reserve) == *"reserve user  $infra"* ]] || fail "text doesn't list the reserve user"
+expect "listed by its key" "$(allot reserve --json | jq -r '.reserveUsers[0]')" infra
+[[ $(allot reserve) == *"reserve user  infra"* ]] || fail "text doesn't list the reserve user"
 [[ $(allot reserve allow "$infra") == *"may use the plan's reserve"* ]] || fail "allow output"
-expect "allowing twice stores one" "$(jq -c .reserveUsers "$ALLOT_CONFIG_DIR/budgets.json")" "[\"$infra\"]"
+expect "allowing twice stores one" "$(jq -c .reserveUsers "$ALLOT_CONFIG_DIR/budgets.json")" '["infra"]'
 if allot reserve allow 2>/dev/null; then fail "accepted allow without a folder"; fi
 
 # A merged project is the target's: the mark is set there.
@@ -49,13 +49,15 @@ expect "unlisted" "$(allot reserve --json | jq -c .reserveUsers)" "[]"
 allot reserve clear >/dev/null
 expect "cleared" "$(jq -c 'has("reserve")' "$ALLOT_CONFIG_DIR/budgets.json")" false
 
-# Old files read as they were, and the new keys leave them alone.
+# Old files read as they were, with their projects moved from paths to keys,
+# and the new keys leave them alone.
 echo '{"projects":{"/p/a":{"weekly":20}}}' >"$ALLOT_CONFIG_DIR/budgets.json"
 allot reserve >/dev/null
+expect "an old file's paths move to their keys" "$(jq -c . "$ALLOT_CONFIG_DIR/budgets.json")" '{"projects":{"a":{"weekly":20}}}'
 allot budget default >/dev/null
-expect "an old file is untouched by reading" "$(jq -c . "$ALLOT_CONFIG_DIR/budgets.json")" '{"projects":{"/p/a":{"weekly":20}}}'
+expect "and reading leaves it alone after" "$(jq -c . "$ALLOT_CONFIG_DIR/budgets.json")" '{"projects":{"a":{"weekly":20}}}'
 allot reserve set --weekly 15 >/dev/null
-expect "an old file keeps its budgets" "$(jq -c .projects "$ALLOT_CONFIG_DIR/budgets.json")" '{"/p/a":{"weekly":20}}'
+expect "an old file keeps its budgets" "$(jq -c .projects "$ALLOT_CONFIG_DIR/budgets.json")" '{"a":{"weekly":20}}'
 
 # The usage text lists the commands.
 [[ $(allot help) == *"reserve allow DIR"* && $(allot help) == *"budget default"* ]] || fail "help doesn't list them"

@@ -412,7 +412,7 @@ QString Backend::projectFolder(const QString &text) {
         Q_EMIT message(tr("%1 isn't a folder.").arg(path));
         return {};
     }
-    return toQt(m_runtime->provider().projects().canonical(toStd(info.absoluteFilePath())));
+    return toQt(m_runtime->projectOf(toStd(info.absoluteFilePath())));
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime->budgets().clearBudget(toStd(project))); }

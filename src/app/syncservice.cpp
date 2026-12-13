@@ -23,7 +23,10 @@ BatchSink SyncService::sink() {
 
 ScanResult SyncService::scan(const ScanProgress &progress) {
     UsageCursor at = cursor();
-    return m_provider.usage().scanAll(at, sink(), progress);
+    const ScanResult result = m_provider.usage().scanAll(at, sink(), progress);
+    if (m_keys != nullptr)
+        m_keys->keyAll();
+    return result;
 }
 
 ScanResult SyncService::refresh(const ScanProgress &progress) {

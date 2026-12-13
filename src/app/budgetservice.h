@@ -76,6 +76,10 @@ class BudgetService {
     // when both have one.
     [[nodiscard]] MergeEdit merge(const std::string &from, const std::string &into);
     [[nodiscard]] BudgetEdit unmerge(const std::string &from);
+    // Moves every project still named by its folder's path to the key it is
+    // counted under (keyOf), with its budget, name, mark and merges (see
+    // Budgets::rekey). Unchanged, and nothing stored, when no path is left.
+    [[nodiscard]] BudgetEdit rekey(const std::function<std::string(const std::string &)> &keyOf);
     // Puts back the budgets of an earlier BudgetEdit::before (undo and redo).
     [[nodiscard]] BudgetEdit restore(const Budgets &snapshot);
 

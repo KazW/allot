@@ -2,6 +2,7 @@
 
 #include "app/budgetservice.h"
 #include "app/notificationservice.h"
+#include "app/projectkeys.h"
 #include "app/projectnames.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
@@ -78,6 +79,9 @@ class Runtime {
     // The budgets file needs no database, so this works before open().
     BudgetService &budgets() { return m_budgets; }
     [[nodiscard]] const ProjectNames &names() const { return m_names; }
+    // The project a directory is counted under: its project's key once the
+    // database is open, its project's path before.
+    [[nodiscard]] std::string projectOf(const std::string &directory);
 
   private:
     SystemClock m_clock;
@@ -90,6 +94,7 @@ class Runtime {
     BudgetService m_budgets{m_budgetFile};
     QString m_error;
     std::unique_ptr<SqliteStore> m_store;
+    std::unique_ptr<ProjectKeys> m_keys;
     std::unique_ptr<ReportService> m_reports;
     std::unique_ptr<WeekService> m_weeks;
     std::unique_ptr<ReadingService> m_readings;

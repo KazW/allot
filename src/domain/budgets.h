@@ -136,6 +136,16 @@ class Budgets {
     [[nodiscard]] std::optional<MergeRefusal> merge(const std::string &from, const std::string &into);
     void unmerge(const std::string &from);
 
+    // Moves every project path that has a key (path -> key) to its key: its
+    // budget, name, reserve mark and merges. Where two paths share a key, or
+    // the key has an entry already, the key's own entry wins, then the
+    // alphabetically first path's. A merge whose two ends share a key is gone:
+    // they are one project now. Names that aren't in `keys` stay as they are.
+    void rekey(const std::map<std::string, std::string> &keys);
+    // Every project named anywhere: with a budget, a name, the reserve mark,
+    // or either end of a merge; each once, in order.
+    [[nodiscard]] std::vector<std::string> mentioned() const;
+
     // Replaces everything with `loaded`, dropping what can't hold: shares out of
     // range, a merge that would close a loop, an empty or blank name.
     void load(const BudgetsData &loaded);

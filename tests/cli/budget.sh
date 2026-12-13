@@ -7,11 +7,11 @@ project="$sandbox/work/app"
 allot budget set "$project" --weekly 25 --session 40 --json >"$sandbox/out"
 expect "set weekly" "$(jq -r .weekly "$sandbox/out")" 25
 expect "set session" "$(jq -r .session "$sandbox/out")" 40
-expect "file written" "$(jq -r --arg p "$project" '.projects[$p].weekly' "$ALLOT_CONFIG_DIR/budgets.json")" 25
+expect "file written" "$(jq -r --arg p "${project##*/}" '.projects[$p].weekly' "$ALLOT_CONFIG_DIR/budgets.json")" 25
 
 allot budget set "$project" --session 10 >/dev/null
-expect "weekly kept" "$(allot budget list --json | jq -r --arg p "$project" '.projects[$p].weekly')" 25
-expect "session changed" "$(allot budget list --json | jq -r --arg p "$project" '.projects[$p].session')" 10
+expect "weekly kept" "$(allot budget list --json | jq -r --arg p "${project##*/}" '.projects[$p].weekly')" 25
+expect "session changed" "$(allot budget list --json | jq -r --arg p "${project##*/}" '.projects[$p].session')" 10
 
 if allot budget set "$project" --weekly 140 2>"$sandbox/err" >/dev/null; then fail "accepted 140%"; fi
 grep -q "at most 100" "$sandbox/err" || fail "no reason for refusing 140%"
@@ -26,7 +26,7 @@ expect "window weekly" "$(jq -r .weekly "$sandbox/out")" 15
 expect "window fable" "$(jq -r .fable "$sandbox/out")" 5
 allot budget set "$project" --fable 7 --json >"$sandbox/out"
 expect "fable flag" "$(jq -r .fable "$sandbox/out")" 7
-expect "old file format" "$(jq -c --arg p "$project" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"fable":7,"weekly":15}'
+expect "old file format" "$(jq -c --arg p "${project##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"fable":7,"weekly":15}'
 if allot budget set "$project" --window nonsense=5 2>/dev/null; then fail "accepted an unknown window"; fi
 if allot budget set "$project" --window weekly 2>/dev/null; then fail "accepted a window without a share"; fi
 allot budget clear "$project" >/dev/null
@@ -34,18 +34,18 @@ allot budget clear "$project" >/dev/null
 # An option without its value is refused before anything is saved.
 allot budget set "$project" --weekly 20 >/dev/null
 if allot budget set "$project" --session 5 --window 2>/dev/null; then fail "accepted a trailing --window"; fi
-expect "nothing saved by the refused edit" "$(allot budget list --json | jq -r --arg p "$project" '.projects[$p].session')" null
+expect "nothing saved by the refused edit" "$(allot budget list --json | jq -r --arg p "${project##*/}" '.projects[$p].session')" null
 if allot budget set "$project" --weekly 25 --window fable 2>/dev/null; then fail "accepted --window without ="; fi
-expect "weekly unchanged" "$(allot budget list --json | jq -r --arg p "$project" '.projects[$p].weekly')" 20
+expect "weekly unchanged" "$(allot budget list --json | jq -r --arg p "${project##*/}" '.projects[$p].weekly')" 20
 allot budget clear "$project" >/dev/null
 
 # A folder with no usage yet can be budgeted, and then shows at 0%.
 unused="$sandbox/work/not-started-yet"
 allot budget set "$unused" --weekly 12 --json >"$sandbox/out"
 expect "unused folder budget" "$(jq -r .weekly "$sandbox/out")" 12
-listed="$(allot status --all --json | jq -r --arg p "$unused" '.projects[] | select(.path == $p) | .weekly.budget')"
+listed="$(allot status --all --json | jq -r --arg p "${unused##*/}" '.projects[] | select(.path == $p) | .weekly.budget')"
 expect "unused folder is listed with its budget" "$listed" 12
-expect "and the path is stored as given" "$(allot budget list --json | jq -r --arg p "$unused" '.projects[$p].weekly')" 12
+expect "and the path is stored as given" "$(allot budget list --json | jq -r --arg p "${unused##*/}" '.projects[$p].weekly')" 12
 allot budget clear "$unused" >/dev/null
 
 # The default budget: shown, set per window, followed, cleared; old files unchanged.

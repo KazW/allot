@@ -192,6 +192,13 @@ constexpr std::array kSeats{
     "PRAGMA user_version=7",
 };
 
+// Version 8: projects are counted under keys (their repository's name), kept
+// per path once given, so the same project on every machine adds up.
+constexpr std::array kProjectKeys{
+    "CREATE TABLE IF NOT EXISTS project_keys(path TEXT PRIMARY KEY, key TEXT NOT NULL)",
+    "PRAGMA user_version=8",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -212,7 +219,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 7)
+    if (version >= 8)
         return true;
     return upgrade(q, version);
 }
@@ -227,7 +234,7 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
         return false;
     }
     const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error)
-                      && execAll(q, kSeats, &m_error);
+                      && (version >= 7 || execAll(q, kSeats, &m_error)) && execAll(q, kProjectKeys, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -257,8 +264,9 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
 std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since) const {
     std::vector<Message> rows;
     QSqlQuery q(m_db);
-    prepare(q, "SELECT ts, project, family, model, input, output, cw5m, cw1h, cr, session FROM messages"
-               " WHERE provider = ? AND ts >= ? ORDER BY ts");
+    prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr,"
+               " m.session FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+               " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(since));
     run(q);
@@ -279,8 +287,9 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
 std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider) const {
     std::vector<ProjectTotal> totals;
     QSqlQuery q(m_db);
-    prepare(q, "SELECT project, SUM(input), SUM(output), SUM(cw5m), SUM(cw1h), SUM(cr), MAX(ts) FROM messages"
-               " WHERE provider = ? GROUP BY project");
+    prepare(q, "SELECT COALESCE(k.key, m.project) AS p, SUM(m.input), SUM(m.output), SUM(m.cw5m), SUM(m.cw1h),"
+               " SUM(m.cr), MAX(m.ts) FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+               " WHERE m.provider = ? GROUP BY p");
     q.addBindValue(toQt(provider));
     run(q);
     while (q.next())
@@ -526,6 +535,72 @@ bool SqliteStore::dropShares(const QString &provider) {
     bump.addBindValue("share_generation." + provider);
     bump.addBindValue(QString::number(shareGeneration(provider) + 1));
     return bump.exec();
+}
+
+std::map<std::string, std::string> SqliteStore::projectKeys() const {
+    std::map<std::string, std::string> keys;
+    QSqlQuery q(m_db);
+    prepare(q, "SELECT path, key FROM project_keys");
+    run(q);
+    while (q.next())
+        keys.insert_or_assign(toStd(q.value(0).toString()), toStd(q.value(1).toString()));
+    return keys;
+}
+
+std::vector<std::string> SqliteStore::unkeyedProjects() const {
+    std::vector<std::string> paths;
+    QSqlQuery q(m_db);
+    prepare(q, "SELECT DISTINCT m.project FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+               " WHERE k.path IS NULL");
+    run(q);
+    while (q.next())
+        paths.push_back(toStd(q.value(0).toString()));
+    return paths;
+}
+
+namespace {
+// Keys one path, unless it has a key; true when it was keyed now.
+bool writeProjectKey(const QSqlDatabase &db, const QString &path, const QString &key, bool *failed) {
+    QSqlQuery q(db);
+    prepare(q, "INSERT OR IGNORE INTO project_keys(path, key) VALUES(?, ?)");
+    q.addBindValue(path);
+    q.addBindValue(key);
+    if (!q.exec()) {
+        *failed = true;
+        return false;
+    }
+    if (q.numRowsAffected() <= 0)
+        return false;
+    // The alerts already given under the path count for the key, so they
+    // aren't given again. (One the key has had already stays where it is.)
+    prepare(q, "UPDATE OR IGNORE notified SET project = ? WHERE project = ?");
+    q.addBindValue(key);
+    q.addBindValue(path);
+    *failed = !q.exec() || *failed;
+    return true;
+}
+}  // namespace
+
+bool SqliteStore::addProjectKeys(const std::map<std::string, std::string> &keys) {
+    QSqlQuery tx(m_db);
+    if (!tx.exec("BEGIN IMMEDIATE"))
+        return false;
+    bool failed = false;
+    bool added = false;
+    for (const auto &[path, key] : keys)
+        added = writeProjectKey(m_db, toQt(path), toQt(key), &failed) || added;
+    // Shares were worked out under the paths: every provider's are dropped,
+    // so its next report works them out under the keys.
+    QSqlQuery providers(m_db);
+    prepare(providers, "SELECT DISTINCT provider FROM messages");
+    failed = !providers.exec() || failed;
+    while (added && !failed && providers.next())
+        failed = !dropShares(providers.value(0).toString());
+    if (failed) {
+        run(tx, "ROLLBACK");
+        return false;
+    }
+    return tx.exec("COMMIT");
 }
 
 bool SqliteStore::clearShares(const std::string &providerId) {

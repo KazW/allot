@@ -17,11 +17,11 @@ jq -n --argjson at "$(($(date +%s) * 1000))" --arg reset "$reset" \
 
 status="$(allot status --all --json)"
 expect "fable reading" "$(jq -r .fable.percent <<<"$status")" 60
-app_fable="$(jq -r --arg p "$app" '.projects[] | select(.path == $p) | .fable' <<<"$status")"
+app_fable="$(jq -r --arg p "${app##*/}" '.projects[] | select(.path == $p) | .fable' <<<"$status")"
 expect "only fable tokens" "$(jq -r .tokens.output <<<"$app_fable")" 3000
 # Cost units: 100 in + 5x3000 out + 0.1x10000 cache read = 16100 against 6100.
 expect "split by fable cost" "$(jq -r .percent <<<"$app_fable")" 43.51
-expect "docs share" "$(jq -r --arg p "$docs" '.projects[] | select(.path == $p) | .fable.percent' <<<"$status")" 16.49
+expect "docs share" "$(jq -r --arg p "${docs##*/}" '.projects[] | select(.path == $p) | .fable.percent' <<<"$status")" 16.49
 
 allot budget set "$app" --fable 30 --json >"$sandbox/out"
 expect "fable budget" "$(jq -r .fable "$sandbox/out")" 30

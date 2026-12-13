@@ -2,6 +2,7 @@
 
 #include "domain/fit_cache.h"
 #include "domain/notification_log.h"
+#include "domain/project_key_store.h"
 #include "domain/scan_ledger.h"
 #include "domain/usage_store.h"
 
@@ -14,7 +15,11 @@
 // a busy timeout, and every store gets its own named connection (Qt's SQL
 // connections can't be shared across threads). It implements every port that
 // keeps its state in the database.
-class SqliteStore : public UsageStore, public FitCache, public NotificationLog, public ScanLedger {
+class SqliteStore : public UsageStore,
+                    public FitCache,
+                    public NotificationLog,
+                    public ScanLedger,
+                    public ProjectKeyStore {
   public:
     explicit SqliteStore(const QString &path = {});
     ~SqliteStore() override;
@@ -59,6 +64,10 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     [[nodiscard]] std::map<std::string, std::int64_t> offsets() const override;
     [[nodiscard]] std::map<std::string, std::string> projectFolders(const std::string &provider) const override;
     int commit(const ScanBatch &batch) override;
+
+    [[nodiscard]] std::map<std::string, std::string> projectKeys() const override;
+    [[nodiscard]] std::vector<std::string> unkeyedProjects() const override;
+    [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &keys) override;
 
   private:
     bool migrate();

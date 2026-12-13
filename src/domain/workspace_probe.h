@@ -15,4 +15,8 @@ class WorkspaceProbe {
     // repository, so each of its subfolders is a checkout named after its
     // branch.
     [[nodiscard]] virtual bool holdsCheckouts(const std::string &directory) const = 0;
+    // The name of the repository a folder is a checkout of: the last part of
+    // its origin remote's URL, without ".git". Empty when the folder isn't
+    // there, isn't in a repository, or the repository has no origin.
+    [[nodiscard]] virtual std::string repositoryName(const std::string &directory) const = 0;
 };

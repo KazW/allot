@@ -1,6 +1,7 @@
 #include "runtime.h"
 #include "infra/agy/paths.h"
 #include "qtstd.h"
+#include <QDir>
 #include <algorithm>
 
 namespace {
@@ -56,15 +57,29 @@ bool Runtime::open() {
         return false;
     }
     Provider &chosen = provider();
+    // ALLOT_PROJECT names the project of the folder the agent runs in (a VM's
+    // /workspace says nothing about which project it holds).
+    const QString named = qEnvironmentVariable("ALLOT_PROJECT").trimmed();
+    m_keys = std::make_unique<ProjectKeys>(
+        m_workspaces, *m_store,
+        ProjectKeys::Named{named.isEmpty() ? std::string() : chosen.projects().canonical(toStd(QDir::currentPath())),
+                           toStd(named)});
+    // Budgets, names and merges set before projects had keys move to them.
+    static_cast<void>(m_budgets.rekey([this](const std::string &path) { return m_keys->of(path); }));
     m_reports = std::make_unique<ReportService>(chosen, *m_store, *m_store, m_names, m_clock);
     m_weeks = std::make_unique<WeekService>(chosen, *m_store, m_names, m_clock);
     m_readings = std::make_unique<ReadingService>(*m_store, chosen.info().id);
-    m_sync = std::make_unique<SyncService>(chosen, *m_store, *m_readings);
+    m_sync = std::make_unique<SyncService>(chosen, *m_store, *m_readings, m_keys.get());
     // Whichever process notices a switch of the seat writes it down, at once.
     m_seats = std::make_unique<SeatService>(chosen, *m_store, *m_store, m_clock);
     m_seats->observe();
     m_alerts = std::make_unique<NotificationService>(chosen, *m_reports, *m_store, m_notifier);
     m_sessions = std::make_unique<SessionService>(
-        chosen, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets}, *m_store, m_clock);
+        chosen, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets, m_keys.get()}, *m_store, m_clock);
     return true;
+}
+
+std::string Runtime::projectOf(const std::string &directory) {
+    const std::string path = provider().projects().canonical(directory);
+    return m_keys ? m_keys->of(path) : path;
 }
