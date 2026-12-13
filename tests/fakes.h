@@ -7,6 +7,9 @@
 
 #include "qtstd.h"
 #include "domain/account_source.h"
+#include "domain/backup_store.h"
+#include "domain/calendar.h"
+#include "domain/daemon_probe.h"
 #include "domain/integration.h"
 #include "domain/plan_source.h"
 #include "domain/provider.h"
@@ -431,4 +434,91 @@ class FakeProvider : public Provider {
     UsageSource &usage() override { return source; }
     Integration &integration() override { return setup; }
     [[nodiscard]] const ProjectResolver &projects() const override { return resolver; }
+};
+
+// Local days that lie `offset` ms from UTC's, as a time zone far from Greenwich would have them.
+class FakeCalendar : public Calendar {
+  public:
+    explicit FakeCalendar(std::int64_t offset = 0) : m_offset(offset) {}
+    [[nodiscard]] std::int64_t dayOf(std::int64_t ms) const override {
+        const std::int64_t local = ms + m_offset;
+        const std::int64_t day = 24LL * 3600 * 1000;
+        return (local >= 0 ? local : local - (day - 1)) / day;
+    }
+
+  private:
+    std::int64_t m_offset;
+};
+
+class FakeDaemonProbe : public DaemonProbe {
+  public:
+    bool active = false;
+    [[nodiscard]] bool running() const override { return active; }
+};
+
+// A backup folder in memory that logs what was asked of it, in order.
+class FakeBackupStore : public BackupStore {
+  public:
+    std::vector<BackupEntry> entries;
+    std::vector<std::string> log;  // "create", "remove:NAME", "restore:FILE", in the order they came
+    bool hasDatabase = true;
+    std::string createError;  // a backup fails with this when set
+    std::string removeError;
+    std::string restoreError;
+    int made = 0;                // how many copies were made, for their names
+    FakeClock *clock = nullptr;  // when set, a backup takes `takes` ms of it
+    std::int64_t takes = 0;
+
+    [[nodiscard]] bool databaseExists() const override { return hasDatabase; }
+
+    [[nodiscard]] BackupMade create(BackupKind kind, int version, std::int64_t at) override {
+        log.emplace_back("create");
+        if (clock)
+            clock->set(clock->now() + takes);
+        if (!createError.empty())
+            return {Outcome::failure(createError), {}, {}};
+        BackupEntry entry;
+        entry.name = "backup-" + std::to_string(++made);
+        entry.kind = kind;
+        entry.version = version;
+        entry.at = at;
+        entries.push_back(entry);
+        return {{}, entry, {}};
+    }
+
+    [[nodiscard]] std::vector<BackupEntry> list() const override { return entries; }
+
+    [[nodiscard]] Outcome remove(const BackupEntry &entry) override {
+        log.push_back("remove:" + entry.name);
+        if (!removeError.empty())
+            return Outcome::failure(removeError);
+        entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                     [&entry](const BackupEntry &each) { return each.name == entry.name; }),
+                      entries.end());
+        return {};
+    }
+
+    [[nodiscard]] Outcome restore(const std::string &file) override {
+        log.push_back("restore:" + file);
+        return restoreError.empty() ? Outcome{} : Outcome::failure(restoreError);
+    }
+
+    // A copy that was already in the folder, taken at `at`.
+    void add(const std::string &name, BackupKind kind, std::int64_t at, int version = 0) {
+        BackupEntry entry;
+        entry.name = name;
+        entry.kind = kind;
+        entry.at = at;
+        entry.version = version;
+        entries.push_back(entry);
+    }
+
+    [[nodiscard]] std::vector<std::string> names() const {
+        std::vector<std::string> found;
+        found.reserve(entries.size());
+        for (const BackupEntry &entry : entries)
+            found.push_back(entry.name);
+        std::sort(found.begin(), found.end());
+        return found;
+    }
 };

@@ -6,6 +6,7 @@
 #include "domain/budgets.h"
 #include "domain/week.h"
 #include "infra/paths.h"
+#include "infra/sqlite/backupkit.h"
 #include "infra/system/zone.h"
 #include "mcp/mcpserver.h"
 #include "runtime.h"
@@ -24,6 +25,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocale>
 #include <QProcess>
 #include <QTextStream>
 #include <QTimeZone>
@@ -183,14 +185,25 @@ void providerHint() {
               << "), as does open; `allot providers [--json]` lists them\n";
 }
 
+// A help line: a left column of 39 characters, then what the command does.
+QString helpLine(const QString &command, const QString &what = {}) {
+    return what.isEmpty() ? "  allot " + command + "\n" : ("  allot " + command).leftJustified(39) + what + "\n";
+}
+
+// The backup commands' lines of the help.
+QString backupHelp() {
+    const QString pad(39, ' ');
+    return helpLine("backup [--json]", "Copy the database to the backups folder now") + pad
+           + "(the daemon does it daily, and a migration does first)\n"
+           + helpLine("backups [--json]", "The copies, with their sizes")
+           + helpLine("restore FILE [--json]", "Put a copy back, keeping the current database as a copy;") + pad
+           + "refused while the daemon runs (systemctl --user stop allot)\n";
+}
+
 void usage() {
     Runtime runtime;
     const ProviderInfo &info = runtime.info();
     const SetupStatus setup = runtime.provider().integration().status();
-    // A left column of 39 characters, then what the line does.
-    const auto line = [](const QString &command, const QString &what = {}) {
-        return what.isEmpty() ? "  allot " + command + "\n" : ("  allot " + command).leftJustified(39) + what + "\n";
-    };
     const QString pad(39, ' ');
     QString flags;
     for (const WindowSpec &w : info.windows)
@@ -204,40 +217,42 @@ void usage() {
         "allot – each project's share of your " + toQt(info.planName)
         + "\n\n"
           "Usage:\n"
-        + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
+        + helpLine("[open]", "Open the window") + helpLine("status [DIR] [--all] [--json] [--account ID]") + pad
         + "Usage and budget for a project (default: here)\n"
-        + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
+        + helpLine("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
         + "DATE the week holding it (weeks follow the account's resets)\n"
-        + line("accounts [--json]", "The accounts and their plans")
-        + line("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
+        + helpLine("accounts [--json]", "The accounts and their plans")
+        + helpLine("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
         + ids.join(", ") + "\n" + pad + "A window left unset follows the " + toQt(info.primary().label)
-        + " share; `--ID clear` goes back to that\n" + line("budget clear DIR", "Remove a project's budget")
-        + line("budget list [--json]", "Every budget") + line("budget default" + flags + " [--json]") + pad
+        + " share; `--ID clear` goes back to that\n" + helpLine("budget clear DIR", "Remove a project's budget")
+        + helpLine("budget list [--json]", "Every budget") + helpLine("budget default" + flags + " [--json]") + pad
         + "The budget of every project without its own (no flags: show it)\n"
-        + line("budget default clear", "Back to no cap for projects without a budget")
-        + line("reserve set" + flags + " [--json]") + pad
+        + helpLine("budget default clear", "Back to no cap for projects without a budget")
+        + helpLine("reserve set" + flags + " [--json]") + pad
         + "Hold N% of a window back: once the plan reaches 100% minus it,\n" + pad
         + "only reserve users may go on (windows follow the " + toQt(info.primary().label) + " one)\n"
-        + line("reserve clear", "No reserve") + line("reserve allow DIR", "DIR may use the reserve (e.g. system work)")
-        + line("reserve disallow DIR", "Take that back") + line("reserve [list] [--json]", "The reserve and its users")
-        + line("project rename DIR NAME", "Show NAME for a project instead of its folder name")
-        + line("project rename DIR --clear", "Go back to the folder name")
-        + line("project merge FROM INTO", "Count FROM's usage, history and budget under INTO") + pad
-        + "(INTO's budget wins when both have one)\n" + line("project unmerge FROM", "Split FROM back out")
-        + line("project list [--json]", "Every name and merge") + line("scan [--json]", "Read new usage now")
-        + line("calibration [--check] [--json] [--account ID]") + pad
+        + helpLine("reserve clear", "No reserve")
+        + helpLine("reserve allow DIR", "DIR may use the reserve (e.g. system work)")
+        + helpLine("reserve disallow DIR", "Take that back")
+        + helpLine("reserve [list] [--json]", "The reserve and its users")
+        + helpLine("project rename DIR NAME", "Show NAME for a project instead of its folder name")
+        + helpLine("project rename DIR --clear", "Go back to the folder name")
+        + helpLine("project merge FROM INTO", "Count FROM's usage, history and budget under INTO") + pad
+        + "(INTO's budget wins when both have one)\n" + helpLine("project unmerge FROM", "Split FROM back out")
+        + helpLine("project list [--json]", "Every name and merge") + helpLine("scan [--json]", "Read new usage now")
+        + helpLine("calibration [--check] [--json] [--account ID]") + pad
         + "How the percentages are estimated; --check tests\n" + pad
-        + "them against the limits the account actually hit\n" + line(p + " setup [--replace-statusline]") + pad
-        + "Set up: " + setuptext::allParts(setup) + "\n" + line(p + " remove", "Undo " + p + " setup")
-        + line("bar install | remove", "Put allot's widget on the Omarchy bar, or take it off")
-        + line(p + " status [--json]", "Whether " + toQt(info.name) + " is connected")
-        + line("daemon", "Background service (systemctl --user enable --now allot)")
+        + "them against the limits the account actually hit\n" + helpLine(p + " setup [--replace-statusline]") + pad
+        + "Set up: " + setuptext::allParts(setup) + "\n" + helpLine(p + " remove", "Undo " + p + " setup")
+        + helpLine("bar install | remove", "Put allot's widget on the Omarchy bar, or take it off")
+        + helpLine(p + " status [--json]", "Whether " + toQt(info.name) + " is connected") + backupHelp()
+        + helpLine("daemon", "Background service (systemctl --user enable --now allot)")
         + "\n"
           "Run by "
         + toQt(info.name) + ", not by hand:\n"
-        + (setup.part("statusLine") ? line("statusline", "Status line: records the plan's readings") : QString())
-        + line("hook", "Budget hook: blocks prompts over budget")
-        + line("mcp", "MCP server with the budget tools and skill");
+        + (setup.part("statusLine") ? helpLine("statusline", "Status line: records the plan's readings") : QString())
+        + helpLine("hook", "Budget hook: blocks prompts over budget")
+        + helpLine("mcp", "MCP server with the budget tools and skill");
     out() << text;
     providerHint();
     out() << Qt::flush;
@@ -1076,6 +1091,94 @@ int barCommand(const QStringList &args) {
     return 0;
 }
 
+const char *kindName(BackupKind kind) {
+    switch (kind) {
+    case BackupKind::PreMigration:
+        return "pre-migration";
+    case BackupKind::PreRestore:
+        return "pre-restore";
+    case BackupKind::Daily:
+    default:
+        return "daily";
+    }
+}
+
+QString sizeText(std::int64_t bytes) {
+    return QLocale::c().formattedDataSize(static_cast<qint64>(bytes), 1, QLocale::DataSizeSIFormat);
+}
+
+QJsonObject backupJson(const BackupEntry &entry) {
+    const QDateTime taken = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(entry.at), QTimeZone::systemTimeZone());
+    QJsonObject o{{"name", toQt(entry.name)},       {"path", toQt(entry.path)},
+                  {"kind", kindName(entry.kind)},   {"size", static_cast<qint64>(entry.size)},
+                  {"compressed", entry.compressed}, {"takenAt", taken.toString(Qt::ISODate)}};
+    if (entry.kind == BackupKind::PreMigration)
+        o.insert("version", entry.version);
+    return o;
+}
+
+// `allot backup`: a copy now, whose path is what is printed. It counts as one
+// of the daily copies.
+int backup(const QStringList &args) {
+    const bool json = args.contains("--json");
+    BackupKit kit;
+    const BackupMade made = kit.service().backUp(BackupKind::Daily);
+    if (!made.outcome.ok())
+        return fail(toQt(made.outcome.error), json);
+    if (!made.pruneOutcome.ok())
+        err() << "allot: backed up, but couldn't delete old copies: " << toQt(made.pruneOutcome.error) << Qt::endl;
+    if (json) {
+        QJsonObject o = backupJson(made.entry);
+        o.insert("ok", true);
+        printJson(o);
+    } else {
+        out() << toQt(made.entry.path) << Qt::endl;
+    }
+    return 0;
+}
+
+// `allot backups`: the copies there are, newest first.
+int backups(const QStringList &args) {
+    BackupKit kit;
+    const std::vector<BackupEntry> entries = kit.service().list();
+    if (args.contains("--json")) {
+        QJsonArray list;
+        for (const BackupEntry &entry : entries)
+            list.append(backupJson(entry));
+        printJson({{"backups", list}});
+        return 0;
+    }
+    if (entries.empty())
+        out() << "No backups yet; `allot backup` makes one" << Qt::endl;
+    for (const BackupEntry &entry : entries) {
+        out() << toQt(entry.name).leftJustified(40) << sizeText(entry.size).rightJustified(10) << "  "
+              << kindName(entry.kind);
+        if (entry.kind == BackupKind::PreMigration)
+            out() << " (schema " << entry.version << ")";
+        out() << "\n";
+    }
+    out() << Qt::flush;
+    return 0;
+}
+
+// `allot restore FILE`: a path, or the name of a copy in the backups folder.
+int restore(const QStringList &args) {
+    const bool json = args.contains("--json");
+    QStringList operands = args;
+    operands.removeAll("--json");
+    if (operands.size() != 1)
+        return fail("Usage: allot restore FILE [--json]", json);
+    BackupKit kit;
+    if (const BackupResult restored = kit.service().restore(toStd(operands.first())); !restored.ok())
+        return fail(backupProblemText(restored), json);
+    if (json)
+        printJson({{"ok", true}, {"restored", operands.first()}});
+    else
+        out() << "Restored " << operands.first() << "; the database it replaced is kept in " << kit.store().folder()
+              << Qt::endl;
+    return 0;
+}
+
 // `allot <provider> setup | remove | status`: connects allot to the provider's agent.
 int providerCommand(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
@@ -1130,9 +1233,10 @@ QString tokens(std::int64_t count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status",      "accounts",   "budget", "reserve", "project",  "scan",
-                                      "calibration", "statusline", "hook",   "mcp",     "bar",      "daemon",
-                                      "providers",   "help",       "--help", "-h",      "--version"};
+    static const QStringList commands{"status", "accounts",    "budget",     "reserve", "project",
+                                      "scan",   "calibration", "statusline", "hook",    "mcp",
+                                      "bar",    "daemon",      "providers",  "help",    "--help",
+                                      "-h",     "--version",   "backup",     "backups", "restore"};
     return !args.isEmpty() && (commands.contains(args.first()) || Runtime::providerIds().contains(args.first()));
 }
 
@@ -1200,6 +1304,12 @@ int run(const QStringList &args) {
         return providers(rest);
     if (command == "bar")
         return barCommand(rest);
+    if (command == "backup")
+        return backup(rest);
+    if (command == "backups")
+        return backups(rest);
+    if (command == "restore")
+        return restore(rest);
     if (command == "--version") {
         out() << "allot " << QCoreApplication::applicationVersion() << Qt::endl;
         return 0;

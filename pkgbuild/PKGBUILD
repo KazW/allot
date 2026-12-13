@@ -6,7 +6,8 @@ pkgdesc="Each project's share of your Claude plan, with a budget Claude Code res
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'libnotify')
-optdepends=('claude-code: the sessions allot measures and budgets')
+optdepends=('claude-code: the sessions allot measures and budgets'
+            'zstd: compresses the database backups')
 source=()
 sha256sums=()
 
