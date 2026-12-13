@@ -115,3 +115,19 @@ expect "second merge conflicts" "$(jq -r .bothHadBudgets "$sandbox/out")" true
 expect "the earlier budget governs" "$(jq -r .budgetFrom "$sandbox/out")" "${z##*/}"
 expect "note names it" "$(jq -r .note "$sandbox/out")" "Both projects had budgets: ${z##*/}'s budget applies, and ${a##*/}'s is kept and returns if you unmerge."
 expect "report agrees" "$(allot status --all --json | jq -r --arg p "${target##*/}" '.projects[] | select(.path == $p) | .weekly.budget')" 40
+
+# --- a checkout is keyed by its origin remote's name, whatever git's environment says ---
+repo="$sandbox/work/checkout"
+other="$sandbox/work/other"
+mkdir -p "$repo" "$other"
+# Under a git hook (pre-push runs these tests) GIT_DIR names the repository
+# being pushed: set up the fixtures with none of git's environment.
+fixture_git() (
+  while read -r name; do unset "$name"; done < <(compgen -e | grep '^GIT_')
+  git "$@"
+)
+fixture_git -C "$repo" init -q && fixture_git -C "$repo" remote add origin https://example.invalid/team/widgets.git
+fixture_git -C "$other" init -q && fixture_git -C "$other" remote add origin https://example.invalid/team/gadgets.git
+transcript "$repo" s9 msg_9 10 500 >/dev/null
+# A git hook exports GIT_DIR for its own repository; the folder's remote still decides.
+expect "keyed by the origin remote" "$(cd "$repo" && GIT_DIR="$other/.git" allot status --json | jq -r .project.path)" widgets
