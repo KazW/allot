@@ -17,7 +17,7 @@ allot project rename "$api/" payments --json >"$sandbox/out"
 expect "rename ok" "$(jq -r .ok "$sandbox/out")" true
 expect "rename display name" "$(jq -r .displayName "$sandbox/out")" payments
 expect "rename path canonical" "$(jq -r .project "$sandbox/out")" api
-expect "file written" "$(jq -r --arg p "${api##*/}" '.names[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" payments
+expect "file written" "$(jq -r --arg p "${api##*/}" '.names[$p]' <(allot budget export))" payments
 
 status="$(allot status --all --json)"
 expect "status shows the name" "$(jq -r --arg p "${api##*/}" '.projects[] | select(.path == $p) | .name' <<<"$status")" payments

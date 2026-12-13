@@ -36,6 +36,7 @@ HEADERS += \
     $$PWD/src/infra/claude/accounts.h \
     $$PWD/src/infra/claude/models.h \
     $$PWD/src/infra/claude/provider.h \
+    $$PWD/src/infra/sqlite/budgetsettings.h \
     $$PWD/src/infra/sqlite/store.h \
     $$PWD/src/infra/claude/hookinput.h \
     $$PWD/src/infra/claude/scanner.h \
@@ -79,6 +80,7 @@ SOURCES += \
     $$PWD/src/infra/claude/accounts.cpp \
     $$PWD/src/infra/claude/models.cpp \
     $$PWD/src/infra/claude/provider.cpp \
+    $$PWD/src/infra/sqlite/budgetsettings.cpp \
     $$PWD/src/infra/sqlite/store.cpp \
     $$PWD/src/infra/claude/hookinput.cpp \
     $$PWD/src/infra/claude/scanner.cpp \

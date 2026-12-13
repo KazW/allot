@@ -144,8 +144,11 @@ users, which E also toggles for the selected project) and A adds a folder
 that has no usage yet; the plan row marks where the reserve begins. All of it
 undoes with Ctrl+Z.
 
-Everything is kept in `budgets.json` beside the budgets (`"default"`,
-`"reserve"`, `"reserveUsers"`); files from before read unchanged.
+Everything is kept in allot's database, beside the budgets, names and merges,
+and can change while allot runs. `allot budget export` prints it as JSON, in
+the shape `budgets.json` had. A `~/.config/allot/budgets.json` (an older
+allot's, or one written by hand) is taken in the next time allot reads its
+budgets, replacing what was stored, and moved aside to `budgets.json.imported`.
 
 ## Agents
 
@@ -209,7 +212,7 @@ allot claude setup | remove | status
 With a second provider installed (Antigravity), P in the window cycles
 between them, each with its own donut, windows, accounts and budgets (the
 budget editor shows the selected provider's windows, and a project's budgets
-for each are kept side by side in `budgets.json`). The bar shows the provider
+for each are kept side by side). The bar shows the provider
 closest to its limit, the highest used share of its primary window, lists the
 other in its tooltip, and has a tab for each in its panel; clicking through
 opens the window on the one shown. `allot providers` lists what is on offer
@@ -235,8 +238,8 @@ Moving or renaming a folder makes Claude Code start a new transcript folder, so
 allot sees two projects. Press M to merge the old one into the new one (or run
 `allot project merge OLD NEW`): its usage, history and budget then count under
 the new one, and the hook and MCP tools treat both folders as one project. If
-both had budgets, the target's wins. A merge is only a mapping kept in
-`budgets.json`, so U (or `allot project unmerge`) and Ctrl+Z split them back
+both had budgets, the target's wins. A merge is only a mapping kept with
+the budgets, so U (or `allot project unmerge`) and Ctrl+Z split them back
 exactly as they were.
 
 ## In the bar
@@ -307,7 +310,7 @@ allot claude setup
 
 | Path | What |
 | --- | --- |
-| `~/.config/allot/budgets.json` | Budgets, by project path |
-| `~/.local/state/allot/allot.db` | Responses, plan readings, calibration (SQLite), one set of rows per provider |
+| `~/.local/state/allot/allot.db` | Responses, plan readings, calibration, and the budgets, names, merges and reserve (SQLite), one set of rows per provider |
+| `~/.config/allot/budgets.json` | Taken into the database when it appears, then moved aside to `budgets.json.imported` |
 | `~/.local/state/allot/agy-usage.json` | The last `agy usage --json` answer, refreshed by the daemon |
 | `~/.gemini/antigravity-cli` | Antigravity's transcripts, which allot reads (`ALLOT_AGY_DIR` moves `~/.gemini`) |

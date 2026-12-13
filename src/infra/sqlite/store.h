@@ -9,6 +9,7 @@
 #include <QSqlDatabase>
 #include <QString>
 #include <cstdint>
+#include <optional>
 
 // One SQLite connection to allot's database. The window, the daemon, the
 // hook, and the status line all open it at once, so it runs in WAL mode with
@@ -68,6 +69,12 @@ class SqliteStore : public UsageStore,
     [[nodiscard]] std::map<std::string, std::string> projectKeys() const override;
     [[nodiscard]] std::vector<std::string> unkeyedProjects() const override;
     [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &keys) override;
+
+    // A setting that can change while allot runs (the budgets document, say);
+    // none when it was never stored or can't be read.
+    [[nodiscard]] std::optional<QString> setting(const QString &key) const;
+    // Stores a setting whole, replacing what it was; false when it can't.
+    [[nodiscard]] bool setSetting(const QString &key, const QString &value);
 
   private:
     bool migrate();

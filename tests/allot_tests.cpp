@@ -37,6 +37,7 @@
 #include "death.h"
 #include "fakes.h"
 #include "infra/agy/hook.h"
+#include "infra/sqlite/budgetsettings.h"
 #include "infra/agy/models.h"
 #include "infra/agy/plan.h"
 #include "infra/agy/projects.h"
@@ -2172,6 +2173,63 @@ class AllotTests : public QObject {
         QCOMPARE(loaded.get("/work/a").share("session"), 40.0);
         loaded.set("/work/a", {});
         QVERIFY(!loaded.get("/work/a").isSet());
+    }
+
+    // The budgets live in the database's settings: written whole, read back,
+    // and nothing to read or write until the database is attached.
+    void budgetSettingsKeepBudgetsInTheDatabase() {
+        const QTemporaryDir dir;
+        BudgetSettings settings(dir.filePath("budgets.json"));
+        Budgets budgets;
+        QVERIFY(!settings.load(budgets).ok());
+        QVERIFY(!settings.save(budgets).ok());
+
+        SqliteStore store(dir.filePath("allot.db"));
+        settings.attach(&store);
+        QVERIFY(settings.load(budgets).ok());
+        QVERIFY(budgets.all().empty());
+        budgets.set("app", Budget::of({{"weekly", 25}}));
+        budgets.setName("app", "Payments");
+        QVERIFY(settings.save(budgets).ok());
+        Budgets loaded;
+        QVERIFY(settings.load(loaded).ok());
+        QCOMPARE(loaded.get("app").share("weekly"), 25.0);
+        QVERIFY(loaded == budgets);
+        QVERIFY(!QFile::exists(dir.filePath("budgets.json")));
+    }
+
+    // A budgets file is taken in once, replacing what was stored, and moved
+    // aside; one that can't be read is left alone, and so are the budgets.
+    void budgetSettingsTakeInABudgetsFile() {
+        const QTemporaryDir dir;
+        const QString file = dir.filePath("budgets.json");
+        SqliteStore store(dir.filePath("allot.db"));
+        BudgetSettings settings(file);
+        settings.attach(&store);
+        Budgets stored;
+        stored.set("old", Budget::of({{"weekly", 5}}));
+        QVERIFY(settings.save(stored).ok());
+
+        Budgets fromFile;
+        fromFile.set("/work/app", Budget::of({{"weekly", 30}}));
+        QVERIFY(saveBudgets(fromFile, file));
+        Budgets loaded;
+        QVERIFY(settings.load(loaded).ok());
+        QVERIFY(loaded == fromFile);
+        QVERIFY(!QFile::exists(file));
+        QVERIFY(QFile::exists(file + ".imported"));
+
+        QFile bad(file);
+        QVERIFY(bad.open(QIODevice::WriteOnly));
+        bad.write("{");
+        bad.close();
+        Budgets unread;
+        QVERIFY(!settings.load(unread).ok());
+        QVERIFY(QFile::exists(file));
+        QVERIFY(QFile::remove(file));
+        Budgets after;
+        QVERIFY(settings.load(after).ok());
+        QVERIFY(after == fromFile);
     }
 
     // Three projects with usage (storefront and its old folder, and api),
@@ -5020,7 +5078,8 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 8);
+        QCOMPARE(q.value(0).toInt(), 9);
+        QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
     // Fits and shares worked out while backdated readings stood are dropped
@@ -5074,7 +5133,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 8);
+        QCOMPARE(q.value(0).toInt(), 9);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -5127,7 +5186,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 8);
+        QCOMPARE(q.value(0).toInt(), 9);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -5180,7 +5239,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 8);
+        QCOMPARE(q.value(0).toInt(), 9);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

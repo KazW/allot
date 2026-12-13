@@ -50,8 +50,8 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
 void Backend::useProvider(const QString &providerId) {
     ++m_selection;
     m_runtime = std::make_unique<Runtime>(providerId);
-    // Folders added here are stored under their project keys, which the
-    // database holds (the refresh opens its own on its worker thread).
+    // The budgets live in the database: this thread opens it to edit them
+    // (the refresh opens its own on its worker thread).
     if (!m_runtime->openSettings())
         Q_EMIT message(tr("Can't open allot's database: %1").arg(m_runtime->error()));
     m_history = std::make_unique<BudgetHistory>(m_runtime->budgets());

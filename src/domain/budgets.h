@@ -9,8 +9,8 @@
 #include <vector>
 
 // A project's share of the plan, in percent of each limit window, by window
-// id (see WindowSpec): the shares set explicitly, which are all budgets.json
-// stores. A window with no entry follows the provider's primary window's
+// id (see WindowSpec): the shares set explicitly, which are all the stored
+// budgets hold. A window with no entry follows the provider's primary window's
 // share (effective, follows), and has no budget when that has none either.
 struct Budget {
     std::map<std::string, double> shares;
@@ -61,7 +61,7 @@ struct BudgetsData {
 enum class MergeRefusal : std::uint8_t { Itself, Loop };
 
 // The budgets, names and merges, keyed by project path, as the budgets file
-// (~/.config/allot/budgets.json) holds them:
+// (budgets.json, now the document kept in the database's settings) holds them:
 // {"projects": {"/home/me/Work/app": {"weekly": 25, "session": 40}},
 //  (each project maps window ids to percents; the keys are the ids the
 //  providers declare, which for the first provider are the names this file

@@ -7,7 +7,7 @@ project="$sandbox/work/app"
 allot budget set "$project" --weekly 25 --session 40 --json >"$sandbox/out"
 expect "set weekly" "$(jq -r .weekly "$sandbox/out")" 25
 expect "set session" "$(jq -r .session "$sandbox/out")" 40
-expect "file written" "$(jq -r --arg p "${project##*/}" '.projects[$p].weekly' "$ALLOT_CONFIG_DIR/budgets.json")" 25
+expect "file written" "$(jq -r --arg p "${project##*/}" '.projects[$p].weekly' <(allot budget export))" 25
 
 allot budget set "$project" --session 10 >/dev/null
 expect "weekly kept" "$(allot budget list --json | jq -r --arg p "${project##*/}" '.projects[$p].weekly')" 25
@@ -26,7 +26,7 @@ expect "window weekly" "$(jq -r .weekly "$sandbox/out")" 15
 expect "window fable" "$(jq -r .fable "$sandbox/out")" 5
 allot budget set "$project" --fable 7 --json >"$sandbox/out"
 expect "fable flag" "$(jq -r .fable "$sandbox/out")" 7
-expect "old file format" "$(jq -c --arg p "${project##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"fable":7,"weekly":15}'
+expect "old file format" "$(jq -c --arg p "${project##*/}" '.projects[$p]' <(allot budget export))" '{"fable":7,"weekly":15}'
 if allot budget set "$project" --window nonsense=5 2>/dev/null; then fail "accepted an unknown window"; fi
 if allot budget set "$project" --window weekly 2>/dev/null; then fail "accepted a window without a share"; fi
 allot budget clear "$project" >/dev/null
@@ -54,10 +54,10 @@ expect "list has no default key while unset" "$(allot budget list --json | jq -c
 allot budget default --weekly 5 --json >"$sandbox/out"
 expect "default weekly" "$(jq -r .default.weekly.percent "$sandbox/out")" 5
 expect "default session follows weekly" "$(jq -r .default.session.source "$sandbox/out")" follows
-expect "file" "$(jq -c .default "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":5}'
+expect "file" "$(jq -c .default <(allot budget export))" '{"weekly":5}'
 allot budget default --session 9 >/dev/null
 allot budget default --session clear >/dev/null
-expect "session back to following" "$(jq -c .default "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":5}'
+expect "session back to following" "$(jq -c .default <(allot budget export))" '{"weekly":5}'
 [[ $(allot budget default) == *"default budget"*"weekly 5.0%"* ]] || fail "default isn't shown"
 [[ $(allot budget list) == *"default (every project without a budget)"* ]] || fail "list doesn't show the default"
 expect "list json" "$(allot budget list --json | jq -r .default.weekly.percent)" 5
@@ -65,5 +65,5 @@ if allot budget default --weekly 0 2>/dev/null; then fail "accepted a 0% default
 if allot budget default --weekly 101 2>/dev/null; then fail "accepted a 101% default"; fi
 if allot budget default --window nonsense=5 2>/dev/null; then fail "accepted an unknown window"; fi
 allot budget default clear >/dev/null
-expect "default cleared" "$(jq -c 'has("default")' "$ALLOT_CONFIG_DIR/budgets.json")" false
+expect "default cleared" "$(jq -c 'has("default")' <(allot budget export))" false
 expect "cleared output" "$(allot budget default)" "no default budget: a project without one is not capped"

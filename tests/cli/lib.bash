@@ -12,6 +12,8 @@ trap 'rm -rf "$sandbox"' EXIT
 # shellcheck source=tests/sandbox.bash
 source "$(dirname "${BASH_SOURCE[0]}")/../sandbox.bash"
 sandbox_setup "$sandbox"
+# Where a budgets file is written by hand, for allot to take in.
+mkdir -p "$ALLOT_CONFIG_DIR"
 
 allot() { "$ALLOT_BIN" "$@"; }
 

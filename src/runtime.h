@@ -13,7 +13,7 @@
 #include "domain/provider.h"
 #include "infra/agy/provider.h"
 #include "infra/claude/provider.h"
-#include "infra/config/budgetfile.h"
+#include "infra/sqlite/budgetsettings.h"
 #include "infra/notify/notifysend.h"
 #include "infra/sqlite/store.h"
 #include "infra/system/clock.h"
@@ -59,9 +59,9 @@ class Runtime {
     // Opens allot's database, which the services need. False, with the reason
     // in error(), when it can't be.
     [[nodiscard]] bool open();
-    // Opens only what the project keys need (the database), for a caller that
-    // edits budgets without running the services: the window's own thread.
-    // open() does this first; doing it twice is harmless.
+    // Opens only what the budgets and project keys need (the database), for a
+    // caller that edits budgets without running the services: the window's
+    // own thread. open() does this first; doing it twice is harmless.
     [[nodiscard]] bool openSettings();
     [[nodiscard]] const QString &error() const { return m_error; }
 
@@ -94,8 +94,9 @@ class Runtime {
     std::size_t m_selected = 0;
     GitWorkspace m_workspaces;
     ProjectNames m_names{m_workspaces};
-    BudgetFile m_budgetFile;
-    BudgetService m_budgets{m_budgetFile};
+    // Kept in the database: attached once it is open.
+    BudgetSettings m_budgetSettings;
+    BudgetService m_budgets{m_budgetSettings};
     QString m_error;
     std::unique_ptr<SqliteStore> m_store;
     std::unique_ptr<ProjectKeys> m_keys;
