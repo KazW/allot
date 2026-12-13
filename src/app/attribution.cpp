@@ -55,8 +55,9 @@ void Attribution::learnSpans(const AccountSource &accounts, const UsageReader &r
             if (known == m_inSeatedHome.end() || from < known->second)
                 m_inSeatedHome.insert_or_assign(session, from);
         }
-    for (const SeatChange &seat : reader.seatChanges(m_provider))
-        m_seats.push_back({seat.since, seat.account});
+    const auto seats = reader.seatChanges(m_provider);
+    std::transform(seats.cbegin(), seats.cend(), std::back_inserter(m_seats),
+                   [](const SeatChange &seat) { return Seen{seat.since, seat.account}; });
     std::stable_sort(m_seats.begin(), m_seats.end(), [](const Seen &x, const Seen &y) { return x.since < y.since; });
     ALLOT_EXPECT(m_seats.empty() || m_seats.front().since <= m_seats.back().since);
 }

@@ -1396,7 +1396,7 @@ class AllotTests : public QObject {
 
     // A switcher that doesn't seat leaves no history to keep.
     void seatHistoryIsLeftEmptyWithoutSeating() {
-        FakeProvider provider;
+        const FakeProvider provider;
         FakeUsageStore store;
         const FakeClock clock(5000);
         SeatService(provider, store, clock).observe();

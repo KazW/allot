@@ -78,11 +78,12 @@ QString loginHome(const Account &account, bool seating, const std::string &seate
 
 std::vector<Account> readAccounts(const QJsonArray &entries) {
     std::vector<Account> list;
+    list.reserve(static_cast<std::size_t>(entries.size()));
     for (const auto &value : entries) {
         const QJsonObject o = value.toObject();
-        Account account{toStd(o.value("id").toString()), toStd(o.value("label").toString()),
-                        toStd(o.value("home").toString()), toStd(o.value("plan").toString()),
-                        o.value("primary").toBool()};
+        const Account account{toStd(o.value("id").toString()), toStd(o.value("label").toString()),
+                              toStd(o.value("home").toString()), toStd(o.value("plan").toString()),
+                              o.value("primary").toBool()};
         if (!account.id.empty())
             list.push_back(account);
     }
@@ -155,7 +156,7 @@ std::string ClaudeAccounts::commandLineAccount() const {
 std::map<std::string, std::vector<SessionSpan>> ClaudeAccounts::sessionSpans() const {
     std::map<std::string, std::vector<SessionSpan>> spans;
     const Accounts known = accounts();
-    const auto all = known.all();
+    const auto &all = known.all();
     for (const auto &account : all) {
         const bool seatedHome = known.seating() && account.id == known.seated();
         const QDir dir(toQt(account.home) + "/session-env");
