@@ -2,6 +2,7 @@
 
 #include "domain/account.h"
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -27,4 +28,7 @@ class AccountSource {
     // When each session started running as each account, from what the agent
     // leaves behind for every account.
     [[nodiscard]] virtual std::map<std::string, std::vector<SessionSpan>> sessionSpans() const = 0;
+    // When the primary account's login was first moved out of the shared home
+    // (ms since epoch); 0 when it never was, or the switcher doesn't seat.
+    [[nodiscard]] virtual std::int64_t primaryParkedAt() const = 0;
 };

@@ -60,6 +60,9 @@ bool Runtime::open() {
     m_weeks = std::make_unique<WeekService>(chosen, *m_store, m_names, m_clock);
     m_readings = std::make_unique<ReadingService>(*m_store, chosen.info().id);
     m_sync = std::make_unique<SyncService>(chosen, *m_store, *m_readings);
+    // Whichever process notices a switch of the seat writes it down, at once.
+    m_seats = std::make_unique<SeatService>(chosen, *m_store, *m_store, m_clock);
+    m_seats->observe();
     m_alerts = std::make_unique<NotificationService>(chosen, *m_reports, *m_store, m_notifier);
     m_sessions = std::make_unique<SessionService>(
         chosen, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets}, *m_store, m_clock);

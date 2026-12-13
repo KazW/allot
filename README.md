@@ -52,9 +52,19 @@ Omarchy's account switcher runs several Claude accounts (say, a personal Max
 plan and a work Pro plan) over the same transcripts. allot attributes each
 response to the account its session was running as: from each account's
 `session-env` folders, from the account the hook and status line run under
-(`CLAUDE_CONFIG_DIR`), and from "you've hit your weekly limit" messages,
-whose reset time names the account, after which that account can't answer
-until it resets. Each account has its own readings, calibration, and report
+(`CLAUDE_CONFIG_DIR`, or `OMARCHY_AGENT_CLAUDE_HOME`, which is empty for the
+seated account), and from "you've hit your weekly limit" messages, whose reset
+time names the account, after which that account can't answer until it resets.
+
+Since Omarchy 4.6 every session starts in `~/.claude`, which holds the login of
+the account that is *seated* (the registry's `seated` key); switching moves
+another login in, and running sessions follow on their next message. So a
+session in `~/.claude` belongs to whichever account was seated when each
+response was made. allot keeps that history itself (each time it runs it
+notes the seat, and on its first run it dates the primary account's move out of
+`~/.claude` by when Omarchy made the primary's waiting home), and the readings
+of the status line are the seated account's. A registry without `seated` is an
+older Omarchy, where `~/.claude` is the primary's. Each account has its own readings, calibration, and report
 (`--account`, or Tab in the window), and a budget is held against the plan of
 the account the session runs on.
 

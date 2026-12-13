@@ -12,4 +12,5 @@ class AgyAccounts : public AccountSource {
     [[nodiscard]] std::string currentAccount() const override { return Id; }
     [[nodiscard]] std::string commandLineAccount() const override { return Id; }
     [[nodiscard]] std::map<std::string, std::vector<SessionSpan>> sessionSpans() const override { return {}; }
+    [[nodiscard]] std::int64_t primaryParkedAt() const override { return 0; }
 };

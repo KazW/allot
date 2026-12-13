@@ -15,7 +15,9 @@
 // between accounts, so this pieces it together from every account's session-env
 // folders, what the hook and status line recorded, and the "you've hit your
 // weekly limit" messages, whose reset time names the account and after
-// which that account can't answer until it resets.
+// which that account can't answer until it resets. A session that runs in the
+// home of whichever login is seated is the exception: it belongs to the
+// account seated at the time.
 class Attribution {
   public:
     // The provider's primary window's schedule names the account a reset belongs to.
@@ -36,9 +38,14 @@ class Attribution {
 
   private:
     // Construction steps, in order: each reads one kind of record.
+    void learnSession(const std::string &session, const std::vector<SessionSpan> &spans);
+    void learnSpans(const AccountSource &accounts, const UsageReader &reader);
     void learnSchedules(const UsageReader &reader, const PlanSource &source);
     void learnBirths();
     void learnLimitHits(const UsageReader &reader);
+    // The account seated at a moment, from the seat history; the primary
+    // when none is recorded.
+    [[nodiscard]] std::string seatedAt(std::int64_t ts) const;
 
     // A session seen running as an account from a moment on.
     struct Seen {
@@ -53,5 +60,11 @@ class Attribution {
     std::map<std::string, std::int64_t> m_phase, m_born;
     std::vector<std::string> m_accounts;
     std::map<std::string, std::vector<Seen>> m_spans;
+    // Sessions whose record is in the home that holds the seated login, from
+    // when: they belong to whoever sat there at the time, whatever rows say.
+    std::map<std::string, std::int64_t> m_inSeatedHome;
+    // When such a session first ran in another home, after the shared one.
+    std::map<std::string, std::int64_t> m_pinnedFrom;
+    std::vector<Seen> m_seats;
     std::map<std::string, std::vector<std::pair<std::int64_t, std::int64_t>>> m_exhausted;
 };

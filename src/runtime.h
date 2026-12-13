@@ -5,6 +5,7 @@
 #include "app/projectnames.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
+#include "app/seatservice.h"
 #include "app/sessionservice.h"
 #include "app/weekservice.h"
 #include "app/syncservice.h"
@@ -93,6 +94,7 @@ class Runtime {
     std::unique_ptr<WeekService> m_weeks;
     std::unique_ptr<ReadingService> m_readings;
     std::unique_ptr<SyncService> m_sync;
+    std::unique_ptr<SeatService> m_seats;
     std::unique_ptr<NotificationService> m_alerts;
     std::unique_ptr<SessionService> m_sessions;
 };

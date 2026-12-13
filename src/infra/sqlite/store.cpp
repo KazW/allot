@@ -156,7 +156,7 @@ constexpr std::array kProviders{
     "PRAGMA user_version=3",
 };
 
-// Versions 4, 5 and 6 are one correction each, with the same cure: the fits
+// Versions 4, 5, 6 and 7 are one correction each, with the same cure: the fits
 // cached from before, and the shares worked out from them, are dropped, and
 // every share generation moves on so that a running daemon drops what it
 // holds too, so the correction shows at once. The readings themselves are
@@ -169,6 +169,8 @@ constexpr std::array kProviders{
 // Version 6: stale status lines outvoted the plan's own record, which now
 // outranks them where they disagree. A database that is still older has all
 // of them done by this one pass.
+// Version 7: sessions in the home every session starts in are charged to
+// whoever was seated at the time, not to whoever owned the home now.
 constexpr std::array kDerivedDropped{
     "DELETE FROM meta WHERE key LIKE 'fit.%'",
     // A provider whose shares were never dropped has no generation row, and
@@ -181,7 +183,13 @@ constexpr std::array kDerivedDropped{
     "DELETE FROM share_units",
     "DELETE FROM share_windows",
     "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key LIKE 'share_generation.%'",
-    "PRAGMA user_version=6",
+};
+
+// Version 7 also keeps which account was seated since when.
+constexpr std::array kSeats{
+    "CREATE TABLE IF NOT EXISTS seat_history(provider TEXT NOT NULL, since INTEGER NOT NULL, account TEXT NOT NULL,"
+    " PRIMARY KEY(provider, since))",
+    "PRAGMA user_version=7",
 };
 
 // Runs each statement; false, with the database's message, at the first that fails.
@@ -204,7 +212,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 6)
+    if (version >= 7)
         return true;
     return upgrade(q, version);
 }
@@ -218,7 +226,8 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
         m_error = q.lastError().text();
         return false;
     }
-    const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error);
+    const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error)
+                      && execAll(q, kSeats, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -358,6 +367,39 @@ std::vector<SessionAccount> SqliteStore::sessionAccounts(const std::string &prov
     while (q.next())
         rows.push_back({toStd(q.value(0).toString()), toStd(q.value(1).toString()), q.value(2).toLongLong(), provider});
     return rows;
+}
+
+std::vector<SeatChange> SqliteStore::seatChanges(const std::string &provider) const {
+    std::vector<SeatChange> rows;
+    QSqlQuery q(m_db);
+    prepare(q, "SELECT since, account FROM seat_history WHERE provider = ? ORDER BY since");
+    q.addBindValue(toQt(provider));
+    run(q);
+    while (q.next())
+        rows.push_back({q.value(0).toLongLong(), toStd(q.value(1).toString()), provider});
+    return rows;
+}
+
+bool SqliteStore::observeSeat(const std::string &provider, const SeatObserver &observer) {
+    // The write lock is taken first and held to the end, so what the observer
+    // reads of the registry is newer than every seat already written.
+    QSqlQuery q(m_db);
+    if (!q.exec("BEGIN IMMEDIATE"))
+        return false;
+    const std::vector<SeatChange> added = observer(seatChanges(provider));
+    bool written = !added.empty();
+    for (const SeatChange &change : added) {
+        prepare(q, "INSERT INTO seat_history(provider, since, account) VALUES(?, ?, ?)"
+                   " ON CONFLICT(provider, since) DO NOTHING");
+        q.addBindValue(toQt(provider));
+        q.addBindValue(sqlInt(change.since));
+        q.addBindValue(toQt(change.account));
+        written = q.exec() && written;
+    }
+    if (written && q.exec("COMMIT"))
+        return true;
+    run(q, "ROLLBACK");
+    return false;
 }
 
 bool SqliteStore::insertReading(const Reading &reading) { return writeReading(reading, nullptr); }

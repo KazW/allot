@@ -3,6 +3,7 @@
 #include "domain/contract.h"
 
 #include <algorithm>
+#include <limits>
 #include <iterator>
 #include <cstdint>
 #include <map>
@@ -17,9 +18,7 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
     // A window length divides reset times (owner), and a provider declares a window.
     ALLOT_EXPECT(!provider.windows.empty());
     ALLOT_EXPECT(m_length > 0);
-    for (const auto &[session, spans] : accounts.sessionSpans())
-        for (const SessionSpan &span : spans)
-            m_spans[session].push_back({span.since, span.account});
+    learnSpans(accounts, reader);
     const auto all = accounts.accounts().all();
     m_accounts.reserve(all.size());
     std::transform(all.cbegin(), all.cend(), std::back_inserter(m_accounts),
@@ -37,6 +36,43 @@ Attribution::Attribution(const ProviderInfo &provider, const UsageReader &reader
         return std::is_sorted(entry.second.cbegin(), entry.second.cend(),
                               [](const Seen &x, const Seen &y) { return x.since < y.since; });
     }));
+}
+
+void Attribution::learnSession(const std::string &session, const std::vector<SessionSpan> &spans) {
+    std::int64_t shared = std::numeric_limits<std::int64_t>::max();
+    for (const SessionSpan &span : spans) {
+        if (span.seatedHome)
+            shared = std::min(shared, span.since);
+        else
+            m_spans[session].push_back({span.since, span.account});
+    }
+    if (shared == std::numeric_limits<std::int64_t>::max())
+        return;
+    // From its first moment when no other home ever held the session.
+    const bool elsewhere =
+        std::any_of(spans.cbegin(), spans.cend(), [](const SessionSpan &other) { return !other.seatedHome; });
+    m_inSeatedHome.insert_or_assign(session, elsewhere ? shared : std::numeric_limits<std::int64_t>::min());
+    // A session that began in the shared home and later ran in another home
+    // (resumed under a pinned account) belongs to that home's account from
+    // then on, as the seat no longer says where it ran.
+    std::int64_t pinned = std::numeric_limits<std::int64_t>::max();
+    for (const SessionSpan &span : spans)
+        if (!span.seatedHome && span.since > shared)
+            pinned = std::min(pinned, span.since);
+    if (pinned != std::numeric_limits<std::int64_t>::max())
+        m_pinnedFrom.insert_or_assign(session, pinned);
+}
+
+void Attribution::learnSpans(const AccountSource &accounts, const UsageReader &reader) {
+    ALLOT_EXPECT(m_spans.empty());
+    ALLOT_EXPECT(m_inSeatedHome.empty());
+    for (const auto &[session, spans] : accounts.sessionSpans())
+        learnSession(session, spans);
+    const auto seats = reader.seatChanges(m_provider);
+    std::transform(seats.cbegin(), seats.cend(), std::back_inserter(m_seats),
+                   [](const SeatChange &seat) { return Seen{seat.since, seat.account}; });
+    std::stable_sort(m_seats.begin(), m_seats.end(), [](const Seen &x, const Seen &y) { return x.since < y.since; });
+    ALLOT_EXPECT(m_seats.empty() || m_seats.front().since <= m_seats.back().since);
 }
 
 void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &source) {
@@ -132,7 +168,30 @@ bool Attribution::available(const std::string &candidate, std::int64_t ts) const
         [ts](std::pair<std::int64_t, std::int64_t> span) { return ts > span.first && ts < span.second; });
 }
 
+std::string Attribution::seatedAt(std::int64_t ts) const {
+    // The history is in time order, so the last seat begun is the one at ts.
+    ALLOT_EXPECT(std::is_sorted(m_seats.cbegin(), m_seats.cend(),
+                                [](const Seen &x, const Seen &y) { return x.since < y.since; }));
+    ALLOT_EXPECT(!m_primary.empty());
+    std::string seated;
+    for (const Seen &seat : m_seats)
+        if (seat.since <= ts)
+            seated = seat.account;
+    // Before the first recorded seat, whoever held it first.
+    if (seated.empty() && !m_seats.empty())
+        seated = m_seats.front().account;
+    return seated.empty() ? m_primary : seated;
+}
+
 std::string Attribution::account(const std::string &session, std::int64_t ts) const {
+    // The rows recorded for a session in the seated home were of whoever
+    // the process ran as, which under seating said nothing about its login.
+    const auto inSeatedHome = m_inSeatedHome.find(session);
+    if (inSeatedHome != m_inSeatedHome.end() && ts >= inSeatedHome->second) {
+        const auto pinned = m_pinnedFrom.find(session);
+        if (pinned == m_pinnedFrom.end() || ts < pinned->second)
+            return seatedAt(ts);
+    }
     static const std::vector<Seen> none;
     const auto found = m_spans.find(session);
     const std::vector<Seen> &spans = found != m_spans.end() ? found->second : none;
