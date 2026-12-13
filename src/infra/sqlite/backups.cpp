@@ -20,6 +20,7 @@
 #include <QTime>
 #include <QUuid>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 
@@ -29,12 +30,21 @@ constexpr int BusyTimeoutMs = 5000;
 // More rows or files than a database of allot's has tables or a folder has backups.
 constexpr int MaxRows = 10'000;
 constexpr int MaxFolderEntries = 10'000;
+constexpr int MaxNameTries = 100;
 
 Outcome failure(const QString &message) { return Outcome::failure(toStd(message)); }
 
 // allot-20261207-031500.db, allot-20261207-031500-pre-v3.db.zst, allot-20261207-031500-pre-restore.db
+// A local time that happens twice (the hour a clock is turned back) carries its offset from UTC, so
+// the name says which of the two it is; every other name is the plain local time.
 QString nameOf(BackupKind kind, int version, std::int64_t at, const QTimeZone &zone, bool compressed) {
-    QString name = "allot-" + QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(at), zone).toString("yyyyMMdd-HHmmss");
+    const QDateTime local = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(at), zone);
+    QString name = "allot-" + local.toString("yyyyMMdd-HHmmss");
+    if (QDateTime(local.date(), local.time(), zone).toMSecsSinceEpoch() != at) {
+        const int minutes = std::abs(local.offsetFromUtc()) / 60;
+        name += QString(local.offsetFromUtc() < 0 ? "-" : "+")
+                + QString("%1%2").arg(minutes / 60, 2, 10, QLatin1Char('0')).arg(minutes % 60, 2, 10, QLatin1Char('0'));
+    }
     if (kind == BackupKind::PreMigration)
         name += "-pre-v" + QString::number(version);
     else if (kind == BackupKind::PreRestore)
@@ -43,14 +53,25 @@ QString nameOf(BackupKind kind, int version, std::int64_t at, const QTimeZone &z
 }
 
 std::optional<BackupEntry> entryOf(const QFileInfo &file, const QTimeZone &zone) {
-    static const QRegularExpression pattern(R"(^allot-(\d{8}-\d{6})(?:-pre-v(\d+)|(-pre-restore))?\.db(\.zst)?$)");
+    static const QRegularExpression pattern(
+        R"(^allot-(\d{8}-\d{6})([+-]\d{4})?(?:-pre-v(\d+)|(-pre-restore))?\.db(\.zst)?$)");
     const QRegularExpressionMatch match = pattern.match(file.fileName());
     if (!match.hasMatch())
         return std::nullopt;
     // The digits are the local time the copy was named for, read in the zone asked for.
     const QString stamp = match.captured(1);
-    const QDateTime inZone(QDate::fromString(stamp.left(8), "yyyyMMdd"), QTime::fromString(stamp.right(6), "HHmmss"),
-                           zone);
+    const QDate day = QDate::fromString(stamp.left(8), "yyyyMMdd");
+    const QTime time = QTime::fromString(stamp.right(6), "HHmmss");
+    if (!day.isValid() || !time.isValid())
+        return std::nullopt;
+    // A name with an offset says which of two repeated local times it is.
+    const QString offset = match.captured(2);
+    const QTimeZone named =
+        offset.isEmpty()
+            ? zone
+            : QTimeZone::fromSecondsAheadOfUtc((offset.at(0) == '-' ? -1 : 1)
+                                               * ((offset.mid(1, 2).toInt() * 3600) + (offset.mid(3, 2).toInt() * 60)));
+    const QDateTime inZone(day, time, named);
     if (!inZone.isValid())
         return std::nullopt;
     BackupEntry entry;
@@ -58,11 +79,11 @@ std::optional<BackupEntry> entryOf(const QFileInfo &file, const QTimeZone &zone)
     entry.path = toStd(file.absoluteFilePath());
     entry.at = inZone.toMSecsSinceEpoch();
     entry.size = file.size();
-    entry.compressed = !match.captured(4).isEmpty();
-    if (!match.captured(2).isEmpty()) {
+    entry.compressed = !match.captured(5).isEmpty();
+    if (!match.captured(3).isEmpty()) {
         entry.kind = BackupKind::PreMigration;
-        entry.version = match.captured(2).toInt();
-    } else if (!match.captured(3).isEmpty()) {
+        entry.version = match.captured(3).toInt();
+    } else if (!match.captured(4).isEmpty()) {
         entry.kind = BackupKind::PreRestore;
     }
     return entry;
@@ -164,6 +185,12 @@ std::optional<int> versionOf(const QString &file) {
     return rows && !rows->isEmpty() ? std::optional<int>(rows->first().toInt()) : std::nullopt;
 }
 
+// Whether SQLite can read a file as a database and finds it whole.
+bool isReadable(const QString &file) {
+    const std::optional<QStringList> checked = column(file, "PRAGMA quick_check");
+    return checked && checked->value(0) == "ok";
+}
+
 // A copy at the current schema has every table a database of this build makes
 // (found by making one). An older copy has fewer and is upgraded when it is opened.
 Outcome hasItsTables(const QString &file, const QString &scratchParent) {
@@ -190,8 +217,7 @@ Outcome hasItsTables(const QString &file, const QString &scratchParent) {
 // Whether a file is a whole allot database: SQLite says it is intact, it has
 // allot's tables, and none is missing from one at the current schema.
 Outcome verifyDatabase(const QString &file, const QString &scratchParent) {
-    const std::optional<QStringList> checked = column(file, "PRAGMA quick_check");
-    if (!checked || checked->value(0) != "ok")
+    if (!isReadable(file))
         return failure("it isn't a whole SQLite database");
     const std::optional<QStringList> tables = column(file, TablesSql);
     if (!tables || !tables->contains("messages"))
@@ -199,22 +225,31 @@ Outcome verifyDatabase(const QString &file, const QString &scratchParent) {
     return hasItsTables(file, scratchParent);
 }
 
-// Folds the write-ahead log into the database file and empties it, so what is
-// about to be replaced is whole in one file. Best effort: nothing needs it to work.
-void checkpoint(const QString &file) {
+// Folds the write-ahead log into the database file and empties it, so what is about to be replaced
+// is whole in one file. A file SQLite can't read has no log worth keeping and passes; a readable
+// database whose log couldn't be emptied (a reader holds it) stops the restore, since removing the
+// log would drop commits the file doesn't hold yet.
+Outcome checkpoint(const QString &file) {
     const QString name = "allot-checkpoint-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    Outcome result;
     {
         QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", name);
         db.setDatabaseName(file);
         db.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(BusyTimeoutMs));
         if (db.open()) {
             QSqlQuery q(db);
-            static_cast<void>(q.exec("PRAGMA wal_checkpoint(TRUNCATE)"));
+            const bool ran = q.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+            const bool busy = ran && q.next() && q.value(0).toInt() != 0;
             q.finish();
+            if (busy)
+                result = failure("The database is in use and its log can't be folded in; stop what is using it");
+            else if (!ran && isReadable(file))
+                result = failure("Can't fold the database's log into it: " + q.lastError().text());
         }
         db.close();
     }
     QSqlDatabase::removeDatabase(name);
+    return result;
 }
 
 // The sidecars of the database being replaced must go: a log that outlived its database would be
@@ -250,7 +285,10 @@ BackupMade SqliteBackups::create(BackupKind kind, int version, std::int64_t at) 
     Outcome copied = vacuumInto(m_database, staged.plain);
     // A restore replaces what is there even if SQLite can't read it: its bytes are kept as they are,
     // so the damaged file stays recoverable.
-    if (!copied.ok() && kind == BackupKind::PreRestore) {
+    // Only for a file SQLite can't read and that has no log of commits beside it: for a database that
+    // is whole, the main file alone could leave out what only its log holds.
+    if (!copied.ok() && kind == BackupKind::PreRestore && !isReadable(m_database)
+        && QFileInfo(m_database + "-wal").size() == 0) {
         static_cast<void>(QFile::remove(staged.plain));
         if (QFile::copy(m_database, staged.plain))
             copied = {};
@@ -266,39 +304,40 @@ BackupMade SqliteBackups::create(BackupKind kind, int version, std::int64_t at) 
 // Names the staged copy for what it is and renames it into the folder, which is the one step that
 // makes it appear.
 BackupMade SqliteBackups::publish(BackupKind kind, int version, std::int64_t at, const Staged &staged) {
-    QString name = nameOf(kind, version, at, m_zone, staged.compress);
-    // A restore's copy is the database as it was then, never an earlier copy of the same
-    // second: the next second gives it a name of its own.
-    for (int tries = 0; kind == BackupKind::PreRestore && QFileInfo::exists(m_folder + "/" + name) && tries < 100;
-         ++tries) {
-        at += 1000;
-        name = nameOf(kind, version, at, m_zone, staged.compress);
+    const Outcome made = staged.compress ? zstd({"-q", "-f", "-o", staged.packed, staged.plain}) : Outcome{};
+    if (!made.ok())
+        return {made, {}, {}};
+    const QString ready = staged.compress ? staged.packed : staged.plain;
+    // A copy is a snapshot of its moment and never stands in for another: a name that is taken (another
+    // copy in the same second) gives way to the next second's, and the rename never replaces a file.
+    for (int tries = 0; tries < MaxNameTries; ++tries, at += 1000) {
+        const QString finalPath = m_folder + "/" + nameOf(kind, version, at, m_zone, staged.compress);
+        if (QFileInfo::exists(finalPath))
+            continue;
+        if (!QFile::rename(ready, finalPath) && !QFileInfo::exists(finalPath))
+            return {failure("Can't rename " + ready + " to " + finalPath), {}, {}};
+        if (!QFileInfo::exists(ready)) {
+            const std::optional<BackupEntry> entry = entryOf(QFileInfo(finalPath), m_zone);
+            return entry ? BackupMade{{}, *entry, {}} : BackupMade{failure("Can't read back " + finalPath), {}, {}};
+        }
     }
-    const QString finalPath = m_folder + "/" + name;
-    if (kind == BackupKind::PreRestore && QFileInfo::exists(finalPath))
-        return {failure("A copy named " + name + " already exists"), {}, {}};
-    // Another process that took the same copy in the same second left the same file.
-    if (!QFileInfo::exists(finalPath)) {
-        Outcome made = staged.compress ? zstd({"-q", "-f", "-o", staged.packed, staged.plain}) : Outcome{};
-        if (made.ok())
-            made = renameOver(staged.compress ? staged.packed : staged.plain, finalPath);
-        if (!made.ok())
-            return {made, {}, {}};
-    }
-    const std::optional<BackupEntry> entry = entryOf(QFileInfo(finalPath), m_zone);
-    if (!entry)
-        return {failure("Can't read back " + finalPath), {}, {}};
-    return {{}, *entry, {}};
+    return {failure("No free name for a copy in " + m_folder), {}, {}};
 }
 
 std::vector<BackupEntry> SqliteBackups::list() const {
     std::vector<BackupEntry> entries;
     // The folder is read one name at a time and only up to a bound: files that aren't copies are
     // never pruned, so they must not decide how much work a listing is.
-    QDirIterator names(m_folder, QDir::Files | QDir::NoDotAndDotDot);
-    for (int seen = 0; seen < MaxFolderEntries && names.hasNext(); ++seen)
-        if (const std::optional<BackupEntry> entry = entryOf(QFileInfo(names.next()), m_zone))
+    // Everything is counted, hidden files and folders too: the iterator skips what its filter excludes
+    // without counting it, and a folder of such names would be walked whole.
+    QDirIterator names(m_folder, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (int seen = 0; seen < MaxFolderEntries && names.hasNext(); ++seen) {
+        const QFileInfo info(names.next());
+        if (!info.isFile())
+            continue;
+        if (const std::optional<BackupEntry> entry = entryOf(info, m_zone))
             entries.push_back(*entry);
+    }
     std::sort(entries.begin(), entries.end(),
               [](const BackupEntry &a, const BackupEntry &b) { return a.at != b.at ? a.at > b.at : a.name > b.name; });
     return entries;
@@ -325,8 +364,11 @@ Outcome SqliteBackups::restore(const std::string &file) {
     Outcome made;
     if (source.fileName().endsWith(".zst"))
         made = zstd({"-d", "-q", "-f", "-o", staged, source.absoluteFilePath()});
-    else if (!QFile::copy(source.absoluteFilePath(), staged))
-        made = failure("Can't copy " + source.absoluteFilePath());
+    else
+        made = vacuumInto(source.absoluteFilePath(), staged);  // SQLite's own copy, log included
+    // Whatever the source's permissions were, the live database has to be writable by its owner.
+    if (made.ok() && !QFile::setPermissions(staged, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+        made = failure("Can't make " + staged + " writable");
     if (made.ok())
         made = verifyDatabase(staged, stateDir);
     if (!made.ok())
@@ -334,7 +376,8 @@ Outcome SqliteBackups::restore(const std::string &file) {
     // What the database holds goes into its own file before the log is dropped, so a restore that is
     // interrupted between the two steps leaves the old database whole.
     if (databaseExists())
-        checkpoint(m_database);
+        if (const Outcome folded = checkpoint(m_database); !folded.ok())
+            return folded;
     if (const Outcome removed = removeSidecars(m_database); !removed.ok())
         return removed;
     return renameOver(staged, m_database);

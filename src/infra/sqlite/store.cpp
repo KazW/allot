@@ -242,6 +242,18 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
         m_error = q.lastError().text();
         return false;
     }
+    // The copy can take a while, and another process may have migrated meanwhile: what is left to do
+    // is read again now that the write lock is held.
+    if (!q.exec("PRAGMA user_version")) {
+        m_error = q.lastError().text();
+        run(q, "ROLLBACK");
+        return false;
+    }
+    version = q.next() ? q.value(0).toInt() : version;
+    if (version >= 6) {
+        run(q, "ROLLBACK");
+        return true;
+    }
     const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
