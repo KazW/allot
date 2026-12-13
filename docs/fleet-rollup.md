@@ -60,18 +60,36 @@ The machine keeps a cursor (the last row the hub acknowledged), so pushes are
 incremental and resume after an outage. Rows carry stable ids (machine id plus
 the local row key), so a resend is idempotent.
 
-**Inside a VM.** Adjutant runs the claude and agy binaries. Two options are
-open, to settle with Adjutant:
-- a headless allot daemon next to each agent, reading that agent's transcripts
-  and pushing, exactly as on the laptop; or
-- Adjutant reporting per-turn usage itself through the same ingest API.
+**Inside a VM.** Adjutant runs each agent with `catatonit -- adjutant-acp`. Every
+VM has a persistent `/state` drive and works in `/workspace`. Claude runs with
+`CLAUDE_CONFIG_DIR=/state/claude`, so its transcripts are under
+`/state/claude/projects/-workspace/`. Antigravity runs with
+`agy acp --gemini-dir /state/gemini`. Workers don't log in interactively:
+Adjutant copies in credentials without the profile, so `.claude.json` has no
+account metadata there.
 
-The first needs no new code in Adjutant and keeps one attribution logic. The
-second avoids a second process per VM. Either way the hub sees the same rows.
+So a VM-side pusher:
+- **has no Qt.** The worker images (fedora-minimal) don't ship Qt 6. The
+  pusher is a separate small binary, `allot-push`. It is built from the
+  std-only core, plus the transcript parsing moved into Qt-free adapters, plus
+  an HTTP client with mTLS (libcurl). Adjutant stages it under
+  `/opt/workfort/tools/bin` and runs it either as a supervised child of the
+  agent or after each turn (`prompt_done`). Moving the Claude and Antigravity
+  transcript parsing out of Qt is the largest single piece of work in this
+  design, and it benefits the desktop too.
+- **is told its account:** `ALLOT_ACCOUNT` (not secret) names the account the
+  agent's credentials belong to, because the VM has no profile to read it from.
+  allot never opens credential files.
+- **is told its project and agent:** the origin remote's basename (or
+  `ALLOT_PROJECT`) is the project; `ADJUTANT_AGENT_NAME` is recorded as the
+  machine.
 
-**Accounts in a VM.** Each pushed row names the account the agent ran as. On
-the laptop that comes from Omarchy's seat history (0.15.5). In a VM it comes
-from the agent's own login (its config dir), or from Adjutant.
+The alternative, Adjutant reporting per-turn usage itself, would need
+Adjutant's ACP runner to read token counts from the `session/update` stream,
+which it doesn't do today. Running the pusher keeps one attribution logic.
+
+**Accounts on the laptop.** On the laptop the account comes from Omarchy's
+seat history (0.15.5).
 
 ## The hub
 
@@ -137,15 +155,18 @@ always run.
 3. **Hub, read-only:** `allot hub` with ingest, status and health over one
    listener with alk_ keys. Push from the laptop.
 4. **Fleet view:** the window and bar switch, and stale handling.
-5. **Cluster:** the mTLS listener, the HuJSON policy, the VM-side daemon or
-   Adjutant reporting, and deployment on boxite.
+5. **Cluster:** the Qt-free transcript parsing and `allot-push`, the mTLS
+   listener, the HuJSON policy, and deployment on boxite.
 6. **Dispatch check** for Flow.
 
 Each slice ships through the usual PR, CI and release path.
 
 ## Open questions
 
-- With Adjutant: daemon per agent, or Adjutant reports usage? Where the
-  transcripts live in a VM, and how each agent's account is known.
+- With Adjutant: supervised child or `prompt_done` trigger for `allot-push`;
+  how `ALLOT_ACCOUNT` is set per worker.
+- Antigravity in a VM: allot reads `agy usage --json` for the plan's quota on
+  the laptop; check that it works with `--gemini-dir` and
+  `--disable-telemetry`.
 - Does Flow want project keys to be Flow project ids instead of repo names?
 - Retention on the hub: keep every message, or roll up per hour after a while?
