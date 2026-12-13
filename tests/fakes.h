@@ -139,11 +139,10 @@ class FakeUsageStore : public UsageStore {
         return found;
     }
 
-    void recordSeat(const SeatChange &change) override {
-        for (const SeatChange &s : std::as_const(seats))
-            if (s.provider == change.provider && s.since == change.since)
-                return;
-        seats.push_back(change);
+    bool observeSeat(const std::string &provider, const SeatObserver &observer) override {
+        const std::vector<SeatChange> added = observer(seatChanges(provider));
+        seats.insert(seats.end(), added.cbegin(), added.cend());
+        return !added.empty();
     }
 
     bool insertReading(const Reading &reading) override {

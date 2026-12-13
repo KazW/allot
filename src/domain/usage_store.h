@@ -4,6 +4,7 @@
 #include "domain/usage.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -30,6 +31,9 @@ struct SeatChange {
     std::string account;
     std::string provider;
 };
+
+// What to add to the seat history, given what it holds now.
+using SeatObserver = std::function<std::vector<SeatChange>(const std::vector<SeatChange> &history)>;
 
 // Which readings to load: the ones of a window since a time, narrowed by the
 // optional fields.
@@ -81,7 +85,13 @@ class UsageWriter {
     // True when the reading was new.
     [[nodiscard]] virtual bool insertReading(const Reading &reading) = 0;
     virtual void recordSession(const SessionAccount &session) = 0;
-    virtual void recordSeat(const SeatChange &change) = 0;
+    // Looks at the seat with the history locked against every other writer,
+    // so an observation made before another process's can't be written after
+    // it: the observer reads the registry once the lock is held, and what it
+    // returns is added. True when something was; false when there was
+    // nothing to add or the store couldn't take the lock or write (the
+    // caller looks again next time).
+    [[nodiscard]] virtual bool observeSeat(const std::string &provider, const SeatObserver &observer) = 0;
 };
 
 // Both sides, for code that reads and records.

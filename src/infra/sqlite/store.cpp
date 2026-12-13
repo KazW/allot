@@ -380,14 +380,26 @@ std::vector<SeatChange> SqliteStore::seatChanges(const std::string &provider) co
     return rows;
 }
 
-void SqliteStore::recordSeat(const SeatChange &change) {
+bool SqliteStore::observeSeat(const std::string &provider, const SeatObserver &observer) {
+    // The write lock is taken first and held to the end, so what the observer
+    // reads of the registry is newer than every seat already written.
     QSqlQuery q(m_db);
-    prepare(q, "INSERT INTO seat_history(provider, since, account) VALUES(?, ?, ?)"
-               " ON CONFLICT(provider, since) DO NOTHING");
-    q.addBindValue(toQt(change.provider));
-    q.addBindValue(sqlInt(change.since));
-    q.addBindValue(toQt(change.account));
-    run(q);
+    if (!q.exec("BEGIN IMMEDIATE"))
+        return false;
+    const std::vector<SeatChange> added = observer(seatChanges(provider));
+    bool written = !added.empty();
+    for (const SeatChange &change : added) {
+        prepare(q, "INSERT INTO seat_history(provider, since, account) VALUES(?, ?, ?)"
+                   " ON CONFLICT(provider, since) DO NOTHING");
+        q.addBindValue(toQt(provider));
+        q.addBindValue(sqlInt(change.since));
+        q.addBindValue(toQt(change.account));
+        written = q.exec() && written;
+    }
+    if (written && q.exec("COMMIT"))
+        return true;
+    run(q, "ROLLBACK");
+    return false;
 }
 
 bool SqliteStore::insertReading(const Reading &reading) { return writeReading(reading, nullptr); }

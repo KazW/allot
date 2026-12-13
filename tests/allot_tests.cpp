@@ -1399,7 +1399,9 @@ class AllotTests : public QObject {
     void aSeatThatCannotBeWrittenIsSkipped() {
         class RefusingStore : public FakeUsageStore {
           public:
-            void recordSeat(const SeatChange & /*change*/) override {}
+            bool observeSeat(const std::string & /*provider*/, const SeatObserver & /*observer*/) override {
+                return false;
+            }
         };
         FakeProvider provider;
         RefusingStore store;
@@ -1412,31 +1414,36 @@ class AllotTests : public QObject {
         QCOMPARE(cache.clears, 0);
     }
 
-    // The registry is read again before a switch is written: a seat that
-    // moved on meanwhile is not written as it was.
-    void aStaleSeatReadingIsNotWritten() {
-        class MovingAccounts : public FakeAccounts {
-          public:
-            mutable int reads = 0;
-            [[nodiscard]] Accounts accounts() const override {
-                ++reads;
-                const std::string seat = reads <= 1 ? "main" : "work";
-                return Accounts{
-                    {{"main", "Main", "/h/main", "Max", true}, {"work", "Work", "/h/w", "Pro", false}}, "work", seat};
-            }
-        };
-        class Moving : public FakeProvider {
-          public:
-            MovingAccounts moving;
-            [[nodiscard]] const AccountSource &accounts() const override { return moving; }
-        };
-        const Moving provider;
-        FakeUsageStore store;
-        store.seats = {{0, "work", "fake"}};
-        FakeFitCache cache;
-        const FakeClock clock(5000);
-        SeatService(provider, store, cache, clock).observe();
-        QCOMPARE(store.seatChanges("fake").size(), std::size_t(1));
+    // The observer runs with the history locked against every other writer,
+    // so an observation can't be written after a newer one: a second
+    // connection that tries meanwhile gets nothing in, and its observer (and
+    // so its registry reading) never runs.
+    void anObserverCannotWriteWhileAnotherHoldsTheSeatHistory() {
+        const QTemporaryDir dir;
+        SqliteStore first(dir.filePath("seats.db"));
+        SqliteStore second(dir.filePath("seats.db"));
+        QVERIFY(first.ok() && second.ok());
+        bool secondRan = false;
+        bool secondWrote = true;
+        QVERIFY(first.observeSeat("claude", [&](const std::vector<SeatChange> &) {
+            secondWrote = second.observeSeat("claude", [&](const std::vector<SeatChange> &) {
+                secondRan = true;
+                return std::vector<SeatChange>{{1, "main", "claude"}};
+            });
+            return std::vector<SeatChange>{{2, "work", "claude"}};
+        }));
+        QVERIFY(!secondWrote);
+        QVERIFY(!secondRan);
+        const auto seats = first.seatChanges("claude");
+        QCOMPARE(seats.size(), std::size_t(1));
+        QCOMPARE(seats[0].account, std::string("work"));
+        // With the lock free, the next observer sees what was written.
+        std::size_t seen = 0;
+        QVERIFY(!second.observeSeat("claude", [&](const std::vector<SeatChange> &history) {
+            seen = history.size();
+            return std::vector<SeatChange>{};
+        }));
+        QCOMPARE(seen, std::size_t(1));
     }
 
     // A session that began in the shared home and later ran in another
@@ -1595,10 +1602,15 @@ class AllotTests : public QObject {
         const QTemporaryDir dir;
         SqliteStore store(dir.filePath("seats.db"));
         QVERIFY(store.ok());
-        store.recordSeat({2000, "work", "claude"});
-        store.recordSeat({0, "main", "claude"});
-        store.recordSeat({2000, "other", "claude"});  // the same moment: kept as first written
-        store.recordSeat({5, "main", "other"});
+        const auto add = [&store](const SeatChange &change) {
+            return store.observeSeat(change.provider, [&change](const std::vector<SeatChange> &) {
+                return std::vector<SeatChange>{change};
+            });
+        };
+        QVERIFY(add({2000, "work", "claude"}));
+        QVERIFY(add({0, "main", "claude"}));
+        QVERIFY(add({2000, "other", "claude"}));  // the same moment: the first written is kept
+        QVERIFY(add({5, "main", "other"}));
         const auto seats = store.seatChanges("claude");
         QCOMPARE(seats.size(), std::size_t(2));
         QCOMPARE(seats[0].account, std::string("main"));

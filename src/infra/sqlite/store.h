@@ -38,7 +38,7 @@ class SqliteStore : public UsageStore, public FitCache, public NotificationLog, 
     bool insertReading(const Reading &reading) override;
     bool writeReading(const Reading &reading, bool *failed);
     void recordSession(const SessionAccount &session) override;
-    void recordSeat(const SeatChange &change) override;
+    [[nodiscard]] bool observeSeat(const std::string &provider, const SeatObserver &observer) override;
 
     [[nodiscard]] CachedFit load(const std::string &provider, const std::string &account,
                                  const std::string &window) const override;
