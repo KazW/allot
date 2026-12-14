@@ -2,8 +2,11 @@
 
 #include "domain/contract.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <string>
+#include <vector>
 
 UsageCursor SyncService::cursor() const { return {m_ledger.offsets(), m_ledger.projectFolders(m_provider.info().id)}; }
 
@@ -17,7 +20,19 @@ BatchSink SyncService::sink() {
         batch.provider = m_provider.info().id;
         for (Reading &reading : batch.readings)
             reading.provider = batch.provider;
-        return m_ledger.commit(batch);
+        const int stored = m_ledger.commit(batch);
+        // What was just stored is keyed at once, so a hook that scanned one
+        // transcript finds its usage under the key it looks the folder up by.
+        if (m_keys != nullptr && stored > 0) {
+            std::vector<std::string> projects;
+            projects.reserve(batch.messages.size());
+            std::transform(batch.messages.begin(), batch.messages.end(), std::back_inserter(projects),
+                           [](const Message &m) { return m.project; });
+            std::sort(projects.begin(), projects.end());
+            projects.erase(std::unique(projects.begin(), projects.end()), projects.end());
+            static_cast<void>(m_keys->keyPaths(projects));
+        }
+        return stored;
     };
 }
 

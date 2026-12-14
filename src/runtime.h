@@ -59,6 +59,10 @@ class Runtime {
     // Opens allot's database, which the services need. False, with the reason
     // in error(), when it can't be.
     [[nodiscard]] bool open();
+    // Opens only what the project keys need (the database), for a caller that
+    // edits budgets without running the services: the window's own thread.
+    // open() does this first; doing it twice is harmless.
+    [[nodiscard]] bool openSettings();
     [[nodiscard]] const QString &error() const { return m_error; }
 
     // The provider the services work for, and what it declares.

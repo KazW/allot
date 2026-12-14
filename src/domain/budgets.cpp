@@ -80,13 +80,20 @@ void Budgets::rekey(const std::map<std::string, std::string> &keys) {
     moved.projects = rekeyedMap(moved.projects, keys);
     moved.names = rekeyedMap(moved.names, keys);
     moved.reserveUsers = rekeyedList(moved.reserveUsers, keys);
+    // Merges as the maps go: one already from its key first, then the others
+    // in the order they were made, the first to land winning.
     moved.merges.clear();
-    for (const std::string &from : m_order) {
+    std::vector<std::string> order;
+    std::copy_if(m_order.begin(), m_order.end(), std::back_inserter(order),
+                 [&keys](const std::string &from) { return keyOf(keys, from) == from; });
+    std::copy_if(m_order.begin(), m_order.end(), std::back_inserter(order),
+                 [&keys](const std::string &from) { return keyOf(keys, from) != from; });
+    for (const std::string &from : order) {
         const std::string into = keyOf(keys, m_merges.at(from));
         if (keyOf(keys, from) != into)
-            moved.merges.insert({keyOf(keys, from), into});  // an earlier merge of the same key stays
+            moved.merges.insert({keyOf(keys, from), into});  // keeps what landed first
     }
-    moved.mergeOrder = rekeyedList(m_order, keys);
+    moved.mergeOrder = rekeyedList(m_order, keys);  // which merge came first still counts
     // load() drops what no longer holds: a merge that would now loop, and
     // the order of merges that are gone.
     load(moved);

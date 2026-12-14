@@ -2,6 +2,7 @@
 
 #include "domain/contract.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -25,57 +26,86 @@ std::string parentOf(const std::string &path) {
         return false;
     return path.size() == folder.size() || path[folder.size()] == '/' || folder == "/";
 }
+
+[[nodiscard]] bool isPath(const std::string &path) { return !path.empty() && path.front() == '/'; }
+
+// The key of the nearest keyed folder that holds the path (not the path
+// itself, nor the root); empty when there is none.
+std::string inheritedKey(const std::string &path, const std::map<std::string, std::string> &keys) {
+    std::string key;
+    std::size_t longest = 0;
+    for (const auto &[known, itsKey] : keys)
+        if (known.size() > longest && known != "/" && known != path && within(path, known) && !itsKey.empty()) {
+            key = itsKey;
+            longest = known.size();
+        }
+    return key;
+}
 }  // namespace
 
-std::string ProjectKeys::keyFor(const std::string &path) const {
-    if (path.empty() || path.front() != '/')
-        return path;
+ProjectKeys::Resolved ProjectKeys::resolve(const std::string &path,
+                                           const std::map<std::string, std::string> &keys) const {
+    if (!isPath(path))
+        return {path};
     if (!m_named.key.empty() && within(path, m_named.directory))
-        return m_named.key;
-    std::string key = m_workspaces.repositoryName(path);
-    if (key.empty()) {
-        const std::string parent = parentOf(path);
-        key = !parent.empty() && m_workspaces.holdsCheckouts(parent) ? leafOf(parent) : leafOf(path);
-    }
+        return {m_named.key};
+    const WorkspaceProbe::Repository repo = m_workspaces.repository(path);
+    const std::string inherited = inheritedKey(path, keys);
+    // A repository of its own, nested in a keyed project, keeps its own name.
+    const bool ownRepository = repo.root == path && !repo.name.empty();
+    if (!inherited.empty() && !ownRepository)
+        return {inherited, !repo.failed};
+    if (!repo.name.empty())
+        return {repo.name};
+    const std::string parent = parentOf(path);
+    std::string key = !parent.empty() && m_workspaces.holdsCheckouts(parent) ? leafOf(parent) : leafOf(path);
     // The root has no name of its own: it keeps its path.
     if (key.empty())
         key = path;
     // Every path is counted under something.
     ALLOT_EXPECT(!key.empty());
-    return key;
+    return {key, !repo.failed};
 }
 
 std::string ProjectKeys::of(const std::string &path) {
-    if (path.empty() || path.front() != '/')
+    if (!isPath(path))
         return path;
     const std::map<std::string, std::string> keys = m_store.projectKeys();
     if (const auto found = keys.find(path); found != keys.end())
         return found->second;
-    // A folder inside a keyed project is that project (the longest such wins),
-    // unless the environment names it, or it is a repository of its own.
-    std::string key;
-    std::size_t longest = 0;
-    for (const auto &[known, itsKey] : keys)
-        if (known.size() > longest && known != "/" && within(path, known)) {
-            key = itsKey;
-            longest = known.size();
-        }
-    const bool named = !m_named.key.empty() && within(path, m_named.directory);
-    if (key.empty() || named || !m_workspaces.repositoryName(path).empty())
-        key = keyFor(path);
-    // Every path is counted under something, and never under a path.
-    ALLOT_EXPECT(!key.empty() && (key.front() != '/' || key == path));
-    // Unkept when the store fails: the path is keyed again next time.
-    static_cast<void>(m_store.addProjectKeys({{path, key}}));
+    const Resolved resolved = resolve(path, keys);
+    if (!resolved.keep)
+        return resolved.key;
+    // Usage is counted under the path until a key is stored for it.
+    if (!m_store.addProjectKeys({{path, resolved.key}}))
+        return path;
+    // Another process may have keyed it first: the stored key is the one.
+    const std::map<std::string, std::string> stored = m_store.projectKeys();
+    const auto winner = stored.find(path);
+    const std::string key = winner != stored.end() ? winner->second : resolved.key;
+    ALLOT_EXPECT(!key.empty());
     return key;
 }
 
-int ProjectKeys::keyAll() {
-    std::map<std::string, std::string> keys;
-    for (const std::string &path : m_store.unkeyedProjects())
-        if (!path.empty() && path.front() == '/')
-            keys.insert_or_assign(path, keyFor(path));
-    if (keys.empty() || !m_store.addProjectKeys(keys))
+int ProjectKeys::keyPaths(std::vector<std::string> paths) {
+    std::map<std::string, std::string> keys = m_store.projectKeys();
+    // Parents first, so what is inside them inherits their keys.
+    std::sort(paths.begin(), paths.end(), [](const std::string &a, const std::string &b) {
+        return a.size() != b.size() ? a.size() < b.size() : a < b;
+    });
+    std::map<std::string, std::string> added;
+    for (const std::string &path : paths) {
+        if (!isPath(path) || keys.count(path) > 0)
+            continue;
+        const Resolved resolved = resolve(path, keys);
+        if (!resolved.keep)
+            continue;
+        keys.insert_or_assign(path, resolved.key);
+        added.insert_or_assign(path, resolved.key);
+    }
+    if (added.empty() || !m_store.addProjectKeys(added))
         return 0;
-    return static_cast<int>(keys.size());
+    // Every path keyed now is one that had no key.
+    ALLOT_EXPECT(added.size() <= paths.size());
+    return static_cast<int>(added.size());
 }

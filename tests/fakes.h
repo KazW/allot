@@ -355,10 +355,14 @@ class FakeUsageSource : public UsageSource {
         pending.clear();
         return result;
     }
-    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink & /*sink*/) override {
+    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) override {
         units.append(toQt(unit));
         seen = cursor;
-        return {};
+        ScanResult result;
+        for (const ScanBatch &batch : std::as_const(pending))
+            result.messages += sink(batch);
+        pending.clear();
+        return result;
     }
 };
 
@@ -376,14 +380,21 @@ class FakeProjects : public ProjectResolver {
 class FakeWorkspaces : public WorkspaceProbe {
   public:
     QSet<QString> workspaces;
-    QHash<QString, QString> repositories;
-    mutable int asked = 0;  // how many times a repository was looked up
+    QHash<QString, QString> repositories;  // a checkout's root, and its origin's name ("" for none)
+    QSet<QString> failing;                 // folders git can't be asked about
+    mutable int asked = 0;                 // how many times a repository was looked up
     [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override {
         return workspaces.contains(toQt(directory));
     }
-    [[nodiscard]] std::string repositoryName(const std::string &directory) const override {
+    // The nearest root that holds the folder, as git's --show-toplevel finds.
+    [[nodiscard]] Repository repository(const std::string &directory) const override {
         ++asked;
-        return toStd(repositories.value(toQt(directory)));
+        if (failing.contains(toQt(directory)))
+            return {{}, {}, true};
+        for (QString dir = toQt(directory); !dir.isEmpty(); dir = dir.left(dir.lastIndexOf('/')))
+            if (repositories.contains(dir))
+                return {toStd(dir), toStd(repositories.value(dir)), false};
+        return {};
     }
 };
 
@@ -392,7 +403,9 @@ class FakeProjectKeys : public ProjectKeyStore {
   public:
     std::map<std::string, std::string> keys;
     std::vector<std::string> recorded;
-    int added = 0;  // how many times keys were added
+    int added = 0;                              // how many times keys were added
+    bool failing = false;                       // adding fails
+    std::map<std::string, std::string> racing;  // keys another process stores first
     [[nodiscard]] std::map<std::string, std::string> projectKeys() const override { return keys; }
     [[nodiscard]] std::vector<std::string> unkeyedProjects() const override {
         std::vector<std::string> found;
@@ -403,6 +416,10 @@ class FakeProjectKeys : public ProjectKeyStore {
     }
     [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &given) override {
         ++added;
+        if (failing)
+            return false;
+        for (const auto &entry : racing)
+            keys.insert(entry);
         for (const auto &entry : given)
             keys.insert(entry);
         return true;

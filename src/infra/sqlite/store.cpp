@@ -572,10 +572,12 @@ bool writeProjectKey(const QSqlDatabase &db, const QString &path, const QString 
     if (q.numRowsAffected() <= 0)
         return false;
     // The alerts already given under the path count for the key, so they
-    // aren't given again. (One the key has had already stays where it is.)
-    prepare(q, "UPDATE OR IGNORE notified SET project = ? WHERE project = ?");
-    q.addBindValue(key);
-    q.addBindValue(path);
+    // aren't given again. They are kept as "<account>:<path>" (or the bare
+    // path), and the account stays. (One the key has had already stays.)
+    prepare(q, "UPDATE OR IGNORE notified SET project = substr(project, 1, length(project) - length(?)) || ?"
+               " WHERE project = ? OR (substr(project, -length(?)) = ? AND substr(project, -length(?) - 1, 1) = ':')");
+    for (const QString &value : {path, key, path, path, path, path})
+        q.addBindValue(value);
     *failed = !q.exec() || *failed;
     return true;
 }

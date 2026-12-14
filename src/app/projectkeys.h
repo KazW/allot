@@ -6,15 +6,19 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 // Gives each project path the key it is counted under on every machine:
 //   1. the key the agent's environment names (ALLOT_PROJECT) for the folder
 //      it runs in, when set;
-//   2. else the name of the repository the folder is a checkout of;
-//   3. else, for a checkout in a worktree workspace, the workspace's name;
-//   4. else the folder's name.
+//   2. else the key of the keyed project it is inside (the nearest), unless it
+//      is a repository's root with an origin of its own;
+//   3. else the name of the repository it is in;
+//   4. else, for a checkout in a worktree workspace, the workspace's name;
+//   5. else the folder's name.
 // A key, once given, is kept (ProjectKeyStore), so a folder that is gone
-// keeps the name it had while it was there.
+// keeps the name it had while it was there. A key that rests on a git lookup
+// that failed is used but not kept, so a later lookup can give the right one.
 class ProjectKeys {
   public:
     // A key named for a folder (and everything in it) by the environment.
@@ -25,19 +29,28 @@ class ProjectKeys {
     ProjectKeys(const WorkspaceProbe &workspaces, ProjectKeyStore &store, Named named = {})
         : m_workspaces(workspaces), m_store(store), m_named(std::move(named)) {}
 
-    // The key a path would get now, from the rule above. Something that isn't
-    // an absolute path is a key already, and is returned as it is.
-    [[nodiscard]] std::string keyFor(const std::string &path) const;
-    // The key a path is counted under: the one it was given, else that of the
-    // keyed project it is inside, else the one it gets now (which is kept).
+    // The key a path would get now, from the rule above, given the keys kept
+    // so far. Something that isn't an absolute path is a key already.
+    [[nodiscard]] std::string keyFor(const std::string &path) const { return resolve(path, m_store.projectKeys()).key; }
+    // The key a path is counted under: the one it was given, else the one it
+    // gets now (which is kept). When it can't be kept, the path itself, which
+    // is what its usage is still counted under.
     [[nodiscard]] std::string of(const std::string &path);
-    // Keys every path that usage was recorded under and that has none yet;
+    // Keys the paths given that have none yet, parents before what is in them;
     // returns how many it keyed.
-    int keyAll();
+    int keyPaths(std::vector<std::string> paths);
+    // Keys every path that usage was recorded under and that has none yet.
+    int keyAll() { return keyPaths(m_store.unkeyedProjects()); }
     // Every keyed path and its key.
     [[nodiscard]] std::map<std::string, std::string> all() const { return m_store.projectKeys(); }
 
   private:
+    struct Resolved {
+        std::string key;
+        bool keep = true;  // false: it rests on a git lookup that failed
+    };
+    [[nodiscard]] Resolved resolve(const std::string &path, const std::map<std::string, std::string> &keys) const;
+
     const WorkspaceProbe &m_workspaces;
     ProjectKeyStore &m_store;
     Named m_named;
