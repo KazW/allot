@@ -18,7 +18,8 @@ hub key revoke spare >/dev/null
 expect "revoked" "$(hub key list --json | jq -r '.keys[] | select(.name == "spare") | .revoked > 0')" true
 
 # --- the server ---
-hub serve --listen 127.0.0.1:0 >"$sandbox/out" 2>"$sandbox/err" &
+# The binary itself, not the hub function, so $! is the hub and stopping it stops it.
+"$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
 for _ in $(seq 50); do grep -q listening "$sandbox/out" && break; sleep 0.1; done
