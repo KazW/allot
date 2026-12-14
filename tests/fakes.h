@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <map>
 #include "domain/hub_store.h"
+#include "domain/push_outbox.h"
 #include <string>
 #include <vector>
 #include <utility>
@@ -519,4 +520,44 @@ class FakeHubStore : public HubStore {
     [[nodiscard]] std::int64_t freshFor() const override { return fresh; }
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override { return {}; }
     std::int64_t fresh = 0;
+};
+
+// Rows waiting to be pushed, numbered from 1, and the cursor over them.
+class FakeOutbox : public PushOutbox {
+  public:
+    std::vector<Message> messages;
+    std::vector<Reading> readings;
+    PushCursor cursor;
+    bool cursorFails = false;
+
+    [[nodiscard]] Outgoing pending(const std::string & /*provider*/, PushCursor after, int limit) const override {
+        Outgoing rows;
+        for (auto i = static_cast<std::size_t>(after.messages);
+             i < messages.size() && rows.messages.size() < static_cast<std::size_t>(limit); ++i)
+            rows.messages.emplace_back(static_cast<std::int64_t>(i + 1), messages[i]);
+        for (auto i = static_cast<std::size_t>(after.readings);
+             i < readings.size() && rows.readings.size() < static_cast<std::size_t>(limit); ++i)
+            rows.readings.emplace_back(static_cast<std::int64_t>(i + 1), readings[i]);
+        return rows;
+    }
+    [[nodiscard]] PushCursor pushCursor(const std::string & /*provider*/) const override { return cursor; }
+    [[nodiscard]] bool setPushCursor(const std::string & /*provider*/, PushCursor next) override {
+        if (cursorFails)
+            return false;
+        cursor = next;
+        return true;
+    }
+};
+
+// A hub that keeps what it is sent, or refuses everything while `down`.
+class FakeHubClient : public HubClient {
+  public:
+    bool down = false;
+    std::vector<IngestBatch> sent;
+    Outcome send(const IngestBatch &batch) override {
+        if (down)
+            return Outcome::failure("down");
+        sent.push_back(batch);
+        return {};
+    }
 };

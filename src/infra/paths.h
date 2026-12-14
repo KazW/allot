@@ -15,4 +15,6 @@ QString configDir();
 QString budgets();
 // The hub's database (`allot hub`): ALLOT_HUB_DB, else hub.db in the state directory.
 QString hubDatabase();
+// The hub this machine pushes to (~/.config/allot/hub; see infra/http/hubclient.h).
+QString hubConnection();
 }

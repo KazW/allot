@@ -4,6 +4,7 @@
 #include "app/notificationservice.h"
 #include "app/projectkeys.h"
 #include "app/projectnames.h"
+#include "app/pushservice.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/seatservice.h"
@@ -23,6 +24,7 @@
 #include <QStringList>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 // The composition root: the one place that names both the services and the
@@ -86,6 +88,10 @@ class Runtime {
     // The project a directory is counted under: its project's key once the
     // database is open, its project's path before.
     [[nodiscard]] std::string projectOf(const std::string &directory);
+    // Pushes the provider's new rows to the hub this machine is connected to
+    // (allot hub connect). None when there is no hub, or (with the reason in
+    // problem) when the connection can't be read. Needs open().
+    [[nodiscard]] std::optional<PushService::Report> pushToHub(QString *problem);
 
   private:
     SystemClock m_clock;

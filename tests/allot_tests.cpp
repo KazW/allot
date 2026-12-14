@@ -41,6 +41,7 @@
 #include "infra/sqlite/hubstore.h"
 #include "infra/http/hubkeys.h"
 #include "app/hubservice.h"
+#include "app/pushservice.h"
 #include "domain/pools.h"
 #include "infra/agy/models.h"
 #include "infra/agy/plan.h"
@@ -2298,6 +2299,65 @@ class AllotTests : public QObject {
         QCOMPARE(hub.accountAliases().at("main"), std::string("personal"));
         QVERIFY(hub.setAccountAlias("main", ""));
         QVERIFY(hub.accountAliases().empty());
+    }
+
+    // A push goes out in batches, names each session's account and fills in
+    // a reading's, and moves the cursor only when the hub took the batch.
+    void pushingCatchesUpAndResumesAfterAFailure() {
+        FakeOutbox outbox;
+        FakeHubClient hub;
+        for (int i = 0; i < 5; ++i)
+            outbox.messages.push_back(
+                Message{"msg_" + std::to_string(i), 100 + i, "allot", std::string("s1"), {}, {}, {}});
+        outbox.readings = {poolReading("", "week", 40, 105)};
+        const auto accountOf = [](const std::string &session, std::int64_t) { return session == "s1" ? "work" : ""; };
+        PushService push({"p", "laptop", 2, 50}, outbox, hub, accountOf);
+
+        hub.down = true;
+        PushService::Report report = push.push();
+        QCOMPARE(report.error, std::string("down"));
+        QCOMPARE(outbox.cursor.messages, std::int64_t{0});
+
+        hub.down = false;
+        report = push.push();
+        QVERIFY(report.error.empty());
+        QCOMPARE(report.messages, 5);
+        QCOMPARE(report.readings, 1);
+        QCOMPARE(report.batches, 3);
+        QCOMPARE(hub.sent.front().machine, std::string("laptop"));
+        QCOMPARE(hub.sent.front().sessions.size(), std::size_t{1});
+        QCOMPARE(hub.sent.front().sessions.front().account, std::string("work"));
+        QCOMPARE(hub.sent.front().sessions.front().since, std::int64_t{100});
+        QCOMPARE(hub.sent.front().readings.front().account, std::string(""));  // no session: unknown
+        QCOMPARE(outbox.cursor.messages, std::int64_t{5});
+        QCOMPARE(push.push().batches, 0);
+
+        outbox.messages.push_back(Message{"msg_9", 200, "allot", {}, {}, {}, {}});
+        outbox.cursorFails = true;
+        QVERIFY(!push.push().error.empty());
+        QCOMPARE(outbox.cursor.messages, std::int64_t{5});
+    }
+
+    // This machine's outbox numbers rows as stored, names projects by their
+    // keys, and keeps a cursor per provider.
+    void theOutboxNamesProjectsByKey() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        ScanBatch batch;
+        batch.provider = "p";
+        batch.path = "/t/a.jsonl";
+        batch.messages = {Message{"msg_1", 10, "/w/shop", std::string("s1"), {}, {}, {}}};
+        QCOMPARE(store.commit(batch), 1);
+        QVERIFY(store.addProjectKeys({{"/w/shop", "shop"}}));
+        QVERIFY(store.insertReading(poolReading("main", "week", 40, 10)));
+        Outgoing rows = store.pending("p", {}, 10);
+        QCOMPARE(rows.messages.size(), std::size_t{1});
+        QCOMPARE(rows.messages.front().second.project, std::string("shop"));
+        QCOMPARE(rows.readings.size(), std::size_t{1});
+        QVERIFY(store.setPushCursor("p", {rows.messages.front().first, rows.readings.front().first}));
+        rows = store.pending("p", store.pushCursor("p"), 10);
+        QVERIFY(rows.messages.empty() && rows.readings.empty());
+        QCOMPARE(store.pushCursor("other").messages, std::int64_t{0});
     }
 
     // The budgets live in the database's settings: written whole, read back,
