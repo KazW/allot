@@ -74,6 +74,9 @@ std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<s
     // One pool per id, each with a window it was read in.
     ALLOT_EXPECT(std::all_of(pools.begin(), pools.end(), [](const Pool &p) { return !p.windows.empty(); }));
     ALLOT_EXPECT(std::is_sorted(pools.begin(), pools.end(), [](const Pool &a, const Pool &b) { return a.id < b.id; }));
+    // A pool is named by its provider and account: the name work is routed by.
+    ALLOT_EXPECT(
+        std::all_of(pools.begin(), pools.end(), [](const Pool &p) { return p.id == p.provider + "-" + p.account; }));
     return pools;
 }
 
