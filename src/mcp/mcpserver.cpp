@@ -125,8 +125,10 @@ std::optional<QJsonObject> pastWeekReport(Runtime &runtime, const Budgets &budge
 
 }  // namespace
 
-QJsonObject McpServer::budgetStatus(const Report &report, const QString &directory) const {
-    const ProjectUsage *p = report.find(toStd(directory));
+QJsonObject McpServer::budgetStatus(const Report &report, const QString &directory, const std::string &key) const {
+    const ProjectUsage *p = report.find(key);
+    if (!p)
+        p = report.find(toStd(directory));
     QJsonObject plan = windowsJson(report);
     QJsonObject out{{"directory", directory}, {"plan", plan}};
     if (!p) {
@@ -176,14 +178,15 @@ QJsonObject McpServer::callTool(const QString &name, const QJsonObject &argument
             return *past;
     ReportRequest request;
     request.account = runtime.provider().accounts().currentAccount();
+    const QString directory = arguments.value("directory").toString(m_directory);
+    const std::string key = name == "budget_status" ? runtime.projectOf(toStd(directory)) : std::string();
     // A folder with no usage yet is held to the default budget and the reserve.
     if (name == "budget_status" && (budgets.defaultBudget().isSet() || budgets.reserve().isSet()))
-        request.directories = {
-            runtime.provider().projects().canonical(toStd(arguments.value("directory").toString(m_directory)))};
+        request.directories = {key};
     const Report report = runtime.reports().build(budgets, request);
 
     if (name == "budget_status")
-        return budgetStatus(report, arguments.value("directory").toString(m_directory));
+        return budgetStatus(report, directory, key);
     if (name == "usage_report")
         return reportJson(report);
     *isError = true;

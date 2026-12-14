@@ -16,6 +16,7 @@
 #include "domain/notification_log.h"
 #include "domain/notifier.h"
 #include "domain/project_resolver.h"
+#include "domain/project_key_store.h"
 #include "domain/scan_ledger.h"
 #include "domain/usage_source.h"
 #include "domain/usage_store.h"
@@ -354,10 +355,14 @@ class FakeUsageSource : public UsageSource {
         pending.clear();
         return result;
     }
-    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink & /*sink*/) override {
+    ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) override {
         units.append(toQt(unit));
         seen = cursor;
-        return {};
+        ScanResult result;
+        for (const ScanBatch &batch : std::as_const(pending))
+            result.messages += sink(batch);
+        pending.clear();
+        return result;
     }
 };
 
@@ -370,12 +375,54 @@ class FakeProjects : public ProjectResolver {
     }
 };
 
-// Folders the test calls worktree workspaces.
+// Folders the test calls worktree workspaces, and the repositories it says
+// folders are checkouts of.
 class FakeWorkspaces : public WorkspaceProbe {
   public:
     QSet<QString> workspaces;
+    QHash<QString, QString> repositories;  // a checkout's root, and its origin's name ("" for none)
+    QSet<QString> failing;                 // folders git can't be asked about
+    mutable int asked = 0;                 // how many times a repository was looked up
     [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override {
         return workspaces.contains(toQt(directory));
+    }
+    // The nearest root that holds the folder, as git's --show-toplevel finds.
+    [[nodiscard]] Repository repository(const std::string &directory) const override {
+        ++asked;
+        if (failing.contains(toQt(directory)))
+            return {{}, {}, true};
+        for (QString dir = toQt(directory); !dir.isEmpty(); dir = dir.left(dir.lastIndexOf('/')))
+            if (repositories.contains(dir))
+                return {toStd(dir), toStd(repositories.value(dir)), false};
+        return {};
+    }
+};
+
+// Project keys held in memory; unkeyed lists the paths the test says usage was recorded under.
+class FakeProjectKeys : public ProjectKeyStore {
+  public:
+    std::map<std::string, std::string> keys;
+    std::vector<std::string> recorded;
+    int added = 0;                              // how many times keys were added
+    bool failing = false;                       // adding fails
+    std::map<std::string, std::string> racing;  // keys another process stores first
+    [[nodiscard]] std::map<std::string, std::string> projectKeys() const override { return keys; }
+    [[nodiscard]] std::vector<std::string> unkeyedProjects() const override {
+        std::vector<std::string> found;
+        for (const std::string &path : recorded)
+            if (keys.count(path) == 0)
+                found.push_back(path);
+        return found;
+    }
+    [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &given) override {
+        ++added;
+        if (failing)
+            return false;
+        for (const auto &entry : racing)
+            keys.insert(entry);
+        for (const auto &entry : given)
+            keys.insert(entry);
+        return true;
     }
 };
 

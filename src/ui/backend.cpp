@@ -50,6 +50,10 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
 void Backend::useProvider(const QString &providerId) {
     ++m_selection;
     m_runtime = std::make_unique<Runtime>(providerId);
+    // Folders added here are stored under their project keys, which the
+    // database holds (the refresh opens its own on its worker thread).
+    if (!m_runtime->openSettings())
+        Q_EMIT message(tr("Can't open allot's database: %1").arg(m_runtime->error()));
     m_history = std::make_unique<BudgetHistory>(m_runtime->budgets());
     m_account = toQt(m_runtime->provider().accounts().accounts().active());
 }
@@ -412,7 +416,7 @@ QString Backend::projectFolder(const QString &text) {
         Q_EMIT message(tr("%1 isn't a folder.").arg(path));
         return {};
     }
-    return toQt(m_runtime->provider().projects().canonical(toStd(info.absoluteFilePath())));
+    return toQt(m_runtime->projectOf(toStd(info.absoluteFilePath())));
 }
 
 bool Backend::clearBudget(const QString &project) { return finish(m_runtime->budgets().clearBudget(toStd(project))); }

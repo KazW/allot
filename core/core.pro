@@ -54,6 +54,7 @@ HEADERS += \
     $$PWD/../src/app/sessionservice.h \
     $$PWD/../src/app/syncservice.h \
     $$PWD/../src/app/seatservice.h \
+    $$PWD/../src/app/projectkeys.h \
     $$PWD/../src/app/projectnames.h \
     $$PWD/../src/app/notificationservice.h \
     $$PWD/../src/domain/notifier.h \
@@ -67,6 +68,7 @@ HEADERS += \
     $$PWD/../src/domain/scan_ledger.h \
     $$PWD/../src/domain/integration.h \
     $$PWD/../src/domain/project_resolver.h \
+    $$PWD/../src/domain/project_key_store.h \
     $$PWD/../src/domain/workspace_probe.h
 
 SOURCES += \
@@ -88,6 +90,7 @@ SOURCES += \
     $$PWD/../src/app/sessionservice.cpp \
     $$PWD/../src/app/syncservice.cpp \
     $$PWD/../src/app/seatservice.cpp \
+    $$PWD/../src/app/projectkeys.cpp \
     $$PWD/../src/app/projectnames.cpp \
     $$PWD/../src/app/notificationservice.cpp \
     $$PWD/../src/domain/integration.cpp

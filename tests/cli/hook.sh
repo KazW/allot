@@ -67,7 +67,7 @@ out="$(hook_input | allot hook)"
 expect "reserve blocks" "$(jq -r .decision <<<"$out")" block
 reason="$(jq -r .reason <<<"$out")"
 [[ $reason == *"reserve is reached"* && $reason == *"isn't a reserve user"* ]] || fail "block doesn't say it is the reserve: $reason"
-[[ $reason == *"allot reserve allow $project"* ]] || fail "block doesn't say how to allow the project: $reason"
+[[ $reason == *"allot reserve allow ${project##*/}"* ]] || fail "block doesn't say how to allow the project: $reason"
 expect "a new folder is blocked by the reserve" "$(jq -nc --arg p "$fresh" '{cwd:$p, prompt:"hi"}' | allot hook | jq -r .decision)" block
 expect "a reserve user goes on" "$(jq -nc --arg p "$infra" '{cwd:$p, prompt:"hi"}' | allot hook)" ""
 # A budget over its limit and the reserve are both said.

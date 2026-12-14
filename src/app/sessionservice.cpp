@@ -19,7 +19,10 @@ SessionView SessionService::view(const SessionEvent &event, const Budgets &budge
     std::vector<std::string> directories;
     directories.reserve(event.directories.size());
     std::transform(event.directories.cbegin(), event.directories.cend(), std::back_inserter(directories),
-                   [this](const std::string &directory) { return m_provider.projects().canonical(directory); });
+                   [this](const std::string &directory) {
+                       const std::string path = m_provider.projects().canonical(directory);
+                       return m_keys != nullptr ? m_keys->of(path) : path;
+                   });
     // The transcript's folder names the project exactly; the working
     // directories are the fallback.
     const auto locate = [&] {

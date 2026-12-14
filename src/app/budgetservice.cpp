@@ -173,6 +173,18 @@ BudgetEdit BudgetService::unmerge(const std::string &from) {
     });
 }
 
+BudgetEdit BudgetService::rekey(const std::function<std::string(const std::string &)> &keyOf) {
+    return edit([&](Budgets &b) -> BudgetError {
+        std::map<std::string, std::string> keys;
+        for (const std::string &project : b.mentioned())
+            if (!project.empty() && project.front() == '/')
+                keys.insert_or_assign(project, keyOf(project));
+        if (!keys.empty())
+            b.rekey(keys);
+        return {};
+    });
+}
+
 BudgetEdit BudgetService::restore(const Budgets &snapshot) {
     return edit([&](Budgets &b) -> BudgetError {
         b = snapshot;

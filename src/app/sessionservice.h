@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/budgetservice.h"
+#include "app/projectkeys.h"
 #include "app/readingservice.h"
 #include "app/reportservice.h"
 #include "app/syncservice.h"
@@ -24,11 +25,12 @@ class SessionService {
         ReadingService &readings;
         const ReportService &reports;
         BudgetService &budgets;
+        ProjectKeys *keys = nullptr;  // the folders' project keys; without them a folder is its own project
     };
 
     SessionService(const Provider &provider, const Services &services, UsageStore &store, const Clock &clock)
         : m_provider(provider), m_sync(services.sync), m_readings(services.readings), m_store(store),
-          m_reports(services.reports), m_budgets(services.budgets), m_clock(clock) {}
+          m_reports(services.reports), m_budgets(services.budgets), m_keys(services.keys), m_clock(clock) {}
 
     // The status line: records the session's readings, then the report. A
     // budgets file that can't be read leaves the report without budgets.
@@ -50,5 +52,6 @@ class SessionService {
     UsageStore &m_store;
     const ReportService &m_reports;
     BudgetService &m_budgets;
+    ProjectKeys *m_keys;
     const Clock &m_clock;
 };

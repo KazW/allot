@@ -6,6 +6,7 @@
 #include <cctype>
 #include <iterator>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -43,7 +44,78 @@ Budget validShares(const Budget &from, bool (*valid)(double)) {
             budget.setShare(window, percent);
     return budget;
 }
+
+// What a project is called once keyed: its key, or itself when it has none.
+std::string keyOf(const std::map<std::string, std::string> &keys, const std::string &project) {
+    const auto found = keys.find(project);
+    return found != keys.end() ? found->second : project;
+}
+
+// A per-project map under the keys: an entry already under its key first,
+// then the others in their (alphabetical) order, the first one to land winning.
+template <typename T>
+std::map<std::string, T> rekeyedMap(const std::map<std::string, T> &entries,
+                                    const std::map<std::string, std::string> &keys) {
+    std::map<std::string, T> moved;
+    for (const auto &[project, value] : entries)
+        if (keyOf(keys, project) == project)
+            moved.insert_or_assign(project, value);
+    for (const auto &[project, value] : entries)
+        moved.insert({keyOf(keys, project), value});  // keeps what landed first
+    return moved;
+}
+
+std::vector<std::string> rekeyedList(const std::vector<std::string> &projects,
+                                     const std::map<std::string, std::string> &keys) {
+    std::vector<std::string> moved;
+    for (const std::string &project : projects)
+        if (!contains(moved, keyOf(keys, project)))
+            moved.push_back(keyOf(keys, project));
+    return moved;
+}
 }  // namespace
+
+void Budgets::rekey(const std::map<std::string, std::string> &keys) {
+    BudgetsData moved = data();
+    moved.projects = rekeyedMap(moved.projects, keys);
+    moved.names = rekeyedMap(moved.names, keys);
+    moved.reserveUsers = rekeyedList(moved.reserveUsers, keys);
+    // Merges as the maps go: one already from its key first, then the others
+    // in the order they were made, the first to land winning.
+    moved.merges.clear();
+    std::vector<std::string> order;
+    std::copy_if(m_order.begin(), m_order.end(), std::back_inserter(order),
+                 [&keys](const std::string &from) { return keyOf(keys, from) == from; });
+    std::copy_if(m_order.begin(), m_order.end(), std::back_inserter(order),
+                 [&keys](const std::string &from) { return keyOf(keys, from) != from; });
+    for (const std::string &from : order) {
+        const std::string into = keyOf(keys, m_merges.at(from));
+        if (keyOf(keys, from) != into)
+            moved.merges.insert({keyOf(keys, from), into});  // keeps what landed first
+    }
+    moved.mergeOrder = rekeyedList(m_order, keys);  // which merge came first still counts
+    // load() drops what no longer holds: a merge that would now loop, and
+    // the order of merges that are gone.
+    load(moved);
+    // No project is left under a name that has moved to another key.
+    ALLOT_EXPECT(std::none_of(m_budgets.begin(), m_budgets.end(),
+                              [&](const auto &entry) { return keyOf(keys, entry.first) != entry.first; }));
+}
+
+std::vector<std::string> Budgets::mentioned() const {
+    std::vector<std::string> named(m_reserveUsers);
+    const auto key = [](const auto &entry) { return entry.first; };
+    std::transform(m_budgets.begin(), m_budgets.end(), std::back_inserter(named), key);
+    std::transform(m_names.begin(), m_names.end(), std::back_inserter(named), key);
+    std::transform(m_merges.begin(), m_merges.end(), std::back_inserter(named), key);
+    std::transform(m_merges.begin(), m_merges.end(), std::back_inserter(named),
+                   [](const auto &entry) { return entry.second; });
+    std::sort(named.begin(), named.end());
+    named.erase(std::unique(named.begin(), named.end()), named.end());
+    // Each project once, in order.
+    ALLOT_EXPECT(std::adjacent_find(named.begin(), named.end(), std::greater_equal<>()) == named.end());
+    return named;
+}
 
 void Budgets::load(const BudgetsData &loaded) {
     m_budgets.clear();

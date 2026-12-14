@@ -21,6 +21,7 @@
 #include "app/budgetrules.h"
 #include "app/calibration.h"
 #include "app/notificationservice.h"
+#include "app/projectkeys.h"
 #include "app/projectnames.h"
 #include "app/readingservice.h"
 #include "infra/time.h"
@@ -968,6 +969,197 @@ class AllotTests : public QObject {
         QCOMPARE(store.loadShares("other", "main", "weekly").projects.at("/p/a").percent, 12.0);
         static_cast<void>(store.saveShares("claude", "main", "weekly", loaded));
         QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+    }
+
+    // A project's key is the name the environment gives its folder, else its
+    // repository's name, else its worktree workspace's, else its folder's.
+    void aProjectIsKeyedByItsRepositoryName() {
+        FakeWorkspaces workspaces;
+        FakeProjectKeys store;
+        workspaces.repositories.insert("/home/me/Work/app", "storefront");
+        workspaces.workspaces.insert("/home/me/Work/tool");
+        const ProjectKeys keys(workspaces, store);
+        QCOMPARE(keys.keyFor("/home/me/Work/app"), std::string("storefront"));
+        QCOMPARE(keys.keyFor("/home/me/Work/tool/master"), std::string("tool"));
+        QCOMPARE(keys.keyFor("/home/me/Work/notes"), std::string("notes"));
+        QCOMPARE(keys.keyFor("storefront"), std::string("storefront"));  // a key already
+        QCOMPARE(keys.keyFor("/"), std::string("/"));
+
+        const ProjectKeys named(workspaces, store, {"/workspace", "allot"});
+        QCOMPARE(named.keyFor("/workspace"), std::string("allot"));
+        QCOMPARE(named.keyFor("/workspace/src"), std::string("allot"));
+        QCOMPARE(named.keyFor("/workspaces"), std::string("workspaces"));  // not inside it
+        QCOMPARE(named.keyFor("/home/me/Work/app"), std::string("storefront"));
+    }
+
+    // A key, once given, stays: the folder can be gone, or point elsewhere, later.
+    void aProjectKeepsTheKeyItWasGiven() {
+        FakeWorkspaces workspaces;
+        FakeProjectKeys store;
+        workspaces.repositories.insert("/w/app", "storefront");
+        ProjectKeys keys(workspaces, store);
+        QCOMPARE(keys.of("/w/app"), std::string("storefront"));
+        workspaces.repositories.remove("/w/app");
+        QCOMPARE(keys.of("/w/app"), std::string("storefront"));
+        QCOMPARE(workspaces.asked, 1);
+
+        store.recorded = {"/w/app", "/w/old", "provisional-name"};
+        QCOMPARE(keys.keyAll(), 1);  // only the path that had none; a name isn't a path
+        QCOMPARE(store.keys.at("/w/old"), std::string("old"));
+        QCOMPARE(keys.keyAll(), 0);
+        QCOMPARE(store.added, 2);  // nothing left to key is no write
+    }
+
+    // A folder inside a keyed project is that project, in a batch as well as
+    // one at a time and whatever order they come in, unless it is a repository
+    // of its own; a key that rests on a failed git lookup isn't kept.
+    void aFolderInsideAProjectInheritsItsKey() {
+        FakeWorkspaces workspaces;
+        FakeProjectKeys store;
+        workspaces.repositories.insert("/w/app", "app");
+        workspaces.repositories.insert("/w/app/vendor/lib", "lib");
+        store.keys = {{"/w/app", "custom"}};
+        ProjectKeys keys(workspaces, store);
+        QCOMPARE(keys.of("/w/app/src"), std::string("custom"));
+        QCOMPARE(keys.of("/w/app/vendor/lib"), std::string("lib"));
+        QCOMPARE(keys.of("/w/apps"), std::string("apps"));  // beside it, not in it
+
+        QCOMPARE(keys.keyPaths({"/w/notes/docs", "/w/notes"}), 2);
+        QCOMPARE(store.keys.at("/w/notes"), std::string("notes"));
+        QCOMPARE(store.keys.at("/w/notes/docs"), std::string("notes"));
+        QCOMPARE(keys.keyPaths({"/w/app/docs"}), 1);
+        QCOMPARE(store.keys.at("/w/app/docs"), std::string("custom"));
+
+        workspaces.failing.insert("/w/flaky");
+        QCOMPARE(keys.of("/w/flaky"), std::string("flaky"));
+        QCOMPARE(store.keys.count("/w/flaky"), std::size_t{0});
+        QCOMPARE(keys.keyPaths({"/w/flaky"}), 0);
+        workspaces.failing.clear();
+        workspaces.repositories.insert("/w/flaky", "real");
+        QCOMPARE(keys.of("/w/flaky"), std::string("real"));
+    }
+
+    // A key that can't be stored leaves the path, which usage is still counted
+    // under; a key another process stored first is the one.
+    void aProjectIsCountedUnderTheStoredKey() {
+        FakeWorkspaces workspaces;
+        FakeProjectKeys store;
+        workspaces.repositories.insert("/w/app", "app");
+        ProjectKeys keys(workspaces, store);
+        store.failing = true;
+        QCOMPARE(keys.of("/w/app"), std::string("/w/app"));
+        store.failing = false;
+        store.racing = {{"/w/app", "first"}};
+        QCOMPARE(keys.of("/w/app"), std::string("first"));
+    }
+
+    // Budgets, names, reserve marks and merges move from paths to keys; where
+    // two paths land on one key the key's own entry, then the first path's, wins.
+    void budgetsMoveFromPathsToKeys() {
+        Budgets b;
+        b.set("/w/app", Budget::of({{"weekly", 20}}));
+        b.set("/w/app2", Budget::of({{"weekly", 30}}));
+        b.set("solo", Budget::of({{"weekly", 5}}));
+        b.set("/w/solo", Budget::of({{"weekly", 50}}));
+        b.setName("/w/app2", "Store");
+        b.setReserveUser("/w/app", true);
+        b.setReserveUser("/w/app2", true);
+        QVERIFY(!b.merge("/w/old", "/w/app"));    // both ends become one project
+        QVERIFY(!b.merge("/w/tool", "/w/solo"));  // a merge that still joins two
+        b.rekey({{"/w/app", "app"}, {"/w/app2", "app"}, {"/w/old", "app"}, {"/w/solo", "solo"}, {"/w/tool", "tool"}});
+        QCOMPARE(b.get("app"), Budget::of({{"weekly", 20}}));
+        QCOMPARE(b.get("solo"), Budget::of({{"weekly", 5}}));
+        QVERIFY(!b.get("/w/app").isSet());
+        QCOMPARE(b.name("app"), std::string("Store"));
+        QCOMPARE(b.reserveUsers(), std::vector<std::string>{"app"});
+        QCOMPARE(b.merges().size(), std::size_t(1));
+        QCOMPARE(b.resolve("tool"), std::string("solo"));
+        QCOMPARE(b.mentioned(), (std::vector<std::string>{"app", "solo", "tool"}));
+
+        // A merge already from a key wins over one that lands on it.
+        Budgets m;
+        QVERIFY(!m.merge("/w/app", "tool"));
+        QVERIFY(!m.merge("app", "solo"));
+        m.rekey({{"/w/app", "app"}});
+        QCOMPARE(m.resolve("app"), std::string("solo"));
+    }
+
+    // The budget service moves only what is still named by a path, and stores
+    // nothing when nothing is.
+    void theBudgetServiceRekeysOnlyPaths() {
+        FakeBudgetStore store;
+        BudgetService service(store);
+        QVERIFY(service.setBudget("/w/app", Budget::of({{"weekly", 20}})).ok());
+        QVERIFY(service.setBudget("kept", Budget::of({{"weekly", 10}})).ok());
+        const auto keyOf = [](const std::string &path) { return path == "/w/app" ? "app" : "other"; };
+        const BudgetEdit moved = service.rekey(keyOf);
+        QVERIFY(moved.ok() && moved.changed);
+        Budgets now;
+        QVERIFY(service.load(now).ok());
+        QCOMPARE(now.get("app"), Budget::of({{"weekly", 20}}));
+        QCOMPARE(now.get("kept"), Budget::of({{"weekly", 10}}));
+        QVERIFY(!service.rekey(keyOf).changed);
+    }
+
+    // An alert given under a path ("<account>:<path>") counts for its key, so
+    // it isn't given again once the project is keyed.
+    void anAlertMovesToTheProjectKey() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        QVERIFY(store.firstTime({"seat:/w/app", "weekly", 100, 1, "p"}));
+        QVERIFY(store.firstTime({"/w/app", "weekly", 100, 1, "p"}));
+        QVERIFY(store.firstTime({"seat:/x/w/app", "weekly", 100, 1, "p"}));
+        QVERIFY(store.addProjectKeys({{"/w/app", "app"}}));
+        QVERIFY(!store.firstTime({"seat:app", "weekly", 100, 1, "p"}));
+        QVERIFY(!store.firstTime({"app", "weekly", 100, 1, "p"}));
+        QVERIFY(!store.firstTime({"seat:/x/w/app", "weekly", 100, 1, "p"}));  // another path stays
+    }
+
+    // The store counts usage under each path's key, and forgets the shares
+    // worked out under the paths when keys are added.
+    void theStoreCountsUsageUnderProjectKeys() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        QVERIFY(store.ok());
+        ScanBatch batch;
+        batch.provider = "claude";
+        batch.path = "/t/s1.jsonl";
+        for (const char *project : {"/w/app", "/w/app-feature", "/w/notes"}) {
+            Message m;
+            m.id = std::string("m") + project;
+            m.ts = 1000;
+            m.project = project;
+            m.tokens.output = 10;
+            batch.messages.push_back(m);
+        }
+        QCOMPARE(store.commit(batch), 3);
+        WindowShares held;
+        held.start = 1'000'000;
+        held.projects["/w/app"].percent = 12;
+        QVERIFY(!store.saveShares("claude", "main", "weekly", held).failed);
+        QCOMPARE(store.unkeyedProjects().size(), std::size_t(3));
+
+        QVERIFY(store.addProjectKeys({{"/w/app", "app"}, {"/w/app-feature", "app"}}));
+        QCOMPARE(store.unkeyedProjects(), std::vector<std::string>{"/w/notes"});
+        QVERIFY(store.loadShares("claude", "main", "weekly").projects.empty());
+        const std::vector<ProjectTotal> totals = store.projectTotals("claude");
+        QCOMPARE(totals.size(), std::size_t(2));
+        QCOMPARE(totals.front().project, std::string("/w/notes"));
+        QCOMPARE(totals.back().project, std::string("app"));
+        QCOMPARE(totals.back().tokens.output, std::int64_t(20));
+        QCOMPARE(store.messages("claude", 0).front().project, std::string("app"));
+        // A path keeps its first key.
+        QVERIFY(store.addProjectKeys({{"/w/app", "else"}}));
+        QCOMPARE(store.projectKeys().at("/w/app"), std::string("app"));
+    }
+
+    // The origin's URL names the repository, whatever its form.
+    void aRemoteUrlNamesItsRepository() {
+        QCOMPARE(GitWorkspace::nameInUrl("git@github.com:me/allot.git\n"), QString("allot"));
+        QCOMPARE(GitWorkspace::nameInUrl("https://git.example.net/me/allot/"), QString("allot"));
+        QCOMPARE(GitWorkspace::nameInUrl("ssh://host:2222/srv/allot.git"), QString("allot"));
+        QCOMPARE(GitWorkspace::nameInUrl("allot"), QString("allot"));
+        QCOMPARE(GitWorkspace::nameInUrl(""), QString(""));
     }
 
     // A refit that moves a calibrated rate by a factor of two or more says the
@@ -3036,7 +3228,8 @@ class AllotTests : public QObject {
         QCOMPARE(report.primary().spec.id, std::string("agy.gemini.weekly"));
         QVERIFY(report.primary().known);
         QVERIFY(std::abs(report.primary().reading - 10.0) < 1e-9);
-        const ProjectUsage *app = report.find("/work/app");
+        // Counted under its key: no repository there, so the folder name.
+        const ProjectUsage *app = report.find("app");
         QVERIFY(app != nullptr);
         QCOMPARE(app->total.output, 150);
         // The Gemini window counts the Gemini step only; the third-party window the other.
@@ -3388,6 +3581,25 @@ class AllotTests : public QObject {
         QCOMPARE(provider.source.scans, 1);
         sync.scanUnit("/t/x.jsonl");
         QCOMPARE(provider.source.units, QStringList{"/t/x.jsonl"});
+    }
+
+    // What one transcript's scan stores is keyed at once, so a hook in a
+    // folder inside its project finds it under the project's key.
+    void aScannedTranscriptIsKeyedAtOnce() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        FakeProvider provider;
+        ReadingService readings(store, provider.info().id);
+        const FakeWorkspaces workspaces;
+        ProjectKeys keys(workspaces, store);
+        SyncService sync(provider, store, readings, &keys);
+        ScanBatch batch;
+        batch.path = "/t/s1.jsonl";
+        batch.messages = {Message{"msg_1", 10, "/w/repo", std::string("s1"), {}, {}, {}}};
+        provider.source.pending = {batch};
+        sync.scanUnit("/t/s1.jsonl");
+        QCOMPARE(store.projectKeys().at("/w/repo"), std::string("repo"));
+        QCOMPARE(keys.of("/w/repo/sub"), std::string("repo"));
     }
 
     // The source is handed the ledger's cursor, and what it finds goes back to the ledger.
@@ -4808,7 +5020,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 7);
+        QCOMPARE(q.value(0).toInt(), 8);
     }
 
     // Fits and shares worked out while backdated readings stood are dropped
@@ -4862,7 +5074,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 7);
+        QCOMPARE(q.value(0).toInt(), 8);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -4915,7 +5127,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 7);
+        QCOMPARE(q.value(0).toInt(), 8);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -4968,7 +5180,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 7);
+        QCOMPARE(q.value(0).toInt(), 8);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

@@ -69,8 +69,12 @@ std::string accountArg(const AccountSource &accounts, const QStringList &args) {
     return at >= 0 && at + 1 < args.size() ? toStd(args.value(at + 1)) : accounts.commandLineAccount();
 }
 
-QString projectPath(const ProjectResolver &projects, const QString &directory) {
-    return toQt(projects.canonical(toStd(QDir(directory).absolutePath())));
+// The project a command names: a folder (the project it is counted under),
+// or a project's key as it is ("allot", which is no folder here).
+QString projectPath(Runtime &runtime, const QString &operand) {
+    if (!operand.contains('/') && !QFileInfo(operand).isDir())
+        return operand;
+    return toQt(runtime.projectOf(toStd(QDir(operand).absolutePath())));
 }
 
 QByteArray readStdin() {
@@ -397,7 +401,7 @@ int statusAll(const Context &c, const StatusArgs &a, const Report &r) {
 int statusFolder(Context &c, const StatusArgs &a, const Report &r) {
     const ProjectUsage *p = r.find(toStd(QDir(a.directory).absolutePath()));
     if (!p)
-        p = r.find(toStd(projectPath(c.runtime.provider().projects(), a.directory)));
+        p = r.find(toStd(projectPath(c.runtime, a.directory)));
     if (a.json) {
         QJsonObject o = windowsJson(r);
         o.insert("directory", QDir(a.directory).absolutePath());
@@ -434,7 +438,7 @@ int status(const QString &providerId, const QStringList &args) {
     // A folder without usage is held to the default budget and the reserve too.
     ReportRequest request{accountArg(c.runtime.provider().accounts(), args)};
     if (!a.all && (c.budgets.defaultBudget().isSet() || c.budgets.reserve().isSet()))
-        request.directories = {toStd(projectPath(c.runtime.provider().projects(), a.directory))};
+        request.directories = {toStd(projectPath(c.runtime, a.directory))};
     const Report r = c.runtime.reports().build(c.budgets, request);
     return a.all ? statusAll(c, a, r) : statusFolder(c, a, r);
 }
@@ -535,6 +539,9 @@ int budget(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
     Runtime runtime(providerId);
+    // Projects are named by their keys, which the database holds.
+    if (!runtime.open())
+        return fail(runtime.error(), json);
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(toQt(loaded.error), json);
@@ -546,7 +553,7 @@ int budget(const QString &providerId, const QStringList &args) {
 
     if (args.size() < 2 || args.value(1).startsWith("--"))
         return fail("Name the project directory: allot budget " + action + " DIR", json);
-    const QString project = projectPath(runtime.provider().projects(), args.value(1));
+    const QString project = projectPath(runtime, args.value(1));
 
     QString problem;
     const BudgetEdit edit = budgetEdit(runtime, action, args, project, &problem);
@@ -585,7 +592,7 @@ BudgetEdit reserveEdit(Runtime &runtime, const QString &action, const QStringLis
             *problem = "Name the project directory: allot reserve " + action + " DIR";
             return {};
         }
-        *project = projectPath(runtime.provider().projects(), args.value(1));
+        *project = projectPath(runtime, args.value(1));
         return runtime.budgets().setReserveUser(toStd(*project), action == "allow");
     }
     if (action != "list")
@@ -631,6 +638,9 @@ int reserve(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.isEmpty() || args.first().startsWith("--") ? QStringLiteral("list") : args.first();
     Runtime runtime(providerId);
+    // Projects are named by their keys, which the database holds.
+    if (!runtime.open())
+        return fail(runtime.error(), json);
     QString project;
     QString problem;
     const BudgetEdit edit = reserveEdit(runtime, action, args, &project, &problem);
@@ -666,7 +676,7 @@ int projectList(const Budgets &budgets, bool json) {
 int projectRename(Runtime &runtime, const QStringList &operands, bool clear, bool json) {
     if (operands.isEmpty())
         return fail("Name the project directory: allot project rename DIR NAME", json);
-    const QString dir = projectPath(runtime.provider().projects(), operands.value(0));
+    const QString dir = projectPath(runtime, operands.value(0));
     if (clear == (operands.size() > 1) || operands.size() > 2)
         return fail(clear ? "--clear takes no name: allot project rename DIR --clear"
                           : "Give the new name: allot project rename DIR NAME (or --clear)",
@@ -690,8 +700,8 @@ int projectRename(Runtime &runtime, const QStringList &operands, bool clear, boo
 int projectMerge(Runtime &runtime, const QStringList &operands, bool json) {
     if (operands.size() != 2)
         return fail("Name both projects: allot project merge FROM INTO", json);
-    const QString from = projectPath(runtime.provider().projects(), operands.value(0));
-    const QString into = projectPath(runtime.provider().projects(), operands.value(1));
+    const QString from = projectPath(runtime, operands.value(0));
+    const QString into = projectPath(runtime, operands.value(1));
     const MergeEdit merged = runtime.budgets().merge(toStd(from), toStd(into));
     if (!merged.edit.ok())
         return fail(budgetErrorText(merged.edit.error), json);
@@ -721,7 +731,7 @@ int projectMerge(Runtime &runtime, const QStringList &operands, bool json) {
 int projectUnmerge(Runtime &runtime, const Budgets &budgets, const QStringList &operands, bool json) {
     if (operands.size() != 1)
         return fail("Name the merged project: allot project unmerge FROM", json);
-    const QString from = projectPath(runtime.provider().projects(), operands.value(0));
+    const QString from = projectPath(runtime, operands.value(0));
     if (budgets.merges().count(toStd(from)) == 0)
         return fail(from + " isn't merged into another project", json);
     const QString into = toQt(budgets.merges().at(toStd(from)));
@@ -738,6 +748,9 @@ int project(const QString &providerId, const QStringList &args) {
     const bool json = args.contains("--json");
     const QString action = args.value(0);
     Runtime runtime(providerId);
+    // Projects are named by their keys, which the database holds.
+    if (!runtime.open())
+        return fail(runtime.error(), json);
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok())
         return fail(toQt(loaded.error), json);

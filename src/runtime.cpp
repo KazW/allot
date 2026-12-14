@@ -1,6 +1,7 @@
 #include "runtime.h"
 #include "infra/agy/paths.h"
 #include "qtstd.h"
+#include <QDir>
 #include <algorithm>
 
 namespace {
@@ -48,23 +49,61 @@ Provider *Runtime::provider(const QString &id) {
     return found != m_providers.cend() ? found->get() : nullptr;
 }
 
-bool Runtime::open() {
+bool Runtime::openSettings() {
+    if (m_store)
+        return true;
     m_store = std::make_unique<SqliteStore>();
     if (!m_store->ok()) {
         m_error = m_store->error();
         m_store.reset();
         return false;
     }
+    // ALLOT_PROJECT names the project of the folder the agent runs in (a VM's
+    // /workspace says nothing about which project it holds). A key is a name,
+    // not a path: one that looks like a path is ignored.
+    QString named = qEnvironmentVariable("ALLOT_PROJECT").trimmed();
+    if (named.startsWith('/')) {
+        qWarning("allot: ALLOT_PROJECT names a project, not a folder; ignoring %s", qPrintable(named));
+        named.clear();
+    }
+    m_keys = std::make_unique<ProjectKeys>(
+        m_workspaces, *m_store,
+        ProjectKeys::Named{named.isEmpty() ? std::string()
+                                           : provider().projects().canonical(toStd(QDir::currentPath())),
+                           toStd(named)});
+    return true;
+}
+
+bool Runtime::open() {
+    if (!openSettings())
+        return false;
     Provider &chosen = provider();
+    // Budgets, names and merges set before projects had keys move to them. If
+    // they can be read but the move can't be stored, usage would count under
+    // keys and budgets under paths, so nothing goes on until it can. (Budgets
+    // that can't be read at all are each command's to report, as before.)
+    Budgets current;
+    if (m_budgets.load(current).ok()) {
+        const BudgetEdit moved = m_budgets.rekey([this](const std::string &path) { return m_keys->of(path); });
+        if (!moved.ok()) {
+            m_error = "Can't move the budgets to project keys: " + toQt(moved.error.text);
+            return false;
+        }
+    }
     m_reports = std::make_unique<ReportService>(chosen, *m_store, *m_store, m_names, m_clock);
     m_weeks = std::make_unique<WeekService>(chosen, *m_store, m_names, m_clock);
     m_readings = std::make_unique<ReadingService>(*m_store, chosen.info().id);
-    m_sync = std::make_unique<SyncService>(chosen, *m_store, *m_readings);
+    m_sync = std::make_unique<SyncService>(chosen, *m_store, *m_readings, m_keys.get());
     // Whichever process notices a switch of the seat writes it down, at once.
     m_seats = std::make_unique<SeatService>(chosen, *m_store, *m_store, m_clock);
     m_seats->observe();
     m_alerts = std::make_unique<NotificationService>(chosen, *m_reports, *m_store, m_notifier);
     m_sessions = std::make_unique<SessionService>(
-        chosen, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets}, *m_store, m_clock);
+        chosen, SessionService::Services{*m_sync, *m_readings, *m_reports, m_budgets, m_keys.get()}, *m_store, m_clock);
     return true;
+}
+
+std::string Runtime::projectOf(const std::string &directory) {
+    const std::string path = provider().projects().canonical(directory);
+    return m_keys ? m_keys->of(path) : path;
 }
