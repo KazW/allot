@@ -1,0 +1,200 @@
+#include "infra/sqlite/hubstore.h"
+
+#include "infra/sqlite/store.h"
+#include "qtstd.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSqlQuery>
+#include <QVariant>
+#include <algorithm>
+
+namespace {
+QVariant sqlInt(std::int64_t value) { return {static_cast<qlonglong>(value)}; }
+QVariant optionalText(const std::optional<std::string> &text) { return text ? QVariant(toQt(*text)) : QVariant(); }
+QVariant textOrNull(const std::string &text) { return text.empty() ? QVariant() : QVariant(toQt(text)); }
+
+QString aliasesKey() { return QStringLiteral("hub.aliases"); }
+QString freshForKey() { return QStringLiteral("hub.fresh_for_ms"); }
+
+bool writeMessage(QSqlQuery &q, const PushedMessage &pushed) {
+    const Message &m = pushed.message;
+    q.addBindValue(toQt(pushed.provider));
+    q.addBindValue(toQt(m.id));
+    q.addBindValue(sqlInt(m.ts));
+    q.addBindValue(toQt(m.project));
+    q.addBindValue(optionalText(m.session));
+    q.addBindValue(optionalText(m.model));
+    q.addBindValue(optionalText(m.family));
+    q.addBindValue(sqlInt(m.tokens.input));
+    q.addBindValue(sqlInt(m.tokens.output));
+    q.addBindValue(sqlInt(m.tokens.cacheWrite5m));
+    q.addBindValue(sqlInt(m.tokens.cacheWrite1h));
+    q.addBindValue(sqlInt(m.tokens.cacheRead));
+    return q.exec();
+}
+
+bool writeReading(QSqlQuery &q, const Reading &r) {
+    q.addBindValue(toQt(r.provider));
+    q.addBindValue(sqlInt(r.ts));
+    q.addBindValue(toQt(r.source));
+    q.addBindValue(toQt(r.window));
+    q.addBindValue(r.percent);
+    q.addBindValue(sqlInt(r.resetsAt));
+    q.addBindValue(textOrNull(r.session));
+    q.addBindValue(textOrNull(r.account));
+    return q.exec();
+}
+
+bool writeSession(QSqlQuery &q, const SessionAccount &s) {
+    q.addBindValue(toQt(s.provider));
+    q.addBindValue(toQt(s.session));
+    q.addBindValue(toQt(s.account));
+    q.addBindValue(sqlInt(s.since));
+    return q.exec();
+}
+
+// Writes every row of a batch; false at the first that fails.
+bool writeBatch(const QSqlDatabase &db, const IngestBatch &batch, std::int64_t at) {
+    QSqlQuery messages(db);
+    static_cast<void>(messages.prepare(
+        "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
+        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
+    if (!std::all_of(batch.messages.begin(), batch.messages.end(),
+                     [&messages](const PushedMessage &m) { return writeMessage(messages, m); }))
+        return false;
+    QSqlQuery readings(db);
+    static_cast<void>(
+        readings.prepare("INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
+                         " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING"));
+    if (!std::all_of(batch.readings.begin(), batch.readings.end(),
+                     [&readings](const Reading &r) { return writeReading(readings, r); }))
+        return false;
+    QSqlQuery sessions(db);
+    static_cast<void>(sessions.prepare("INSERT INTO session_accounts(provider, session, account, since)"
+                                       " VALUES(?, ?, ?, ?) ON CONFLICT(provider, session, account) DO NOTHING"));
+    if (!std::all_of(batch.sessions.begin(), batch.sessions.end(),
+                     [&sessions](const SessionAccount &s) { return writeSession(sessions, s); }))
+        return false;
+    QSqlQuery machine(db);
+    static_cast<void>(machine.prepare("INSERT INTO machines(machine, last_push) VALUES(?, ?)"
+                                      " ON CONFLICT(machine) DO UPDATE SET last_push = excluded.last_push"));
+    machine.addBindValue(toQt(batch.machine));
+    machine.addBindValue(sqlInt(at));
+    return machine.exec();
+}
+}  // namespace
+
+bool SqliteHub::ingest(const IngestBatch &batch, std::int64_t at) {
+    QSqlQuery tx(m_store.db());
+    if (!tx.exec("BEGIN IMMEDIATE"))
+        return false;
+    if (!writeBatch(m_store.db(), batch, at)) {
+        static_cast<void>(tx.exec("ROLLBACK"));
+        return false;
+    }
+    return tx.exec("COMMIT");
+}
+
+std::vector<Reading> SqliteHub::latestReadings() const {
+    std::vector<Reading> rows;
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare(
+        "SELECT r.provider, r.ts, r.source, r.window, r.percent, r.resets_at, r.session, r.account FROM readings r"
+        " JOIN (SELECT provider, account, window, MAX(ts) AS ts FROM readings WHERE account IS NOT NULL"
+        " GROUP BY provider, account, window) l"
+        " ON r.provider = l.provider AND r.account = l.account AND r.window = l.window AND r.ts = l.ts"));
+    if (!q.exec())
+        return rows;
+    while (q.next()) {
+        Reading r;
+        r.provider = toStd(q.value(0).toString());
+        r.ts = q.value(1).toLongLong();
+        r.source = toStd(q.value(2).toString());
+        r.window = toStd(q.value(3).toString());
+        r.percent = q.value(4).toDouble();
+        r.resetsAt = q.value(5).toLongLong();
+        r.session = toStd(q.value(6).toString());
+        r.account = toStd(q.value(7).toString());
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
+
+std::map<std::string, std::string> SqliteHub::accountAliases() const {
+    std::map<std::string, std::string> aliases;
+    const std::optional<QString> stored = m_store.setting(aliasesKey());
+    if (!stored)
+        return aliases;
+    const QJsonObject json = QJsonDocument::fromJson(stored->toUtf8()).object();
+    for (auto it = json.begin(); it != json.end(); ++it)
+        if (it.value().isString() && !it.value().toString().isEmpty())
+            aliases.insert_or_assign(toStd(it.key()), toStd(it.value().toString()));
+    return aliases;
+}
+
+bool SqliteHub::setAccountAlias(const std::string &account, const std::string &name) {
+    QJsonObject json;
+    for (const auto &[from, to] : accountAliases())
+        json.insert(toQt(from), toQt(to));
+    if (name.empty())
+        json.remove(toQt(account));
+    else
+        json.insert(toQt(account), toQt(name));
+    return m_store.setSetting(aliasesKey(), QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact)));
+}
+
+std::int64_t SqliteHub::freshFor() const {
+    const std::optional<QString> stored = m_store.setting(freshForKey());
+    return stored ? std::max<qlonglong>(0, stored->toLongLong()) : 0;
+}
+
+bool SqliteHub::setFreshFor(std::int64_t ms) {
+    return m_store.setSetting(freshForKey(), QString::number(std::max<std::int64_t>(0, ms)));
+}
+
+std::map<std::string, std::int64_t> SqliteHub::machines() const {
+    std::map<std::string, std::int64_t> seen;
+    QSqlQuery q(m_store.db());
+    if (!q.exec("SELECT machine, last_push FROM machines"))
+        return seen;
+    while (q.next())
+        seen.insert_or_assign(toStd(q.value(0).toString()), q.value(1).toLongLong());
+    return seen;
+}
+
+bool SqliteHub::addKey(const QString &name, const QString &hash, std::int64_t at) {
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("INSERT INTO hub_keys(name, hash, created) VALUES(?, ?, ?)"));
+    q.addBindValue(name);
+    q.addBindValue(hash);
+    q.addBindValue(sqlInt(at));
+    return q.exec();
+}
+
+bool SqliteHub::revokeKey(const QString &name, std::int64_t at) {
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("UPDATE hub_keys SET revoked = ? WHERE name = ? AND revoked IS NULL"));
+    q.addBindValue(sqlInt(at));
+    q.addBindValue(name);
+    return q.exec() && q.numRowsAffected() > 0;
+}
+
+std::vector<SqliteHub::Key> SqliteHub::keys() const {
+    std::vector<Key> all;
+    QSqlQuery q(m_store.db());
+    if (!q.exec("SELECT name, created, revoked FROM hub_keys ORDER BY name"))
+        return all;
+    while (q.next())
+        all.push_back({q.value(0).toString(), q.value(1).toLongLong(), q.value(2).toLongLong()});
+    return all;
+}
+
+std::optional<QString> SqliteHub::keyNamed(const QString &hash) const {
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("SELECT name FROM hub_keys WHERE hash = ? AND revoked IS NULL"));
+    q.addBindValue(hash);
+    if (!q.exec() || !q.next())
+        return std::nullopt;
+    return q.value(0).toString();
+}

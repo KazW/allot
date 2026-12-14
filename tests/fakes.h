@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include "domain/hub_store.h"
 #include <string>
 #include <vector>
 #include <utility>
@@ -497,4 +498,25 @@ class FakeProvider : public Provider {
     UsageSource &usage() override { return source; }
     Integration &integration() override { return setup; }
     [[nodiscard]] const ProjectResolver &projects() const override { return resolver; }
+};
+
+// A hub store in memory; `failing` makes every ingest fail.
+class FakeHubStore : public HubStore {
+  public:
+    bool failing = false;
+    std::vector<IngestBatch> batches;
+    std::vector<Reading> latest;
+    std::map<std::string, std::string> aliases;
+
+    [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t /*at*/) override {
+        if (failing)
+            return false;
+        batches.push_back(batch);
+        return true;
+    }
+    [[nodiscard]] std::vector<Reading> latestReadings() const override { return latest; }
+    [[nodiscard]] std::map<std::string, std::string> accountAliases() const override { return aliases; }
+    [[nodiscard]] std::int64_t freshFor() const override { return fresh; }
+    [[nodiscard]] std::map<std::string, std::int64_t> machines() const override { return {}; }
+    std::int64_t fresh = 0;
 };

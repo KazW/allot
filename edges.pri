@@ -51,6 +51,12 @@ HEADERS += \
     $$PWD/src/infra/claude/projects.h \
      \
     $$PWD/src/runtime.h \
+    $$PWD/src/hubruntime.h \
+    $$PWD/src/infra/http/hubauth.h \
+    $$PWD/src/infra/http/hubjson.h \
+    $$PWD/src/infra/http/hubkeys.h \
+    $$PWD/src/infra/http/hubserver.h \
+    $$PWD/src/infra/sqlite/hubstore.h \
     $$PWD/src/qtstd.h \
     $$PWD/src/qtjson.h \
     $$PWD/src/setuptext.h \
@@ -99,6 +105,12 @@ SOURCES += \
     $$PWD/src/rulingtext.cpp \
     $$PWD/src/skilltext.cpp \
     $$PWD/src/runtime.cpp \
+    $$PWD/src/hubruntime.cpp \
+    $$PWD/src/infra/http/hubauth.cpp \
+    $$PWD/src/infra/http/hubjson.cpp \
+    $$PWD/src/infra/http/hubkeys.cpp \
+    $$PWD/src/infra/http/hubserver.cpp \
+    $$PWD/src/infra/sqlite/hubstore.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \
     $$PWD/src/mcp/mcpserver.cpp \

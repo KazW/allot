@@ -13,4 +13,6 @@ QString database();
 // allot's config: ALLOT_CONFIG_DIR or $XDG_CONFIG_HOME/allot.
 QString configDir();
 QString budgets();
+// The hub's database (`allot hub`): ALLOT_HUB_DB, else hub.db in the state directory.
+QString hubDatabase();
 }
