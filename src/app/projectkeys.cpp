@@ -75,7 +75,7 @@ std::string ProjectKeys::of(const std::string &path) {
         return found->second;
     const Resolved resolved = resolve(path, keys);
     if (!resolved.keep)
-        return resolved.key;
+        return path;
     // Usage is counted under the path until a key is stored for it.
     if (!m_store.addProjectKeys({{path, resolved.key}}))
         return path;
@@ -88,24 +88,42 @@ std::string ProjectKeys::of(const std::string &path) {
 }
 
 int ProjectKeys::keyPaths(std::vector<std::string> paths) {
-    std::map<std::string, std::string> keys = m_store.projectKeys();
     // Parents first, so what is inside them inherits their keys.
     std::sort(paths.begin(), paths.end(), [](const std::string &a, const std::string &b) {
         return a.size() != b.size() ? a.size() < b.size() : a < b;
     });
-    std::map<std::string, std::string> added;
+    Batch batch{m_store.projectKeys(), {}, 0};
     for (const std::string &path : paths) {
-        if (!isPath(path) || keys.count(path) > 0)
+        // A parent keyed in this batch is stored before what is inside it:
+        // another process may have keyed it first, and the inside follows
+        // the key that was stored, not the one this batch gave.
+        const bool holdsIt = std::any_of(batch.pending.begin(), batch.pending.end(),
+                                         [&path](const auto &entry) { return within(path, entry.first); });
+        if (holdsIt && !store(batch))
+            return batch.stored;
+        if (!isPath(path) || batch.keys.count(path) > 0)
             continue;
-        const Resolved resolved = resolve(path, keys);
+        const Resolved resolved = resolve(path, batch.keys);
         if (!resolved.keep)
             continue;
-        keys.insert_or_assign(path, resolved.key);
-        added.insert_or_assign(path, resolved.key);
+        batch.keys.insert_or_assign(path, resolved.key);
+        batch.pending.insert_or_assign(path, resolved.key);
     }
-    if (added.empty() || !m_store.addProjectKeys(added))
-        return 0;
+    static_cast<void>(store(batch));
     // Every path keyed now is one that had no key.
-    ALLOT_EXPECT(added.size() <= paths.size());
-    return static_cast<int>(added.size());
+    ALLOT_EXPECT(static_cast<std::size_t>(batch.stored) <= paths.size());
+    return batch.stored;
+}
+
+bool ProjectKeys::store(Batch &batch) {
+    if (batch.pending.empty())
+        return true;
+    if (!m_store.addProjectKeys(batch.pending))
+        return false;
+    batch.stored += static_cast<int>(batch.pending.size());
+    batch.pending.clear();
+    // What another process kept first is what the rest is keyed against.
+    batch.keys = m_store.projectKeys();
+    ALLOT_EXPECT(batch.pending.empty());
+    return true;
 }

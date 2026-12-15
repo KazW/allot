@@ -18,7 +18,8 @@
 //   5. else the folder's name.
 // A key, once given, is kept (ProjectKeyStore), so a folder that is gone
 // keeps the name it had while it was there. A key that rests on a git lookup
-// that failed is used but not kept, so a later lookup can give the right one.
+// that failed is not kept: the path stands in for it until a later lookup gives
+// the right one.
 class ProjectKeys {
   public:
     // A key named for a folder (and everything in it) by the environment.
@@ -36,8 +37,9 @@ class ProjectKeys {
     // gets now (which is kept). When it can't be kept, the path itself, which
     // is what its usage is still counted under.
     [[nodiscard]] std::string of(const std::string &path);
-    // Keys the paths given that have none yet, parents before what is in them;
-    // returns how many it keyed.
+    // Keys the paths given that have none yet, parents before what is in them
+    // (stored first, so what is inside follows the key kept for them); returns
+    // how many keys it stored.
     int keyPaths(std::vector<std::string> paths);
     // Keys every path that usage was recorded under and that has none yet.
     int keyAll() { return keyPaths(m_store.unkeyedProjects()); }
@@ -50,6 +52,15 @@ class ProjectKeys {
         bool keep = true;  // false: it rests on a git lookup that failed
     };
     [[nodiscard]] Resolved resolve(const std::string &path, const std::map<std::string, std::string> &keys) const;
+    // The keys a batch knows of, those it gave and hasn't stored, and how
+    // many it has stored.
+    struct Batch {
+        std::map<std::string, std::string> keys, pending;
+        int stored = 0;
+    };
+    // Stores what the batch gave and reads back the keys that were kept;
+    // false when they couldn't be stored.
+    [[nodiscard]] bool store(Batch &batch);
 
     const WorkspaceProbe &m_workspaces;
     ProjectKeyStore &m_store;

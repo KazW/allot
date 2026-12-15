@@ -1031,7 +1031,8 @@ class AllotTests : public QObject {
         QCOMPARE(store.keys.at("/w/app/docs"), std::string("custom"));
 
         workspaces.failing.insert("/w/flaky");
-        QCOMPARE(keys.of("/w/flaky"), std::string("flaky"));
+        QCOMPARE(keys.of("/w/flaky"), std::string("/w/flaky"));  // what its usage is counted under
+        QCOMPARE(keys.keyFor("/w/flaky"), std::string("flaky"));
         QCOMPARE(store.keys.count("/w/flaky"), std::size_t{0});
         QCOMPARE(keys.keyPaths({"/w/flaky"}), 0);
         workspaces.failing.clear();
@@ -1051,6 +1052,14 @@ class AllotTests : public QObject {
         store.failing = false;
         store.racing = {{"/w/app", "first"}};
         QCOMPARE(keys.of("/w/app"), std::string("first"));
+
+        // What is inside a folder follows the key that was stored for it,
+        // even when another process stored its own first.
+        workspaces.repositories.insert("/w/lib", "lib");
+        store.racing = {{"/w/lib", "custom"}};
+        static_cast<void>(keys.keyPaths({"/w/lib/docs", "/w/lib"}));
+        QCOMPARE(store.keys.at("/w/lib"), std::string("custom"));
+        QCOMPARE(store.keys.at("/w/lib/docs"), std::string("custom"));
     }
 
     // Budgets, names, reserve marks and merges move from paths to keys; where
@@ -1079,9 +1088,12 @@ class AllotTests : public QObject {
         // A merge already from a key wins over one that lands on it.
         Budgets m;
         QVERIFY(!m.merge("/w/app", "tool"));
+        QVERIFY(!m.merge("b", "c"));
         QVERIFY(!m.merge("app", "solo"));
         m.rekey({{"/w/app", "app"}});
         QCOMPARE(m.resolve("app"), std::string("solo"));
+        // The merge kept keeps its own place in the order, made after b's.
+        QCOMPARE(m.data().mergeOrder, (std::vector<std::string>{"b", "app"}));
     }
 
     // The budget service moves only what is still named by a path, and stores
