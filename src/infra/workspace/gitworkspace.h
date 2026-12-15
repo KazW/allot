@@ -11,6 +11,7 @@ class GitWorkspace : public WorkspaceProbe {
     [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override;
     // Asks git for the folder's repository and its origin remote's URL.
     [[nodiscard]] Repository repository(const std::string &directory) const override;
+    [[nodiscard]] std::optional<bool> holdsProjects(const std::string &directory) const override;
     // The repository's name in a remote URL: what follows the last "/" or
     // ":", without ".git" ("host:me/allot.git" and
     // "https://host/me/allot/" are both "allot"); empty when there is none.

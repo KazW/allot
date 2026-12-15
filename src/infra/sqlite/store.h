@@ -71,6 +71,8 @@ class SqliteStore : public UsageStore,
     [[nodiscard]] std::map<std::string, std::string> projectKeys() const override;
     [[nodiscard]] std::vector<std::string> unkeyedProjects() const override;
     [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &keys) override;
+    [[nodiscard]] bool projectKeysRepaired() const override;
+    [[nodiscard]] bool repairProjectKeys(const std::map<std::string, std::string> &keys) override;
 
     [[nodiscard]] Outgoing pending(const std::string &provider, PushCursor after, int limit) const override;
     [[nodiscard]] PushCursor pushCursor(const std::string &provider) const override;

@@ -657,6 +657,33 @@ bool SqliteStore::addProjectKeys(const std::map<std::string, std::string> &keys)
     return tx.exec("COMMIT");
 }
 
+bool SqliteStore::projectKeysRepaired() const { return !meta("project_keys_repaired").isEmpty(); }
+
+bool SqliteStore::repairProjectKeys(const std::map<std::string, std::string> &keys) {
+    QSqlQuery tx(m_db);
+    if (!tx.exec("BEGIN IMMEDIATE"))
+        return false;
+    QSqlQuery q(m_db);
+    prepare(q, "UPDATE project_keys SET key = ? WHERE path = ?");
+    bool done = std::all_of(keys.begin(), keys.end(), [&q](const auto &entry) {
+        q.addBindValue(toQt(entry.second));
+        q.addBindValue(toQt(entry.first));
+        return q.exec();
+    });
+    QSqlQuery providers(m_db);
+    prepare(providers, "SELECT DISTINCT provider FROM messages");
+    done = done && providers.exec();
+    while (done && !keys.empty() && providers.next())
+        done = dropShares(providers.value(0).toString());
+    QSqlQuery mark(m_db);
+    done = done && mark.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('project_keys_repaired', '1')");
+    // A commit that fails leaves the transaction open, so it is rolled back too.
+    if (done && tx.exec("COMMIT"))
+        return true;
+    run(tx, "ROLLBACK");
+    return false;
+}
+
 bool SqliteStore::clearShares(const std::string &providerId) {
     // One write transaction, as a save is, so a writer can't slip a save of
     // old shares in between the delete and the new generation.

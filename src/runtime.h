@@ -62,8 +62,10 @@ class Runtime {
     [[nodiscard]] QStringList ids() const;
 
     // Opens allot's database, which the services need. False, with the reason
-    // in error(), when it can't be.
-    [[nodiscard]] bool open();
+    // in error(), when it can't be. `again` goes over the project keys once
+    // more: the daemon does when it starts, as the one it replaces (an older
+    // version, until then) may have given wrong ones since they were repaired.
+    [[nodiscard]] bool open(bool again = false);
     // Opens only what the budgets and project keys need (the database), for a
     // caller that edits budgets without running the services: the window's
     // own thread. open() does this first; doing it twice is harmless.

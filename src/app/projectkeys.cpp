@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,19 +30,32 @@ std::string parentOf(const std::string &path) {
 
 [[nodiscard]] bool isPath(const std::string &path) { return !path.empty() && path.front() == '/'; }
 
-// The key of the nearest keyed folder that holds the path (not the path
-// itself, nor the root); empty when there is none.
-std::string inheritedKey(const std::string &path, const std::map<std::string, std::string> &keys) {
-    std::string key;
-    std::size_t longest = 0;
-    for (const auto &[known, itsKey] : keys)
-        if (known.size() > longest && known != "/" && known != path && within(path, known) && !itsKey.empty()) {
-            key = itsKey;
-            longest = known.size();
-        }
-    return key;
+// The keyed folders that hold the path, nearest first (not the path itself,
+// nor the root).
+std::vector<std::string> keyedAbove(const std::string &path, const std::map<std::string, std::string> &keys) {
+    std::vector<std::string> above;
+    for (std::string folder = parentOf(path); !folder.empty(); folder = parentOf(folder))
+        if (const auto found = keys.find(folder); found != keys.end() && !found->second.empty())
+            above.push_back(folder);
+    ALLOT_EXPECT(std::all_of(above.begin(), above.end(),
+                             [&path](const std::string &folder) { return folder != path && within(path, folder); }));
+    return above;
 }
 }  // namespace
+
+ProjectKeys::Resolved ProjectKeys::inherited(const std::string &path,
+                                             const std::map<std::string, std::string> &keys) const {
+    // A key is already a name: only a path is inside something.
+    ALLOT_EXPECT(isPath(path));
+    for (const std::string &folder : keyedAbove(path, keys)) {
+        const std::optional<bool> holder = m_workspaces.holdsProjects(folder);
+        if (!holder)
+            return {{}, false};
+        if (!*holder)
+            return {keys.at(folder)};
+    }
+    return {};
+}
 
 ProjectKeys::Resolved ProjectKeys::resolve(const std::string &path,
                                            const std::map<std::string, std::string> &keys) const {
@@ -50,13 +64,15 @@ ProjectKeys::Resolved ProjectKeys::resolve(const std::string &path,
     if (!m_named.key.empty() && within(path, m_named.directory))
         return {m_named.key};
     const WorkspaceProbe::Repository repo = m_workspaces.repository(path);
-    const std::string inherited = inheritedKey(path, keys);
     // A repository of its own, nested in a keyed project, keeps its own name.
     const bool ownRepository = repo.root == path && !repo.name.empty();
-    if (!inherited.empty() && !ownRepository)
-        return {inherited, !repo.failed};
-    if (!repo.name.empty())
+    if (ownRepository)
         return {repo.name};
+    const Resolved above = inherited(path, keys);
+    if (!above.key.empty())
+        return {above.key, !repo.failed};
+    if (!repo.name.empty())
+        return {repo.name, above.keep};
     const std::string parent = parentOf(path);
     std::string key = !parent.empty() && m_workspaces.holdsCheckouts(parent) ? leafOf(parent) : leafOf(path);
     // The root has no name of its own: it keeps its path.
@@ -64,7 +80,7 @@ ProjectKeys::Resolved ProjectKeys::resolve(const std::string &path,
         key = path;
     // Every path is counted under something.
     ALLOT_EXPECT(!key.empty());
-    return {key, !repo.failed};
+    return {key, !repo.failed && above.keep};
 }
 
 std::string ProjectKeys::of(const std::string &path) {
@@ -113,6 +129,48 @@ int ProjectKeys::keyPaths(std::vector<std::string> paths) {
     // Every path keyed now is one that had no key.
     ALLOT_EXPECT(static_cast<std::size_t>(batch.stored) <= paths.size());
     return batch.stored;
+}
+
+bool ProjectKeys::repair(bool again) {
+    if (!again && m_store.projectKeysRepaired())
+        return true;
+    const std::map<std::string, std::string> before = m_store.projectKeys();
+    // What has the key of a folder of projects above it got it from there,
+    // when that is the folder's own name: another one was named for both.
+    std::map<std::string, std::string> keys = before;
+    std::vector<std::string> suspects;
+    for (const auto &[path, key] : before)
+        for (const std::string &folder : keyedAbove(path, before)) {
+            if (before.at(folder) != key || key != leafOf(folder))
+                continue;
+            const std::optional<bool> holder = m_workspaces.holdsProjects(folder);
+            if (!holder)
+                return false;
+            if (*holder) {
+                suspects.push_back(path);
+                keys.erase(path);
+                break;
+            }
+        }
+    // Parents first, as when they were keyed.
+    std::sort(suspects.begin(), suspects.end(), [](const std::string &a, const std::string &b) {
+        return a.size() != b.size() ? a.size() < b.size() : a < b;
+    });
+    std::map<std::string, std::string> repaired;
+    for (const std::string &path : suspects) {
+        const Resolved resolved = resolve(path, keys);
+        if (!resolved.keep)
+            return false;
+        keys.insert_or_assign(path, resolved.key);
+        if (resolved.key != before.at(path))
+            repaired.insert_or_assign(path, resolved.key);
+    }
+    // A path is suspect once, however many folders above it are keyed.
+    ALLOT_EXPECT(std::adjacent_find(suspects.begin(), suspects.end()) == suspects.end());
+    // No path is lost, and only suspects change.
+    ALLOT_EXPECT(keys.size() == before.size());
+    ALLOT_EXPECT(repaired.size() <= suspects.size());
+    return m_store.repairProjectKeys(repaired);
 }
 
 bool ProjectKeys::store(Batch &batch) {

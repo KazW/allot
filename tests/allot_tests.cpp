@@ -1048,6 +1048,55 @@ class AllotTests : public QObject {
         QCOMPARE(keys.of("/w/flaky"), std::string("real"));
     }
 
+    // A folder that projects are kept in (a session was once started in
+    // ~/Work) doesn't give them its name; what it gave before is put right once.
+    void aFolderOfProjectsDoesNotNameThem() {
+        FakeWorkspaces workspaces;
+        FakeProjectKeys store;
+        workspaces.holders = {"/h/Work"};
+        workspaces.workspaces = {"/h/Work/scope"};
+        workspaces.repositories.insert("/h/Work/nexus", "nexus");
+        ProjectKeys keys(workspaces, store);
+        const std::vector<std::string> paths{"/h/Work",           "/h/Work/scope", "/h/Work/scope/master",
+                                             "/h/Work/nexus/src", "/h/Work/notes", "/h/Work/gone"};
+        const std::map<std::string, std::string> right{{"/h/Work", "Work"},
+                                                       {"/h/Work/scope", "scope"},
+                                                       {"/h/Work/scope/master", "scope"},
+                                                       {"/h/Work/nexus/src", "nexus"},
+                                                       {"/h/Work/notes", "notes"},
+                                                       {"/h/Work/gone", "gone"}};
+        QCOMPARE(keys.keyPaths(paths), 6);
+        QVERIFY(store.keys == right);
+
+        for (const std::string &path : paths)
+            store.keys.insert_or_assign(path, "Work");
+        store.keys.insert_or_assign("/h/Work/kept", "custom");
+        workspaces.failing = {"/h/Work"};
+        QVERIFY(!keys.repair());  // git can't say: left for the next time
+        QVERIFY(!store.repaired);
+        QCOMPARE(store.keys.at("/h/Work/scope"), std::string("Work"));
+        workspaces.failing.clear();
+        QVERIFY(keys.repair());
+        QCOMPARE(store.keys.at("/h/Work/kept"), std::string("custom"));
+        store.keys.erase("/h/Work/kept");
+        QVERIFY(store.keys == right);
+
+        // Once: a key set since stays.
+        store.keys.insert_or_assign("/h/Work/notes", "Work");
+        QVERIFY(keys.repair());
+        QCOMPARE(store.keys.at("/h/Work/notes"), std::string("Work"));
+        // Again when asked: an older version can still have been running.
+        QVERIFY(keys.repair(true));
+        QVERIFY(store.keys == right);
+
+        // A name the environment gave them all isn't the folder's: it stays.
+        for (const std::string &path : paths)
+            store.keys.insert_or_assign(path, "team");
+        const std::map<std::string, std::string> named = store.keys;
+        QVERIFY(keys.repair(true));
+        QVERIFY(store.keys == named);
+    }
+
     // A key that can't be stored leaves the path, which usage is still counted
     // under; a key another process stored first is the one.
     void aProjectIsCountedUnderTheStoredKey() {
@@ -3995,6 +4044,28 @@ class AllotTests : public QObject {
         sync.scanUnit("/t/s1.jsonl");
         QCOMPARE(store.projectKeys().at("/w/repo"), std::string("repo"));
         QCOMPARE(keys.of("/w/repo/sub"), std::string("repo"));
+    }
+
+    // A scan finds transcripts in whatever order the disk lists them: a folder
+    // found before the project it is in is still keyed as that project.
+    void aScanKeysTheSameWhateverItsOrder() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        FakeProvider provider;
+        ReadingService readings(store, provider.info().id);
+        const FakeWorkspaces workspaces;
+        ProjectKeys keys(workspaces, store);
+        SyncService sync(provider, store, readings, &keys);
+        ScanBatch inside;
+        inside.path = "/t/s1.jsonl";
+        inside.messages = {Message{"msg_1", 10, "/w/diary/drafts", std::string("s1"), {}, {}, {}}};
+        ScanBatch parent;
+        parent.path = "/t/s2.jsonl";
+        parent.messages = {Message{"msg_2", 20, "/w/diary", std::string("s2"), {}, {}, {}}};
+        provider.source.pending = {inside, parent};
+        sync.scan();
+        QCOMPARE(store.projectKeys().at("/w/diary"), std::string("diary"));
+        QCOMPARE(store.projectKeys().at("/w/diary/drafts"), std::string("diary"));
     }
 
     // The source is handed the ledger's cursor, and what it finds goes back to the ledger.

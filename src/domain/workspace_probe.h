@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 // Looks at how a project's folder sits among its neighbours.
@@ -23,4 +24,9 @@ class WorkspaceProbe {
     };
     // Empty (and not failed) when the folder isn't there.
     [[nodiscard]] virtual Repository repository(const std::string &directory) const = 0;
+    // Whether a folder is one that projects are kept in (~/Work, the home
+    // folder): in no repository and no workspace itself, with some inside. A
+    // plain folder without any is a project, and so is what is inside it.
+    // False when it is gone; none when git couldn't be asked.
+    [[nodiscard]] virtual std::optional<bool> holdsProjects(const std::string &directory) const = 0;
 };

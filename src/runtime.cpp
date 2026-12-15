@@ -80,16 +80,22 @@ bool Runtime::openSettings() {
     return true;
 }
 
-bool Runtime::open() {
+bool Runtime::open(bool again) {
     if (!openSettings())
         return false;
     Provider &chosen = provider();
+    // Keys an older version gave wrongly are put right first; when that can't
+    // be done now, the next start tries again.
+    const bool repaired = m_keys->repair(again);
+    if (!repaired)
+        qWarning("allot: some projects' names couldn't be checked; trying again next time");
     // Budgets, names and merges set before projects had keys move to them. If
     // they can be read but the move can't be stored, usage would count under
     // keys and budgets under paths, so nothing goes on until it can. (Budgets
     // that can't be read at all are each command's to report, as before.)
+    // They wait for the repair: moved to a wrong key, they would stay there.
     Budgets current;
-    if (m_budgets.load(current).ok()) {
+    if (repaired && m_budgets.load(current).ok()) {
         const BudgetEdit moved = m_budgets.rekey([this](const std::string &path) { return m_keys->of(path); });
         if (!moved.ok()) {
             m_error = "Can't move the budgets to project keys: " + toQt(moved.error.text);

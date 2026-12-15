@@ -131,3 +131,21 @@ fixture_git -C "$other" init -q && fixture_git -C "$other" remote add origin htt
 transcript "$repo" s9 msg_9 10 500 >/dev/null
 # A git hook exports GIT_DIR for its own repository; the folder's remote still decides.
 expect "keyed by the origin remote" "$(cd "$repo" && GIT_DIR="$other/.git" allot status --json | jq -r .project.path)" widgets
+
+# --- a folder that projects are kept in, with usage of its own, doesn't take them in ---
+kept="$sandbox/kept"
+fixture_git init -q "$kept/site"
+fixture_git -C "$kept/site" remote add origin https://example.test/website.git
+fixture_git init -q --bare "$kept/tool/.repo"
+transcript "$kept" k1 msg_k1 30 10 >/dev/null
+transcript "$kept/site/src" k2 msg_k2 30 10 >/dev/null
+transcript "$kept/tool" k3 msg_k3 30 10 >/dev/null
+transcript "$kept/diary" k4 msg_k4 30 10 >/dev/null
+# A plain folder with no repository in it is a project, with all that is inside it.
+transcript "$kept/diary/drafts" k5 msg_k5 30 5 >/dev/null
+status="$(allot status --all --json)"
+expect "a plain project holds its subfolders" "$(jq -r '.projects[] | select(.path == "diary") | .allTime.output' <<<"$status")" 15
+expect "and they aren't projects" "$(jq -c '[.projects[] | select(.path == "drafts")]' <<<"$status")" "[]"
+for project in kept website tool; do
+  expect "$project is its own project" "$(jq -r --arg p "$project" '.projects[] | select(.path == $p) | .allTime.output' <<<"$status")" 10
+done
