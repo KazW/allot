@@ -25,4 +25,10 @@ class ProjectKeyStore {
     // worked out under the old names are forgotten in the same step, so
     // reports rebuild them under the keys. False when nothing could be stored.
     [[nodiscard]] virtual bool addProjectKeys(const std::map<std::string, std::string> &keys) = 0;
+    // Whether the keys were gone over once for ones a folder of projects handed
+    // down (ProjectKeys::repair).
+    [[nodiscard]] virtual bool projectKeysRepaired() const = 0;
+    // Gives paths that have a key another one, and notes that the keys were
+    // gone over, in one step. The shares are forgotten as when keys are added.
+    [[nodiscard]] virtual bool repairProjectKeys(const std::map<std::string, std::string> &keys) = 0;
 };

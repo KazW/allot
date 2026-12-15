@@ -1048,6 +1048,45 @@ class AllotTests : public QObject {
         QCOMPARE(keys.of("/w/flaky"), std::string("real"));
     }
 
+    // A folder that projects are kept in (a session was once started in
+    // ~/Work) doesn't give them its name; what it gave before is put right once.
+    void aFolderOfProjectsDoesNotNameThem() {
+        FakeWorkspaces workspaces;
+        FakeProjectKeys store;
+        workspaces.holders = {"/h/Work"};
+        workspaces.workspaces = {"/h/Work/scope"};
+        workspaces.repositories.insert("/h/Work/nexus", "nexus");
+        ProjectKeys keys(workspaces, store);
+        const std::vector<std::string> paths{"/h/Work",           "/h/Work/scope", "/h/Work/scope/master",
+                                             "/h/Work/nexus/src", "/h/Work/notes", "/h/Work/gone"};
+        const std::map<std::string, std::string> right{{"/h/Work", "Work"},
+                                                       {"/h/Work/scope", "scope"},
+                                                       {"/h/Work/scope/master", "scope"},
+                                                       {"/h/Work/nexus/src", "nexus"},
+                                                       {"/h/Work/notes", "notes"},
+                                                       {"/h/Work/gone", "gone"}};
+        QCOMPARE(keys.keyPaths(paths), 6);
+        QVERIFY(store.keys == right);
+
+        for (const std::string &path : paths)
+            store.keys.insert_or_assign(path, "Work");
+        store.keys.insert_or_assign("/h/Work/kept", "custom");
+        workspaces.failing = {"/h/Work"};
+        QVERIFY(!keys.repair());  // git can't say: left for the next time
+        QVERIFY(!store.repaired);
+        QCOMPARE(store.keys.at("/h/Work/scope"), std::string("Work"));
+        workspaces.failing.clear();
+        QVERIFY(keys.repair());
+        QCOMPARE(store.keys.at("/h/Work/kept"), std::string("custom"));
+        store.keys.erase("/h/Work/kept");
+        QVERIFY(store.keys == right);
+
+        // Once: a key set since stays.
+        store.keys.insert_or_assign("/h/Work/notes", "Work");
+        QVERIFY(keys.repair());
+        QCOMPARE(store.keys.at("/h/Work/notes"), std::string("Work"));
+    }
+
     // A key that can't be stored leaves the path, which usage is still counted
     // under; a key another process stored first is the one.
     void aProjectIsCountedUnderTheStoredKey() {

@@ -2,6 +2,8 @@
 
 #include "qtstd.h"
 
+#include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -54,6 +56,46 @@ GitAnswer askGit(const QString &dir, const QStringList &args, QString *output) {
     return git.exitCode() == 0 ? GitAnswer::Yes : GitAnswer::No;
 }
 }  // namespace
+
+namespace {
+// Whether a repository or a workspace is in a folder, at most two levels down
+// (~/Work/app, ~/Work/client/app).
+bool hasRepositoryInside(const QString &dir) {
+    constexpr int MostFolders = 5000;  // a bound on the look, which a hook waits for
+    const QDir::Filters folders = QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks;
+    int looked = 0;
+    const auto isOne = [&looked](const QString &path) {
+        ++looked;
+        return QFileInfo::exists(path + "/.git") || QFileInfo::exists(path + "/.repo")
+               || QFileInfo::exists(path + "/.bare");
+    };
+    QDirIterator children(dir, folders);
+    while (children.hasNext() && looked < MostFolders) {
+        const QString child = children.next();
+        if (isOne(child))
+            return true;
+        QDirIterator inside(child, folders);
+        while (inside.hasNext() && looked < MostFolders)
+            if (isOne(inside.next()))
+                return true;
+    }
+    return false;
+}
+}  // namespace
+
+std::optional<bool> GitWorkspace::holdsProjects(const std::string &directory) const {
+    const QString dir = toQt(directory);
+    if (!QFileInfo(dir).isDir() || holdsCheckouts(directory))
+        return false;
+    const Repository repo = repository(directory);
+    if (repo.failed)
+        return std::nullopt;
+    if (!repo.root.empty())
+        return false;
+    // The home folder and what is above it hold everything there is.
+    const QString home = QDir::homePath();
+    return dir == home || home.startsWith(dir + '/') || hasRepositoryInside(dir);
+}
 
 WorkspaceProbe::Repository GitWorkspace::repository(const std::string &directory) const {
     const QString dir = toQt(directory);

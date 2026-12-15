@@ -84,6 +84,10 @@ bool Runtime::open() {
     if (!openSettings())
         return false;
     Provider &chosen = provider();
+    // Keys an older version gave wrongly are put right first; when that can't
+    // be done now, the next start tries again.
+    if (!m_keys->repair())
+        qWarning("allot: some projects' names couldn't be checked; trying again next time");
     // Budgets, names and merges set before projects had keys move to them. If
     // they can be read but the move can't be stored, usage would count under
     // keys and budgets under paths, so nothing goes on until it can. (Budgets

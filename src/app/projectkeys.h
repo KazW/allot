@@ -12,7 +12,8 @@
 //   1. the key the agent's environment names (ALLOT_PROJECT) for the folder
 //      it runs in, when set;
 //   2. else the key of the keyed project it is inside (the nearest), unless it
-//      is a repository's root with an origin of its own;
+//      is a repository's root with an origin of its own. A folder
+//      that projects are kept in (~/Work) is not a project they are inside of;
 //   3. else the name of the repository it is in;
 //   4. else, for a checkout in a worktree workspace, the workspace's name;
 //   5. else the folder's name.
@@ -43,6 +44,10 @@ class ProjectKeys {
     int keyPaths(std::vector<std::string> paths);
     // Keys every path that usage was recorded under and that has none yet.
     int keyAll() { return keyPaths(m_store.unkeyedProjects()); }
+    // Once: gives paths that were keyed by a folder of projects above them (as
+    // versions 0.16 to 0.20 did) the keys they should have. False when it has
+    // to be tried again: git couldn't be asked, or the keys not stored.
+    [[nodiscard]] bool repair();
     // Every keyed path and its key.
     [[nodiscard]] std::map<std::string, std::string> all() const { return m_store.projectKeys(); }
 
@@ -51,6 +56,9 @@ class ProjectKeys {
         std::string key;
         bool keep = true;  // false: it rests on a git lookup that failed
     };
+    // The key of the nearest keyed project that holds the path; empty when
+    // there is none.
+    [[nodiscard]] Resolved inherited(const std::string &path, const std::map<std::string, std::string> &keys) const;
     [[nodiscard]] Resolved resolve(const std::string &path, const std::map<std::string, std::string> &keys) const;
     // The keys a batch knows of, those it gave and hasn't stored, and how
     // many it has stored.

@@ -384,9 +384,15 @@ class FakeWorkspaces : public WorkspaceProbe {
     QSet<QString> workspaces;
     QHash<QString, QString> repositories;  // a checkout's root, and its origin's name ("" for none)
     QSet<QString> failing;                 // folders git can't be asked about
+    QSet<QString> holders;                 // folders that projects are kept in
     mutable int asked = 0;                 // how many times a repository was looked up
     [[nodiscard]] bool holdsCheckouts(const std::string &directory) const override {
         return workspaces.contains(toQt(directory));
+    }
+    [[nodiscard]] std::optional<bool> holdsProjects(const std::string &directory) const override {
+        if (failing.contains(toQt(directory)))
+            return std::nullopt;
+        return holders.contains(toQt(directory));
     }
     // The nearest root that holds the folder, as git's --show-toplevel finds.
     [[nodiscard]] Repository repository(const std::string &directory) const override {
@@ -424,6 +430,16 @@ class FakeProjectKeys : public ProjectKeyStore {
             keys.insert(entry);
         for (const auto &entry : given)
             keys.insert(entry);
+        return true;
+    }
+    bool repaired = false;
+    [[nodiscard]] bool projectKeysRepaired() const override { return repaired; }
+    [[nodiscard]] bool repairProjectKeys(const std::map<std::string, std::string> &given) override {
+        if (failing)
+            return false;
+        for (const auto &[path, key] : given)
+            keys.insert_or_assign(path, key);
+        repaired = true;
         return true;
     }
 };
