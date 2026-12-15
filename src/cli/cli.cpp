@@ -213,10 +213,12 @@ void usage() {
         + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
         + "DATE the week holding it (weeks follow the account's resets)\n"
         + line("accounts [--json]", "The accounts and their plans")
-        + line("budget set DIR" + flags + " [--window ID=N]") + pad + "Allot N% of a limit window of the plan: "
-        + ids.join(", ") + "\n" + pad + "A window left unset follows the " + toQt(info.primary().label)
-        + " share; `--ID clear` goes back to that\n" + line("budget clear DIR", "Remove a project's budget")
-        + line("budget list [--json]", "Every budget") + line("budget default" + flags + " [--json]") + pad
+        + line("budget set DIR" + flags + " [--window ID=N]") + pad
+        + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n" + pad + "A window left unset follows the "
+        + toQt(info.primary().label) + " share; `--ID clear` goes back to that\n"
+        + line("budget clear DIR", "Remove a project's budget") + line("budget list [--json]", "Every budget")
+        + line("budget export", "Everything stored: budgets, names, merges, the reserve, as JSON")
+        + line("budget default" + flags + " [--json]") + pad
         + "The budget of every project without its own (no flags: show it)\n"
         + line("budget default clear", "Back to no cap for projects without a budget")
         + line("reserve set" + flags + " [--json]") + pad
@@ -550,6 +552,12 @@ int budget(const QString &providerId, const QStringList &args) {
         return defaultBudget(runtime, args.mid(1), json);
     if (action == "list")
         return budgetList(runtime, budgets, json);
+    // What the database holds, in the shape budgets.json had (which is how to
+    // bring it back: write it to budgets.json and it is taken in).
+    if (action == "export") {
+        printJson(budgetsJson(budgets));
+        return 0;
+    }
 
     if (args.size() < 2 || args.value(1).startsWith("--"))
         return fail("Name the project directory: allot budget " + action + " DIR", json);

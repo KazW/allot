@@ -9,7 +9,7 @@
 // One limit window a plan has: how long it is, how it resets, and what to call
 // it. A provider declares its windows; nothing else knows which exist.
 //
-// The id is the key everywhere a window is stored or printed: budgets.json,
+// The id is the key everywhere a window is stored or printed: the budgets,
 // readings, the report's JSON. Ids are shared by every provider, so a provider
 // that isn't the first prefixes them with its own id ("codex.weekly") to keep
 // the budgets of two providers apart.

@@ -37,7 +37,7 @@ expect "weekly is explicit" "$(jq -r .shares.weekly.source "$sandbox/out")" expl
 expect "session follows" "$(jq -r .shares.session.source "$sandbox/out")" follows
 expect "session follows weekly" "$(jq -r .shares.session.follows "$sandbox/out")" weekly
 expect "fable follows" "$(jq -r .shares.fable.source "$sandbox/out")" follows
-expect "file stores only the explicit share" "$(jq -c --arg p "${app##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":20}'
+expect "file stores only the explicit share" "$(jq -c --arg p "${app##*/}" '.projects[$p]' <(allot budget export))" '{"weekly":20}'
 text="$(allot budget list)"
 [[ $text == *"session 20.0% (follows weekly)"* && $text == *"fable 20.0% (follows weekly)"* ]] || fail "list doesn't say what follows: $text"
 [[ $text == *"weekly 20.0%  "* && $text != *"weekly 20.0% (follows"* ]] || fail "list marks the explicit weekly share: $text"
@@ -71,17 +71,17 @@ expect "explicit shares don't block" "$(hook_input | allot hook)" ""
 # Setting a share to the weekly value keeps it explicit.
 allot budget set "$app" --session 20 --json >"$sandbox/out"
 expect "same value stays explicit" "$(jq -r .shares.session.source "$sandbox/out")" explicit
-expect "same value is stored" "$(jq -r --arg p "${app##*/}" '.projects[$p].session' "$ALLOT_CONFIG_DIR/budgets.json")" 20
+expect "same value is stored" "$(jq -r --arg p "${app##*/}" '.projects[$p].session' <(allot budget export))" 20
 
 # Clearing one share goes back to following; the others stay.
 allot budget set "$app" --session clear --json >"$sandbox/out"
 expect "cleared session follows" "$(jq -r .shares.session.source "$sandbox/out")" follows
 expect "cleared session is the weekly share" "$(jq -r .session "$sandbox/out")" 20
 expect "fable stays explicit" "$(jq -r .shares.fable.source "$sandbox/out")" explicit
-expect "cleared is not stored" "$(jq -c --arg p "${app##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"fable":90,"weekly":20}'
+expect "cleared is not stored" "$(jq -c --arg p "${app##*/}" '.projects[$p]' <(allot budget export))" '{"fable":90,"weekly":20}'
 expect "hook blocks on the followed share again" "$(hook_input | allot hook | jq -r .decision)" block
 allot budget set "$app" --window fable=clear >/dev/null
-expect "window syntax clears too" "$(jq -c --arg p "${app##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":20}'
+expect "window syntax clears too" "$(jq -c --arg p "${app##*/}" '.projects[$p]' <(allot budget export))" '{"weekly":20}'
 if allot budget set "$app" --session nonsense 2>/dev/null; then fail "accepted a share that isn't a number"; fi
 
 # Without a weekly share there is nothing to follow.
@@ -100,5 +100,5 @@ allot project merge "$old" "$target" >/dev/null
 allot budget set "$target" --session clear --json >"$sandbox/out"
 expect "donor's share is cleared in what applies" "$(jq -r .shares.session.source "$sandbox/out")" follows
 expect "it follows the governing weekly share" "$(jq -r .session "$sandbox/out")" 25
-expect "target holds the governing budget minus the share" "$(jq -c --arg p "${target##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"weekly":25}'
-expect "the merged project's own budget is kept" "$(jq -c --arg p "${old##*/}" '.projects[$p]' "$ALLOT_CONFIG_DIR/budgets.json")" '{"session":40,"weekly":25}'
+expect "target holds the governing budget minus the share" "$(jq -c --arg p "${target##*/}" '.projects[$p]' <(allot budget export))" '{"weekly":25}'
+expect "the merged project's own budget is kept" "$(jq -c --arg p "${old##*/}" '.projects[$p]' <(allot budget export))" '{"session":40,"weekly":25}'

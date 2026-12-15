@@ -465,8 +465,8 @@ Outside the folder:
 - **CLI/MCP output and JSON**: the report JSON adds `provider` at its top
   level; window ids are already free-form keys, so `agy.gemini.weekly` flows
   through unchanged. `allot status` prints the provider name in its header.
-- **budgets.json**: unchanged shape. Windows are keys per project, so a
-  project can have `{"weekly": 25, "agy.gemini.weekly": 10}`. `BudgetFile`
+- **Budgets** (budgets.json, now kept in the database): unchanged shape. Windows are keys per project, so a
+  project can have `{"weekly": 25, "agy.gemini.weekly": 10}`. The budget store
   stores window ids verbatim (no validation against a provider's windows), so
   saving from one provider does not drop the other's keys. Display names,
   merges and the default budget are shared across providers; the default

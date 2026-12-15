@@ -199,6 +199,13 @@ constexpr std::array kProjectKeys{
     "PRAGMA user_version=8",
 };
 
+// Version 9: the settings that can change while allot runs (the budgets, the
+// reserve, names and merges) live in the database rather than in files.
+constexpr std::array kSettings{
+    "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "PRAGMA user_version=9",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -219,7 +226,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 8)
+    if (version >= 9)
         return true;
     return upgrade(q, version);
 }
@@ -234,7 +241,8 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
         return false;
     }
     const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error)
-                      && (version >= 7 || execAll(q, kSeats, &m_error)) && execAll(q, kProjectKeys, &m_error);
+                      && (version >= 7 || execAll(q, kSeats, &m_error))
+                      && (version >= 8 || execAll(q, kProjectKeys, &m_error)) && execAll(q, kSettings, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -251,6 +259,23 @@ QString SqliteStore::meta(const QString &key) const {
     prepare(q, "SELECT value FROM meta WHERE key = ?");
     q.addBindValue(key);
     return q.exec() && q.next() ? q.value(0).toString() : QString();
+}
+
+std::optional<QString> SqliteStore::setting(const QString &key) const {
+    QSqlQuery q(m_db);
+    prepare(q, "SELECT value FROM settings WHERE key = ?");
+    q.addBindValue(key);
+    if (!q.exec() || !q.next())
+        return std::nullopt;
+    return q.value(0).toString();
+}
+
+bool SqliteStore::setSetting(const QString &key, const QString &value) {
+    QSqlQuery q(m_db);
+    prepare(q, "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)");
+    q.addBindValue(key);
+    q.addBindValue(value);
+    return q.exec();
 }
 
 void SqliteStore::setMeta(const QString &key, const QString &value) {

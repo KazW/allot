@@ -58,6 +58,7 @@ bool Runtime::openSettings() {
         m_store.reset();
         return false;
     }
+    m_budgetSettings.attach(m_store.get());
     // ALLOT_PROJECT names the project of the folder the agent runs in (a VM's
     // /workspace says nothing about which project it holds). A key is a name,
     // not a path: one that looks like a path is ignored.
