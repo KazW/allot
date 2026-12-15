@@ -34,8 +34,9 @@ bool writeMessage(QSqlQuery &q, const PushedMessage &pushed) {
     return q.exec();
 }
 
-bool writeReading(QSqlQuery &q, const Reading &r) {
+bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     q.addBindValue(toQt(r.provider));
+    q.addBindValue(toQt(machine));
     q.addBindValue(sqlInt(r.ts));
     q.addBindValue(toQt(r.source));
     q.addBindValue(toQt(r.window));
@@ -65,14 +66,18 @@ bool writeBatch(const QSqlDatabase &db, const IngestBatch &batch, std::int64_t a
         return false;
     QSqlQuery readings(db);
     static_cast<void>(
-        readings.prepare("INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
-                         " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING"));
+        readings.prepare("INSERT INTO readings(provider, machine, ts, source, window, percent, resets_at, session,"
+                         " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                         " ON CONFLICT(provider, machine, ts, source, window) DO NOTHING"));
     if (!std::all_of(batch.readings.begin(), batch.readings.end(),
-                     [&readings](const Reading &r) { return writeReading(readings, r); }))
+                     [&readings, &batch](const Reading &r) { return writeReading(readings, batch.machine, r); }))
         return false;
+    // A session ran as an account from the earliest any push says: a machine
+    // catching up can send a session's first responses after its later ones.
     QSqlQuery sessions(db);
     static_cast<void>(sessions.prepare("INSERT INTO session_accounts(provider, session, account, since)"
-                                       " VALUES(?, ?, ?, ?) ON CONFLICT(provider, session, account) DO NOTHING"));
+                                       " VALUES(?, ?, ?, ?) ON CONFLICT(provider, session, account)"
+                                       " DO UPDATE SET since = MIN(since, excluded.since)"));
     if (!std::all_of(batch.sessions.begin(), batch.sessions.end(),
                      [&sessions](const SessionAccount &s) { return writeSession(sessions, s); }))
         return false;
@@ -141,7 +146,17 @@ bool SqliteHub::setAccountAlias(const std::string &account, const std::string &n
         json.remove(toQt(account));
     else
         json.insert(toQt(account), toQt(name));
-    return m_store.setSetting(aliasesKey(), QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact)));
+    if (!m_store.setSetting(aliasesKey(), QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact))))
+        return false;
+    // Shares never fall, so ones worked out while an account's usage counted
+    // under another name would stay: the next report works them out again.
+    QSqlQuery providers(m_store.db());
+    if (!providers.exec("SELECT DISTINCT provider FROM messages"))
+        return false;
+    std::vector<std::string> ids;
+    while (providers.next())
+        ids.push_back(toStd(providers.value(0).toString()));
+    return std::all_of(ids.begin(), ids.end(), [this](const std::string &id) { return m_store.clearShares(id); });
 }
 
 std::int64_t SqliteHub::freshFor() const {

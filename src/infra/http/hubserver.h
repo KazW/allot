@@ -4,6 +4,7 @@
 #include <QHttpServer>
 #include <QString>
 
+class FleetReports;
 class HubAuthorizer;
 class HubService;
 
@@ -22,10 +23,14 @@ struct HubListen {
 //   GET  /v1/health  {"ok": true}, with no key
 //   POST /v1/ingest  a machine's push (see hubjson.h); answers what was taken
 //   GET  /v1/pools   each pool's headroom, and the one to route work to
+//   GET  /v1/status?provider=P&account=A  the account's report over every machine
 // Every call but health needs "Authorization: Bearer alk_…".
 class HubServer {
   public:
-    HubServer(HubService &hub, const HubAuthorizer &auth) : m_hub(hub), m_auth(auth) { route(); }
+    HubServer(HubService &hub, const FleetReports &reports, const HubAuthorizer &auth)
+        : m_hub(hub), m_reports(reports), m_auth(auth) {
+        route();
+    }
 
     // Starts listening; false, with the reason, when it can't.
     [[nodiscard]] bool listen(const HubListen &where, QString *error);
@@ -40,8 +45,10 @@ class HubServer {
     [[nodiscard]] bool authorized(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse ingest(const QHttpServerRequest &request);
     [[nodiscard]] QHttpServerResponse pools(const QHttpServerRequest &request) const;
+    [[nodiscard]] QHttpServerResponse status(const QHttpServerRequest &request) const;
 
     HubService &m_hub;
+    const FleetReports &m_reports;
     const HubAuthorizer &m_auth;
     QHttpServer m_server;
 };

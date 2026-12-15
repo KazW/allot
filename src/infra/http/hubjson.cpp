@@ -1,7 +1,9 @@
 #include "infra/http/hubjson.h"
 
 #include "qtstd.h"
+#include "reportjson.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <algorithm>
@@ -155,4 +157,15 @@ QJsonObject poolsJson(const HubService::PoolsAnswer &answer) {
             {"recommended",
              answer.recommended.empty() ? QJsonValue(QJsonValue::Null) : QJsonValue(toQt(answer.recommended))},
             {"pools", pools}};
+}
+
+QJsonObject statusJson(const FleetReports::Answer &answer) {
+    QJsonObject o = answer.report ? reportJson(*answer.report) : QJsonObject();
+    QJsonArray machines;
+    for (const auto &[name, lastPush] : answer.machines)
+        machines.append(
+            QJsonObject{{"name", toQt(name)},
+                        {"lastPush", QDateTime::fromMSecsSinceEpoch(lastPush).toUTC().toString(Qt::ISODate)}});
+    o.insert("machines", machines);
+    return o;
 }

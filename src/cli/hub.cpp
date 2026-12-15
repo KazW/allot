@@ -68,7 +68,7 @@ int serve(HubRuntime &runtime, QStringList args) {
     if (where.certFile.isEmpty() != where.keyFile.isEmpty())
         return fail("--tls-cert and --tls-key go together", false);
     const KeyAuthorizer keys(runtime.store());
-    HubServer server(runtime.service(), keys);
+    HubServer server(runtime.service(), runtime.reports(), keys);
     QString problem;
     if (!server.listen(where, &problem))
         return fail(problem, false);

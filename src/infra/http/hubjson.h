@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/fleetreports.h"
 #include "app/hubservice.h"
 #include "domain/hub_store.h"
 
@@ -27,3 +28,6 @@
 //  "account", "headroom", "tightest", "updatedAt", "ageSeconds", "fresh",
 //  "stale", "windows": [{"window", "percent", "resetsAt", "at"}]}]}
 [[nodiscard]] QJsonObject poolsJson(const HubService::PoolsAnswer &answer);
+// What `allot status --json` prints (see reportjson.h), over every machine's
+// usage, and "machines": [{"name", "lastPush"}]. The answer has a report.
+[[nodiscard]] QJsonObject statusJson(const FleetReports::Answer &answer);

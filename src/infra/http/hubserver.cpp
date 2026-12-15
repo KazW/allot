@@ -1,8 +1,10 @@
 #include "infra/http/hubserver.h"
 
+#include "app/fleetreports.h"
 #include "app/hubservice.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubauth.h"
+#include "qtstd.h"
 
 #include <QFile>
 #include <QHttpServerRequest>
@@ -14,6 +16,7 @@
 #include <QSslKey>
 #include <QSslServer>
 #include <QTcpServer>
+#include <QUrlQuery>
 
 namespace {
 using Status = QHttpServerResponse::StatusCode;
@@ -52,6 +55,8 @@ void HubServer::route() {
                    [this](const QHttpServerRequest &request) { return ingest(request); });
     m_server.route("/v1/pools", QHttpServerRequest::Method::Get,
                    [this](const QHttpServerRequest &request) { return pools(request); });
+    m_server.route("/v1/status", QHttpServerRequest::Method::Get,
+                   [this](const QHttpServerRequest &request) { return status(request); });
 }
 
 bool HubServer::listen(const HubListen &where, QString *error) {
@@ -113,4 +118,18 @@ QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
     if (!authorized(request))
         return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
     return {poolsJson(m_hub.pools())};
+}
+
+QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
+    if (!authorized(request))
+        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    const QUrlQuery query = request.query();
+    const QString provider = query.queryItemValue("provider", QUrl::FullyDecoded);
+    const QString account = query.queryItemValue("account", QUrl::FullyDecoded);
+    if (provider.isEmpty() || account.isEmpty())
+        return failure("Name the plan: /v1/status?provider=P&account=A (see /v1/pools)", Status::BadRequest);
+    const FleetReports::Answer answer = m_reports.status(toStd(provider), toStd(account));
+    if (!answer.report)
+        return failure(toQt(answer.problem), Status::NotFound);
+    return {statusJson(answer)};
 }

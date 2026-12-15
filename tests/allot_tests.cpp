@@ -39,7 +39,9 @@
 #include "infra/agy/hook.h"
 #include "infra/sqlite/budgetsettings.h"
 #include "infra/sqlite/hubstore.h"
+#include "infra/http/hubjson.h"
 #include "infra/http/hubkeys.h"
+#include "app/fleetreports.h"
 #include "app/hubservice.h"
 #include "app/pushservice.h"
 #include "domain/pools.h"
@@ -2299,6 +2301,127 @@ class AllotTests : public QObject {
         QCOMPARE(hub.accountAliases().at("main"), std::string("personal"));
         QVERIFY(hub.setAccountAlias("main", ""));
         QVERIFY(hub.accountAliases().empty());
+    }
+
+    // Two machines that read a window in the same millisecond each keep their
+    // reading, the higher one is the pool's level, and a session ran as its
+    // account from the earliest that any push says.
+    void theHubKeepsEachMachinesReadings() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        IngestBatch laptop;
+        laptop.machine = "laptop";
+        laptop.readings = {poolReading("main", "week", 40, 10)};
+        laptop.sessions = {{"s1", "main", 50, "p"}};
+        IngestBatch vm;
+        vm.machine = "vm-1";
+        vm.readings = {poolReading("main", "week", 41, 10)};
+        vm.sessions = {{"s1", "main", 20, "p"}};
+        QVERIFY(hub.ingest(laptop, 100) && hub.ingest(vm, 100) && hub.ingest(laptop, 200));
+        ReadingQuery query;
+        query.provider = "p";
+        query.window = "week";
+        QCOMPARE(db.readings(query).size(), std::size_t{2});
+        const std::vector<Pool> pools = poolsOf(hub.latestReadings(), {}, 10, 1000);
+        QCOMPARE(pools.size(), std::size_t{1});
+        QCOMPARE(pools.front().headroom, 59.0);
+        QCOMPARE(db.sessionAccounts("p").front().since, std::int64_t{20});
+    }
+
+    // The table of readings is rebuilt with the rows' numbers as they were, or
+    // the push cursor, which is one, would skip readings or send them again.
+    void theReadingsKeepTheirNumbersWhenTheyGainAMachine() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("v10.db");
+        {
+            SqliteStore store(path);
+            for (int i = 1; i <= 3; ++i)
+                QVERIFY(store.insertReading(poolReading("main", "week", 10.0 * i, i)));
+            QSqlQuery q(store.db());
+            for (const char *sql :
+                 {"CREATE TABLE old(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
+                  " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
+                  " PRIMARY KEY(provider, ts, source, window))",
+                  // The first row is gone, so the numbers don't start at 1.
+                  "INSERT INTO old(rowid, provider, ts, source, window, percent, resets_at, session, account)"
+                  " SELECT rowid, provider, ts, source, window, percent, resets_at, session, account FROM readings"
+                  " WHERE ts > 1",
+                  "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
+                  "CREATE INDEX readings_window_ts ON readings(provider, window, ts)", "PRAGMA user_version=10"})
+                QVERIFY2(q.exec(sql), sql);
+            QVERIFY(store.setPushCursor("p", {0, 2}));
+        }
+        const SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        const Outgoing rows = store.pending("p", store.pushCursor("p"), 10);
+        QCOMPARE(rows.readings.size(), std::size_t{1});
+        QCOMPARE(rows.readings.front().first, std::int64_t{3});
+        QCOMPARE(rows.readings.front().second.percent, 30.0);
+    }
+
+    // An account's report adds up every machine's usage under the account's
+    // name in the fleet, and leaves out what is another's or nobody's.
+    void aFleetReportAddsUpAnAccountsMachines() {
+        const std::int64_t now = 1'800'000'000'000;
+        const FakeProvider declared;
+        FakeUsageStore usage;
+        const auto used = [&usage](const char *project, const char *session, std::int64_t output) {
+            Message m;
+            m.ts = now - Hour;
+            m.project = project;
+            m.session = session;
+            m.tokens.output = output;
+            usage.responses.append(m);
+        };
+        used("shop", "laptop-1", 100);
+        used("shop", "vm-1", 200);
+        used("blog", "vm-2", 300);
+        used("other", "work-1", 400);
+        used("lost", "unknown", 500);
+        // The laptop calls "main" what the machines of the cluster call "personal".
+        usage.sessions = {{"laptop-1", "main", now - Hour, "fake"},
+                          {"vm-1", "personal", now - Hour, "fake"},
+                          {"vm-2", "personal", now - Hour, "fake"},
+                          {"work-1", "work", now - Hour, "fake"}};
+        Reading level = poolReading("main", "fake.week", 60, now - Minute, now + Day);
+        level.provider = "fake";
+        usage.stored = {level};
+        FakeHubStore hub;
+        hub.latest = {level};
+        hub.aliases = {{"main", "personal"}};
+        hub.pushed = {{"laptop", now}, {"vm", now - 5}};
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FakeClock clock(now);
+        const FleetReports fleet({declared.info()}, {hub, usage, cache}, names, clock);
+
+        const FleetReports::Answer answer = fleet.status("fake", "personal");
+        QVERIFY2(answer.report.has_value(), answer.problem.c_str());
+        const Report report = answer.report.value_or(Report());
+        QCOMPARE(report.account.id, std::string("personal"));
+        QCOMPARE(report.primary().current, 60.0);
+        const auto tokens = [&report](const char *project) {
+            const ProjectUsage *found = report.find(project);
+            return found == nullptr ? std::int64_t{-1} : found->usage("fake.week").tokens.output;
+        };
+        QCOMPARE(tokens("shop"), std::int64_t{300});
+        QCOMPARE(tokens("blog"), std::int64_t{300});
+        QCOMPARE(tokens("other"), std::int64_t{0});
+        QCOMPARE(tokens("lost"), std::int64_t{0});
+        QCOMPARE(report.find("shop")->usage("fake.week").percent, 30.0);
+        QCOMPARE(answer.machines.size(), std::size_t{2});
+        const QJsonObject json = statusJson(answer);
+        QCOMPARE(json.value("machines").toArray().size(), 2);
+        QCOMPARE(json.value("account").toObject().value("id").toString(), QString("personal"));
+
+        // The name one machine has for it is not an account of the fleet.
+        QVERIFY(!fleet.status("fake", "main").report);
+        QCOMPARE(fleet.status("fake", "main").problem,
+                 std::string("No such account of fake; there are: personal, work"));
+        QVERIFY(!fleet.status("fake", "").report);
+        QCOMPARE(fleet.status("nope", "personal").problem, std::string("No such provider; there are: fake"));
     }
 
     // A push goes out in batches, names each session's account and fills in
@@ -5263,7 +5386,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 10);
+        QCOMPARE(q.value(0).toInt(), 11);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -5318,7 +5441,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 10);
+        QCOMPARE(q.value(0).toInt(), 11);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -5371,7 +5494,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 10);
+        QCOMPARE(q.value(0).toInt(), 11);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -5424,7 +5547,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 10);
+        QCOMPARE(q.value(0).toInt(), 11);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

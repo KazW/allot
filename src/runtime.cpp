@@ -36,6 +36,8 @@ QStringList Runtime::providerIds() {
 
 QString Runtime::defaultProviderId() { return toQt(ClaudeProvider::describe().id); }
 
+std::vector<ProviderInfo> Runtime::declarations() { return {ClaudeProvider::describe(), AgyProvider::describe()}; }
+
 bool Runtime::knows(const QString &id) { return providerIds().contains(id); }
 
 QStringList Runtime::ids() const {

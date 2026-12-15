@@ -294,9 +294,7 @@ it off.
 
 Agents that run on other machines (cluster VMs) use the same plans, so allot
 can add every machine's usage up in one hub: `allot hub`, the same binary in
-server mode, keeping its own database (`ALLOT_HUB_DB`, or `--db PATH`). The
-design and the slices still to come are in
-[docs/fleet-rollup.md](docs/fleet-rollup.md).
+server mode, keeping its own database (`ALLOT_HUB_DB`, or `--db PATH`).
 
 ```sh
 allot hub key add laptop          # prints an alk_ key once; the hub keeps its hash
@@ -324,7 +322,11 @@ names live in its database and change while it runs. Its API: `GET
 and session accounts; a resend is taken once), and `GET /v1/pools` (for each
 pool, `<provider>-<account>`, the latest reading of each window, the headroom
 on the tightest, its age and whether it is `stale`, and `recommended`: the
-fresh pool with the most left, or `null` when none is fresh). A pool is fresh
+fresh pool with the most left, or `null` when none is fresh), and `GET
+/v1/status?provider=P&account=A` (the account's report over every machine, in
+the shape of `allot status --json`, with `machines` and when each last pushed;
+the account goes by its name in the fleet, and usage whose account no machine
+knew is left out). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_…`.
 
