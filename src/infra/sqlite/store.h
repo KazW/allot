@@ -3,6 +3,7 @@
 #include "domain/fit_cache.h"
 #include "domain/notification_log.h"
 #include "domain/project_key_store.h"
+#include "domain/push_outbox.h"
 #include "domain/scan_ledger.h"
 #include "domain/usage_store.h"
 
@@ -20,7 +21,8 @@ class SqliteStore : public UsageStore,
                     public FitCache,
                     public NotificationLog,
                     public ScanLedger,
-                    public ProjectKeyStore {
+                    public ProjectKeyStore,
+                    public PushOutbox {
   public:
     explicit SqliteStore(const QString &path = {});
     ~SqliteStore() override;
@@ -69,6 +71,10 @@ class SqliteStore : public UsageStore,
     [[nodiscard]] std::map<std::string, std::string> projectKeys() const override;
     [[nodiscard]] std::vector<std::string> unkeyedProjects() const override;
     [[nodiscard]] bool addProjectKeys(const std::map<std::string, std::string> &keys) override;
+
+    [[nodiscard]] Outgoing pending(const std::string &provider, PushCursor after, int limit) const override;
+    [[nodiscard]] PushCursor pushCursor(const std::string &provider) const override;
+    [[nodiscard]] bool setPushCursor(const std::string &provider, PushCursor cursor) override;
 
     // A setting that can change while allot runs (the budgets document, say);
     // none when it was never stored or can't be read.

@@ -53,6 +53,7 @@ HEADERS += \
     $$PWD/src/runtime.h \
     $$PWD/src/hubruntime.h \
     $$PWD/src/infra/http/hubauth.h \
+    $$PWD/src/infra/http/hubclient.h \
     $$PWD/src/infra/http/hubjson.h \
     $$PWD/src/infra/http/hubkeys.h \
     $$PWD/src/infra/http/hubserver.h \
@@ -107,6 +108,7 @@ SOURCES += \
     $$PWD/src/runtime.cpp \
     $$PWD/src/hubruntime.cpp \
     $$PWD/src/infra/http/hubauth.cpp \
+    $$PWD/src/infra/http/hubclient.cpp \
     $$PWD/src/infra/http/hubjson.cpp \
     $$PWD/src/infra/http/hubkeys.cpp \
     $$PWD/src/infra/http/hubserver.cpp \

@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QTextStream>
 #include <QTimer>
+#include <utility>
 
 // Test hooks for the sanitizer soak (tests/soak/daemon.sh): ALLOT_TICK_MS
 // ticks faster, ALLOT_TICK_LIMIT exits after that many ticks. Both are unset
@@ -41,6 +42,19 @@ void Daemon::runOnce() {
         runProvider(id, m_omarchyModified[id]);
 }
 
+// Pushes what is new to the hub, when this machine has one. A failure is
+// logged when it starts or changes, not on every tick the hub stays down.
+void Daemon::pushToHub(const QString &id, Runtime &runtime) {
+    QString problem;
+    const std::optional<PushService::Report> report = runtime.pushToHub(&problem);
+    if (report && !report->error.empty())
+        problem = toQt(report->error);
+    QString &last = m_pushErrors[id];
+    if (problem != last && !problem.isEmpty())
+        QTextStream(stderr) << "allot daemon: hub: " << problem << Qt::endl;
+    last = std::move(problem);
+}
+
 void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
     Runtime runtime(id);
     if (!runtime.open()) {
@@ -50,6 +64,7 @@ void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
     runtime.sync().pollPlan();
     runtime.sync().scan();
     runtime.sync().importReadingsChangedSince(omarchyModified);
+    pushToHub(id, runtime);
 
     Budgets budgets;
     if (const Outcome loaded = runtime.budgets().load(budgets); !loaded.ok()) {

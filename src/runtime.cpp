@@ -1,7 +1,10 @@
 #include "runtime.h"
 #include "infra/agy/paths.h"
+#include "app/attribution.h"
+#include "infra/http/hubclient.h"
 #include "qtstd.h"
 #include <QDir>
+#include <QSysInfo>
 #include <algorithm>
 
 namespace {
@@ -107,4 +110,21 @@ bool Runtime::open() {
 std::string Runtime::projectOf(const std::string &directory) {
     const std::string path = provider().projects().canonical(directory);
     return m_keys ? m_keys->of(path) : path;
+}
+
+std::optional<PushService::Report> Runtime::pushToHub(QString *problem) {
+    const std::optional<HubConnection> connection = loadHubConnection(problem);
+    if (!connection || !m_store)
+        return std::nullopt;
+    // What is pushed is named by project keys, never by this machine's paths.
+    static_cast<void>(m_keys->keyAll());
+    HttpHubClient hub(*connection);
+    const Provider &chosen = provider();
+    const Attribution attribution(chosen.info(), *m_store, chosen.plan(), chosen.accounts());
+    // ALLOT_MACHINE names this machine to the hub (a VM's agent name); else its host name.
+    const QString named = qEnvironmentVariable("ALLOT_MACHINE").trimmed();
+    PushService push(
+        {chosen.info().id, toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)}, *m_store, hub,
+        [&attribution](const std::string &session, std::int64_t ts) { return attribution.account(session, ts); });
+    return push.push();
 }

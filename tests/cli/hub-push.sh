@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# A machine pushes what it recorded to the hub: named by project keys, never
+# by its paths; once, however often it pushes; and, when the hub is down,
+# later rather than never.
+# shellcheck source=tests/cli/lib.bash
+source "$(dirname "$0")/lib.bash"
+
+db="$sandbox/hub.db"
+pid=
+start_hub() {
+  # The binary itself, not the allot function, so $! is the hub and stopping it stops it.
+  "$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
+  pid=$!
+  for _ in $(seq 50); do grep -q listening "$sandbox/hub.out" && break; sleep 0.1; done
+  url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")" || fail "the hub didn't start: $(cat "$sandbox/hub.err")"
+}
+stop_hub() { kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; }
+trap 'stop_hub; rm -rf "$sandbox"' EXIT
+
+key="$(allot hub key add laptop --db "$db")"
+start_hub
+
+project="$sandbox/work/shop"
+file="$(transcript "$project" s1 msg_1 30 4000)"
+statusline_input "$project" "$file" 40 10 | allot statusline >/dev/null
+
+# Nothing to push to yet.
+if allot hub push 2>"$sandbox/err"; then fail "pushed without a hub"; fi
+grep -q 'allot hub connect' "$sandbox/err" || fail "no hint to connect: $(cat "$sandbox/err")"
+if echo "not-a-key" | allot hub connect "$url" 2>/dev/null; then fail "connected with a bad key"; fi
+echo "$key" | allot hub connect "$url" >/dev/null
+expect "the connection file is private" "$(stat -c %a "$ALLOT_CONFIG_DIR/hub")" 600
+chmod 644 "$ALLOT_CONFIG_DIR/hub"
+if allot hub push 2>"$sandbox/err"; then fail "pushed with a key others can read"; fi
+grep -q 'chmod 600' "$sandbox/err" || fail "no reason for refusing the file: $(cat "$sandbox/err")"
+chmod 600 "$ALLOT_CONFIG_DIR/hub"
+
+allot hub push --json >"$sandbox/out" || fail "push failed: $(cat "$sandbox/out")"
+expect "pushed a message" "$(jq '[.pushed[].messages] | add' "$sandbox/out")" 1
+[[ $(jq '[.pushed[].readings] | add' "$sandbox/out") -ge 1 ]] || fail "pushed no readings: $(cat "$sandbox/out")"
+pools="$(allot hub pools --json --db "$db")"
+expect "a pool from the push" "$(jq '.pools | length' <<<"$pools")" 1
+expect "named by its account" "$(jq -r '.pools[0].account | length > 0' <<<"$pools")" true
+if grep -qa "$sandbox/work" "$db"*; then fail "a path from this machine reached the hub"; fi
+
+expect "a second push sends nothing" "$(allot hub push --json | jq -c '[([.pushed[].messages] | add), ([.pushed[].readings] | add)]')" "[0,0]"
+
+# The hub goes down: the push fails and what it held is sent once it's back.
+stop_hub
+transcript "$project" s1 msg_2 20 1000 >/dev/null
+if allot hub push --json 2>/dev/null >"$sandbox/out"; then fail "a push to a stopped hub succeeded: $(cat "$sandbox/out")"; fi
+start_hub
+echo "$key" | allot hub connect "$url" >/dev/null
+expect "caught up" "$(allot hub push --json | jq '[.pushed[].messages] | add')" 1
+
+allot hub disconnect
+[[ ! -e $ALLOT_CONFIG_DIR/hub ]] || fail "disconnect left the connection"

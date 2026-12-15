@@ -305,6 +305,19 @@ allot hub serve --listen 0.0.0.0:17300 [--tls-cert FILE --tls-key FILE]
 allot hub pools                   # each pool's headroom; * marks the one to route to
 ```
 
+Each machine connects to it once; then its daemon pushes what it records on
+every tick, named by project keys rather than its folders' paths, and each
+session's account as this machine knows it. A push the hub doesn't take
+(it's down, the machine is offline) is sent again later, and a resend is
+taken once.
+
+```sh
+echo "$KEY" | allot hub connect https://allot.example [--ca FILE]   # key on stdin; kept in ~/.config/allot/hub (0600)
+allot hub push                    # push now, rather than on the daemon's next tick
+allot hub disconnect
+```
+
+`ALLOT_MACHINE` names the machine to the hub (its host name by default).
 Only what it needs to start is given on the command line; keys and account
 names live in its database and change while it runs. Its API: `GET
 /v1/health` (no key), `POST /v1/ingest` (a machine's messages, plan readings
@@ -337,6 +350,7 @@ allot claude setup
 | --- | --- |
 | `~/.local/state/allot/allot.db` | Responses, plan readings, calibration, and the budgets, names, merges and reserve (SQLite), one set of rows per provider |
 | `~/.local/state/allot/hub.db` | A hub's database (`allot hub`): every machine's usage, its keys' hashes, account names |
+| `~/.config/allot/hub` | The hub this machine pushes to: its URL and key (mode 0600) |
 | `~/.config/allot/budgets.json` | Taken into the database when it appears, then moved aside to `budgets.json.imported` |
 | `~/.local/state/allot/agy-usage.json` | The last `agy usage --json` answer, refreshed by the daemon |
 | `~/.gemini/antigravity-cli` | Antigravity's transcripts, which allot reads (`ALLOT_AGY_DIR` moves `~/.gemini`) |

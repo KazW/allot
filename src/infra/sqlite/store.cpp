@@ -971,3 +971,62 @@ int SqliteStore::commit(const ScanBatch &batch) {
         return abandon();
     return stored;
 }
+
+Outgoing SqliteStore::pending(const std::string &provider, PushCursor after, int limit) const {
+    Outgoing rows;
+    QSqlQuery q(m_db);
+    prepare(q, "SELECT m.rowid, m.id, m.ts, COALESCE(k.key, m.project), m.session, m.model, m.family, m.input,"
+               " m.output, m.cw5m, m.cw1h, m.cr FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+               " WHERE m.provider = ? AND m.rowid > ? ORDER BY m.rowid LIMIT ?");
+    q.addBindValue(toQt(provider));
+    q.addBindValue(sqlInt(after.messages));
+    q.addBindValue(limit);
+    run(q);
+    while (q.next()) {
+        Message m;
+        m.id = toStd(q.value(1).toString());
+        m.ts = q.value(2).toLongLong();
+        m.project = toStd(q.value(3).toString());
+        m.session = readOptionalText(q.value(4));
+        m.model = readOptionalText(q.value(5));
+        m.family = readOptionalText(q.value(6));
+        m.tokens = {q.value(7).toLongLong(), q.value(8).toLongLong(), q.value(9).toLongLong(), q.value(10).toLongLong(),
+                    q.value(11).toLongLong()};
+        rows.messages.emplace_back(q.value(0).toLongLong(), std::move(m));
+    }
+    prepare(q, "SELECT rowid, ts, source, window, percent, resets_at, session, account FROM readings"
+               " WHERE provider = ? AND rowid > ? ORDER BY rowid LIMIT ?");
+    q.addBindValue(toQt(provider));
+    q.addBindValue(sqlInt(after.readings));
+    q.addBindValue(limit);
+    run(q);
+    while (q.next()) {
+        Reading r;
+        r.ts = q.value(1).toLongLong();
+        r.source = toStd(q.value(2).toString());
+        r.window = toStd(q.value(3).toString());
+        r.percent = q.value(4).toDouble();
+        r.resetsAt = q.value(5).toLongLong();
+        r.session = toStd(q.value(6).toString());
+        r.account = toStd(q.value(7).toString());
+        r.provider = provider;
+        rows.readings.emplace_back(q.value(0).toLongLong(), std::move(r));
+    }
+    return rows;
+}
+
+PushCursor SqliteStore::pushCursor(const std::string &provider) const {
+    const QString prefix = "push." + toQt(provider) + ".";
+    return {meta(prefix + "messages").toLongLong(), meta(prefix + "readings").toLongLong()};
+}
+
+bool SqliteStore::setPushCursor(const std::string &provider, PushCursor cursor) {
+    const QString prefix = "push." + toQt(provider) + ".";
+    QSqlQuery q(m_db);
+    prepare(q, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?), (?, ?)");
+    q.addBindValue(prefix + "messages");
+    q.addBindValue(QString::number(cursor.messages));
+    q.addBindValue(prefix + "readings");
+    q.addBindValue(QString::number(cursor.readings));
+    return q.exec();
+}

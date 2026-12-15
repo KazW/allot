@@ -1,6 +1,8 @@
 #include "cli/hub.h"
 
 #include "hubruntime.h"
+#include "infra/http/hubclient.h"
+#include "runtime.h"
 #include "infra/http/hubauth.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubkeys.h"
@@ -161,12 +163,63 @@ int poolsCommand(HubRuntime &runtime, bool json) {
     out() << Qt::flush;
     return 0;
 }
+// `allot hub connect URL [--ca FILE]`, with the key on stdin (so it isn't in
+// the shell's history or the process list).
+int connect(QStringList args, bool json) {
+    const QString ca = takeOption(args, "--ca");
+    const QString url = args.value(0).trimmed();
+    const QString key = QTextStream(stdin).readLine().trimmed();
+    if (url.isEmpty() || !key.startsWith("alk_"))
+        return fail("Usage: allot hub connect URL [--ca FILE], with the alk_ key on stdin", json);
+    QString problem;
+    if (!saveHubConnection({url.endsWith('/') ? url.chopped(1) : url, key, ca}, &problem))
+        return fail(problem, json);
+    json ? printJson({{"ok", true}, {"url", url}}) : void(out() << "Pushing to " << url << Qt::endl);
+    return 0;
+}
+
+// `allot hub push`: pushes every provider's new rows now (the daemon does it
+// on every tick).
+int push(bool json) {
+    QJsonArray reports;
+    bool failed = false;
+    const QStringList ids = Runtime::providerIds();
+    for (const QString &id : ids) {
+        Runtime runtime(id);
+        if (!runtime.open())
+            return fail(runtime.error(), json);
+        // What the transcripts gained since the daemon last looked goes too.
+        runtime.sync().scan();
+        QString problem;
+        const std::optional<PushService::Report> report = runtime.pushToHub(&problem);
+        if (!report)
+            return fail(problem.isEmpty() ? "No hub: connect one with allot hub connect URL" : problem, json);
+        failed = failed || !report->error.empty();
+        reports.append(QJsonObject{{"provider", id},
+                                   {"messages", report->messages},
+                                   {"readings", report->readings},
+                                   {"error", toQt(report->error)}});
+        if (!json)
+            out() << id << ": " << report->messages << " messages, " << report->readings << " readings"
+                  << (report->error.empty() ? "" : " (stopped: " + toQt(report->error) + ")") << Qt::endl;
+    }
+    if (json)
+        printJson({{"ok", !failed}, {"pushed", reports}});
+    return failed ? 1 : 0;
+}
 }  // namespace
 
 namespace Cli {
 int hub(const QStringList &arguments) {
     QStringList args = arguments;
     const bool json = args.removeAll("--json") > 0;
+    // This machine's side: the hub it pushes to.
+    if (args.value(0) == "connect")
+        return connect(args.mid(1), json);
+    if (args.value(0) == "disconnect")
+        return forgetHubConnection() ? 0 : fail("Can't remove the hub connection", json);
+    if (args.value(0) == "push")
+        return push(json);
     HubRuntime runtime(takeOption(args, "--db"));
     if (!runtime.ok())
         return fail(runtime.error(), json);
@@ -181,7 +234,8 @@ int hub(const QStringList &arguments) {
         return poolsCommand(runtime, json);
     if (action == "fresh")
         return freshCommand(runtime, args.mid(1), json);
-    return fail("Usage: allot hub serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] | key add|list|revoke"
+    return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push"
+                " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] | key add|list|revoke"
                 " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json]   (each takes --db PATH)",
                 json);
 }
