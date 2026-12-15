@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -88,12 +89,19 @@ void Budgets::rekey(const std::map<std::string, std::string> &keys) {
                  [&keys](const std::string &from) { return keyOf(keys, from) == from; });
     std::copy_if(m_order.begin(), m_order.end(), std::back_inserter(order),
                  [&keys](const std::string &from) { return keyOf(keys, from) != from; });
+    std::set<std::string> kept;
     for (const std::string &from : order) {
         const std::string into = keyOf(keys, m_merges.at(from));
-        if (keyOf(keys, from) != into)
-            moved.merges.insert({keyOf(keys, from), into});  // keeps what landed first
+        if (keyOf(keys, from) != into && moved.merges.insert({keyOf(keys, from), into}).second)
+            kept.insert(from);  // the first to land is the one kept
     }
-    moved.mergeOrder = rekeyedList(m_order, keys);  // which merge came first still counts
+    // Which merge came first still counts: a kept merge keeps its own place,
+    // not that of one it won over.
+    std::vector<std::string> keptOrder;
+    std::copy_if(m_order.begin(), m_order.end(), std::back_inserter(keptOrder),
+                 [&kept](const std::string &from) { return kept.count(from) > 0; });
+    moved.mergeOrder = rekeyedList(keptOrder, keys);
+    ALLOT_EXPECT(moved.mergeOrder.size() == moved.merges.size());
     // load() drops what no longer holds: a merge that would now loop, and
     // the order of merges that are gone.
     load(moved);
