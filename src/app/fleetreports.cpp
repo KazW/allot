@@ -18,7 +18,8 @@ using Aliases = std::map<std::string, std::string>;
 // account's too, once addUp has worked them out: there are none before.
 class FleetReader : public UsageReader {
   public:
-    FleetReader(const UsageReader &rows, Aliases aliases) : m_rows(rows), m_aliases(std::move(aliases)) {}
+    FleetReader(const UsageReader &rows, const HubStore &hub)
+        : m_rows(rows), m_hub(hub), m_aliases(hub.accountAliases()) {}
 
     [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override {
         return m_rows.messages(provider, since);
@@ -50,7 +51,7 @@ class FleetReader : public UsageReader {
         return m_rows.latestReading(series);
     }
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
-        std::vector<SessionAccount> found = m_rows.sessionAccounts(provider);
+        std::vector<SessionAccount> found = m_hub.sessionAccounts(provider);
         for (SessionAccount &session : found)
             session.account = fleetAccount(m_aliases, session.account);
         return found;
@@ -82,6 +83,7 @@ class FleetReader : public UsageReader {
 
   private:
     const UsageReader &m_rows;
+    const HubStore &m_hub;
     Aliases m_aliases;
     std::vector<ProjectTotal> m_totals;
 };
@@ -157,7 +159,7 @@ FleetReports::Answer FleetReports::status(const std::string &provider, const std
                        [](const ProviderInfo &each) { return each.id; });
         return answer;
     }
-    FleetReader reader(m_stores.usage, m_stores.hub.accountAliases());
+    FleetReader reader(m_stores.usage, m_stores.hub);
     const std::set<std::string> accounts = accountsOf(provider, reader, m_stores.hub);
     if (accounts.count(account) == 0) {
         answer.problem = Problem::NoSuchAccount;

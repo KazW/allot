@@ -231,6 +231,18 @@ constexpr std::array kReadingMachines{
     "PRAGMA user_version=11",
 };
 
+// Version 12: on a hub, a response knows the account it was answered as (a
+// machine's own have none: it works them out). What was pushed before gets the
+// account its session was last known to have by then, the best there is: a
+// session's return to an earlier account was never kept.
+constexpr std::array kMessageAccounts{
+    "ALTER TABLE messages ADD COLUMN account TEXT",
+    "UPDATE messages SET account = (SELECT s.account FROM session_accounts s WHERE s.provider = messages.provider"
+    " AND s.session = messages.session AND s.since <= messages.ts ORDER BY s.since DESC LIMIT 1)"
+    " WHERE EXISTS (SELECT 1 FROM machines)",
+    "PRAGMA user_version=12",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -251,7 +263,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 11)
+    if (version >= 12)
         return true;
     return upgrade(q, version);
 }
@@ -265,11 +277,11 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
         m_error = q.lastError().text();
         return false;
     }
-    const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error)
-                      && (version >= 7 || execAll(q, kSeats, &m_error))
-                      && (version >= 8 || execAll(q, kProjectKeys, &m_error))
-                      && (version >= 9 || execAll(q, kSettings, &m_error))
-                      && (version >= 10 || execAll(q, kHub, &m_error)) && execAll(q, kReadingMachines, &m_error);
+    const bool done =
+        (version >= 3 || execAll(q, kProviders, &m_error)) && (version >= 11 || execAll(q, kDerivedDropped, &m_error))
+        && (version >= 7 || execAll(q, kSeats, &m_error)) && (version >= 8 || execAll(q, kProjectKeys, &m_error))
+        && (version >= 9 || execAll(q, kSettings, &m_error)) && (version >= 10 || execAll(q, kHub, &m_error))
+        && (version >= 11 || execAll(q, kReadingMachines, &m_error)) && execAll(q, kMessageAccounts, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;

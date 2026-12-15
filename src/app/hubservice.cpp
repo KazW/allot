@@ -17,10 +17,6 @@ namespace {
     return !r.provider.empty() && !r.window.empty() && !r.source.empty() && r.plausible() && r.percent >= 0;
 }
 
-[[nodiscard]] bool wellFormed(const SessionAccount &s) {
-    return !s.provider.empty() && !s.session.empty() && !s.account.empty() && s.since >= 0;
-}
-
 // The items that are well-formed, and how many were not.
 template <typename T> std::vector<T> keep(const std::vector<T> &items, int *refused) {
     std::vector<T> kept;
@@ -34,23 +30,21 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
     *stored = false;
     IngestCount count;
     if (batch.machine.empty()) {
-        count.refused = static_cast<int>(batch.messages.size() + batch.readings.size() + batch.sessions.size());
+        count.refused = static_cast<int>(batch.messages.size() + batch.readings.size());
         return count;
     }
-    IngestBatch kept{batch.machine, keep(batch.messages, &count.refused), keep(batch.readings, &count.refused),
-                     keep(batch.sessions, &count.refused)};
+    IngestBatch kept{batch.machine, keep(batch.messages, &count.refused), keep(batch.readings, &count.refused)};
     // Only what is well-formed goes to the store.
     ALLOT_EXPECT(
         std::all_of(kept.readings.begin(), kept.readings.end(), [](const Reading &r) { return wellFormed(r); }));
     if (!m_store.ingest(kept, m_clock.now()))
-        return IngestCount{0, 0, 0, count.refused};
+        return IngestCount{0, 0, count.refused};
     *stored = true;
     count.messages = static_cast<int>(kept.messages.size());
     count.readings = static_cast<int>(kept.readings.size());
-    count.sessions = static_cast<int>(kept.sessions.size());
     // Every item is either taken or refused.
-    ALLOT_EXPECT(count.messages + count.readings + count.sessions + count.refused
-                 == static_cast<int>(batch.messages.size() + batch.readings.size() + batch.sessions.size()));
+    ALLOT_EXPECT(count.messages + count.readings + count.refused
+                 == static_cast<int>(batch.messages.size() + batch.readings.size()));
     return count;
 }
 

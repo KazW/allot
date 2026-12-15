@@ -2,32 +2,20 @@
 
 #include "domain/contract.h"
 
-#include <algorithm>
-#include <map>
+#include <string>
 #include <utility>
 
 IngestBatch PushService::batchOf(const Outgoing &rows) const {
     IngestBatch batch;
     batch.machine = m_setup.machine;
-    // Each session's account, from the earliest of its responses in the batch:
-    // the hub has no records of its own to work it out from.
-    std::map<std::pair<std::string, std::string>, std::int64_t> spans;
+    batch.messages.reserve(rows.messages.size());
+    // Each response names its account: the hub has no records of its own to
+    // work it out from.
     for (const auto &[row, message] : rows.messages) {
-        batch.messages.push_back({m_setup.provider, message});
-        if (!message.session || message.session->empty())
-            continue;
-        const std::string account = m_accountOf(*message.session, message.ts);
-        if (account.empty())
-            continue;
-        const auto key = std::make_pair(*message.session, account);
-        const auto found = spans.find(key);
-        if (found == spans.end() || message.ts < found->second)
-            spans.insert_or_assign(key, message.ts);
+        const bool inSession = message.session && !message.session->empty();
+        batch.messages.push_back(
+            {m_setup.provider, message, inSession ? m_accountOf(*message.session, message.ts) : std::string()});
     }
-    for (const auto &[key, since] : spans)
-        batch.sessions.push_back({key.first, key.second, since, m_setup.provider});
-    // A session is spanned once per account, and only by the batch's messages.
-    ALLOT_EXPECT(batch.sessions.size() <= rows.messages.size());
     for (const auto &[row, stored] : rows.readings) {
         Reading reading = stored;
         reading.provider = m_setup.provider;

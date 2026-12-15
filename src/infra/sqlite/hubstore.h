@@ -20,6 +20,7 @@ class SqliteHub : public HubStore {
 
     [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t at) override;
     [[nodiscard]] std::vector<Reading> latestReadings() const override;
+    [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
     [[nodiscard]] std::map<std::string, std::string> accountAliases() const override;
     [[nodiscard]] std::int64_t freshFor() const override;
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override;

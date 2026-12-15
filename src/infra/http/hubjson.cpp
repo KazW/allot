@@ -25,6 +25,7 @@ void putOptional(QJsonObject &o, const char *key, const std::optional<std::strin
 PushedMessage readMessage(const QJsonObject &o) {
     PushedMessage pushed;
     pushed.provider = text(o, "provider");
+    pushed.account = text(o, "account");
     Message &m = pushed.message;
     m.id = text(o, "id");
     m.ts = integer(o, "ts");
@@ -54,6 +55,8 @@ QJsonObject messageJson(const PushedMessage &pushed) {
     putOptional(o, "session", m.session);
     putOptional(o, "model", m.model);
     putOptional(o, "family", m.family);
+    if (!pushed.account.empty())
+        o.insert("account", toQt(pushed.account));
     return o;
 }
 
@@ -77,17 +80,6 @@ QJsonObject readingJson(const Reading &r) {
             {"session", toQt(r.session)},   {"account", toQt(r.account)}};
 }
 
-SessionAccount readSession(const QJsonObject &o) {
-    return {text(o, "session"), text(o, "account"), integer(o, "since"), text(o, "provider")};
-}
-
-QJsonObject sessionJson(const SessionAccount &s) {
-    return {{"provider", toQt(s.provider)},
-            {"session", toQt(s.session)},
-            {"account", toQt(s.account)},
-            {"since", static_cast<qint64>(s.since)}};
-}
-
 template <typename T, typename Read> std::vector<T> readAll(const QJsonValue &value, Read read) {
     std::vector<T> items;
     const QJsonArray array = value.toArray();
@@ -106,7 +98,7 @@ template <typename T, typename Write> QJsonArray writeAll(const std::vector<T> &
 }  // namespace
 
 bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
-    for (const char *list : {"messages", "readings", "sessions"})
+    for (const char *list : {"messages", "readings"})
         if (json.contains(list) && !json.value(list).isArray()) {
             *error = QStringLiteral("\"%1\" must be an array").arg(QLatin1String(list));
             return false;
@@ -114,22 +106,17 @@ bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
     batch->machine = text(json, "machine");
     batch->messages = readAll<PushedMessage>(json.value("messages"), readMessage);
     batch->readings = readAll<Reading>(json.value("readings"), readReading);
-    batch->sessions = readAll<SessionAccount>(json.value("sessions"), readSession);
     return true;
 }
 
 QJsonObject batchJson(const IngestBatch &batch) {
     return {{"machine", toQt(batch.machine)},
             {"messages", writeAll(batch.messages, messageJson)},
-            {"readings", writeAll(batch.readings, readingJson)},
-            {"sessions", writeAll(batch.sessions, sessionJson)}};
+            {"readings", writeAll(batch.readings, readingJson)}};
 }
 
 QJsonObject countJson(IngestCount count) {
-    return {{"messages", count.messages},
-            {"readings", count.readings},
-            {"sessions", count.sessions},
-            {"refused", count.refused}};
+    return {{"messages", count.messages}, {"readings", count.readings}, {"refused", count.refused}};
 }
 
 QJsonObject poolsJson(const HubService::PoolsAnswer &answer) {

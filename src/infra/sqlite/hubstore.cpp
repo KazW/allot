@@ -31,6 +31,7 @@ bool writeMessage(QSqlQuery &q, const PushedMessage &pushed) {
     q.addBindValue(sqlInt(m.tokens.cacheWrite5m));
     q.addBindValue(sqlInt(m.tokens.cacheWrite1h));
     q.addBindValue(sqlInt(m.tokens.cacheRead));
+    q.addBindValue(textOrNull(pushed.account));
     return q.exec();
 }
 
@@ -47,20 +48,15 @@ bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     return q.exec();
 }
 
-bool writeSession(QSqlQuery &q, const SessionAccount &s) {
-    q.addBindValue(toQt(s.provider));
-    q.addBindValue(toQt(s.session));
-    q.addBindValue(toQt(s.account));
-    q.addBindValue(sqlInt(s.since));
-    return q.exec();
-}
-
 // Writes every row of a batch; false at the first that fails.
 bool writeBatch(const QSqlDatabase &db, const IngestBatch &batch, std::int64_t at) {
+    // A response is taken once; sent again, it can only add the account that
+    // wasn't known the first time.
     QSqlQuery messages(db);
     static_cast<void>(messages.prepare(
-        "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr)"
-        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
+        "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr,"
+        " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id)"
+        " DO UPDATE SET account = excluded.account WHERE account IS NULL"));
     if (!std::all_of(batch.messages.begin(), batch.messages.end(),
                      [&messages](const PushedMessage &m) { return writeMessage(messages, m); }))
         return false;
@@ -71,15 +67,6 @@ bool writeBatch(const QSqlDatabase &db, const IngestBatch &batch, std::int64_t a
                          " ON CONFLICT(provider, machine, ts, source, window) DO NOTHING"));
     if (!std::all_of(batch.readings.begin(), batch.readings.end(),
                      [&readings, &batch](const Reading &r) { return writeReading(readings, batch.machine, r); }))
-        return false;
-    // A session ran as an account from the earliest any push says: a machine
-    // catching up can send a session's first responses after its later ones.
-    QSqlQuery sessions(db);
-    static_cast<void>(sessions.prepare("INSERT INTO session_accounts(provider, session, account, since)"
-                                       " VALUES(?, ?, ?, ?) ON CONFLICT(provider, session, account)"
-                                       " DO UPDATE SET since = MIN(since, excluded.since)"));
-    if (!std::all_of(batch.sessions.begin(), batch.sessions.end(),
-                     [&sessions](const SessionAccount &s) { return writeSession(sessions, s); }))
         return false;
     QSqlQuery machine(db);
     static_cast<void>(machine.prepare("INSERT INTO machines(machine, last_push) VALUES(?, ?)"
@@ -124,6 +111,24 @@ std::vector<Reading> SqliteHub::latestReadings() const {
         rows.push_back(std::move(r));
     }
     return rows;
+}
+
+std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provider) const {
+    std::vector<SessionAccount> spans;
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("SELECT session, account, ts FROM messages WHERE provider = ? AND session IS NOT NULL"
+                                " AND account IS NOT NULL ORDER BY session, ts, id"));
+    q.addBindValue(toQt(provider));
+    if (!q.exec())
+        return spans;
+    // A span begins at each response whose account isn't the one before's.
+    while (q.next()) {
+        SessionAccount next{toStd(q.value(0).toString()), toStd(q.value(1).toString()), q.value(2).toLongLong(),
+                            provider};
+        if (spans.empty() || spans.back().session != next.session || spans.back().account != next.account)
+            spans.push_back(std::move(next));
+    }
+    return spans;
 }
 
 std::map<std::string, std::string> SqliteHub::accountAliases() const {
