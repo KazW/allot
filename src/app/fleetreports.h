@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,9 +32,12 @@ class FleetReports {
                  const Clock &clock)
         : m_providers(std::move(providers)), m_stores(stores), m_names(names), m_clock(clock) {}
 
+    // Why there is no report.
+    enum class Problem : std::uint8_t { None, NoSuchProvider, NoSuchAccount };
     struct Answer {
-        std::optional<Report> report;                  // none: see problem
-        std::string problem;                           // why there is no report, and what there is instead
+        std::optional<Report> report;  // none: see problem
+        Problem problem = Problem::None;
+        std::set<std::string> known;                   // with a problem: the providers or accounts there are
         std::map<std::string, std::int64_t> machines;  // when each machine last pushed
     };
     // The report of an account, by the name it has in the fleet. Usage that

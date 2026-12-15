@@ -17,6 +17,8 @@
 #include <QSslServer>
 #include <QTcpServer>
 #include <QUrlQuery>
+#include <algorithm>
+#include <iterator>
 
 namespace {
 using Status = QHttpServerResponse::StatusCode;
@@ -120,6 +122,20 @@ QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
     return {poolsJson(m_hub.pools())};
 }
 
+namespace {
+// Why there is no report, and what could be asked for instead.
+QString problemText(const FleetReports::Answer &answer, const QString &provider) {
+    QStringList known;
+    known.reserve(static_cast<qsizetype>(answer.known.size()));
+    std::transform(answer.known.cbegin(), answer.known.cend(), std::back_inserter(known),
+                   [](const std::string &name) { return toQt(name); });
+    const QString there = known.isEmpty() ? QStringLiteral("none") : known.join(", ");
+    return answer.problem == FleetReports::Problem::NoSuchProvider
+               ? QString("No such provider; there are: %1").arg(there)
+               : QString("No such account of %1; there are: %2").arg(provider, there);
+}
+}  // namespace
+
 QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
     if (!authorized(request))
         return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
@@ -130,6 +146,6 @@ QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
         return failure("Name the plan: /v1/status?provider=P&account=A (see /v1/pools)", Status::BadRequest);
     const FleetReports::Answer answer = m_reports.status(toStd(provider), toStd(account));
     if (!answer.report)
-        return failure(toQt(answer.problem), Status::NotFound);
+        return failure(problemText(answer, provider), Status::NotFound);
     return {statusJson(answer)};
 }

@@ -2398,7 +2398,8 @@ class AllotTests : public QObject {
         const FleetReports fleet({declared.info()}, {hub, usage, cache}, names, clock);
 
         const FleetReports::Answer answer = fleet.status("fake", "personal");
-        QVERIFY2(answer.report.has_value(), answer.problem.c_str());
+        QVERIFY(answer.report.has_value());
+        QVERIFY(answer.problem == FleetReports::Problem::None);
         const Report report = answer.report.value_or(Report());
         QCOMPARE(report.account.id, std::string("personal"));
         QCOMPARE(report.primary().current, 60.0);
@@ -2408,8 +2409,11 @@ class AllotTests : public QObject {
         };
         QCOMPARE(tokens("shop"), std::int64_t{300});
         QCOMPARE(tokens("blog"), std::int64_t{300});
-        QCOMPARE(tokens("other"), std::int64_t{0});
-        QCOMPARE(tokens("lost"), std::int64_t{0});
+        // Another account's project and nobody's aren't in it, all-time totals and all.
+        QVERIFY(report.find("other") == nullptr);
+        QVERIFY(report.find("lost") == nullptr);
+        QCOMPARE(report.find("shop")->total.output, std::int64_t{300});
+        QCOMPARE(report.find("shop")->lastActive, now - Hour);
         QCOMPARE(report.find("shop")->usage("fake.week").percent, 30.0);
         QCOMPARE(answer.machines.size(), std::size_t{2});
         const QJsonObject json = statusJson(answer);
@@ -2418,10 +2422,23 @@ class AllotTests : public QObject {
 
         // The name one machine has for it is not an account of the fleet.
         QVERIFY(!fleet.status("fake", "main").report);
-        QCOMPARE(fleet.status("fake", "main").problem,
-                 std::string("No such account of fake; there are: personal, work"));
+        QVERIFY(fleet.status("fake", "main").problem == FleetReports::Problem::NoSuchAccount);
+        QVERIFY((fleet.status("fake", "main").known == std::set<std::string>{"personal", "work"}));
         QVERIFY(!fleet.status("fake", "").report);
-        QCOMPARE(fleet.status("nope", "personal").problem, std::string("No such provider; there are: fake"));
+        QVERIFY(fleet.status("nope", "personal").problem == FleetReports::Problem::NoSuchProvider);
+        QVERIFY(fleet.status("nope", "personal").known == std::set<std::string>{"fake"});
+
+        // The account ran out before its sessions answered: what they used is still its own.
+        Reading hit = poolReading("main", "fake.week", 100, now - (2 * Hour), now + Day);
+        hit.provider = "fake";
+        hit.source = std::string(Sources::LimitHit);
+        hit.session = "laptop-1";
+        usage.stored = {hit};
+        const Report out = fleet.status("fake", "personal").report.value_or(Report());
+        QCOMPARE(out.primary().current, 100.0);
+        QVERIFY(out.find("shop") != nullptr);
+        QCOMPARE(out.find("shop")->usage("fake.week").tokens.output, std::int64_t{300});
+        QCOMPARE(out.find("shop")->total.output, std::int64_t{300});
     }
 
     // A push goes out in batches, names each session's account and fills in
