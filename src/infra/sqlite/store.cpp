@@ -206,6 +206,15 @@ constexpr std::array kSettings{
     "PRAGMA user_version=9",
 };
 
+// Version 10: what a hub keeps besides usage: the machines that push to it,
+// and its access keys (only their hashes).
+constexpr std::array kHub{
+    "CREATE TABLE IF NOT EXISTS machines(machine TEXT PRIMARY KEY, last_push INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS hub_keys(name TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,"
+    " revoked INTEGER)",
+    "PRAGMA user_version=10",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -226,7 +235,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 9)
+    if (version >= 10)
         return true;
     return upgrade(q, version);
 }
@@ -242,7 +251,8 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
     }
     const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error)
                       && (version >= 7 || execAll(q, kSeats, &m_error))
-                      && (version >= 8 || execAll(q, kProjectKeys, &m_error)) && execAll(q, kSettings, &m_error);
+                      && (version >= 8 || execAll(q, kProjectKeys, &m_error))
+                      && (version >= 9 || execAll(q, kSettings, &m_error)) && execAll(q, kHub, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;

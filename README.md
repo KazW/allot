@@ -290,6 +290,31 @@ it off.
 | ? | Show every shortcut |
 | Q | Quit |
 
+## A fleet hub
+
+Agents that run on other machines (cluster VMs) use the same plans, so allot
+can add every machine's usage up in one hub: `allot hub`, the same binary in
+server mode, keeping its own database (`ALLOT_HUB_DB`, or `--db PATH`). The
+design and the slices still to come are in
+[docs/fleet-rollup.md](docs/fleet-rollup.md).
+
+```sh
+allot hub key add laptop          # prints an alk_ key once; the hub keeps its hash
+allot hub alias main personal     # this machine's account "main" is the fleet's "personal"
+allot hub serve --listen 0.0.0.0:17300 [--tls-cert FILE --tls-key FILE]
+allot hub pools                   # each pool's headroom; * marks the one to route to
+```
+
+Only what it needs to start is given on the command line; keys and account
+names live in its database and change while it runs. Its API: `GET
+/v1/health` (no key), `POST /v1/ingest` (a machine's messages, plan readings
+and session accounts; a resend is taken once), and `GET /v1/pools` (for each
+pool, `<provider>-<account>`, the latest reading of each window, the headroom
+on the tightest, its age and whether it is `stale`, and `recommended`: the
+fresh pool with the most left, or `null` when none is fresh). A pool is fresh
+for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
+while the hub runs. Each needs `Authorization: Bearer alk_…`.
+
 ## Build
 
 Qt 6 and GCC come from Omarchy's packages (the installed binary links the
@@ -311,6 +336,7 @@ allot claude setup
 | Path | What |
 | --- | --- |
 | `~/.local/state/allot/allot.db` | Responses, plan readings, calibration, and the budgets, names, merges and reserve (SQLite), one set of rows per provider |
+| `~/.local/state/allot/hub.db` | A hub's database (`allot hub`): every machine's usage, its keys' hashes, account names |
 | `~/.config/allot/budgets.json` | Taken into the database when it appears, then moved aside to `budgets.json.imported` |
 | `~/.local/state/allot/agy-usage.json` | The last `agy usage --json` answer, refreshed by the daemon |
 | `~/.gemini/antigravity-cli` | Antigravity's transcripts, which allot reads (`ALLOT_AGY_DIR` moves `~/.gemini`) |

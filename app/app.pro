@@ -1,4 +1,4 @@
-QT += core gui qml quick quickcontrols2 sql concurrent
+QT += core gui qml quick quickcontrols2 sql concurrent network httpserver
 
 CONFIG += c++17 release
 TARGET = allot
@@ -9,12 +9,14 @@ include(../edges.pri)
 HEADERS += \
     ../src/cli/daemon.h \
     ../src/cli/cli.h \
+    ../src/cli/hub.h \
     ../src/ui/backend.h
 
 SOURCES += \
     ../src/main.cpp \
     ../src/cli/daemon.cpp \
     ../src/cli/cli.cpp \
+    ../src/cli/hub.cpp \
     ../src/ui/backend.cpp
 
 include(../warnings.pri)

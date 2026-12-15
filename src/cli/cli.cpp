@@ -1,4 +1,5 @@
 #include "cli/cli.h"
+#include "cli/hub.h"
 
 #include "app/budgetrules.h"
 #include "app/reportservice.h"
@@ -238,9 +239,8 @@ void usage() {
         + line("bar install | remove", "Put allot's widget on the Omarchy bar, or take it off")
         + line(p + " status [--json]", "Whether " + toQt(info.name) + " is connected")
         + line("daemon", "Background service (systemctl --user enable --now allot)")
-        + "\n"
-          "Run by "
-        + toQt(info.name) + ", not by hand:\n"
+        + line("hub", "The fleet's hub, which machines push usage to") + "\nRun by " + toQt(info.name)
+        + ", not by hand:\n"
         + (setup.part("statusLine") ? line("statusline", "Status line: records the plan's readings") : QString())
         + line("hook", "Budget hook: blocks prompts over budget")
         + line("mcp", "MCP server with the budget tools and skill");
@@ -1151,9 +1151,9 @@ QString tokens(std::int64_t count) {
 }
 
 bool handles(const QStringList &args) {
-    static const QStringList commands{"status",      "accounts",   "budget", "reserve", "project",  "scan",
-                                      "calibration", "statusline", "hook",   "mcp",     "bar",      "daemon",
-                                      "providers",   "help",       "--help", "-h",      "--version"};
+    static const QStringList commands{"status",      "accounts",   "budget", "reserve", "project", "scan",
+                                      "calibration", "statusline", "hook",   "mcp",     "bar",     "daemon",
+                                      "providers",   "hub",        "help",   "--help",  "-h",      "--version"};
     return !args.isEmpty() && (commands.contains(args.first()) || Runtime::providerIds().contains(args.first()));
 }
 
@@ -1221,6 +1221,8 @@ int run(const QStringList &args) {
         return providers(rest);
     if (command == "bar")
         return barCommand(rest);
+    if (command == "hub")
+        return hub(rest);
     if (command == "--version") {
         out() << "allot " << QCoreApplication::applicationVersion() << Qt::endl;
         return 0;

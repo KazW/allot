@@ -19,6 +19,8 @@ QString stateDir() {
 
 QString database() { return stateDir() + "/allot.db"; }
 
+QString hubDatabase() { return env("ALLOT_HUB_DB").isEmpty() ? stateDir() + "/hub.db" : env("ALLOT_HUB_DB"); }
+
 QString configDir() {
     return env("ALLOT_CONFIG_DIR").isEmpty() ? xdg("XDG_CONFIG_HOME", "/.config") + "/allot" : env("ALLOT_CONFIG_DIR");
 }

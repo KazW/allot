@@ -38,6 +38,10 @@
 #include "fakes.h"
 #include "infra/agy/hook.h"
 #include "infra/sqlite/budgetsettings.h"
+#include "infra/sqlite/hubstore.h"
+#include "infra/http/hubkeys.h"
+#include "app/hubservice.h"
+#include "domain/pools.h"
 #include "infra/agy/models.h"
 #include "infra/agy/plan.h"
 #include "infra/agy/projects.h"
@@ -2185,6 +2189,127 @@ class AllotTests : public QObject {
         QCOMPARE(loaded.get("/work/a").share("session"), 40.0);
         loaded.set("/work/a", {});
         QVERIFY(!loaded.get("/work/a").isSet());
+    }
+
+    static Reading poolReading(const std::string &account, const std::string &window, double percent, std::int64_t ts,
+                               std::int64_t resetsAt = 0) {
+        Reading r;
+        r.provider = "p";
+        r.account = account;
+        r.window = window;
+        r.percent = percent;
+        r.ts = ts;
+        r.resetsAt = resetsAt;
+        r.source = "test";
+        return r;
+    }
+
+    // A pool is an account's latest reading of each window: the tightest
+    // window sets its headroom, a passed reset frees it, and only a fresh
+    // pool is recommended.
+    void poolsFollowTheTightestLatestWindow() {
+        const std::int64_t now = 1'000'000'000;
+        const std::vector<Reading> readings{
+            poolReading("main", "week", 90, now - 500),  // older: replaced
+            poolReading("main", "week", 40, now - 100),
+            poolReading("main", "day", 70, now - 100),
+            poolReading("work", "week", 99, now - 100, now - 1),  // reset already
+            poolReading("old", "week", 0, now - 10'000),
+            poolReading("", "week", 0, now - 100),  // no account: no pool
+        };
+        const std::vector<Pool> pools = poolsOf(readings, {{"main", "personal"}}, now, 5'000);
+        QCOMPARE(pools.size(), std::size_t{3});
+        QCOMPARE(pools[0].id, std::string("p-old"));
+        QVERIFY(!pools[0].fresh);
+        QCOMPARE(pools[1].id, std::string("p-personal"));
+        QCOMPARE(pools[1].tightest, std::string("day"));
+        QCOMPARE(pools[1].headroom, 30.0);
+        QCOMPARE(pools[2].id, std::string("p-work"));
+        QCOMPARE(pools[2].headroom, 100.0);
+        QCOMPARE(recommendedPool(pools), std::string("p-work"));
+        QCOMPARE(recommendedPool({pools[0]}), std::string());
+
+        // The hub's database can change how long a reading stays fresh.
+        FakeHubStore store;
+        store.latest = readings;
+        const FakeClock clock(now);
+        const HubService hub(store, clock);
+        QCOMPARE(hub.pools().freshFor, HubService::FreshFor);
+        store.fresh = 1;
+        QCOMPARE(hub.pools().recommended, std::string());
+    }
+
+    // The hub keeps what is well-formed of a push, counts the rest, and keeps
+    // nothing when the push has no machine or can't be stored.
+    void theHubRefusesWhatIsMalformed() {
+        FakeHubStore store;
+        const FakeClock clock(1'000);
+        HubService hub(store, clock);
+        IngestBatch batch;
+        batch.machine = "laptop";
+        batch.messages = {{"p", Message{"msg_1", 10, "allot", {}, {}, {}, {}}},
+                          {"p", Message{"", 10, "allot", {}, {}, {}, {}}}};
+        batch.readings = {poolReading("main", "week", 40, 10), poolReading("main", "week", -5, 10)};
+        batch.sessions = {{"s1", "main", 10, "p"}, {"s1", "", 10, "p"}};
+        bool stored = false;
+        IngestCount count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.messages, 1);
+        QCOMPARE(count.readings, 1);
+        QCOMPARE(count.sessions, 1);
+        QCOMPARE(count.refused, 3);
+        QCOMPARE(store.batches.size(), std::size_t{1});
+        QCOMPARE(store.batches[0].readings.size(), std::size_t{1});
+
+        batch.machine.clear();
+        count = hub.ingest(batch, &stored);
+        QVERIFY(!stored);
+        QCOMPARE(count.refused, 6);
+        batch.machine = "laptop";
+        store.failing = true;
+        count = hub.ingest(batch, &stored);
+        QVERIFY(!stored);
+        QCOMPARE(count.messages, 0);
+    }
+
+    // The hub's store takes a push twice as once, keeps each key's hash and
+    // not the key, and finds each account's latest reading of each window.
+    void theHubStoreIsIdempotent() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        IngestBatch batch;
+        batch.machine = "vm-1";
+        batch.messages = {{"p", Message{"msg_1", 10, "allot", {}, {}, {}, {}}}};
+        batch.readings = {poolReading("main", "week", 40, 10), poolReading("main", "week", 50, 20),
+                          poolReading("work", "week", 60, 21)};
+        batch.sessions = {{"s1", "main", 10, "p"}};
+        QVERIFY(hub.ingest(batch, 100));
+        QVERIFY(hub.ingest(batch, 200));
+        QCOMPARE(db.messages("p", 0).size(), std::size_t{1});
+        QCOMPARE(db.sessionAccounts("p").size(), std::size_t{1});
+        QCOMPARE(hub.machines().at("vm-1"), std::int64_t{200});
+        std::vector<Reading> latest = hub.latestReadings();
+        std::sort(latest.begin(), latest.end(),
+                  [](const Reading &a, const Reading &b) { return a.account < b.account; });
+        QCOMPARE(latest.size(), std::size_t{2});
+        QCOMPARE(latest[0].percent, 50.0);
+        QCOMPARE(latest[1].percent, 60.0);
+
+        const QString key = newHubKey();
+        QVERIFY(key.startsWith("alk_"));
+        QVERIFY(hub.addKey("laptop", hubKeyHash(key), 1));
+        QVERIFY(!hub.addKey("laptop", hubKeyHash(newHubKey()), 1));
+        QCOMPARE(hub.keyNamed(hubKeyHash(key)).value_or(QString()), QString("laptop"));
+        QVERIFY(!hub.keyNamed(key).has_value());
+        QVERIFY(hub.revokeKey("laptop", 2));
+        QVERIFY(!hub.keyNamed(hubKeyHash(key)).has_value());
+        QVERIFY(!hub.revokeKey("laptop", 3));
+
+        QVERIFY(hub.setAccountAlias("main", "personal"));
+        QCOMPARE(hub.accountAliases().at("main"), std::string("personal"));
+        QVERIFY(hub.setAccountAlias("main", ""));
+        QVERIFY(hub.accountAliases().empty());
     }
 
     // The budgets live in the database's settings: written whole, read back,
@@ -5090,7 +5215,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 9);
+        QCOMPARE(q.value(0).toInt(), 10);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -5145,7 +5270,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 9);
+        QCOMPARE(q.value(0).toInt(), 10);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -5198,7 +5323,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 9);
+        QCOMPARE(q.value(0).toInt(), 10);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -5251,7 +5376,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 9);
+        QCOMPARE(q.value(0).toInt(), 10);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {
