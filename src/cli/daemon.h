@@ -27,6 +27,7 @@ class Daemon : public QObject {
     QTimer m_timer;
     int m_limit;  // ALLOT_TICK_LIMIT: stop after this many ticks (0: never)
     int m_ticks = 0;
+    bool m_first = true;                             // the first pass goes over the project keys again
     QHash<QString, std::int64_t> m_omarchyModified;  // by provider id
     QHash<QString, QString> m_pushErrors;            // the last push failure, by provider id
 };

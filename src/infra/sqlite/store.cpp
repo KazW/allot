@@ -677,11 +677,11 @@ bool SqliteStore::repairProjectKeys(const std::map<std::string, std::string> &ke
         done = dropShares(providers.value(0).toString());
     QSqlQuery mark(m_db);
     done = done && mark.exec("INSERT OR REPLACE INTO meta(key, value) VALUES('project_keys_repaired', '1')");
-    if (!done) {
-        run(tx, "ROLLBACK");
-        return false;
-    }
-    return tx.exec("COMMIT");
+    // A commit that fails leaves the transaction open, so it is rolled back too.
+    if (done && tx.exec("COMMIT"))
+        return true;
+    run(tx, "ROLLBACK");
+    return false;
 }
 
 bool SqliteStore::clearShares(const std::string &providerId) {

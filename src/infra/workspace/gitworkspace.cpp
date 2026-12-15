@@ -79,7 +79,8 @@ bool hasRepositoryInside(const QString &dir) {
             if (isOne(inside.next()))
                 return true;
     }
-    return false;
+    // Too many to look through: so many aren't the parts of one project.
+    return looked >= MostFolders;
 }
 }  // namespace
 

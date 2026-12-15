@@ -36,7 +36,10 @@ class SyncService {
 
   private:
     [[nodiscard]] UsageCursor cursor() const;
-    [[nodiscard]] BatchSink sink();
+    // When what a scan stores is given its keys: each batch at once, or all of
+    // it by the caller when the scan is done.
+    enum class Keying : std::uint8_t { AtOnce, AfterTheScan };
+    [[nodiscard]] BatchSink sink(Keying keying);
 
     Provider &m_provider;
     ScanLedger &m_ledger;

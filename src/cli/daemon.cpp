@@ -40,6 +40,7 @@ void Daemon::runOnce() {
     const QStringList ids = Runtime::providerIds();
     for (const QString &id : ids)
         runProvider(id, m_omarchyModified[id]);
+    m_first = false;
 }
 
 // Pushes what is new to the hub, when this machine has one. A failure is
@@ -57,7 +58,7 @@ void Daemon::pushToHub(const QString &id, Runtime &runtime) {
 
 void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
     Runtime runtime(id);
-    if (!runtime.open()) {
+    if (!runtime.open(m_first)) {
         QTextStream(stderr) << "allot daemon: " << runtime.error() << Qt::endl;
         return;
     }

@@ -131,16 +131,17 @@ int ProjectKeys::keyPaths(std::vector<std::string> paths) {
     return batch.stored;
 }
 
-bool ProjectKeys::repair() {
-    if (m_store.projectKeysRepaired())
+bool ProjectKeys::repair(bool again) {
+    if (!again && m_store.projectKeysRepaired())
         return true;
     const std::map<std::string, std::string> before = m_store.projectKeys();
-    // What has the key of a folder of projects above it got it from there.
+    // What has the key of a folder of projects above it got it from there,
+    // when that is the folder's own name: another one was named for both.
     std::map<std::string, std::string> keys = before;
     std::vector<std::string> suspects;
     for (const auto &[path, key] : before)
         for (const std::string &folder : keyedAbove(path, before)) {
-            if (before.at(folder) != key)
+            if (before.at(folder) != key || key != leafOf(folder))
                 continue;
             const std::optional<bool> holder = m_workspaces.holdsProjects(folder);
             if (!holder)

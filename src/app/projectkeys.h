@@ -44,10 +44,10 @@ class ProjectKeys {
     int keyPaths(std::vector<std::string> paths);
     // Keys every path that usage was recorded under and that has none yet.
     int keyAll() { return keyPaths(m_store.unkeyedProjects()); }
-    // Once: gives paths that were keyed by a folder of projects above them (as
+    // Once, or again when asked to: gives paths that were keyed by a folder of projects above them (as
     // versions 0.16 to 0.20 did) the keys they should have. False when it has
     // to be tried again: git couldn't be asked, or the keys not stored.
-    [[nodiscard]] bool repair();
+    [[nodiscard]] bool repair(bool again = false);
     // Every keyed path and its key.
     [[nodiscard]] std::map<std::string, std::string> all() const { return m_store.projectKeys(); }
 

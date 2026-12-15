@@ -1085,6 +1085,16 @@ class AllotTests : public QObject {
         store.keys.insert_or_assign("/h/Work/notes", "Work");
         QVERIFY(keys.repair());
         QCOMPARE(store.keys.at("/h/Work/notes"), std::string("Work"));
+        // Again when asked: an older version can still have been running.
+        QVERIFY(keys.repair(true));
+        QVERIFY(store.keys == right);
+
+        // A name the environment gave them all isn't the folder's: it stays.
+        for (const std::string &path : paths)
+            store.keys.insert_or_assign(path, "team");
+        const std::map<std::string, std::string> named = store.keys;
+        QVERIFY(keys.repair(true));
+        QVERIFY(store.keys == named);
     }
 
     // A key that can't be stored leaves the path, which usage is still counted
@@ -4034,6 +4044,28 @@ class AllotTests : public QObject {
         sync.scanUnit("/t/s1.jsonl");
         QCOMPARE(store.projectKeys().at("/w/repo"), std::string("repo"));
         QCOMPARE(keys.of("/w/repo/sub"), std::string("repo"));
+    }
+
+    // A scan finds transcripts in whatever order the disk lists them: a folder
+    // found before the project it is in is still keyed as that project.
+    void aScanKeysTheSameWhateverItsOrder() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        FakeProvider provider;
+        ReadingService readings(store, provider.info().id);
+        const FakeWorkspaces workspaces;
+        ProjectKeys keys(workspaces, store);
+        SyncService sync(provider, store, readings, &keys);
+        ScanBatch inside;
+        inside.path = "/t/s1.jsonl";
+        inside.messages = {Message{"msg_1", 10, "/w/diary/drafts", std::string("s1"), {}, {}, {}}};
+        ScanBatch parent;
+        parent.path = "/t/s2.jsonl";
+        parent.messages = {Message{"msg_2", 20, "/w/diary", std::string("s2"), {}, {}, {}}};
+        provider.source.pending = {inside, parent};
+        sync.scan();
+        QCOMPARE(store.projectKeys().at("/w/diary"), std::string("diary"));
+        QCOMPARE(store.projectKeys().at("/w/diary/drafts"), std::string("diary"));
     }
 
     // The source is handed the ledger's cursor, and what it finds goes back to the ledger.
