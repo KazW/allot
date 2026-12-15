@@ -10,11 +10,6 @@
 #include <vector>
 
 namespace {
-std::string aliased(const std::map<std::string, std::string> &aliases, const std::string &account) {
-    const auto found = aliases.find(account);
-    return found == aliases.end() || found->second.empty() ? account : found->second;
-}
-
 // The latest plausible reading of each (provider, account, window).
 std::map<std::tuple<std::string, std::string, std::string>, Reading>
 latestOf(const std::vector<Reading> &readings, const std::map<std::string, std::string> &aliases) {
@@ -22,9 +17,12 @@ latestOf(const std::vector<Reading> &readings, const std::map<std::string, std::
     for (const Reading &r : readings) {
         if (r.account.empty() || r.provider.empty() || r.window.empty() || !r.plausible())
             continue;
-        const auto key = std::make_tuple(r.provider, aliased(aliases, r.account), r.window);
+        const auto key = std::make_tuple(r.provider, fleetAccount(aliases, r.account), r.window);
         const auto found = latest.find(key);
-        if (found == latest.end() || r.ts > found->second.ts)
+        // Two machines can read a window in the same moment: the plan's level
+        // only rises, so the higher one is the later.
+        if (found == latest.end() || r.ts > found->second.ts
+            || (r.ts == found->second.ts && r.percent > found->second.percent))
             latest.insert_or_assign(key, r);
     }
     // Each kept reading names its pool and window, and is the plausible one.
@@ -48,6 +46,11 @@ void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
                              [&pool](const PoolWindow &w) { return 100.0 - w.percent >= pool.headroom; }));
 }
 }  // namespace
+
+std::string fleetAccount(const std::map<std::string, std::string> &aliases, const std::string &account) {
+    const auto found = aliases.find(account);
+    return found == aliases.end() || found->second.empty() ? account : found->second;
+}
 
 std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<std::string, std::string> &aliases,
                           std::int64_t now, std::int64_t freshFor) {

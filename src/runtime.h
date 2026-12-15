@@ -53,6 +53,9 @@ class Runtime {
     static QStringList providerIds();
     // The provider that is used when none is named.
     static QString defaultProviderId();
+    // What every provider allot can work with declares, installed here or not:
+    // a hub takes in the usage of agents that run on other machines.
+    static std::vector<ProviderInfo> declarations();
     // Whether there is a built-in provider with this id.
     static bool knows(const QString &id);
     // The ids of the providers this runtime holds.

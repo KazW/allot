@@ -1,8 +1,10 @@
 #include "infra/http/hubserver.h"
 
+#include "app/fleetreports.h"
 #include "app/hubservice.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubauth.h"
+#include "qtstd.h"
 
 #include <QFile>
 #include <QHttpServerRequest>
@@ -14,6 +16,9 @@
 #include <QSslKey>
 #include <QSslServer>
 #include <QTcpServer>
+#include <QUrlQuery>
+#include <algorithm>
+#include <iterator>
 
 namespace {
 using Status = QHttpServerResponse::StatusCode;
@@ -52,6 +57,8 @@ void HubServer::route() {
                    [this](const QHttpServerRequest &request) { return ingest(request); });
     m_server.route("/v1/pools", QHttpServerRequest::Method::Get,
                    [this](const QHttpServerRequest &request) { return pools(request); });
+    m_server.route("/v1/status", QHttpServerRequest::Method::Get,
+                   [this](const QHttpServerRequest &request) { return status(request); });
 }
 
 bool HubServer::listen(const HubListen &where, QString *error) {
@@ -113,4 +120,32 @@ QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
     if (!authorized(request))
         return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
     return {poolsJson(m_hub.pools())};
+}
+
+namespace {
+// Why there is no report, and what could be asked for instead.
+QString problemText(const FleetReports::Answer &answer, const QString &provider) {
+    QStringList known;
+    known.reserve(static_cast<qsizetype>(answer.known.size()));
+    std::transform(answer.known.cbegin(), answer.known.cend(), std::back_inserter(known),
+                   [](const std::string &name) { return toQt(name); });
+    const QString there = known.isEmpty() ? QStringLiteral("none") : known.join(", ");
+    return answer.problem == FleetReports::Problem::NoSuchProvider
+               ? QString("No such provider; there are: %1").arg(there)
+               : QString("No such account of %1; there are: %2").arg(provider, there);
+}
+}  // namespace
+
+QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
+    if (!authorized(request))
+        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    const QUrlQuery query = request.query();
+    const QString provider = query.queryItemValue("provider", QUrl::FullyDecoded);
+    const QString account = query.queryItemValue("account", QUrl::FullyDecoded);
+    if (provider.isEmpty() || account.isEmpty())
+        return failure("Name the plan: /v1/status?provider=P&account=A (see /v1/pools)", Status::BadRequest);
+    const FleetReports::Answer answer = m_reports.status(toStd(provider), toStd(account));
+    if (!answer.report)
+        return failure(problemText(answer, provider), Status::NotFound);
+    return {statusJson(answer)};
 }

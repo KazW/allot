@@ -215,6 +215,22 @@ constexpr std::array kHub{
     "PRAGMA user_version=10",
 };
 
+// Version 11: a reading knows which machine took it, so two machines that read
+// a window in the same millisecond each keep theirs on a hub (a machine's own
+// have none). The rows keep their numbers: how far they were pushed to the hub
+// is remembered by them.
+constexpr std::array kReadingMachines{
+    "CREATE TABLE readings_v11(provider TEXT NOT NULL, machine TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,"
+    " source TEXT NOT NULL, window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT,"
+    " account TEXT, PRIMARY KEY(provider, machine, ts, source, window))",
+    "INSERT INTO readings_v11(rowid, provider, ts, source, window, percent, resets_at, session, account)"
+    " SELECT rowid, provider, ts, source, window, percent, resets_at, session, account FROM readings",
+    "DROP TABLE readings",
+    "ALTER TABLE readings_v11 RENAME TO readings",
+    "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+    "PRAGMA user_version=11",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -235,7 +251,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 10)
+    if (version >= 11)
         return true;
     return upgrade(q, version);
 }
@@ -252,7 +268,8 @@ bool SqliteStore::upgrade(QSqlQuery &q, int version) {
     const bool done = (version >= 3 || execAll(q, kProviders, &m_error)) && execAll(q, kDerivedDropped, &m_error)
                       && (version >= 7 || execAll(q, kSeats, &m_error))
                       && (version >= 8 || execAll(q, kProjectKeys, &m_error))
-                      && (version >= 9 || execAll(q, kSettings, &m_error)) && execAll(q, kHub, &m_error);
+                      && (version >= 9 || execAll(q, kSettings, &m_error))
+                      && (version >= 10 || execAll(q, kHub, &m_error)) && execAll(q, kReadingMachines, &m_error);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -459,7 +476,7 @@ bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
     }
     QSqlQuery q(m_db);
     prepare(q, "INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
-               " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, ts, source, window) DO NOTHING");
+               " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, machine, ts, source, window) DO NOTHING");
     q.addBindValue(toQt(reading.provider));
     q.addBindValue(sqlInt(reading.ts));
     q.addBindValue(toQt(reading.source));

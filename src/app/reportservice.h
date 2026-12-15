@@ -32,7 +32,7 @@ struct CalibrationData {
 // Builds the reports: each project's share of the plan.
 class ReportService {
   public:
-    ReportService(const Provider &provider, const UsageReader &reader, FitCache &cache, const ProjectNames &names,
+    ReportService(const MeteredPlan &provider, const UsageReader &reader, FitCache &cache, const ProjectNames &names,
                   const Clock &clock)
         : m_provider(provider), m_reader(reader), m_cache(cache), m_names(names), m_clock(clock) {}
 
@@ -45,7 +45,7 @@ class ReportService {
     [[nodiscard]] CalibrationData calibrationData(const std::string &account, const WindowSpec &window) const;
 
   private:
-    const Provider &m_provider;
+    const MeteredPlan &m_provider;
     const UsageReader &m_reader;
     FitCache &m_cache;
     const ProjectNames &m_names;

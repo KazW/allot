@@ -67,4 +67,25 @@ sleep 1.1
 hub fresh 1 >/dev/null
 expect "nothing fresh" "$(call -H "Authorization: Bearer $key" "$url/v1/pools" >/dev/null; jq -c '[.recommended, .pools[0].stale]' "$sandbox/body")" "[null,true]"
 hub fresh default >/dev/null
+
+# --- status: an account's report over every machine ---
+week="$(jq -nc --argjson now "$now" --argjson later "$later" '{machine: "laptop",
+  messages: [{provider: "claude", id: "c1", ts: $now, project: "shop", session: "l1", input: 10, output: 20}],
+  readings: [{provider: "claude", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "main"}],
+  sessions: [{provider: "claude", session: "l1", account: "main", since: $now}]}')"
+expect "the laptop's push" "$(send "$week")" 200
+vm="$(jq -c '.machine = "vm-1" | .messages[0] += {id: "c2", session: "v1"} | .readings[0] += {percent: 42, account: "personal"}
+  | .sessions[0] += {session: "v1", account: "personal"}' <<<"$week")"
+expect "a machine's push, read in the same millisecond" "$(send "$vm")" 200
+hub alias main personal >/dev/null
+status() { call -H "Authorization: Bearer $key" "$url/v1/status$1"; }
+expect "status needs a key" "$(call "$url/v1/status?provider=claude&account=personal")" 401
+expect "status names its plan" "$(status "?provider=claude")" 400
+expect "no such account" "$(status "?provider=claude&account=main")" 404
+jq -r .error "$sandbox/body" | grep -q 'there are: personal' || fail "doesn't list the accounts: $(cat "$sandbox/body")"
+expect "no such provider" "$(status "?provider=nope&account=personal")" 404
+expect "status" "$(status "?provider=claude&account=personal")" 200
+expect "both machines add up" "$(jq -c '[.account.id, .weekly.percent, (.projects[] | select(.path == "shop") | .weekly.tokens.output)]' "$sandbox/body")" '["personal",42,40]'
+expect "the machines" "$(jq -c '[.machines[].name]' "$sandbox/body")" '["laptop","vm-1"]'
+hub alias main --clear >/dev/null
 expect "rename removed" "$(hub alias list --json | jq -c .aliases)" "{}"

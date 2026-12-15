@@ -31,6 +31,9 @@ struct Pool {
     bool fresh = false;               // read recently enough to route by
 };
 
+// The name an account has in the fleet: its alias, or its own when it has none.
+[[nodiscard]] std::string fleetAccount(const std::map<std::string, std::string> &aliases, const std::string &account);
+
 // The pools the readings show: each account's latest reading of each window.
 // Readings that don't name their account belong to no pool. `aliases` renames
 // accounts (one machine's "main" is the fleet's "personal"). A window whose

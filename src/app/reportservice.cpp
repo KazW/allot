@@ -412,7 +412,7 @@ using Projects = std::map<std::string, ProjectUsage>;
 // What one build reads from, so the steps below share it without long
 // parameter lists.
 struct BuildContext {
-    const Provider &provider;
+    const MeteredPlan &provider;
     const UsageReader &reader;
     FitCache &cache;
     const ProjectNames &names;
