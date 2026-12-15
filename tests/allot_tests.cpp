@@ -2420,13 +2420,19 @@ class AllotTests : public QObject {
         QVERIFY(inParts.ingest(ends, 100) && inParts.ingest(middle, 200) && inParts.ingest(ends, 300));
         QVERIFY(spans(inParts) == expected);
 
-        // An account that wasn't known is filled in by a resend; a known one stays.
+        // An account that wasn't known is filled in by a resend, which drops
+        // the shares worked out without it; a known one stays.
         IngestBatch unknown = whole;
         unknown.messages = {answered("m5", 50, "")};
         QVERIFY(inParts.ingest(unknown, 400));
+        QVERIFY(inParts.ingest(unknown, 450));
         QVERIFY(spans(inParts) == expected);
+        const std::int64_t shares = two.shareGeneration("p");
         unknown.messages = {answered("m5", 50, "b"), answered("m1", 10, "b")};
         QVERIFY(inParts.ingest(unknown, 500));
+        QCOMPARE(two.shareGeneration("p"), shares + 1);
+        QVERIFY(inParts.ingest(unknown, 600));
+        QCOMPARE(two.shareGeneration("p"), shares + 1);
         auto filled = expected;
         filled.emplace_back("b", 50);
         QVERIFY(spans(inParts) == filled);

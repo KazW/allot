@@ -8,6 +8,9 @@
 #include <QSqlQuery>
 #include <QVariant>
 #include <algorithm>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace {
 QVariant sqlInt(std::int64_t value) { return {static_cast<qlonglong>(value)}; }
@@ -48,17 +51,38 @@ bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     return q.exec();
 }
 
+// Gives the responses a machine sent again the account that wasn't known the
+// first time. The shares were worked out without it, so they are dropped.
+bool nameAccounts(SqliteStore &store, const std::vector<PushedMessage> &messages) {
+    QSqlQuery q(store.db());
+    static_cast<void>(q.prepare("UPDATE messages SET account = ? WHERE provider = ? AND id = ? AND account IS NULL"));
+    std::set<std::string> named;
+    for (const PushedMessage &pushed : messages) {
+        if (pushed.account.empty())
+            continue;
+        q.addBindValue(toQt(pushed.account));
+        q.addBindValue(toQt(pushed.provider));
+        q.addBindValue(toQt(pushed.message.id));
+        if (!q.exec())
+            return false;
+        if (q.numRowsAffected() > 0)
+            named.insert(pushed.provider);
+    }
+    return std::all_of(named.begin(), named.end(),
+                       [&store](const std::string &provider) { return store.dropShares(toQt(provider)); });
+}
+
 // Writes every row of a batch; false at the first that fails.
-bool writeBatch(const QSqlDatabase &db, const IngestBatch &batch, std::int64_t at) {
-    // A response is taken once; sent again, it can only add the account that
-    // wasn't known the first time.
+bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at) {
+    const QSqlDatabase &db = store.db();
+    // A response is taken once; sent again, it can only gain its account.
     QSqlQuery messages(db);
     static_cast<void>(messages.prepare(
         "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr,"
-        " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id)"
-        " DO UPDATE SET account = excluded.account WHERE account IS NULL"));
+        " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
     if (!std::all_of(batch.messages.begin(), batch.messages.end(),
-                     [&messages](const PushedMessage &m) { return writeMessage(messages, m); }))
+                     [&messages](const PushedMessage &m) { return writeMessage(messages, m); })
+        || !nameAccounts(store, batch.messages))
         return false;
     QSqlQuery readings(db);
     static_cast<void>(
@@ -81,7 +105,7 @@ bool SqliteHub::ingest(const IngestBatch &batch, std::int64_t at) {
     QSqlQuery tx(m_store.db());
     if (!tx.exec("BEGIN IMMEDIATE"))
         return false;
-    if (!writeBatch(m_store.db(), batch, at)) {
+    if (!writeBatch(m_store, batch, at)) {
         static_cast<void>(tx.exec("ROLLBACK"));
         return false;
     }
@@ -122,6 +146,7 @@ std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provid
     if (!q.exec())
         return spans;
     // A span begins at each response whose account isn't the one before's.
+    // loop bound: one pass for each stored response of the provider
     while (q.next()) {
         SessionAccount next{toStd(q.value(0).toString()), toStd(q.value(1).toString()), q.value(2).toLongLong(),
                             provider};
