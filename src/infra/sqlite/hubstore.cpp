@@ -51,38 +51,45 @@ bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     return q.exec();
 }
 
-// Gives the responses a machine sent again the account that wasn't known the
-// first time. The shares were worked out without it, so they are dropped.
-bool nameAccounts(SqliteStore &store, const std::vector<PushedMessage> &messages) {
+// Corrects the responses a machine sent again: the project it now counts them
+// under, and the account that wasn't known the first time. The shares were
+// worked out without either, so they are dropped.
+bool correctResent(SqliteStore &store, const std::vector<PushedMessage> &messages) {
     QSqlQuery q(store.db());
-    static_cast<void>(q.prepare("UPDATE messages SET account = ? WHERE provider = ? AND id = ? AND account IS NULL"));
-    std::set<std::string> named;
+    static_cast<void>(q.prepare("UPDATE messages SET project = ?, account = COALESCE(account, ?)"
+                                " WHERE provider = ? AND id = ?"
+                                " AND (project <> ? OR (account IS NULL AND ? IS NOT NULL))"));
+    std::set<std::string> corrected;
     for (const PushedMessage &pushed : messages) {
-        if (pushed.account.empty())
-            continue;
-        q.addBindValue(toQt(pushed.account));
+        const QVariant project = toQt(pushed.message.project);
+        const QVariant account = textOrNull(pushed.account);
+        q.addBindValue(project);
+        q.addBindValue(account);
         q.addBindValue(toQt(pushed.provider));
         q.addBindValue(toQt(pushed.message.id));
+        q.addBindValue(project);
+        q.addBindValue(account);
         if (!q.exec())
             return false;
         if (q.numRowsAffected() > 0)
-            named.insert(pushed.provider);
+            corrected.insert(pushed.provider);
     }
-    return std::all_of(named.begin(), named.end(),
+    return std::all_of(corrected.begin(), corrected.end(),
                        [&store](const std::string &provider) { return store.dropShares(toQt(provider)); });
 }
 
 // Writes every row of a batch; false at the first that fails.
 bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at) {
     const QSqlDatabase &db = store.db();
-    // A response is taken once; sent again, it can only gain its account.
+    // A response is taken once; sent again, all it can change is its project
+    // and an account that wasn't known the first time.
     QSqlQuery messages(db);
     static_cast<void>(messages.prepare(
         "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr,"
         " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
     if (!std::all_of(batch.messages.begin(), batch.messages.end(),
                      [&messages](const PushedMessage &m) { return writeMessage(messages, m); })
-        || !nameAccounts(store, batch.messages))
+        || !correctResent(store, batch.messages))
         return false;
     QSqlQuery readings(db);
     static_cast<void>(

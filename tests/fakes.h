@@ -554,7 +554,8 @@ class FakeOutbox : public PushOutbox {
     PushCursor cursor;
     bool cursorFails = false;
 
-    [[nodiscard]] Outgoing pending(const std::string & /*provider*/, PushCursor after, int limit) const override {
+    [[nodiscard]] Outgoing pending(const std::string & /*provider*/, const PushCursor &after,
+                                   int limit) const override {
         Outgoing rows;
         for (auto i = static_cast<std::size_t>(after.messages);
              i < messages.size() && rows.messages.size() < static_cast<std::size_t>(limit); ++i)
@@ -565,7 +566,7 @@ class FakeOutbox : public PushOutbox {
         return rows;
     }
     [[nodiscard]] PushCursor pushCursor(const std::string & /*provider*/) const override { return cursor; }
-    [[nodiscard]] bool setPushCursor(const std::string & /*provider*/, PushCursor next) override {
+    [[nodiscard]] bool setPushCursor(const std::string & /*provider*/, const PushCursor &next) override {
         if (cursorFails)
             return false;
         cursor = next;

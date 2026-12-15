@@ -653,8 +653,12 @@ bool SqliteStore::addProjectKeys(const std::map<std::string, std::string> &keys)
         return false;
     bool failed = false;
     bool added = false;
-    for (const auto &[path, key] : keys)
-        added = writeProjectKey(m_db, toQt(path), toQt(key), &failed) || added;
+    for (const auto &[path, key] : keys) {
+        if (!writeProjectKey(m_db, toQt(path), toQt(key), &failed))
+            continue;
+        added = true;
+        failed = !pushAgain(toQt(path)) || failed;
+    }
     // Shares were worked out under the paths: every provider's are dropped,
     // so its next report works them out under the keys.
     QSqlQuery providers(m_db);
@@ -677,10 +681,10 @@ bool SqliteStore::repairProjectKeys(const std::map<std::string, std::string> &ke
         return false;
     QSqlQuery q(m_db);
     prepare(q, "UPDATE project_keys SET key = ? WHERE path = ?");
-    bool done = std::all_of(keys.begin(), keys.end(), [&q](const auto &entry) {
+    bool done = std::all_of(keys.begin(), keys.end(), [this, &q](const auto &entry) {
         q.addBindValue(toQt(entry.second));
         q.addBindValue(toQt(entry.first));
-        return q.exec();
+        return q.exec() && pushAgain(toQt(entry.first));
     });
     QSqlQuery providers(m_db);
     prepare(providers, "SELECT DISTINCT provider FROM messages");
@@ -1028,12 +1032,13 @@ int SqliteStore::commit(const ScanBatch &batch) {
     return stored;
 }
 
-Outgoing SqliteStore::pending(const std::string &provider, PushCursor after, int limit) const {
+Outgoing SqliteStore::pending(const std::string &provider, const PushCursor &after, int limit) const {
     Outgoing rows;
     QSqlQuery q(m_db);
     prepare(q, "SELECT m.rowid, m.id, m.ts, COALESCE(k.key, m.project), m.session, m.model, m.family, m.input,"
                " m.output, m.cw5m, m.cw1h, m.cr FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
-               " WHERE m.provider = ? AND m.rowid > ? ORDER BY m.rowid LIMIT ?");
+               " WHERE m.provider = ? AND m.rowid > ? AND (k.key IS NOT NULL OR m.project NOT LIKE '/%')"
+               " ORDER BY m.rowid LIMIT ?");
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(after.messages));
     q.addBindValue(limit);
@@ -1073,16 +1078,47 @@ Outgoing SqliteStore::pending(const std::string &provider, PushCursor after, int
 
 PushCursor SqliteStore::pushCursor(const std::string &provider) const {
     const QString prefix = "push." + toQt(provider) + ".";
-    return {meta(prefix + "messages").toLongLong(), meta(prefix + "readings").toLongLong()};
+    PushCursor cursor;
+    // The round first: should a new one begin meanwhile, this is the old one's
+    // cursor, and it won't be stored.
+    cursor.round = meta(prefix + "round").toLongLong();
+    cursor.messages = meta(prefix + "messages").toLongLong();
+    cursor.readings = meta(prefix + "readings").toLongLong();
+    return cursor;
 }
 
-bool SqliteStore::setPushCursor(const std::string &provider, PushCursor cursor) {
+bool SqliteStore::setPushCursor(const std::string &provider, const PushCursor &cursor) {
     const QString prefix = "push." + toQt(provider) + ".";
     QSqlQuery q(m_db);
-    prepare(q, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?), (?, ?)");
+    prepare(q, "INSERT OR REPLACE INTO meta(key, value) SELECT column1, column2 FROM (VALUES(?, ?), (?, ?))"
+               " WHERE COALESCE((SELECT value FROM meta WHERE key = ?), '0') = ?");
     q.addBindValue(prefix + "messages");
     q.addBindValue(QString::number(cursor.messages));
     q.addBindValue(prefix + "readings");
     q.addBindValue(QString::number(cursor.readings));
-    return q.exec();
+    q.addBindValue(prefix + "round");
+    q.addBindValue(QString::number(cursor.round));
+    return q.exec() && q.numRowsAffected() > 0;
+}
+
+bool SqliteStore::pushAgain(const QString &path) {
+    QSqlQuery q(m_db);
+    prepare(q, "SELECT provider, MIN(rowid) FROM messages WHERE project = ? GROUP BY provider");
+    q.addBindValue(path);
+    if (!q.exec())
+        return false;
+    std::vector<std::pair<std::string, std::int64_t>> firsts;
+    while (q.next())
+        firsts.emplace_back(toStd(q.value(0).toString()), q.value(1).toLongLong());
+    return std::all_of(firsts.begin(), firsts.end(), [this](const auto &entry) {
+        PushCursor cursor = pushCursor(entry.first);
+        cursor.messages = std::min(cursor.messages, entry.second - 1);
+        if (!setPushCursor(entry.first, cursor))
+            return false;
+        QSqlQuery next(m_db);
+        prepare(next, "INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)");
+        next.addBindValue("push." + toQt(entry.first) + ".round");
+        next.addBindValue(QString::number(cursor.round + 1));
+        return next.exec();
+    });
 }

@@ -74,9 +74,9 @@ class SqliteStore : public UsageStore,
     [[nodiscard]] bool projectKeysRepaired() const override;
     [[nodiscard]] bool repairProjectKeys(const std::map<std::string, std::string> &keys) override;
 
-    [[nodiscard]] Outgoing pending(const std::string &provider, PushCursor after, int limit) const override;
+    [[nodiscard]] Outgoing pending(const std::string &provider, const PushCursor &after, int limit) const override;
     [[nodiscard]] PushCursor pushCursor(const std::string &provider) const override;
-    [[nodiscard]] bool setPushCursor(const std::string &provider, PushCursor cursor) override;
+    [[nodiscard]] bool setPushCursor(const std::string &provider, const PushCursor &cursor) override;
 
     // A setting that can change while allot runs (the budgets document, say);
     // none when it was never stored or can't be read.
@@ -89,6 +89,8 @@ class SqliteStore : public UsageStore,
     bool upgrade(QSqlQuery &q, int version);
     [[nodiscard]] QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
+    // Has every provider's messages under a path pushed (again): see PushCursor. The caller holds the transaction.
+    [[nodiscard]] bool pushAgain(const QString &path);
 
     QString m_name;
     QString m_error;
