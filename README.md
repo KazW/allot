@@ -304,8 +304,8 @@ allot hub pools                   # each pool's headroom; * marks the one to rou
 ```
 
 Each machine connects to it once; then its daemon pushes what it records on
-every tick, named by project keys rather than its folders' paths, and each
-session's account as this machine knows it. A push the hub doesn't take
+every tick, named by project keys rather than its folders' paths, with the
+account each response was answered as, as far as this machine knows. A push the hub doesn't take
 (it's down, the machine is offline) is sent again later, and a resend is
 taken once.
 
@@ -318,8 +318,8 @@ allot hub disconnect
 `ALLOT_MACHINE` names the machine to the hub (its host name by default).
 Only what it needs to start is given on the command line; keys and account
 names live in its database and change while it runs. Its API: `GET
-/v1/health` (no key), `POST /v1/ingest` (a machine's messages, plan readings
-and session accounts; a resend is taken once), and `GET /v1/pools` (for each
+/v1/health` (no key), `POST /v1/ingest` (a machine's messages, each with
+its account, and plan readings; a resend is taken once), and `GET /v1/pools` (for each
 pool, `<provider>-<account>`, the latest reading of each window, the headroom
 on the tightest, its age and whether it is `stale`, and `recommended`: the
 fresh pool with the most left, or `null` when none is fresh), and `GET

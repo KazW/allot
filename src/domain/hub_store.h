@@ -9,26 +9,27 @@
 #include <string>
 #include <vector>
 
-// A response one machine recorded, and whose plan it counted against.
+// A response one machine recorded, and whose plan it counted against. Each
+// names its account, so a session that changes account and back is counted
+// right in whatever order its responses arrive.
 struct PushedMessage {
     std::string provider;
     Message message;
+    std::string account;  // empty when the machine didn't know
 };
 
-// What one machine sends the hub in one push: the responses, plan readings
-// and session accounts it recorded since its last acknowledged push.
+// What one machine sends the hub in one push: the responses and plan
+// readings it recorded since its last acknowledged push.
 struct IngestBatch {
     std::string machine;
     std::vector<PushedMessage> messages;
     std::vector<Reading> readings;
-    std::vector<SessionAccount> sessions;
 };
 
 // How much of a push was taken (new or already there) and how much refused.
 struct IngestCount {
     int messages = 0;
     int readings = 0;
-    int sessions = 0;
     int refused = 0;
 };
 
@@ -46,6 +47,9 @@ class HubStore {
     [[nodiscard]] virtual bool ingest(const IngestBatch &batch, std::int64_t at) = 0;
     // The latest reading of every (provider, account, window) that names its account.
     [[nodiscard]] virtual std::vector<Reading> latestReadings() const = 0;
+    // The account each session ran as, from each response where it changed, as
+    // the machines named them; a session's are in time order.
+    [[nodiscard]] virtual std::vector<SessionAccount> sessionAccounts(const std::string &provider) const = 0;
     // Account renames: an account as a machine names it, to its name in the fleet.
     [[nodiscard]] virtual std::map<std::string, std::string> accountAliases() const = 0;
     // How long a pool's newest reading stays fresh enough to route by, in ms;

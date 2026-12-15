@@ -10,11 +10,11 @@
 // The hub's wire format. A push:
 // {"machine": "laptop",
 //  "messages": [{"provider": "p", "id": "msg_1", "ts": 1, "project": "allot",
-//                "session": "s", "model": "m", "family": "f",
+//                "session": "s", "model": "m", "family": "f", "account": "work",
 //                "input": 1, "output": 2, "cw5m": 0, "cw1h": 0, "cr": 3}],
 //  "readings": [{"provider": "p", "ts": 1, "source": "statusline", "window": "weekly",
-//                "percent": 42.5, "resetsAt": 2, "session": "s", "account": "work"}],
-//  "sessions": [{"provider": "p", "session": "s", "account": "work", "since": 1}]}
+//                "percent": 42.5, "resetsAt": 2, "session": "s", "account": "work"}]}
+// A response without an account is one the machine didn't know it for.
 // Times are ms since epoch. A field of the wrong type leaves the item empty
 // there, for the service to refuse.
 

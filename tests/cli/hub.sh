@@ -35,15 +35,14 @@ expect "a made-up key is refused" "$(call -H "Authorization: Bearer alk_nope" "$
 now=$(($(date +%s) * 1000))
 later=$((now + 86400000))
 push="$(jq -nc --argjson now "$now" --argjson later "$later" '{machine: "laptop",
-  messages: [{provider: "p", id: "msg_1", ts: $now, project: "allot", session: "s1", input: 10, output: 20},
+  messages: [{provider: "p", id: "msg_1", ts: $now, project: "allot", session: "s1", account: "main", input: 10, output: 20},
              {provider: "p", id: "", ts: $now, project: "allot"}],
   readings: [{provider: "p", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "main"},
              {provider: "p", ts: $now, source: "statusline", window: "session", percent: 70, resetsAt: $later, account: "main"},
-             {provider: "p", ts: ($now - 1000), source: "statusline", window: "weekly", percent: 90, resetsAt: $later, account: "work"}],
-  sessions: [{provider: "p", session: "s1", account: "main", since: $now}]}')"
+             {provider: "p", ts: ($now - 1000), source: "statusline", window: "weekly", percent: 90, resetsAt: $later, account: "work"}]}')"
 send() { call -H "Authorization: Bearer $key" -H 'Content-Type: application/json' --data "$1" "$url/v1/ingest"; }
 expect "push taken" "$(send "$push")" 200
-expect "counts" "$(jq -c '[.messages, .readings, .sessions, .refused]' "$sandbox/body")" "[1,3,1,1]"
+expect "counts" "$(jq -c '[.messages, .readings, .refused]' "$sandbox/body")" "[1,3,1]"
 expect "a resend is taken again" "$(send "$push")" 200
 expect "a push without a machine is refused" "$(send '{"messages": []}')" 400
 expect "a body that isn't JSON is refused" "$(send 'nope')" 400
@@ -70,12 +69,10 @@ hub fresh default >/dev/null
 
 # --- status: an account's report over every machine ---
 week="$(jq -nc --argjson now "$now" --argjson later "$later" '{machine: "laptop",
-  messages: [{provider: "claude", id: "c1", ts: $now, project: "shop", session: "l1", input: 10, output: 20}],
-  readings: [{provider: "claude", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "main"}],
-  sessions: [{provider: "claude", session: "l1", account: "main", since: $now}]}')"
+  messages: [{provider: "claude", id: "c1", ts: $now, project: "shop", session: "l1", account: "main", input: 10, output: 20}],
+  readings: [{provider: "claude", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "main"}]}')"
 expect "the laptop's push" "$(send "$week")" 200
-vm="$(jq -c '.machine = "vm-1" | .messages[0] += {id: "c2", session: "v1"} | .readings[0] += {percent: 42, account: "personal"}
-  | .sessions[0] += {session: "v1", account: "personal"}' <<<"$week")"
+vm="$(jq -c '.machine = "vm-1" | .messages[0] += {id: "c2", session: "v1", account: "personal"} | .readings[0] += {percent: 42, account: "personal"}' <<<"$week")"
 expect "a machine's push, read in the same millisecond" "$(send "$vm")" 200
 hub alias main personal >/dev/null
 status() { call -H "Authorization: Bearer $key" "$url/v1/status$1"; }
@@ -89,3 +86,12 @@ expect "both machines add up" "$(jq -c '[.account.id, .weekly.percent, (.project
 expect "the machines" "$(jq -c '[.machines[].name]' "$sandbox/body")" '["laptop","vm-1"]'
 hub alias main --clear >/dev/null
 expect "rename removed" "$(hub alias list --json | jq -c .aliases)" "{}"
+
+# --- a session that goes to another account and back counts under each for its own ---
+swap="$(jq -nc --argjson now "$now" '{machine: "laptop", messages: [
+  {id: "x1", ts: ($now - 3000), account: "main", output: 1}, {id: "x2", ts: ($now - 2000), account: "work", output: 2},
+  {id: "x3", ts: ($now - 1000), account: "main", output: 4}] | map(. + {provider: "claude", project: "swap", session: "x"})}')"
+expect "the switching session's push" "$(send "$swap")" 200
+swapped() { status "?provider=claude&account=$1" >/dev/null; jq -c '.projects[] | select(.path == "swap") | .weekly.tokens.output' "$sandbox/body"; }
+expect "before and after the switch" "$(swapped main)" 5
+expect "during the switch" "$(swapped work)" 2

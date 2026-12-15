@@ -2299,24 +2299,22 @@ class AllotTests : public QObject {
         HubService hub(store, clock);
         IngestBatch batch;
         batch.machine = "laptop";
-        batch.messages = {{"p", Message{"msg_1", 10, "allot", {}, {}, {}, {}}},
-                          {"p", Message{"", 10, "allot", {}, {}, {}, {}}}};
+        batch.messages = {{"p", Message{"msg_1", 10, "allot", {}, {}, {}, {}}, "main"},
+                          {"p", Message{"", 10, "allot", {}, {}, {}, {}}, "main"}};
         batch.readings = {poolReading("main", "week", 40, 10), poolReading("main", "week", -5, 10)};
-        batch.sessions = {{"s1", "main", 10, "p"}, {"s1", "", 10, "p"}};
         bool stored = false;
         IngestCount count = hub.ingest(batch, &stored);
         QVERIFY(stored);
         QCOMPARE(count.messages, 1);
         QCOMPARE(count.readings, 1);
-        QCOMPARE(count.sessions, 1);
-        QCOMPARE(count.refused, 3);
+        QCOMPARE(count.refused, 2);
         QCOMPARE(store.batches.size(), std::size_t{1});
         QCOMPARE(store.batches[0].readings.size(), std::size_t{1});
 
         batch.machine.clear();
         count = hub.ingest(batch, &stored);
         QVERIFY(!stored);
-        QCOMPARE(count.refused, 6);
+        QCOMPARE(count.refused, 4);
         batch.machine = "laptop";
         store.failing = true;
         count = hub.ingest(batch, &stored);
@@ -2332,14 +2330,13 @@ class AllotTests : public QObject {
         SqliteHub hub(db);
         IngestBatch batch;
         batch.machine = "vm-1";
-        batch.messages = {{"p", Message{"msg_1", 10, "allot", {}, {}, {}, {}}}};
+        batch.messages = {{"p", Message{"msg_1", 10, "allot", std::string("s1"), {}, {}, {}}, "main"}};
         batch.readings = {poolReading("main", "week", 40, 10), poolReading("main", "week", 50, 20),
                           poolReading("work", "week", 60, 21)};
-        batch.sessions = {{"s1", "main", 10, "p"}};
         QVERIFY(hub.ingest(batch, 100));
         QVERIFY(hub.ingest(batch, 200));
         QCOMPARE(db.messages("p", 0).size(), std::size_t{1});
-        QCOMPARE(db.sessionAccounts("p").size(), std::size_t{1});
+        QCOMPARE(hub.sessionAccounts("p").size(), std::size_t{1});
         QCOMPARE(hub.machines().at("vm-1"), std::int64_t{200});
         std::vector<Reading> latest = hub.latestReadings();
         std::sort(latest.begin(), latest.end(),
@@ -2365,8 +2362,7 @@ class AllotTests : public QObject {
     }
 
     // Two machines that read a window in the same millisecond each keep their
-    // reading, the higher one is the pool's level, and a session ran as its
-    // account from the earliest that any push says.
+    // reading, and the higher one is the pool's level.
     void theHubKeepsEachMachinesReadings() {
         const QTemporaryDir dir;
         SqliteStore db(dir.filePath("hub.db"));
@@ -2374,11 +2370,9 @@ class AllotTests : public QObject {
         IngestBatch laptop;
         laptop.machine = "laptop";
         laptop.readings = {poolReading("main", "week", 40, 10)};
-        laptop.sessions = {{"s1", "main", 50, "p"}};
         IngestBatch vm;
         vm.machine = "vm-1";
         vm.readings = {poolReading("main", "week", 41, 10)};
-        vm.sessions = {{"s1", "main", 20, "p"}};
         QVERIFY(hub.ingest(laptop, 100) && hub.ingest(vm, 100) && hub.ingest(laptop, 200));
         ReadingQuery query;
         query.provider = "p";
@@ -2387,7 +2381,92 @@ class AllotTests : public QObject {
         const std::vector<Pool> pools = poolsOf(hub.latestReadings(), {}, 10, 1000);
         QCOMPARE(pools.size(), std::size_t{1});
         QCOMPARE(pools.front().headroom, 59.0);
-        QCOMPARE(db.sessionAccounts("p").front().since, std::int64_t{20});
+    }
+
+    // A session that goes from one account to another and back is counted
+    // under each for its own responses: within a push, over several, in
+    // whatever order they arrive, and after a resend.
+    void aSessionCanReturnToAnAccount() {
+        const auto answered = [](const char *id, std::int64_t ts, const char *account) {
+            return PushedMessage{"p", Message{id, ts, "allot", std::string("s1"), {}, {}, {}}, account};
+        };
+        const auto spans = [](const SqliteHub &hub) {
+            std::vector<std::pair<std::string, std::int64_t>> found;
+            for (const SessionAccount &s : hub.sessionAccounts("p"))
+                found.emplace_back(s.account, s.since);
+            return found;
+        };
+        const std::vector<std::pair<std::string, std::int64_t>> expected{{"a", 10}, {"b", 30}, {"a", 40}};
+        IngestBatch whole;
+        whole.machine = "laptop";
+        whole.messages = {answered("m1", 10, "a"), answered("m2", 20, "a"), answered("m3", 30, "b"),
+                          answered("m4", 40, "a")};
+
+        const QTemporaryDir dir;
+        SqliteStore one(dir.filePath("one.db"));
+        SqliteHub atOnce(one);
+        QVERIFY(atOnce.ingest(whole, 100));
+        QVERIFY(spans(atOnce) == expected);
+        QVERIFY(atOnce.ingest(whole, 200));
+        QVERIFY(spans(atOnce) == expected);
+
+        // The session's ends arrive first, and its middle later.
+        SqliteStore two(dir.filePath("two.db"));
+        SqliteHub inParts(two);
+        IngestBatch ends = whole;
+        ends.messages = {whole.messages[0], whole.messages[3]};
+        IngestBatch middle = whole;
+        middle.messages = {whole.messages[1], whole.messages[2]};
+        QVERIFY(inParts.ingest(ends, 100) && inParts.ingest(middle, 200) && inParts.ingest(ends, 300));
+        QVERIFY(spans(inParts) == expected);
+
+        // An account that wasn't known is filled in by a resend, which drops
+        // the shares worked out without it; a known one stays.
+        IngestBatch unknown = whole;
+        unknown.messages = {answered("m5", 50, "")};
+        QVERIFY(inParts.ingest(unknown, 400));
+        QVERIFY(inParts.ingest(unknown, 450));
+        QVERIFY(spans(inParts) == expected);
+        const std::int64_t shares = two.shareGeneration("p");
+        unknown.messages = {answered("m5", 50, "b"), answered("m1", 10, "b")};
+        QVERIFY(inParts.ingest(unknown, 500));
+        QCOMPARE(two.shareGeneration("p"), shares + 1);
+        QVERIFY(inParts.ingest(unknown, 600));
+        QCOMPARE(two.shareGeneration("p"), shares + 1);
+        auto filled = expected;
+        filled.emplace_back("b", 50);
+        QVERIFY(spans(inParts) == filled);
+        QCOMPARE(two.messages("p", 0).size(), std::size_t{5});
+    }
+
+    // What a hub took before responses named their account gets the one its
+    // session was known to have by then; a machine's own rows get none.
+    void aHubsOlderResponsesGainTheirAccount() {
+        const QTemporaryDir dir;
+        for (const bool isHub : {true, false}) {
+            const QString path = dir.filePath(isHub ? "hub.db" : "allot.db");
+            {
+                SqliteStore store(path);
+                QSqlQuery q(store.db());
+                for (const char *sql :
+                     {"INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
+                      " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')",
+                      "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
+                      "ALTER TABLE messages DROP COLUMN account", "PRAGMA user_version=11"})
+                    QVERIFY2(q.exec(sql), sql);
+                if (isHub)
+                    QVERIFY(q.exec("INSERT INTO machines VALUES('laptop', 1)"));
+            }
+            SqliteStore store(path);
+            QVERIFY2(store.ok(), qPrintable(store.error()));
+            const std::vector<SessionAccount> spans = SqliteHub(store).sessionAccounts("p");
+            QCOMPARE(spans.size(), isHub ? std::size_t{2} : std::size_t{0});
+            if (isHub) {
+                QCOMPARE(spans[0].account, std::string("a"));
+                QCOMPARE(spans[1].account, std::string("b"));
+                QCOMPARE(spans[1].since, std::int64_t{30});
+            }
+        }
     }
 
     // The table of readings is rebuilt with the rows' numbers as they were, or
@@ -2409,7 +2488,8 @@ class AllotTests : public QObject {
                   " SELECT rowid, provider, ts, source, window, percent, resets_at, session, account FROM readings"
                   " WHERE ts > 1",
                   "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
-                  "CREATE INDEX readings_window_ts ON readings(provider, window, ts)", "PRAGMA user_version=10"})
+                  "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+                  "ALTER TABLE messages DROP COLUMN account", "PRAGMA user_version=10"})
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(store.setPushCursor("p", {0, 2}));
         }
@@ -2440,15 +2520,15 @@ class AllotTests : public QObject {
         used("blog", "vm-2", 300);
         used("other", "work-1", 400);
         used("lost", "unknown", 500);
-        // The laptop calls "main" what the machines of the cluster call "personal".
-        usage.sessions = {{"laptop-1", "main", now - Hour, "fake"},
-                          {"vm-1", "personal", now - Hour, "fake"},
-                          {"vm-2", "personal", now - Hour, "fake"},
-                          {"work-1", "work", now - Hour, "fake"}};
         Reading level = poolReading("main", "fake.week", 60, now - Minute, now + Day);
         level.provider = "fake";
         usage.stored = {level};
         FakeHubStore hub;
+        // The laptop calls "main" what the machines of the cluster call "personal".
+        hub.sessions = {{"laptop-1", "main", now - Hour, "fake"},
+                        {"vm-1", "personal", now - Hour, "fake"},
+                        {"vm-2", "personal", now - Hour, "fake"},
+                        {"work-1", "work", now - Hour, "fake"}};
         hub.latest = {level};
         hub.aliases = {{"main", "personal"}};
         hub.pushed = {{"laptop", now}, {"vm", now - 5}};
@@ -2502,7 +2582,7 @@ class AllotTests : public QObject {
         QCOMPARE(out.find("shop")->total.output, std::int64_t{300});
     }
 
-    // A push goes out in batches, names each session's account and fills in
+    // A push goes out in batches, names each response's account and fills in
     // a reading's, and moves the cursor only when the hub took the batch.
     void pushingCatchesUpAndResumesAfterAFailure() {
         FakeOutbox outbox;
@@ -2511,7 +2591,9 @@ class AllotTests : public QObject {
             outbox.messages.push_back(
                 Message{"msg_" + std::to_string(i), 100 + i, "allot", std::string("s1"), {}, {}, {}});
         outbox.readings = {poolReading("", "week", 40, 105)};
-        const auto accountOf = [](const std::string &session, std::int64_t) { return session == "s1" ? "work" : ""; };
+        const auto accountOf = [](const std::string &session, std::int64_t ts) {
+            return session != "s1" ? "" : ts == 101 ? "main" : "work";
+        };
         PushService push({"p", "laptop", 2, 50}, outbox, hub, accountOf);
 
         hub.down = true;
@@ -2526,9 +2608,10 @@ class AllotTests : public QObject {
         QCOMPARE(report.readings, 1);
         QCOMPARE(report.batches, 3);
         QCOMPARE(hub.sent.front().machine, std::string("laptop"));
-        QCOMPARE(hub.sent.front().sessions.size(), std::size_t{1});
-        QCOMPARE(hub.sent.front().sessions.front().account, std::string("work"));
-        QCOMPARE(hub.sent.front().sessions.front().since, std::int64_t{100});
+        // The session went to another account for one response, and back.
+        QCOMPARE(hub.sent[0].messages[0].account, std::string("work"));
+        QCOMPARE(hub.sent[0].messages[1].account, std::string("main"));
+        QCOMPARE(hub.sent[1].messages[0].account, std::string("work"));
         QCOMPARE(hub.sent.front().readings.front().account, std::string(""));  // no session: unknown
         QCOMPARE(outbox.cursor.messages, std::int64_t{5});
         QCOMPARE(push.push().batches, 0);
@@ -5486,7 +5569,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 11);
+        QCOMPARE(q.value(0).toInt(), 12);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -5516,6 +5599,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("PRAGMA user_version=3"));
         }
         SqliteStore store(path);
@@ -5541,7 +5625,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 11);
+        QCOMPARE(q.value(0).toInt(), 12);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -5569,6 +5653,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("PRAGMA user_version=4"));
         }
         SqliteStore store(path);
@@ -5594,7 +5679,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 11);
+        QCOMPARE(q.value(0).toInt(), 12);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -5622,6 +5707,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("PRAGMA user_version=5"));
         }
         SqliteStore store(path);
@@ -5647,7 +5733,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 11);
+        QCOMPARE(q.value(0).toInt(), 12);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

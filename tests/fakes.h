@@ -524,6 +524,7 @@ class FakeHubStore : public HubStore {
     std::vector<IngestBatch> batches;
     std::vector<Reading> latest;
     std::map<std::string, std::string> aliases;
+    std::vector<SessionAccount> sessions;
 
     [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t /*at*/) override {
         if (failing)
@@ -532,6 +533,12 @@ class FakeHubStore : public HubStore {
         return true;
     }
     [[nodiscard]] std::vector<Reading> latestReadings() const override { return latest; }
+    [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
+        std::vector<SessionAccount> found;
+        std::copy_if(sessions.begin(), sessions.end(), std::back_inserter(found),
+                     [&provider](const SessionAccount &s) { return s.provider == provider; });
+        return found;
+    }
     [[nodiscard]] std::map<std::string, std::string> accountAliases() const override { return aliases; }
     [[nodiscard]] std::int64_t freshFor() const override { return fresh; }
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override { return pushed; }
