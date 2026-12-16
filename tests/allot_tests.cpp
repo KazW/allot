@@ -9,11 +9,13 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
 #include <QProcess>
+#include <QSemaphore>
 #include <QSslCertificate>
 #include <QSslSocket>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
+#include <QThread>
 #include <unistd.h>
 #include <cstdint>
 #include <cstdlib>
@@ -2841,6 +2843,43 @@ class AllotTests : public QObject {
         for (const Message &m : stored)
             projects.push_back(m.project);
         QVERIFY((projects == std::vector<std::string>{"y", "x", "x"}));
+    }
+
+    // Two processes that open an older database at once upgrade it once: the
+    // one that read the old version and then waited for the other's lock
+    // finds the upgrade done, and doesn't take its steps again.
+    void anUpgradeAnotherProcessFinishedIsntTakenAgain() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("v12.db");
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("PRAGMA user_version=12"));
+        }
+        // The other process holds the lock, upgraded, until a moment after
+        // this one has read the version: it waits for the lock to commit.
+        QSemaphore locked;
+        bool upgraded = false;
+        auto other = QtConcurrent::run([&path, &locked, &upgraded] {
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "other-process");
+                db.setDatabaseName(path);
+                const bool open = db.open();
+                QSqlQuery q(db);
+                upgraded = open && q.exec("BEGIN IMMEDIATE") && q.exec("ALTER TABLE messages ADD COLUMN machine TEXT")
+                           && q.exec("PRAGMA user_version=13");
+                locked.release();
+                QThread::msleep(500);
+                upgraded = q.exec(upgraded ? "COMMIT" : "ROLLBACK") && upgraded;
+            }
+            QSqlDatabase::removeDatabase("other-process");
+        });
+        locked.acquire();
+        const SqliteStore store(path);
+        other.waitForFinished();
+        QVERIFY(upgraded);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
     }
 
     // The table of readings is rebuilt with the rows' numbers as they were, or

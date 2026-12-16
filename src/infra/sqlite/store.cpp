@@ -283,24 +283,26 @@ bool SqliteStore::migrate() {
         return false;
     if (version >= 13)
         return true;
-    return upgrade(q, version);
+    return upgrade(q);
 }
 
-bool SqliteStore::upgrade(QSqlQuery &q, int version) {
-    if (version < 1 && !execAll(q, kSchema, &m_error))
-        return false;
-    if (version < 2 && !execAll(q, kAccounts, &m_error))
-        return false;
+bool SqliteStore::upgrade(QSqlQuery &q) {
     if (!q.exec("BEGIN IMMEDIATE")) {
         m_error = q.lastError().text();
         return false;
     }
-    const bool done =
-        (version >= 3 || execAll(q, kProviders, &m_error)) && (version >= 11 || execAll(q, kDerivedDropped, &m_error))
-        && (version >= 7 || execAll(q, kSeats, &m_error)) && (version >= 8 || execAll(q, kProjectKeys, &m_error))
-        && (version >= 9 || execAll(q, kSettings, &m_error)) && (version >= 10 || execAll(q, kHub, &m_error))
-        && (version >= 11 || execAll(q, kReadingMachines, &m_error))
-        && (version >= 12 || execAll(q, kMessageAccounts, &m_error)) && execAll(q, kMessageMachines, &m_error);
+    // Another process that opened the same older database at the same time
+    // may have upgraded it while this one waited for the lock: the version is
+    // read again under the lock, and only the steps still missing are taken.
+    run(q, "PRAGMA user_version");
+    const int version = q.next() ? q.value(0).toInt() : 0;
+    // A step brings a database older than `to` up to it.
+    const auto step = [this, &q, version](int to, const auto &statements) {
+        return version >= to || execAll(q, statements, &m_error);
+    };
+    const bool done = step(1, kSchema) && step(2, kAccounts) && step(3, kProviders) && step(11, kDerivedDropped)
+                      && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
+                      && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines);
     if (!done) {
         run(q, "ROLLBACK");
         return false;

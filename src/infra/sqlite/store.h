@@ -101,7 +101,7 @@ class SqliteStore : public UsageStore,
 
   private:
     bool migrate();
-    bool upgrade(QSqlQuery &q, int version);
+    bool upgrade(QSqlQuery &q);
     [[nodiscard]] QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
     // Has every provider's messages under a path pushed (again): see PushCursor. The caller holds the transaction.
