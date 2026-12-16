@@ -3061,6 +3061,17 @@ class AllotTests : public QObject {
         QVERIFY(!HubPolicy().allows("alice", HubAction::Read));
     }
 
+    // An action that isn't one, asked for or held by a rule, is the program's
+    // own mistake: no policy read from a file can hold one.
+    void aPolicyKnowsOnlyItsActions() {
+        const auto unknown = static_cast<HubAction>(255);
+        expectAbort(runForDeath([&] { static_cast<void>(HubPolicy().allows("alice", unknown)); }), "known(action)");
+        HubPolicy policy;
+        policy.rules = {{{"alice"}, {HubAction::Read, unknown}}};
+        expectAbort(runForDeath([&] { static_cast<void>(policy.allows("alice", HubAction::Read)); }),
+                    "rule.actions.end(), known");
+    }
+
     void refusesAPolicyWithAMistake() {
         const QList<std::pair<QByteArray, QString>> wrong{
             {"", "line 1"},
