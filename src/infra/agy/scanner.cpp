@@ -100,7 +100,7 @@ enum class Line : std::uint8_t { Complete, Oversize, Partial, End };
 // The next line without its newline, and how many bytes it takes in the file.
 // At most MaxLine of it is kept: a longer one is read through to its newline
 // and dropped. One that has no newline yet (still being written) is Partial.
-Line nextLine(std::istream &file, std::string &line, std::int64_t &length) {
+Line nextLine(const std::istream &file, std::string &line, std::int64_t &length) {
     using Traits = std::istream::traits_type;
     std::streambuf &bytes = *file.rdbuf();
     line.clear();
@@ -336,7 +336,8 @@ ScanResult AgyScanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const
     std::vector<Pending> pending;
     std::int64_t total = 0;
     ScanResult result;
-    for (const std::string &directory : Plain::list(m_root).directories) {
+    const Plain::Listing conversations = Plain::list(m_root);
+    for (const std::string &directory : conversations.directories) {
         const std::string path = directory + TranscriptTail;
         if (!Plain::isFile(path))
             continue;

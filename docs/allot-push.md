@@ -1,0 +1,45 @@
+# allot-push
+
+`allot-push` sends an agent's usage to an [allot hub](../README.md#a-fleet-hub)
+from a machine without a desktop, such as a container or a VM. It reads the
+agent's own transcripts, sends what is new, and exits. It needs no Qt and no
+database: only libcurl and a folder that lasts.
+
+Run it after each of the agent's turns, and once more before the machine goes
+away. It finishes within 12 seconds. `mise run build` makes
+`build/push/allot-push`.
+
+## Set it up
+
+Everything comes from its environment. No variable holds a secret: keys and
+certificates are files, named by their paths.
+
+| Variable | Meaning |
+|---|---|
+| `ALLOT_HUB_URL` | The hub, an `https://` address. Required |
+| `ALLOT_CLIENT_CERT`, `ALLOT_CLIENT_KEY` | A client certificate and its key (PEM). Default: `ADJUTANT_TLS_CERT`, `ADJUTANT_TLS_KEY` |
+| `ALLOT_CA_CERT` | What to trust instead of the system's authorities. Default: `ADJUTANT_TLS_CA` |
+| `ALLOT_TOKEN_FILE` | A file holding an `alk_` key, used instead of a certificate |
+| `CLAUDE_CONFIG_DIR` | Claude Code's folder |
+| `ADJUTANT_GEMINI_DIR` | Antigravity's folder |
+| `ALLOT_ACCOUNT` | The account the agent is signed in to. Without it the hub stores the usage but can't count it towards a plan |
+| `ALLOT_PROJECT` | The project. Default: the name of the `origin` remote, then of the folder, of `ADJUTANT_WORKSPACE` (or the current folder) |
+| `ALLOT_MACHINE` | This machine's name. Default: `ADJUTANT_AGENT_NAME` |
+| `ALLOT_STATE_DIR` | Where it keeps how far it got. Default: `allot` in `ADJUTANT_STATE_DIR` |
+
+At least one of the two agent folders must be set. Both count towards the same
+`ALLOT_ACCOUNT`, so set only the one the agent uses.
+
+## What it sends
+
+Each response's id, time, model, token counts and session, with the account,
+project and machine names above. Never a path, a prompt or an answer. It doesn't
+send the plan's percentages; those come from a machine running allot itself.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The hub has everything |
+| 1 | Something wasn't sent; the next run sends it. The reason is on stderr |
+| 2 | It isn't set up; stderr says what is missing |

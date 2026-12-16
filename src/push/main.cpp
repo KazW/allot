@@ -1,0 +1,82 @@
+// allot-push: sends the usage of the agent on this machine to an allot hub and
+// exits. For machines without a desktop: it needs neither Qt nor a database.
+// push/config.h lists the environment it reads.
+
+#include "app/relayservice.h"
+#include "infra/curl/hubclient.h"
+#include "infra/plain/pushstate.h"
+#include "push/config.h"
+#include "runtime.push.h"
+#include "version.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <curl/curl.h>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace {
+// Whoever runs it after a turn stops it at 15 seconds; done by itself before that.
+constexpr std::chrono::seconds MostTime{12};
+
+// Exit codes.
+constexpr int Sent = 0;
+constexpr int NotSent = 1;
+constexpr int NotSetUp = 2;
+
+std::string variable(const std::string &name) {
+    const char *value = secure_getenv(name.c_str());
+    return value ? value : "";
+}
+
+int push(const PushConfig &config, const std::vector<PushSource> &sources) {
+    const auto deadline = std::chrono::steady_clock::now() + MostTime;
+    if (!Plain::makePrivateFolder(config.stateFolder)) {
+        std::cerr << "allot-push: can't write to " << config.stateFolder << '\n';
+        return NotSent;
+    }
+    const Plain::FileLock lock(config.stateFolder + "/push.lock", MostTime / 2);
+    if (!lock.held()) {
+        std::cerr << "allot-push: another push is still running\n";
+        return NotSent;
+    }
+    Plain::CursorFiles cursors(config.stateFolder);
+    CurlHubClient hub(config.hub, deadline);
+    int result = Sent;
+    for (const PushSource &source : sources) {
+        RelayService relay({source.provider, config.machine, config.account, config.project}, *source.usage, cursors,
+                           hub);
+        const RelayService::Report report = relay.relay();
+        std::cout << source.provider << ": " << report.messages << " sent\n";
+        if (!report.error.empty()) {
+            std::cerr << "allot-push: " << source.provider << ": " << report.error << '\n';
+            result = NotSent;
+        }
+    }
+    return result;
+}
+}  // namespace
+
+int main(int argc, char **argv) {
+    const std::vector<std::string> args(std::next(argv), std::next(argv, argc));
+    if (args.size() == 1 && args.front() == "--version") {
+        std::cout << "allot-push " << ALLOT_VERSION << '\n';
+        return Sent;
+    }
+    if (!args.empty()) {
+        std::cerr << "usage: allot-push [--version]\nIt is set up through its environment: see docs/allot-push.md\n";
+        return NotSetUp;
+    }
+    const PushConfig config = pushConfig(variable);
+    const std::vector<PushSource> sources = pushSources(variable);
+    if (!config.error.empty() || sources.empty()) {
+        std::cerr << "allot-push: " << (config.error.empty() ? NoPushSources : config.error) << '\n';
+        return NotSetUp;
+    }
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    const int result = push(config, sources);
+    curl_global_cleanup();
+    return result;
+}

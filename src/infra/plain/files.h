@@ -20,6 +20,9 @@ bool isFile(const std::string &path);
 // 0 when it can't be read.
 std::int64_t fileSize(const std::string &path);
 
+// A small file's contents; empty when it can't be read or is larger than 64 MiB.
+std::string readFile(const std::string &path);
+
 // What a directory holds. Hidden entries and, as directories, symbolic links
 // are left out; one that can't be read is empty.
 struct Listing {

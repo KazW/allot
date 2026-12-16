@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <ios>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -39,6 +41,18 @@ std::int64_t fileSize(const std::string &path) {
     std::error_code error;
     const std::uintmax_t size = fs::file_size(path, error);
     return error ? 0 : static_cast<std::int64_t>(size);
+}
+
+std::string readFile(const std::string &path) {
+    constexpr std::int64_t Most = std::int64_t{64} * 1024 * 1024;
+    const std::int64_t size = fileSize(path);
+    std::ifstream file(path, std::ios::binary);
+    if (size > Most || !file.is_open())
+        return {};
+    std::string text(static_cast<std::size_t>(size), '\0');
+    file.read(text.data(), size);
+    text.resize(static_cast<std::size_t>(file.gcount()));
+    return text;
 }
 
 Listing list(const std::string &directory) {

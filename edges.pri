@@ -28,6 +28,7 @@ HEADERS += \
     $$PWD/src/infra/agy/scanner.h \
     $$PWD/src/infra/agy/workspaces.h \
     $$PWD/src/infra/plain/files.h \
+    $$PWD/src/infra/plain/hubwire.h \
     $$PWD/src/infra/plain/isotime.h \
     $$PWD/src/infra/plain/json.h \
     $$PWD/src/infra/plain/text.h \
@@ -81,6 +82,7 @@ SOURCES += \
     $$PWD/src/infra/agy/paths.cpp \
     $$PWD/src/infra/agy/models.cpp \
     $$PWD/src/infra/plain/files.cpp \
+    $$PWD/src/infra/plain/hubwire.cpp \
     $$PWD/src/infra/plain/isotime.cpp \
     $$PWD/src/infra/plain/json.cpp \
     $$PWD/src/infra/agy/projects.cpp \

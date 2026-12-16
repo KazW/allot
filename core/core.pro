@@ -54,6 +54,8 @@ HEADERS += \
     $$PWD/../src/app/hubservice.h \
     $$PWD/../src/app/fleetreports.h \
     $$PWD/../src/app/pushservice.h \
+    $$PWD/../src/app/relayservice.h \
+    $$PWD/../src/domain/cursor_store.h \
     $$PWD/../src/domain/push_outbox.h \
     $$PWD/../src/app/budgetrules.h \
     $$PWD/../src/app/budgethistory.h \
@@ -95,6 +97,7 @@ SOURCES += \
     $$PWD/../src/app/hubservice.cpp \
     $$PWD/../src/app/fleetreports.cpp \
     $$PWD/../src/app/pushservice.cpp \
+    $$PWD/../src/app/relayservice.cpp \
     $$PWD/../src/app/budgetrules.cpp \
     $$PWD/../src/app/budgethistory.cpp \
     $$PWD/../src/app/sessionservice.cpp \

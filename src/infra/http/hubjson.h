@@ -16,11 +16,10 @@
 //                "percent": 42.5, "resetsAt": 2, "session": "s", "account": "work"}]}
 // A response without an account is one the machine didn't know it for.
 // Times are ms since epoch. A field of the wrong type leaves the item empty
-// there, for the service to refuse.
+// there, for the service to refuse. What sends one is infra/plain/hubwire.h.
 
 // The push in `json`; false, with the reason, when it isn't one at all.
 [[nodiscard]] bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error);
-[[nodiscard]] QJsonObject batchJson(const IngestBatch &batch);
 
 [[nodiscard]] QJsonObject countJson(IngestCount count);
 // {"at": ms, "freshForSeconds": N, "recommended": "p-work" or null (no pool

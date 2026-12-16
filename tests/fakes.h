@@ -12,6 +12,7 @@
 #include "domain/provider.h"
 #include "domain/budget_store.h"
 #include "domain/clock.h"
+#include "domain/cursor_store.h"
 #include "domain/fit_cache.h"
 #include "domain/notification_log.h"
 #include "domain/notifier.h"
@@ -571,6 +572,22 @@ class FakeOutbox : public PushOutbox {
             return false;
         cursor = next;
         return true;
+    }
+};
+
+// Remembers cursors; `broken` makes it refuse to.
+class FakeCursorStore : public CursorStore {
+  public:
+    bool broken = false;
+    std::map<std::string, UsageCursor> cursors;
+    [[nodiscard]] UsageCursor cursor(const std::string &provider) const override {
+        const auto found = cursors.find(provider);
+        return found == cursors.end() ? UsageCursor() : found->second;
+    }
+    [[nodiscard]] bool setCursor(const std::string &provider, const UsageCursor &cursor) override {
+        if (!broken)
+            cursors.insert_or_assign(provider, cursor);
+        return !broken;
     }
 };
 

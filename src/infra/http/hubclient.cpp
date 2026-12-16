@@ -1,7 +1,7 @@
 #include "infra/http/hubclient.h"
 
-#include "infra/http/hubjson.h"
 #include "infra/paths.h"
+#include "infra/plain/hubwire.h"
 #include "qtstd.h"
 
 #include <QDir>
@@ -18,6 +18,7 @@
 #include <QSslConfiguration>
 #include <QTimer>
 #include <QUrl>
+#include <string>
 
 std::optional<HubConnection> loadHubConnection(QString *error) {
     const QString path = Paths::hubConnection();
@@ -73,21 +74,17 @@ Outcome HttpHubClient::send(const IngestBatch &batch) {
         request.setSslConfiguration(tls);
     }
     QNetworkAccessManager network;
-    QNetworkReply *reply = network.post(request, QJsonDocument(batchJson(batch)).toJson(QJsonDocument::Compact));
+    QNetworkReply *reply = network.post(request, QByteArray::fromStdString(Plain::pushText(batch)));
     QEventLoop wait;
     QObject::connect(reply, &QNetworkReply::finished, &wait, &QEventLoop::quit);
     wait.exec();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QJsonObject answer = QJsonDocument::fromJson(reply->readAll()).object();
+    const std::string answer = reply->readAll().toStdString();
     const QString networkError = reply->errorString();
     const bool failedToConnect = reply->error() != QNetworkReply::NoError && status == 0;
     reply->deleteLater();
     if (failedToConnect)
         return Outcome::failure(
             toStd(QStringLiteral("Can't reach the hub at %1: %2").arg(m_connection.url, networkError)));
-    if (status != 200 || !answer.value("ok").toBool())
-        return Outcome::failure(toStd(QStringLiteral("The hub refused the push (HTTP %1): %2")
-                                          .arg(status)
-                                          .arg(answer.value("error").toString(networkError))));
-    return {};
+    return Plain::pushOutcome(status, answer);
 }

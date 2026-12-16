@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 namespace AgyModels {
 // The model family a response is priced and counted as, from the model id the
@@ -12,5 +13,5 @@ namespace AgyModels {
 //   other-<id>         for anything else, which no window counts.
 std::string family(const std::string &model);
 // Which quota group a family counts against: "gemini", "3p", or empty.
-std::string group(const std::string &name);
+std::string_view group(std::string_view name);
 }

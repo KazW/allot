@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -60,9 +61,15 @@ void appendUtf8(std::string &out, std::uint32_t point) {
 bool hexUnit(std::string_view text, std::size_t at, std::uint32_t &unit) {
     if (at > text.size() || text.size() - at < 4)
         return false;
-    const char *begin = text.data() + at;
-    const auto [end, error] = std::from_chars(begin, begin + 4, unit, 16);
-    return error == std::errc() && end == begin + 4;
+    static constexpr std::string_view Digits = "0123456789abcdefABCDEF";
+    unit = 0;
+    for (const char c : text.substr(at, 4)) {
+        const std::size_t digit = Digits.find(c);
+        if (digit == std::string_view::npos)
+            return false;
+        unit = (unit << 4U) | static_cast<std::uint32_t>(digit < 16 ? digit : digit - 6);
+    }
+    return true;
 }
 
 // The character of a \uXXXX escape whose digits start at `at`, which moves past
@@ -235,7 +242,7 @@ class JsonParser {
         if (m_text.substr(m_at, expected.size()) != expected)
             return false;
         m_at += expected.size();
-        add(type);
+        add(type).number = expected == "true" ? 1 : 0;
         return true;
     }
 
@@ -260,9 +267,11 @@ class JsonParser {
                 return false;
         }
         double parsed = 0;
-        const auto [end, error] = std::from_chars(m_text.data() + from, m_text.data() + m_at, parsed);
+        const std::string written(m_text.substr(from, m_at - from));
+        const char *last = std::next(written.data(), static_cast<std::ptrdiff_t>(written.size()));
+        const auto [end, error] = std::from_chars(written.data(), last, parsed);
         // Out of range covers a number too small to hold as well; neither is a count or a time.
-        if (end != m_text.data() + m_at || (error != std::errc() && error != std::errc::result_out_of_range))
+        if (end != last || (error != std::errc() && error != std::errc::result_out_of_range))
             return false;
         add(Json::Type::Number).number = error == std::errc() ? parsed : 0;
         return true;
@@ -318,9 +327,14 @@ Json::Json(std::string_view text) : m_text(text) {
         m_nodes.clear();
 }
 
-bool JsonValue::isString() const { return m_json && m_json->m_nodes[m_index].type == Json::Type::String; }
+bool JsonValue::isString() const { return m_json != nullptr && m_json->m_nodes[m_index].type == Json::Type::String; }
 
-bool JsonValue::isNumber() const { return m_json && m_json->m_nodes[m_index].type == Json::Type::Number; }
+bool JsonValue::isNumber() const { return m_json != nullptr && m_json->m_nodes[m_index].type == Json::Type::Number; }
+
+bool JsonValue::isTrue() const {
+    return m_json != nullptr && m_json->m_nodes[m_index].type == Json::Type::Bool
+           && m_json->m_nodes[m_index].number > 0;
+}
 
 std::string JsonValue::text() const {
     return isString() ? unescape(m_json->raw(m_json->m_nodes[m_index].string)) : std::string();
@@ -336,7 +350,7 @@ std::int64_t JsonValue::integer() const {
 
 JsonValue JsonValue::operator[](std::string_view key) const {
     JsonValue found;
-    if (!m_json || m_json->m_nodes[m_index].type != Json::Type::Object)
+    if (m_json == nullptr || m_json->m_nodes[m_index].type != Json::Type::Object)
         return found;
     for (JsonValue member = first(); member.exists(); member = member.next()) {
         const std::string_view raw = m_json->raw(m_json->m_nodes[member.m_index].key);
@@ -348,12 +362,29 @@ JsonValue JsonValue::operator[](std::string_view key) const {
 }
 
 JsonValue JsonValue::first() const {
-    const std::uint32_t index = m_json ? m_json->m_nodes[m_index].first : 0;
+    const std::uint32_t index = m_json != nullptr ? m_json->m_nodes[m_index].first : 0;
     return index == 0 ? JsonValue() : JsonValue(m_json, index);
 }
 
 JsonValue JsonValue::next() const {
-    const std::uint32_t index = m_json ? m_json->m_nodes[m_index].next : 0;
+    const std::uint32_t index = m_json != nullptr ? m_json->m_nodes[m_index].next : 0;
     return index == 0 ? JsonValue() : JsonValue(m_json, index);
+}
+
+std::string jsonString(std::string_view text) {
+    static constexpr std::string_view Hex = "0123456789abcdef";
+    std::string out = "\"";
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += {'\\', c};
+        } else if (byte < 0x20) {
+            out += "\\u00";
+            out += {Hex[byte >> 4U], Hex[byte & 0xFU]};
+        } else {
+            out += c;
+        }
+    }
+    return out + '"';
 }
 }

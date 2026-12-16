@@ -59,7 +59,13 @@
 #include "infra/claude/scanner.h"
 #include "infra/plain/files.h"
 #include "infra/plain/isotime.h"
+#include "infra/plain/gitorigin.h"
+#include "infra/plain/hubwire.h"
 #include "infra/plain/json.h"
+#include "infra/plain/pushstate.h"
+#include "app/relayservice.h"
+#include "push/config.h"
+#include "runtime.push.h"
 #include "infra/claude/setup.h"
 #include "infra/config/budgetfile.h"
 #include "infra/omarchy/theme.h"
@@ -482,7 +488,7 @@ class AllotTests : public QObject {
     void plainJsonReadsWhatQtReads() {
         const QByteArrayList accepted{
             R"({"v":"plain"})",
-            "{\"v\":\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\"}",
+            "\n{\"v\":\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\"}",
             R"({"v":"\u00e9\ud83d\ude00 é😀"})",
             R"({"v":12})",
             R"({"v":-0.5e+3})",
@@ -525,7 +531,7 @@ class AllotTests : public QObject {
                                      "[-]",
                                      "[nul]",
                                      "[\"open]",
-                                     "[\"\\u12g4\"]",
+                                     R"(["\u12g4"])",
                                      "[\"\\u12",
                                      "[\"\xff\"]",
                                      "[\"\xed\xa0\x80\"]"};
@@ -2725,6 +2731,176 @@ class AllotTests : public QObject {
         QCOMPARE(out.find("shop")->total.output, std::int64_t{300});
     }
 
+    // A machine without a database: what the scan finds goes straight to the
+    // hub, under its one account and project, and the cursor follows the hub.
+    void relayingSendsRecordsAndResumes() {
+        const QTemporaryDir dir;
+        const std::string projects = toStd(dir.filePath("projects"));
+        const QString file = dir.filePath("projects/-work-app/s1.jsonl");
+        write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
+                        + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50)
+                        + assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7));
+        Scanner scanner(projects);
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService relay({"p", "agent-1", "work", "shop", 2}, scanner, cursors, hub);
+
+        hub.down = true;
+        QCOMPARE(relay.relay().error, std::string("down"));
+        QVERIFY(cursors.cursors.empty());
+
+        hub.down = false;
+        const RelayService::Report report = relay.relay();
+        QCOMPARE(report.error, std::string());
+        QCOMPARE(report.messages, 3);
+        QCOMPARE(hub.sent.size(), std::size_t{2});  // two to a batch
+        for (const IngestBatch &batch : hub.sent) {
+            QCOMPARE(batch.machine, std::string("agent-1"));
+            for (const PushedMessage &pushed : batch.messages) {
+                QCOMPARE(pushed.provider, std::string("p"));
+                QCOMPARE(pushed.account, std::string("work"));
+                QCOMPARE(pushed.message.project, std::string("shop"));
+            }
+        }
+        QCOMPARE(cursors.cursors.at("p").projects.at("-work-app"), std::string("/work/app"));
+
+        // Only what was added goes next time.
+        hub.sent.clear();
+        QCOMPARE(relay.relay().messages, 0);
+        QVERIFY(hub.sent.empty());
+        write(file, assistantLine("msg_d", "2026-11-27T10:03:00.000Z", 1), true);
+        QCOMPARE(relay.relay().messages, 1);
+        QCOMPARE(hub.sent.front().messages.front().message.id, std::string("msg_d"));
+
+        // A cursor that can't be kept is an error, and the same is sent again.
+        write(file, assistantLine("msg_e", "2026-11-27T10:04:00.000Z", 1), true);
+        cursors.broken = true;
+        QVERIFY(!relay.relay().error.empty());
+        cursors.broken = false;
+        QCOMPARE(relay.relay().messages, 1);
+    }
+
+    // What pushes write, the hub reads back as it was.
+    void theHubReadsWhatPushesWrite() {
+        IngestBatch batch;
+        batch.machine = "agent \"1\"\n\\ é";
+        Message full{"msg_1", 1790000000123, "shop", std::string("s1"), std::string("m"), std::string("f"), {}};
+        full.tokens.input = 1;
+        full.tokens.output = std::int64_t{1099511627776};
+        full.tokens.cacheWrite5m = 3;
+        full.tokens.cacheWrite1h = 4;
+        full.tokens.cacheRead = 5;
+        batch.messages = {{"p", full, "work"}, {"p", Message{"msg_2", 1, "shop", {}, {}, {}, {}}, ""}};
+        Reading reading = poolReading("work", "week", 42.1, 105);
+        reading.provider = "p";
+        batch.readings = {reading};
+        QJsonParseError error{};
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(batch)), &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        IngestBatch read;
+        QString problem;
+        QVERIFY(readBatch(doc.object(), &read, &problem));
+        QCOMPARE(read.machine, batch.machine);
+        QCOMPARE(read.messages.size(), std::size_t{2});
+        const Message &back = read.messages[0].message;
+        QCOMPARE(back.id, full.id);
+        QCOMPARE(back.ts, full.ts);
+        QCOMPARE(back.session, full.session);
+        QCOMPARE(back.model, full.model);
+        QCOMPARE(back.family, full.family);
+        QCOMPARE(back.tokens.output, full.tokens.output);
+        QCOMPARE(back.tokens.total(), full.tokens.total());
+        QCOMPARE(read.messages[0].account, std::string("work"));
+        QVERIFY(!read.messages[1].message.session.has_value());
+        QCOMPARE(read.readings.at(0).percent, 42.1);
+        QCOMPARE(read.readings.at(0).window, reading.window);
+        QCOMPARE(read.readings.at(0).resetsAt, reading.resetsAt);
+
+        QVERIFY(Plain::pushOutcome(200, R"({"ok":true,"messages":2})").ok());
+        QVERIFY(!Plain::pushOutcome(200, "<html>").ok());
+        QVERIFY(!Plain::pushOutcome(200, R"({"ok":false})").ok());
+        QCOMPARE(Plain::pushOutcome(401, R"({"ok":false,"error":"no key"})").error,
+                 std::string("The hub refused the push (HTTP 401): no key"));
+    }
+
+    void pushStateSurvivesAndIsHeldByOne() {
+        const QTemporaryDir dir;
+        const std::string folder = toStd(dir.filePath("state/allot"));
+        QVERIFY(Plain::makePrivateFolder(folder));
+        QCOMPARE(QFileInfo(toQt(folder)).permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        Plain::CursorFiles files(folder);
+        QVERIFY(files.cursor("p").positions.empty());
+        UsageCursor cursor;
+        cursor.positions = {{"/a \"b\"/é.jsonl", 12},
+                            {"/a/b#tail", std::int64_t{9223372036854775807}},
+                            {"/c#tail", std::int64_t{4611686018427387905}}};
+        cursor.projects = {{"-work-app", "/work/app"}};
+        QVERIFY(files.setCursor("p", cursor));
+        QCOMPARE(files.cursor("p").positions.at("/a \"b\"/é.jsonl"), std::int64_t{12});
+        // Checksums: a double would round them.
+        QCOMPARE(files.cursor("p").positions, cursor.positions);
+        QCOMPARE(files.cursor("p").projects, cursor.projects);
+        QVERIFY(files.cursor("other").positions.empty());
+        QVERIFY(!Plain::CursorFiles(toStd(dir.filePath("none"))).setCursor("p", cursor));
+
+        const std::string lock = folder + "/push.lock";
+        {
+            const Plain::FileLock first(lock, std::chrono::milliseconds{0});
+            QVERIFY(first.held());
+            QVERIFY(!Plain::FileLock(lock, std::chrono::milliseconds{60}).held());
+        }
+        QVERIFY(Plain::FileLock(lock, std::chrono::milliseconds{0}).held());
+    }
+
+    void allotPushIsSetUpByItsEnvironment() {
+        const QTemporaryDir dir;
+        std::map<std::string, std::string> set;
+        const Environment env = [&set](const std::string &name) {
+            const auto found = set.find(name);
+            return found == set.end() ? std::string() : found->second;
+        };
+        QVERIFY(pushConfig(env).error.find("ALLOT_HUB_URL") != std::string::npos);
+        set["ALLOT_HUB_URL"] = "http://allot.example/";
+        QVERIFY(pushConfig(env).error.find("https://") != std::string::npos);
+        set["ALLOT_HUB_URL"] = "https://allot.example/";
+        QVERIFY(pushConfig(env).error.find("ALLOT_CLIENT_CERT") != std::string::npos);
+        set["ADJUTANT_TLS_CERT"] = "/tls/cert";
+        set["ADJUTANT_TLS_KEY"] = "/tls/key";
+        set["ADJUTANT_TLS_CA"] = "/tls/ca";
+        QVERIFY(pushConfig(env).error.find("ALLOT_MACHINE") != std::string::npos);
+        set["ADJUTANT_AGENT_NAME"] = "agent-1";
+        set["ADJUTANT_WORKSPACE"] = toStd(dir.filePath("workspace"));
+        QVERIFY(pushConfig(env).error.find("ALLOT_STATE_DIR") != std::string::npos);
+        set["ADJUTANT_STATE_DIR"] = "/state";
+        PushConfig config = pushConfig(env);
+        QCOMPARE(config.error, std::string());
+        QCOMPARE(config.hub.url, std::string("https://allot.example"));
+        QCOMPARE(config.hub.certFile, std::string("/tls/cert"));
+        QCOMPARE(config.hub.caFile, std::string("/tls/ca"));
+        QCOMPARE(config.machine, std::string("agent-1"));
+        QCOMPARE(config.stateFolder, std::string("/state/allot"));
+        // The project: the folder, its origin, or what it is told.
+        QCOMPARE(config.project, std::string("workspace"));
+        write(dir.filePath("workspace/.git/config"),
+              "[core]\n\turl = no\n[remote \"fork\"]\n\turl = https://h/x/fork.git\n"
+              "[remote \"origin\"]\n\tfetch = +refs\n\tURL = https://h/me/shop.git\n[branch \"b\"]\n\turl = no\n");
+        QCOMPARE(pushConfig(env).project, std::string("shop"));
+        set["ALLOT_PROJECT"] = "told";
+        // A key is used alone.
+        set["ALLOT_TOKEN_FILE"] = "/run/key";
+        config = pushConfig(env);
+        QCOMPARE(config.project, std::string("told"));
+        QCOMPARE(config.hub.tokenFile, std::string("/run/key"));
+        QVERIFY(config.hub.certFile.empty());
+        for (const char *url : {"git@h:me/shop.git", "https://h/me/shop", "ssh://h/shop.git/", "shop"})
+            QCOMPARE(toQt(Plain::nameInUrl(url)), GitWorkspace::nameInUrl(url));
+
+        QVERIFY(pushSources(env).empty());
+        set["CLAUDE_CONFIG_DIR"] = "/state/claude";
+        set["ADJUTANT_GEMINI_DIR"] = "/state/gemini";
+        QCOMPARE(pushSources(env).size(), std::size_t{2});
+    }
+
     // A push goes out in batches, names each response's account and fills in
     // a reading's, and moves the cursor only when the hub took the batch.
     void pushingCatchesUpAndResumesAfterAFailure() {
@@ -3181,8 +3357,8 @@ class AllotTests : public QObject {
         QCOMPARE(family("gpt-5-4-high"), QString("3p-gpt"));
         QCOMPARE(family("Gemini-4-Neon-High"), QString("gemini-neon"));
         QCOMPARE(family("mystery-1"), QString("other-mystery-1"));
-        QCOMPARE(AgyModels::group("gemini-neon"), QString("gemini"));
-        QCOMPARE(AgyModels::group("3p-opus"), QString("3p"));
+        QCOMPARE(AgyModels::group("gemini-neon"), std::string_view("gemini"));
+        QCOMPARE(AgyModels::group("3p-opus"), std::string_view("3p"));
         QVERIFY(AgyModels::group("other-mystery-1").empty());
         // The windows count a family by the prefix their declaration gives.
         const ProviderInfo info = AgyProvider::describe();

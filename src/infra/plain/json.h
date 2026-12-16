@@ -21,6 +21,7 @@ class JsonValue {
     [[nodiscard]] bool exists() const { return m_json != nullptr; }
     [[nodiscard]] bool isString() const;
     [[nodiscard]] bool isNumber() const;
+    [[nodiscard]] bool isTrue() const;
     [[nodiscard]] std::string text() const;
     [[nodiscard]] double number() const;
     // The number cut to a whole one; 0 when it doesn't fit.
@@ -75,4 +76,7 @@ class Json {
     std::string m_text;
     std::vector<Node> m_nodes;
 };
+
+// Text as a JSON string, quotes included.
+std::string jsonString(std::string_view text);
 }

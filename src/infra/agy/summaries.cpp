@@ -54,12 +54,12 @@ AgyWorkspaces::Opener AgySummaries::opener(const QString &path) {
     return [path] { return std::make_unique<AgySummaries>(path); };
 }
 
-AgySummaries::Project AgySummaries::projectOf(const std::string &id) const {
-    const QString conversation = toQt(id);
+AgySummaries::Project AgySummaries::projectOf(const std::string &conversation) const {
+    const QString id = toQt(conversation);
     Row own;
-    if (!row(conversation, own))
+    if (!row(id, own))
         return {};
-    QSet<QString> seen{conversation};
+    QSet<QString> seen{id};
     Row current = own;
     for (int depth = 0; depth < MaxDepth && !current.parent.isEmpty(); ++depth) {
         if (seen.contains(current.parent))

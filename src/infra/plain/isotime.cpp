@@ -1,6 +1,7 @@
 #include "infra/plain/isotime.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -48,7 +49,7 @@ class Reader {
         m_text.remove_prefix(read);
         if (read == 0)
             return std::nullopt;
-        return static_cast<int>(value + 0.5);
+        return static_cast<int>(std::lround(value));
     }
 
   private:

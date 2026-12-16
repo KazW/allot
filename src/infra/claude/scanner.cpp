@@ -89,7 +89,7 @@ void Scanner::rememberProject(UsageCursor &cursor, const std::string &folder, co
 }
 
 namespace {
-Tokens tokensOf(const Plain::JsonValue &usage) {
+Tokens tokensOf(Plain::JsonValue usage) {
     Tokens t;
     t.input = usage["input_tokens"].integer();
     t.output = usage["output_tokens"].integer();

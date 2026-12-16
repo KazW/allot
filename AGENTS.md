@@ -69,6 +69,9 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     build without Qt: both transcript scanners and the model names they use.
     Anything of those that needs Qt is passed in by the provider
     (`Scanner::LimitReader`, `AgyWorkspaces`).
+  - `push/` and `runtime.push.*`: `allot-push`, a second program for agents in
+    containers (docs/allot-push.md): `RelayService` sends what the scanners find
+    through `infra/curl`. `push/push.pro` builds it with no Qt include path.
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
     server, the QML window and its `Backend`). They parse and format; the
     decisions are the services'.

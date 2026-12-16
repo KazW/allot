@@ -46,7 +46,7 @@ std::vector<std::string> words(const std::string &model) {
 std::string other(const std::string &model) {
     static std::mutex lock;
     static std::set<std::string> told;
-    const std::lock_guard<std::mutex> locker(lock);
+    const std::scoped_lock locker(lock);
     if (told.insert(model).second)
         std::cerr << "allot: agy model " << model << " is in no known quota group; no window counts it\n";
     return "other-" + model;
@@ -67,7 +67,7 @@ std::string family(const std::string &model) {
     return other(id);
 }
 
-std::string group(const std::string &name) {
+std::string_view group(std::string_view name) {
     if (Plain::startsWith(name, "gemini"))
         return "gemini";
     return Plain::startsWith(name, "3p-") ? "3p" : "";
