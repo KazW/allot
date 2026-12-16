@@ -143,7 +143,8 @@ int policyCommand(HubRuntime &runtime, const QStringList &args, bool json) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return fail("Can't read " + path, json);
-    const QByteArray text = file.readAll();
+    // One byte past the most a policy may be is enough for the check to refuse it.
+    const QByteArray text = file.read(MaxPolicyBytes + 1);
     QString problem;
     const std::optional<HubPolicy> policy = parseHubPolicy(text, &problem);
     if (!policy)

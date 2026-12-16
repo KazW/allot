@@ -45,6 +45,8 @@ bool readNames(const QJsonValue &value, std::vector<std::string> *names) {
     if (!value.isArray())
         return false;
     const QJsonArray list = value.toArray();
+    if (list.size() > MaxPolicyEntries)
+        return false;
     const bool named =
         std::all_of(list.begin(), list.end(), [](const auto &name) { return !name.toString().trimmed().isEmpty(); });
     if (!named)
@@ -60,10 +62,14 @@ bool readGroups(const QJsonValue &value, HubPolicy *policy, QString *error) {
         return false;
     }
     const QJsonObject groups = value.toObject();
+    if (groups.size() > MaxPolicyEntries) {
+        *error = QStringLiteral("\"groups\" has more than %1 groups").arg(MaxPolicyEntries);
+        return false;
+    }
     for (auto it = groups.begin(); it != groups.end(); ++it) {
         std::vector<std::string> members;
         if (!readNames(it.value(), &members)) {
-            *error = QStringLiteral("groups.%1 must be a list of names").arg(it.key());
+            *error = QStringLiteral("groups.%1 must be a list of at most %2 names").arg(it.key()).arg(MaxPolicyEntries);
             return false;
         }
         policy->groups.insert_or_assign(toStd(it.key()), std::move(members));
@@ -98,7 +104,8 @@ bool readRule(const QJsonObject &json, HubPolicy *policy, QString *error) {
     HubPolicy::Rule rule;
     std::vector<std::string> capabilities;
     if (!readNames(json["principals"], &rule.principals) || !readNames(json["capabilities"], &capabilities)) {
-        *error = QStringLiteral("a rule needs a list of principals and a list of capabilities");
+        *error = QStringLiteral("a rule needs a list of principals and a list of capabilities, of at most %1 each")
+                     .arg(MaxPolicyEntries);
         return false;
     }
     for (const std::string &principal : rule.principals)
@@ -145,6 +152,10 @@ QByteArray plainJson(const QByteArray &hujson) {
 }
 
 std::optional<HubPolicy> parseHubPolicy(const QByteArray &text, QString *error) {
+    if (text.size() > MaxPolicyBytes) {
+        *error = QStringLiteral("it is larger than %1 bytes").arg(MaxPolicyBytes);
+        return std::nullopt;
+    }
     QJsonParseError problem;
     const QJsonDocument doc = QJsonDocument::fromJson(plainJson(text), &problem);
     if (problem.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -162,6 +173,10 @@ std::optional<HubPolicy> parseHubPolicy(const QByteArray &text, QString *error) 
         return std::nullopt;
     }
     const QJsonArray rules = top["allot"].toArray();
+    if (rules.size() > MaxPolicyEntries) {
+        *error = QStringLiteral("\"allot\" has more than %1 rules").arg(MaxPolicyEntries);
+        return std::nullopt;
+    }
     for (qsizetype i = 0; i < rules.size(); ++i) {
         QString why = QStringLiteral("a rule must be an object");
         if (!rules.at(i).isObject() || !readRule(rules.at(i).toObject(), &policy, &why)) {

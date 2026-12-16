@@ -43,6 +43,10 @@ cat >"$sandbox/policy.hujson" <<'POLICY'
 POLICY
 echo '{"allot": [{"principals": ["a"], "capabilities": ["all"]}]}' >"$sandbox/wrong.hujson"
 if hub policy import "$sandbox/wrong.hujson" 2>/dev/null; then fail "imported a policy with a mistake"; fi
+# Read no further than the most a policy may be.
+{ echo '{"allot": []}'; head -c 2000000 /dev/zero | tr '\0' ' '; } >"$sandbox/large.hujson"
+if hub policy check "$sandbox/large.hujson" 2>"$sandbox/err"; then fail "took a policy too large"; fi
+grep -q 'larger than' "$sandbox/err" || fail "no reason for a large policy: $(cat "$sandbox/err")"
 expect "a policy to check" "$(hub policy check "$sandbox/policy.hujson")" "Valid: 1 rules"
 expect "checking doesn't import" "$(hub policy show)" ""
 

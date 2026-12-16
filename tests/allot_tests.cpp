@@ -3103,6 +3103,36 @@ class AllotTests : public QObject {
         }
     }
 
+    // A policy is read on every request, so how large it may be is bounded.
+    void aPolicyHasItsBounds() {
+        QString error;
+        const QByteArray empty = R"({"allot": []})";
+        QVERIFY(parseHubPolicy(empty + QByteArray(MaxPolicyBytes - empty.size(), ' '), &error).has_value());
+        QVERIFY(!parseHubPolicy(empty + QByteArray(MaxPolicyBytes - empty.size() + 1, ' '), &error));
+        QVERIFY2(error.contains("larger than"), qPrintable(error));
+
+        const auto list = [](const QByteArray &item, qsizetype count) {
+            QByteArrayList items;
+            for (qsizetype i = 0; i < count; ++i)
+                items.append(item);
+            return items.join(',');
+        };
+        const QByteArray rule = R"({"principals": ["a"], "capabilities": ["*"]})";
+        QVERIFY(parseHubPolicy("{\"allot\": [" + list(rule, MaxPolicyEntries) + "]}", &error).has_value());
+        QVERIFY(!parseHubPolicy("{\"allot\": [" + list(rule, MaxPolicyEntries + 1) + "]}", &error));
+        QVERIFY2(error.contains("rules"), qPrintable(error));
+        const QByteArray names = "[" + list("\"a\"", MaxPolicyEntries + 1) + "]";
+        QVERIFY(!parseHubPolicy(R"({"allot": [{"principals": )" + names + R"(, "capabilities": ["*"]}]})", &error));
+        QVERIFY2(error.contains("allot[0]"), qPrintable(error));
+        QVERIFY(!parseHubPolicy(R"({"groups": {"g": )" + names + R"(}, "allot": []})", &error));
+        QVERIFY2(error.contains("groups.g"), qPrintable(error));
+        QByteArrayList groups;
+        for (qsizetype i = 0; i <= MaxPolicyEntries; ++i)
+            groups.append("\"g" + QByteArray::number(i) + "\": []");
+        QVERIFY(!parseHubPolicy(R"({"groups": {)" + groups.join(',') + R"(}, "allot": []})", &error));
+        QVERIFY2(error.contains("groups"), qPrintable(error));
+    }
+
     void takesTheAgentFromItsCertificate() {
         const QString suffix = "agents.example";
         QCOMPARE(CertificateAuthorizer::agentIn({"other.example", "shop-lead.agents.example"}, suffix),
