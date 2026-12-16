@@ -2711,7 +2711,8 @@ class AllotTests : public QObject {
                      {"INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
                       " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')",
                       "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
-                      "ALTER TABLE messages DROP COLUMN account", "PRAGMA user_version=11"})
+                      "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                      "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
                 if (isHub)
                     QVERIFY(q.exec("INSERT INTO machines VALUES('laptop', 1)"));
@@ -2726,6 +2727,74 @@ class AllotTests : public QObject {
                 QCOMPARE(spans[1].since, std::int64_t{30});
             }
         }
+    }
+
+    // A machine corrects only the responses it pushed: another that names one
+    // of them can't move it to another project or give it an account.
+    void aMachineCorrectsOnlyItsOwnResponses() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        IngestBatch laptop;
+        laptop.machine = "laptop";
+        laptop.messages = {{"p", Message{"msg_1", 10, "shop", std::string("s1"), {}, {}, {}}, ""}};
+        QVERIFY(hub.ingest(laptop, 100));
+        const std::int64_t shares = db.shareGeneration("p");
+
+        IngestBatch other = laptop;
+        other.machine = "agent-2";
+        other.messages[0].message.project = "blog";
+        other.messages[0].account = "work";
+        QVERIFY(hub.ingest(other, 200));
+        std::vector<Message> rows = db.messages("p", 0);
+        QCOMPARE(rows.size(), std::size_t{1});
+        QCOMPARE(rows[0].project, std::string("shop"));
+        QVERIFY(hub.sessionAccounts("p").empty());
+        QCOMPARE(db.shareGeneration("p"), shares);
+
+        // The machine that pushed it can.
+        other.machine = "laptop";
+        QVERIFY(hub.ingest(other, 300));
+        rows = db.messages("p", 0);
+        QCOMPARE(rows[0].project, std::string("blog"));
+        QCOMPARE(hub.sessionAccounts("p").size(), std::size_t{1});
+        QVERIFY(db.shareGeneration("p") > shares);
+    }
+
+    // What a hub took before it knew who pushed what belongs to the one
+    // machine whose readings carry its session; the rest to no machine, so no
+    // push can correct them.
+    void aHubsOlderResponsesGainTheirMachine() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("hub.db");
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            // s1 was read on the laptop alone, s2 on two machines, s3 on none.
+            for (const char *sql :
+                 {"INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
+                  " ('p', 'm2', 20, 'x', 's2'), ('p', 'm3', 30, 'x', 's3')",
+                  "INSERT INTO readings(provider, machine, ts, source, window, percent, session) VALUES"
+                  " ('p', 'laptop', 1, 'line', 'week', 1, 's1'), ('p', 'laptop', 2, 'line', 'week', 1, 's1'),"
+                  " ('p', 'laptop', 3, 'line', 'week', 1, 's2'), ('p', 'vm-1', 3, 'line', 'week', 1, 's2')",
+                  "INSERT INTO machines VALUES('laptop', 1), ('vm-1', 1)", "ALTER TABLE messages DROP COLUMN machine",
+                  "PRAGMA user_version=12"})
+                QVERIFY2(q.exec(sql), sql);
+        }
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        SqliteHub hub(store);
+        IngestBatch resent;
+        resent.machine = "laptop";
+        resent.messages = {{"p", Message{"m1", 10, "y", {}, {}, {}, {}}, ""},
+                           {"p", Message{"m2", 20, "y", {}, {}, {}, {}}, ""},
+                           {"p", Message{"m3", 30, "y", {}, {}, {}, {}}, ""}};
+        QVERIFY(hub.ingest(resent, 100));
+        // In time order: m1, m2, m3.
+        std::vector<std::string> projects;
+        for (const Message &m : store.messages("p", 0))
+            projects.push_back(m.project);
+        QVERIFY((projects == std::vector<std::string>{"y", "x", "x"}));
     }
 
     // The table of readings is rebuilt with the rows' numbers as they were, or
@@ -2748,7 +2817,8 @@ class AllotTests : public QObject {
                   " WHERE ts > 1",
                   "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
                   "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
-                  "ALTER TABLE messages DROP COLUMN account", "PRAGMA user_version=10"})
+                  "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                  "PRAGMA user_version=10"})
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(store.setPushCursor("p", {0, 2}));
         }
@@ -6246,7 +6316,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -6277,6 +6347,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("PRAGMA user_version=3"));
         }
         SqliteStore store(path);
@@ -6302,7 +6373,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -6331,6 +6402,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("PRAGMA user_version=4"));
         }
         SqliteStore store(path);
@@ -6356,7 +6428,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -6385,6 +6457,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("PRAGMA user_version=5"));
         }
         SqliteStore store(path);
@@ -6410,7 +6483,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {
