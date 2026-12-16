@@ -12,6 +12,7 @@
 #include "domain/provider.h"
 #include "domain/budget_store.h"
 #include "domain/clock.h"
+#include "domain/cursor_store.h"
 #include "domain/fit_cache.h"
 #include "domain/notification_log.h"
 #include "domain/notifier.h"
@@ -26,10 +27,14 @@
 #include <QSet>
 #include <QVector>
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include "domain/hub_store.h"
 #include "domain/push_outbox.h"
+#include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <vector>
 #include <utility>
@@ -574,13 +579,64 @@ class FakeOutbox : public PushOutbox {
     }
 };
 
+// Remembers cursors; `broken` makes it refuse to.
+class FakeCursorStore : public CursorStore {
+  public:
+    bool broken = false;
+    std::map<std::string, UsageCursor> cursors;
+    [[nodiscard]] UsageCursor cursor(const std::string &provider) const override {
+        const auto found = cursors.find(provider);
+        return found == cursors.end() ? UsageCursor() : found->second;
+    }
+    [[nodiscard]] bool setCursor(const std::string &provider, const UsageCursor &cursor) override {
+        if (!broken)
+            cursors.insert_or_assign(provider, cursor);
+        return !broken;
+    }
+};
+
+// A disk that fails after some text.
+class FailingDisk : public std::streambuf {
+  public:
+    FailingDisk(const FailingDisk &) = delete;
+    FailingDisk &operator=(const FailingDisk &) = delete;
+    FailingDisk(FailingDisk &&) = delete;
+    FailingDisk &operator=(FailingDisk &&) = delete;
+    ~FailingDisk() override = default;
+    explicit FailingDisk(std::string text) : m_text(std::move(text)) {
+        setg(m_text.data(), m_text.data(), std::next(m_text.data(), static_cast<std::ptrdiff_t>(m_text.size())));
+    }
+
+  protected:
+    int_type underflow() override { throw std::runtime_error("the disk failed"); }
+
+  private:
+    std::string m_text;
+};
+
+// Hands over one batch whose `ends` don't go with its messages.
+class MismatchedSource : public UsageSource {
+  public:
+    ScanResult scanAll(UsageCursor & /*cursor*/, const BatchSink &sink, const ScanProgress & /*progress*/) override {
+        ScanBatch batch;
+        batch.messages.resize(2);
+        batch.ends = {1};
+        static_cast<void>(sink(batch));
+        return {};
+    }
+    ScanResult scanUnit(const std::string & /*unit*/, UsageCursor &cursor, const BatchSink &sink) override {
+        return scanAll(cursor, sink, {});
+    }
+};
+
 // A hub that keeps what it is sent, or refuses everything while `down`.
 class FakeHubClient : public HubClient {
   public:
     bool down = false;
+    std::size_t most = SIZE_MAX;  // goes down once it has taken this many
     std::vector<IngestBatch> sent;
     Outcome send(const IngestBatch &batch) override {
-        if (down)
+        if (down || sent.size() >= most)
             return Outcome::failure("down");
         sent.push_back(batch);
         return {};

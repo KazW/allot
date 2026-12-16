@@ -1,6 +1,7 @@
 #include "infra/claude/provider.h"
 
 #include "infra/claude/paths.h"
+#include "infra/claude/readings.h"
 #include "qtstd.h"
 
 #include <cstdint>
@@ -24,7 +25,8 @@ Prices prices() {
 }
 }
 
-ClaudeProvider::ClaudeProvider() : m_info(describe()), m_scanner(ClaudePaths::projects()) {}
+ClaudeProvider::ClaudeProvider()
+    : m_info(describe()), m_scanner(toStd(ClaudePaths::projects()), Readings::fromLimitMessage) {}
 
 ProviderInfo ClaudeProvider::describe() {
     ProviderInfo claude;

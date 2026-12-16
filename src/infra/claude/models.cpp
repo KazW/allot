@@ -1,15 +1,19 @@
 #include "infra/claude/models.h"
 
+#include "infra/plain/text.h"
+
+#include <string>
+
 namespace ClaudeModels {
-QString family(const QString &model, const QString &speed) {
-    const QString m = model.toLower();
-    QString family = "other";
+std::string family(const std::string &model, const std::string &speed) {
+    const std::string m = Plain::lower(model);
+    std::string family = "other";
     for (const char *name : {"fable", "opus", "sonnet", "haiku"}) {
-        if (m.contains(QLatin1String(name))) {
-            family = QLatin1String(name);
+        if (Plain::contains(m, name)) {
+            family = name;
             break;
         }
     }
-    return speed == QLatin1String("fast") ? family + "-fast" : family;
+    return speed == "fast" ? family + "-fast" : family;
 }
 }

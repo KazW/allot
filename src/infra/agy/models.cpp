@@ -1,66 +1,75 @@
 #include "infra/agy/models.h"
 
-#include <QMutex>
-#include <QMutexLocker>
-#include <QRegularExpression>
-#include <QSet>
-#include <QStringList>
-#include <QtLogging>
+#include "infra/plain/text.h"
+
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <iostream>
+#include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
-bool isEffort(const QString &word) {
-    static constexpr std::array<QLatin1StringView, 6> efforts{QLatin1StringView("minimal"), QLatin1StringView("low"),
-                                                              QLatin1StringView("medium"),  QLatin1StringView("high"),
-                                                              QLatin1StringView("xhigh"),   QLatin1StringView("max")};
-    return std::any_of(efforts.cbegin(), efforts.cend(), [&word](QLatin1StringView effort) { return word == effort; });
+bool isEffort(const std::string &word) {
+    static constexpr std::array<std::string_view, 6> efforts{"minimal", "low", "medium", "high", "xhigh", "max"};
+    return std::find(efforts.begin(), efforts.end(), word) != efforts.end();
+}
+
+bool isVersion(const std::string &word) {
+    return word.front() != '.' && word.find_first_not_of("0123456789.") == std::string::npos;
 }
 
 // The words of an id after its vendor, with the effort and the version numbers
 // taken off: "claude-opus-5-5-medium" is {"opus"}.
-QStringList words(const QString &model) {
-    QStringList parts = model.split('-', Qt::SkipEmptyParts);
-    if (!parts.isEmpty())
-        parts.removeFirst();
-    if (!parts.isEmpty() && isEffort(parts.last()))
-        parts.removeLast();
-    static const QRegularExpression number("^[0-9][0-9.]*$");
-    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const QString &w) { return number.match(w).hasMatch(); }),
-                parts.end());
+std::vector<std::string> words(const std::string &model) {
+    std::vector<std::string> parts;
+    std::size_t from = 0;
+    // loop bound: the dashes in the id
+    while (from <= model.size()) {
+        const std::size_t dash = std::min(model.find('-', from), model.size());
+        if (dash > from)
+            parts.push_back(model.substr(from, dash - from));
+        from = dash + 1;
+    }
+    if (!parts.empty())
+        parts.erase(parts.begin());
+    if (!parts.empty() && isEffort(parts.back()))
+        parts.pop_back();
+    parts.erase(std::remove_if(parts.begin(), parts.end(), isVersion), parts.end());
     return parts;
 }
 
 // A group nobody has met is worth a line in the log, once.
-QString other(const QString &model) {
-    static QMutex lock;
-    static QSet<QString> told;
-    const QMutexLocker locker(&lock);
-    if (!told.contains(model)) {
-        told.insert(model);
-        qWarning("allot: agy model %s is in no known quota group; no window counts it", qPrintable(model));
-    }
+std::string other(const std::string &model) {
+    static std::mutex lock;
+    static std::set<std::string> told;
+    const std::scoped_lock locker(lock);
+    if (told.insert(model).second)
+        std::cerr << "allot: agy model " << model << " is in no known quota group; no window counts it\n";
     return "other-" + model;
 }
 }
 
 namespace AgyModels {
-QString family(const QString &model) {
-    const QString id = model.toLower();
-    const QStringList rest = words(id);
-    if (id.startsWith("gemini-")) {
-        if (id.contains("orchestrator"))
+std::string family(const std::string &model) {
+    const std::string id = Plain::lower(model);
+    const std::vector<std::string> rest = words(id);
+    if (Plain::startsWith(id, "gemini-")) {
+        if (Plain::contains(id, "orchestrator"))
             return "gemini-orchestrator";
-        return rest.isEmpty() ? QStringLiteral("gemini") : "gemini-" + rest.first();
+        return rest.empty() ? "gemini" : "gemini-" + rest.front();
     }
-    if (id.startsWith("claude-") || id.startsWith("gpt-"))
-        return rest.isEmpty() ? QStringLiteral("3p-") + id.section('-', 0, 0) : "3p-" + rest.first();
+    if (Plain::startsWith(id, "claude-") || Plain::startsWith(id, "gpt-"))
+        return "3p-" + (rest.empty() ? id.substr(0, id.find('-')) : rest.front());
     return other(id);
 }
 
-QString group(const QString &name) {
-    if (name.startsWith("gemini"))
+std::string_view group(std::string_view name) {
+    if (Plain::startsWith(name, "gemini"))
         return "gemini";
-    return name.startsWith("3p-") ? QStringLiteral("3p") : QString();
+    return Plain::startsWith(name, "3p-") ? "3p" : "";
 }
 }

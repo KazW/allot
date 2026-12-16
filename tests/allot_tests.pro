@@ -5,5 +5,9 @@ TEMPLATE = app
 
 include(../edges.pri)
 
-SOURCES += allot_tests.cpp
+# allot-push has no tests of its own: its parts are tested here.
+include(../push/sources.pri)
+HEADERS += $$PUSH_ONLY_HEADERS
+SOURCES += allot_tests.cpp $$PUSH_ONLY_SOURCES
+LIBS += -lcurl
 include(../warnings.pri)

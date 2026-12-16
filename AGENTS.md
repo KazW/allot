@@ -65,6 +65,13 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     status line; see docs/antigravity.md). `agy` is offered only once
     `ALLOT_AGY_DIR` (default `~/.gemini`) has its folder or `ALLOT_AGY_BIN` (default `agy` on
     PATH) can run; the sandbox sets both so it never is.
+    `plain/` has the helpers (JSON, ISO times, paths) of the adapters that must
+    build without Qt: both transcript scanners and the model names they use.
+    Anything of those that needs Qt is passed in by the provider
+    (`Scanner::LimitReader`, `AgyWorkspaces`).
+  - `push/` and `runtime.push.*`: `allot-push`, a second program for agents in
+    containers (docs/allot-push.md): `RelayService` sends what the scanners find
+    through `infra/curl`. `push/push.pro` builds it with no Qt include path.
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
     server, the QML window and its `Backend`). They parse and format; the
     decisions are the services'.

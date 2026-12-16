@@ -1,5 +1,7 @@
 #pragma once
 
+#include "infra/agy/workspaces.h"
+
 #include <QSqlDatabase>
 #include <QString>
 
@@ -8,26 +10,19 @@
 // charged to. The database is live (WAL) and not a public interface, so it is
 // opened read-only with a short busy timeout, and anything unexpected in it
 // means "unknown, ask again next scan".
-class AgySummaries {
+class AgySummaries : public AgyWorkspaces {
   public:
     explicit AgySummaries(const QString &path);
-    ~AgySummaries();
+    ~AgySummaries() override;
     AgySummaries(const AgySummaries &) = delete;
     AgySummaries &operator=(const AgySummaries &) = delete;
     AgySummaries(AgySummaries &&) = delete;
     AgySummaries &operator=(AgySummaries &&) = delete;
 
-    struct Project {
-        QString path;          // empty when there is no answer
-        bool settled = false;  // the chain of parents ends at a root; false when it is broken
-    };
-    // The directory of the conversation's first workspace root. A subagent's
-    // conversation is charged where its root conversation is (the chain of
-    // parents, with a visited set and a depth bound). When the chain is
-    // broken (a parent has no row yet, or the chain loops or is too deep) the
-    // path is the conversation's own workspace and settled is false: the
-    // parent's row may still turn up, so the caller can ask again.
-    [[nodiscard]] Project projectOf(const QString &conversation) const;
+    // For AgyScanner: opens the database at path.
+    static Opener opener(const QString &path);
+
+    [[nodiscard]] Project projectOf(const std::string &conversation) const override;
 
   private:
     struct Row {

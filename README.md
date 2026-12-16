@@ -317,6 +317,8 @@ allot hub disconnect
 ```
 
 `ALLOT_MACHINE` names the machine to the hub (its host name by default).
+An agent in a container or VM has no daemon: it runs
+[`allot-push`](docs/allot-push.md) after each turn instead.
 Only what it needs to start is given on the command line; keys and account
 names live in its database and change while it runs. Its API: `GET
 /v1/health` (no key), `POST /v1/ingest` (a machine's messages, each with

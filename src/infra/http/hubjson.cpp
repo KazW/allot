@@ -17,11 +17,6 @@ std::optional<std::string> optionalText(const QJsonObject &o, const char *key) {
     const QJsonValue v = o.value(key);
     return v.isString() ? std::optional<std::string>(toStd(v.toString())) : std::nullopt;
 }
-void putOptional(QJsonObject &o, const char *key, const std::optional<std::string> &value) {
-    if (value)
-        o.insert(key, toQt(*value));
-}
-
 PushedMessage readMessage(const QJsonObject &o) {
     PushedMessage pushed;
     pushed.provider = text(o, "provider");
@@ -41,25 +36,6 @@ PushedMessage readMessage(const QJsonObject &o) {
     return pushed;
 }
 
-QJsonObject messageJson(const PushedMessage &pushed) {
-    const Message &m = pushed.message;
-    QJsonObject o{{"provider", toQt(pushed.provider)},
-                  {"id", toQt(m.id)},
-                  {"ts", static_cast<qint64>(m.ts)},
-                  {"project", toQt(m.project)},
-                  {"input", static_cast<qint64>(m.tokens.input)},
-                  {"output", static_cast<qint64>(m.tokens.output)},
-                  {"cw5m", static_cast<qint64>(m.tokens.cacheWrite5m)},
-                  {"cw1h", static_cast<qint64>(m.tokens.cacheWrite1h)},
-                  {"cr", static_cast<qint64>(m.tokens.cacheRead)}};
-    putOptional(o, "session", m.session);
-    putOptional(o, "model", m.model);
-    putOptional(o, "family", m.family);
-    if (!pushed.account.empty())
-        o.insert("account", toQt(pushed.account));
-    return o;
-}
-
 Reading readReading(const QJsonObject &o) {
     Reading r;
     r.provider = text(o, "provider");
@@ -73,13 +49,6 @@ Reading readReading(const QJsonObject &o) {
     return r;
 }
 
-QJsonObject readingJson(const Reading &r) {
-    return {{"provider", toQt(r.provider)}, {"ts", static_cast<qint64>(r.ts)},
-            {"source", toQt(r.source)},     {"window", toQt(r.window)},
-            {"percent", r.percent},         {"resetsAt", static_cast<qint64>(r.resetsAt)},
-            {"session", toQt(r.session)},   {"account", toQt(r.account)}};
-}
-
 template <typename T, typename Read> std::vector<T> readAll(const QJsonValue &value, Read read) {
     std::vector<T> items;
     const QJsonArray array = value.toArray();
@@ -89,12 +58,6 @@ template <typename T, typename Read> std::vector<T> readAll(const QJsonValue &va
     return items;
 }
 
-template <typename T, typename Write> QJsonArray writeAll(const std::vector<T> &items, Write write) {
-    QJsonArray array;
-    for (const T &item : items)
-        array.append(write(item));
-    return array;
-}
 }  // namespace
 
 bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
@@ -107,12 +70,6 @@ bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
     batch->messages = readAll<PushedMessage>(json.value("messages"), readMessage);
     batch->readings = readAll<Reading>(json.value("readings"), readReading);
     return true;
-}
-
-QJsonObject batchJson(const IngestBatch &batch) {
-    return {{"machine", toQt(batch.machine)},
-            {"messages", writeAll(batch.messages, messageJson)},
-            {"readings", writeAll(batch.readings, readingJson)}};
 }
 
 QJsonObject countJson(IngestCount count) {

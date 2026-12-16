@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <cstdint>
 #include <limits>
+#include <sstream>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
@@ -57,6 +58,16 @@
 #include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
+#include "infra/plain/files.h"
+#include "infra/plain/isotime.h"
+#include "infra/plain/gitorigin.h"
+#include "infra/plain/hubwire.h"
+#include "infra/plain/json.h"
+#include "infra/plain/lines.h"
+#include "infra/plain/pushstate.h"
+#include "app/relayservice.h"
+#include "push/config.h"
+#include "runtime.push.h"
 #include "infra/claude/setup.h"
 #include "infra/config/budgetfile.h"
 #include "infra/omarchy/theme.h"
@@ -89,7 +100,8 @@ const std::int64_t Week = 7 * Day;
 // ledger, and every batch committed back to it.
 class Scan {
   public:
-    Scan(ScanLedger &ledger, const QString &projects) : m_ledger(ledger), m_scanner(projects) {}
+    Scan(ScanLedger &ledger, const QString &projects)
+        : m_ledger(ledger), m_scanner(toStd(projects), Readings::fromLimitMessage) {}
     ScanResult scanAll() {
         UsageCursor cursor{m_ledger.offsets(), m_ledger.projectFolders("claude")};
         return m_scanner.scanAll(cursor, [this](const ScanBatch &found) {
@@ -464,8 +476,8 @@ class AllotTests : public QObject {
   private Q_SLOTS:
     void parsesAssistantResponses() {
         Message m;
-        QString cwd;
-        QVERIFY(Scanner::parseLine(assistantLine("msg_1", "2026-11-27T10:00:00.000Z", 500), m, &cwd));
+        std::string cwd;
+        QVERIFY(Scanner::parseLine(assistantLine("msg_1", "2026-11-27T10:00:00.000Z", 500).toStdString(), m, &cwd));
         QCOMPARE(m.id, QString("msg_1"));
         QCOMPARE(m.tokens.output, 500);
         QCOMPARE(m.tokens.cacheRead, 1000);
@@ -473,17 +485,262 @@ class AllotTests : public QObject {
         QCOMPARE(cwd, QString("/work/app"));
     }
 
+    // The transcript readers have no Qt, so that they run where it isn't
+    // installed; what replaced Qt's parts has to answer as Qt's did.
+    void plainJsonReadsWhatQtReads() {
+        const QByteArrayList accepted{
+            R"({"v":"plain"})",
+            "\n{\"v\":\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\"}",
+            R"({"v":"\u00e9\ud83d\ude00 é😀"})",
+            R"({"v":12})",
+            R"({"v":-0.5e+3})",
+            R"({"v":0})",
+            R"({"v":null})",
+            R"({"v":true})",
+            R"({"v":1,"v":2})",
+            R"({"\u0076":"escaped name"})",
+            R"( { "a" : [ ] , "b" : { } , "v" : "spaced" } )",
+            R"({"a":[[1,[2,{"v":3}]],{"v":4}],"v":5})",
+            R"({})",
+            R"({"v":[1,2]})",
+        };
+        for (const QByteArray &text : accepted) {
+            QJsonParseError error{};
+            const QJsonValue expected = QJsonDocument::fromJson(text, &error).object().value("v");
+            QVERIFY2(error.error == QJsonParseError::NoError, text.constData());
+            const Plain::Json json(text.toStdString());
+            QVERIFY2(json.root().exists(), text.constData());
+            const Plain::JsonValue found = json.root()["v"];
+            QCOMPARE(found.exists(), !expected.isUndefined());
+            QCOMPARE(found.text(), toStd(expected.toString()));
+            QCOMPARE(found.number(), expected.toDouble());
+            QCOMPARE(found.isString(), expected.isString());
+            QCOMPARE(found.isNumber(), expected.isDouble());
+        }
+        const QByteArrayList refused{"",
+                                     "{",
+                                     "}",
+                                     "{]",
+                                     "[1,]",
+                                     "{\"v\":}",
+                                     "{\"v\" 1}",
+                                     "{\"v\":1,}",
+                                     "{v:1}",
+                                     "[1 2]",
+                                     "{} {}",
+                                     "[01]",
+                                     "[1e]",
+                                     "[-]",
+                                     "[nul]",
+                                     "[\"open]",
+                                     R"(["\u12g4"])",
+                                     "[\"\\u12",
+                                     "[\"\xff\"]",
+                                     "[\"\xed\xa0\x80\"]"};
+        for (const QByteArray &text : refused) {
+            QJsonParseError error{};
+            static_cast<void>(QJsonDocument::fromJson(text, &error));
+            QVERIFY2(error.error != QJsonParseError::NoError, text.constData());
+            QVERIFY2(!Plain::Json(text.toStdString()).root().exists(), text.constData());
+        }
+        // Qt lets this one through, though it isn't JSON.
+        QVERIFY(!Plain::Json("[1.]").root().exists());
+    }
+
+    void plainJsonWalksListsAndBoundsWhatItReads() {
+        const Plain::Json json(R"({"list":[1,"two",{"n":3}],"huge":1e300,"tiny":1e-999})");
+        std::vector<std::string> seen;
+        for (Plain::JsonValue v = json.root()["list"].first(); v.exists(); v = v.next())
+            seen.push_back(v.isNumber() ? std::to_string(v.integer()) : v.isString() ? v.text() : "object");
+        QCOMPARE(seen, (std::vector<std::string>{"1", "two", "object"}));
+        QCOMPARE(json.root()["huge"].integer(), std::int64_t(0));
+        QCOMPARE(json.root()["tiny"].integer(), std::int64_t(0));
+        // Asking something of a value that isn't there is harmless.
+        QVERIFY(!json.root()["none"]["deeper"].first().next().exists());
+        QCOMPARE(json.root()["none"].text(), std::string());
+        // Half of a surrogate pair is no character.
+        QCOMPARE(Plain::Json(R"(["\ud83d!"])").root().first().text(), std::string("\xEF\xBF\xBD!"));
+        QVERIFY(Plain::Json(std::string(1024, '[') + std::string(1024, ']')).root().exists());
+        QVERIFY(!Plain::Json(std::string(1025, '[') + std::string(1025, ']')).root().exists());
+        QVERIFY(!Plain::Json(std::string(1000000, '[')).root().exists());
+    }
+
+    void plainTimesMatchQt() {
+        const QStringList texts{"2026-12-03T01:42:34Z",
+                                "2026-12-03T01:42:34.125Z",
+                                "2026-12-03T01:42:34.1Z",
+                                "2026-12-03T01:42:34.123456789Z",
+                                "2026-12-03T01:42:34.9999Z",
+                                "2026-12-03T01:42:34+01:00",
+                                "2026-12-03T01:42:34-0730",
+                                "2026-12-03T01:42Z",
+                                "2024-02-29T23:59:59Z",
+                                "2000-02-29T00:00:00Z",
+                                "1999-12-31T23:59:59.999Z",
+                                "2026-07-03T01:42:34",
+                                "2026-12-03T01:42:34",
+                                "2026-02-29T00:00:00Z",
+                                "2100-02-29T00:00:00Z",
+                                "2026-13-01T00:00:00Z",
+                                "2026-12-00T00:00:00Z",
+                                "2026-12-03T25:00:00Z",
+                                "2026-12-03T01:60:00Z",
+                                "2026-12-03T01:42:34.Z",
+                                "2026-12-03T24:00:00Z",
+                                "2026-12-31T24:00:00",
+                                "2026-12-03T24:00Z",
+                                "2026-12-03T24:00:01Z",
+                                "2026-12-03T24:00:00.5Z",
+                                "2026-12-03T01:42:34,125Z",
+                                "2026-12-03T01:42.5Z",
+                                "2026-12-03T01:42,25Z",
+                                "2026-12-03T01:42:34+14:00",
+                                "2026-12-03T01:42:34-16:00",
+                                "2026-12-03T01:42:34+16:01",
+                                "2026-12-03T01:42:34+99:00",
+                                "2026-12-03T01:42:34Zjunk",
+                                "2026-12-03T01:42:34+",
+                                "2026-12-03T",
+                                "not a time",
+                                ""};
+        for (const QString &text : texts) {
+            const QDateTime expected = QDateTime::fromString(text, Qt::ISODateWithMs);
+            const std::int64_t ms = expected.isValid() ? expected.toMSecsSinceEpoch() : 0;
+            QVERIFY2(Plain::parseIsoTime(toStd(text)) == ms,
+                     qPrintable(QString("%1: %2, Qt %3").arg(text).arg(Plain::parseIsoTime(toStd(text))).arg(ms)));
+        }
+    }
+
+    void plainPathsMatchQt() {
+        const QStringList paths{"/work/app",    "/work/app/",     "/work//app", "//work/app",
+                                "/work/./app",  "/work/x/../app", "/",          "/work/..",
+                                "/work/app/..", "app/src/",       "./app",      ""};
+        for (const QString &path : paths)
+            QCOMPARE(toQt(Plain::cleanPath(toStd(path))), QDir::cleanPath(path));
+        QCOMPARE(Plain::firstFolder("/root", "/root/a/b.jsonl"), std::string("a"));
+        QCOMPARE(Plain::firstFolder("/root", "/rooted/a"), std::string());
+    }
+
+    void listsADirectoryWithoutHiddenOrLinkedFolders() {
+        const QTemporaryDir dir;
+        write(dir.filePath("seen.jsonl"), "x");
+        write(dir.filePath(".hidden.jsonl"), "x");
+        write(dir.filePath("folder/inner.jsonl"), "x");
+        write(dir.filePath(".git/inner.jsonl"), "x");
+        QVERIFY(QFile::link(dir.filePath("folder"), dir.filePath("link")));
+        const Plain::Listing found = Plain::list(toStd(dir.path()));
+        QCOMPARE(found.files, std::vector<std::string>{toStd(dir.filePath("seen.jsonl"))});
+        QCOMPARE(found.directories, std::vector<std::string>{toStd(dir.filePath("folder"))});
+        QCOMPARE(found.links, std::vector<std::string>{toStd(dir.filePath("link"))});
+        QVERIFY(found.complete);
+        QVERIFY(Plain::list(toStd(dir.filePath("none"))).files.empty());
+        QVERIFY(Plain::list(toStd(dir.filePath("none"))).complete);
+        QVERIFY(!Plain::list(toStd(dir.filePath("seen.jsonl"))).complete);
+        QVERIFY(Plain::fileSize(toStd(dir.filePath("none"))) == std::int64_t{0});
+        QVERIFY(Plain::fileSize(toStd(dir.filePath("seen.jsonl"))) == std::int64_t{1});
+    }
+
+    // What can't be looked at is not the same as what isn't there.
+    void tellsTheUnreadableFromTheAbsent() {
+        if (geteuid() == 0)
+            QSKIP("nothing is closed to root");
+        const QTemporaryDir dir;
+        write(dir.filePath("closed/inner/s.jsonl"), "x");
+        QVERIFY(QDir(dir.path()).mkpath("seen"));
+        QVERIFY(QFile::link(dir.filePath("gone"), dir.filePath("seen/dangling")));
+        QVERIFY(Plain::list(toStd(dir.filePath("seen"))).complete);
+        QVERIFY(QFile::link(dir.filePath("closed/inner"), dir.filePath("seen/link")));
+        QVERIFY(Plain::list(toStd(dir.filePath("seen"))).complete);
+        QVERIFY(QFile::setPermissions(dir.filePath("closed"), QFile::Permissions()));
+        const bool complete = Plain::list(toStd(dir.filePath("seen"))).complete;
+        const std::optional<std::int64_t> size = Plain::fileSize(toStd(dir.filePath("closed/inner/s.jsonl")));
+        QVERIFY(QFile::setPermissions(dir.filePath("closed"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(!complete);
+        QVERIFY(!size);
+    }
+
+    void readsLinesOfAnyLength() {
+        std::string line;
+        std::int64_t length = 0;
+        // Around the size of the pieces it reads in, and of the longest line.
+        for (const std::size_t size : {std::size_t{0}, std::size_t{16382}, std::size_t{16383}, std::size_t{16384},
+                                       std::size_t{40000}, Plain::MaxLine}) {
+            std::istringstream file(std::string(size, 'x') + "\nnext\npart");
+            QVERIFY(Plain::nextLine(file, line, length) == Plain::Line::Complete);
+            QCOMPARE(line, std::string(size, 'x'));
+            QCOMPARE(length, static_cast<std::int64_t>(size) + 1);
+            QVERIFY(Plain::nextLine(file, line, length) == Plain::Line::Complete);
+            QCOMPARE(line, std::string("next"));
+            QVERIFY(Plain::nextLine(file, line, length) == Plain::Line::Partial);
+            QCOMPARE(length, std::int64_t{4});
+        }
+        std::istringstream big(std::string(Plain::MaxLine * 2, 'x') + "\nnext\n");
+        QVERIFY(Plain::nextLine(big, line, length) == Plain::Line::Oversize);
+        QCOMPARE(length, static_cast<std::int64_t>(Plain::MaxLine * 2) + 1);
+        QVERIFY(line.size() < Plain::MaxLine + 20000);
+        QVERIFY(Plain::nextLine(big, line, length) == Plain::Line::Complete);
+        QCOMPARE(line, std::string("next"));
+        QVERIFY(Plain::nextLine(big, line, length) == Plain::Line::End);
+
+        FailingDisk disk("whole\nhalf");
+        std::istream failing(&disk);
+        QVERIFY(Plain::nextLine(failing, line, length) == Plain::Line::Complete);
+        QVERIFY(Plain::nextLine(failing, line, length) == Plain::Line::Unreadable);
+    }
+
+    // A transcript with more responses than a batch takes: none is lost, and
+    // the copies of one response stay together.
+    void scansALongTranscriptInBatches() {
+        const QTemporaryDir dir;
+        QByteArray text;
+        for (int i = 0; i < 1999; ++i)
+            text += assistantLine(QString("msg_%1").arg(i), "2026-11-27T10:00:00.000Z", 1);
+        for (int copy = 1; copy <= 3; ++copy)
+            text += assistantLine("msg_copied", "2026-11-27T10:00:00.000Z", copy);
+        text += QByteArray(static_cast<qsizetype>(Plain::MaxLine) + 1, 'x') + "\n";
+        text += assistantLine("msg_last", "2026-11-27T10:00:00.000Z", 1);
+        write(dir.filePath("projects/-work-app/s1.jsonl"), text);
+        Scanner scanner(toStd(dir.filePath("projects")));
+        UsageCursor cursor;
+        std::vector<ScanBatch> batches;
+        const BatchSink sink = [&batches](const ScanBatch &batch) {
+            batches.push_back(batch);
+            return static_cast<int>(batch.messages.size());
+        };
+        const ScanResult result = scanner.scanAll(cursor, sink);
+        QCOMPARE(batches.size(), std::size_t{2});
+        QCOMPARE(batches[0].messages.size(), std::size_t{2002});
+        QCOMPARE(batches[0].messages.back().tokens.output, std::int64_t{3});
+        // Up to the next response, past the long line before it.
+        QVERIFY(batches[0].offset > batches[0].ends.back() + static_cast<std::int64_t>(Plain::MaxLine));
+        QCOMPARE(batches[1].messages.size(), std::size_t{1});
+        QCOMPARE(batches[1].messages.front().project, std::string("/work/app"));
+        QCOMPARE(result.messages, 2003);
+        QCOMPARE(result.files, 1);
+        QCOMPARE(result.bytes, static_cast<std::int64_t>(text.size()));
+        QCOMPARE(batches[1].offset, static_cast<std::int64_t>(text.size()));
+
+        // A second batch that is refused leaves the first one read.
+        batches.clear();
+        cursor = {};
+        const BatchSink once = [&batches, &sink](const ScanBatch &batch) { return batches.empty() ? sink(batch) : -1; };
+        QVERIFY(scanner.scanAll(cursor, once).failed);
+        QCOMPARE(cursor.positions.begin()->second, batches[0].offset);
+        QCOMPARE(scanner.scanAll(cursor, sink).messages, 1);
+    }
+
     void prefersIterationsOverZeroTopLevel() {
         Message m;
         QVERIFY(Scanner::parseLine(
-            assistantLine("msg_2", "2026-11-27T10:00:00.000Z", 1306, "/w", "claude-opus-5-5", true), m));
+            assistantLine("msg_2", "2026-11-27T10:00:00.000Z", 1306, "/w", "claude-opus-5-5", true).toStdString(), m));
         QCOMPARE(m.tokens.output, 1306);
         QCOMPARE(m.tokens.cacheWrite1h, 200);
     }
 
     void skipsSyntheticAndUserLines() {
         Message m;
-        QVERIFY(!Scanner::parseLine(assistantLine("msg_3", "2026-11-27T10:00:00.000Z", 5, "/w", "<synthetic>"), m));
+        QVERIFY(!Scanner::parseLine(
+            assistantLine("msg_3", "2026-11-27T10:00:00.000Z", 5, "/w", "<synthetic>").toStdString(), m));
         QVERIFY(!Scanner::parseLine("{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}", m));
     }
 
@@ -560,7 +817,7 @@ class AllotTests : public QObject {
         QCOMPARE(Scanner::folderKey("/home/u/my_app"), QString("-home-u-my-app"));
         QCOMPARE(Scanner::folderKey("/home/u/my app"), QString("-home-u-my-app"));
         QCOMPARE(Scanner::folderKey("/home/u/caf\u00e9"), QString("-home-u-caf-"));
-        QCOMPARE(Scanner::folderKey(QString("/home/u/x") + QChar(0xd83d) + QChar(0xde00)), QString("-home-u-x--"));
+        QCOMPARE(Scanner::folderKey("/home/u/x\U0001F600"), QString("-home-u-x--"));
         QVERIFY(Scanner::pathFitsFolder("/home/u/my.app", "-home-u-my-app"));
         QVERIFY(!Scanner::pathFitsFolder("/home/u", "-home-u-my-app"));
         // A worktree session belongs to the project, though its folder is the worktree's.
@@ -1489,7 +1746,7 @@ class AllotTests : public QObject {
         const std::int64_t hit = workReset - (3LL * 24 * Hour);
         ReadingService(store, "claude")
             .record(Readings::fromLimitMessage(
-                "You've hit your weekly limit · resets " + resetText + " (America/Edmonton)", hit, "s1"));
+                toStd("You've hit your weekly limit · resets " + resetText + " (America/Edmonton)"), hit, "s1"));
 
         const ClaudeProvider claude;
         const Attribution attribution(claude.info(), store, claude.plan(), claude.accounts());
@@ -2582,6 +2839,285 @@ class AllotTests : public QObject {
         QCOMPARE(out.find("shop")->total.output, std::int64_t{300});
     }
 
+    // A machine without a database: what the scan finds goes straight to the
+    // hub, under its one account and project, and the cursor follows the hub.
+    void relayingSendsRecordsAndResumes() {
+        const QTemporaryDir dir;
+        const std::string projects = toStd(dir.filePath("projects"));
+        const QString file = dir.filePath("projects/-work-app/s1.jsonl");
+        write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
+                        + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50)
+                        + assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7));
+        Scanner scanner(projects);
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService relay({"p", "agent-1", "work", "shop", 2}, scanner, cursors, hub);
+
+        hub.down = true;
+        QCOMPARE(relay.relay().reason, std::string("down"));
+        QVERIFY(cursors.cursors.empty());
+
+        hub.down = false;
+        const RelayService::Report report = relay.relay();
+        QVERIFY(report.problem == RelayService::Problem::None);
+        QCOMPARE(report.messages, 3);
+        QCOMPARE(hub.sent.size(), std::size_t{2});  // two to a batch
+        for (const IngestBatch &batch : hub.sent) {
+            QCOMPARE(batch.machine, std::string("agent-1"));
+            for (const PushedMessage &pushed : batch.messages) {
+                QCOMPARE(pushed.provider, std::string("p"));
+                QCOMPARE(pushed.account, std::string("work"));
+                QCOMPARE(pushed.message.project, std::string("shop"));
+            }
+        }
+        QCOMPARE(cursors.cursors.at("p").projects.at("-work-app"), std::string("/work/app"));
+
+        // Only what was added goes next time.
+        hub.sent.clear();
+        QCOMPARE(relay.relay().messages, 0);
+        QVERIFY(hub.sent.empty());
+        write(file, assistantLine("msg_d", "2026-11-27T10:03:00.000Z", 1), true);
+        QCOMPARE(relay.relay().messages, 1);
+        QCOMPARE(hub.sent.front().messages.front().message.id, std::string("msg_d"));
+
+        // A cursor that can't be kept is an error, and the same is sent again.
+        write(file, assistantLine("msg_e", "2026-11-27T10:04:00.000Z", 1), true);
+        cursors.broken = true;
+        QVERIFY(relay.relay().problem == RelayService::Problem::NotKept);
+        cursors.broken = false;
+        QCOMPARE(relay.relay().messages, 1);
+    }
+
+    // A hub that gives up part-way through a long transcript: the next push goes
+    // on from there. A response written twice goes once, as it was last.
+    void relayingKeepsWhatGotThrough() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects/-work-app/s1.jsonl"), assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1)
+                                                               + assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
+                                                               + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50)
+                                                               + assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7));
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService relay({"p", "agent-1", "work", "shop", 1}, scanner, cursors, hub);
+
+        hub.most = 2;
+        const RelayService::Report cut = relay.relay();
+        QVERIFY(cut.problem == RelayService::Problem::Refused);
+        QCOMPARE(cut.reason, std::string("down"));
+        QCOMPARE(cut.messages, 2);
+        QCOMPARE(hub.sent.front().messages.front().message.id, std::string("msg_a"));
+        QCOMPARE(hub.sent.front().messages.front().message.tokens.output, std::int64_t{100});
+
+        hub.most = 3;
+        const RelayService::Report rest = relay.relay();
+        QVERIFY(rest.problem == RelayService::Problem::None);
+        QCOMPARE(rest.messages, 1);
+        QCOMPARE(hub.sent.back().messages.front().message.id, std::string("msg_c"));
+    }
+
+    // Records that are there but can't be read aren't "everything sent".
+    void relayingReportsWhatItCannotRead() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects"), "a file where the folder should be");
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService relay({"p", "agent-1", "work", "shop", 2}, scanner, cursors, hub);
+        const RelayService::Report report = relay.relay();
+        QVERIFY(report.problem == RelayService::Problem::Unread);
+        QCOMPARE(report.unread, 1);
+    }
+
+    // Out of time between two transcripts: the first is kept, and the next push
+    // goes on with the second.
+    void relayingStopsWhenTimeIsUp() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects/-work-app/s1.jsonl"), assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1));
+        write(dir.filePath("projects/-work-app/s2.jsonl"), assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 1));
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService::Setup setup{"p", "agent-1", "work", "shop"};
+        setup.outOfTime = [&hub] { return hub.sent.size() == 1; };
+        RelayService relay(setup, scanner, cursors, hub);
+        const RelayService::Report cut = relay.relay();
+        QVERIFY(cut.problem == RelayService::Problem::OutOfTime);
+        QCOMPARE(cut.messages, 1);
+        QCOMPARE(cursors.cursors.at("p").positions.size(), std::size_t{1});
+        setup.outOfTime = {};
+        QCOMPARE(RelayService(setup, scanner, cursors, hub).relay().messages, 1);
+        QVERIFY(hub.sent[0].messages[0].message.id != hub.sent[1].messages[0].message.id);
+    }
+
+    void relayingNeedsAWholeSetup() {
+        MismatchedSource source;
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        const auto relay = [&](const RelayService::Setup &setup) {
+            return runForDeath([&] { static_cast<void>(RelayService(setup, source, cursors, hub).relay()); });
+        };
+        expectAbort(relay({"", "agent-1", "work", "shop"}), "!m_setup.provider.empty()");
+        expectAbort(relay({"p", "", "work", "shop"}), "!m_setup.machine.empty()");
+        expectAbort(relay({"p", "agent-1", "work", ""}), "!m_setup.project.empty()");
+        expectAbort(relay({"p", "agent-1", "work", "shop", 0}), "m_setup.batchSize > 0");
+        expectAbort(relay({"p", "agent-1", "", "shop"}), "found.ends.size() == found.messages.size()");
+    }
+
+    // What pushes write, the hub reads back as it was.
+    void theHubReadsWhatPushesWrite() {
+        IngestBatch batch;
+        batch.machine = "agent \"1\"\n\\ é";
+        Message full{"msg_1", 1790000000123, "shop", std::string("s1"), std::string("m"), std::string("f"), {}};
+        full.tokens.input = 1;
+        full.tokens.output = std::int64_t{1099511627776};
+        full.tokens.cacheWrite5m = 3;
+        full.tokens.cacheWrite1h = 4;
+        full.tokens.cacheRead = 5;
+        batch.messages = {{"p", full, "work"}, {"p", Message{"msg_2", 1, "shop", {}, {}, {}, {}}, ""}};
+        Reading reading = poolReading("work", "week", 42.1, 105);
+        reading.provider = "p";
+        batch.readings = {reading};
+        QJsonParseError error{};
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(batch)), &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        IngestBatch read;
+        QString problem;
+        QVERIFY(readBatch(doc.object(), &read, &problem));
+        QCOMPARE(read.machine, batch.machine);
+        QCOMPARE(read.messages.size(), std::size_t{2});
+        const Message &back = read.messages[0].message;
+        QCOMPARE(back.id, full.id);
+        QCOMPARE(back.ts, full.ts);
+        QCOMPARE(back.session, full.session);
+        QCOMPARE(back.model, full.model);
+        QCOMPARE(back.family, full.family);
+        QCOMPARE(back.tokens.output, full.tokens.output);
+        QCOMPARE(back.tokens.total(), full.tokens.total());
+        QCOMPARE(read.messages[0].account, std::string("work"));
+        QVERIFY(!read.messages[1].message.session.has_value());
+        QCOMPARE(read.readings.at(0).percent, 42.1);
+        QCOMPARE(read.readings.at(0).window, reading.window);
+        QCOMPARE(read.readings.at(0).resetsAt, reading.resetsAt);
+
+        // A byte that isn't UTF-8 would have the hub refuse the push for ever.
+        batch.machine = "a\xFF"
+                        "b\xC3"
+                        "c\xED\xA0\x80 \xF0\x9F\x98\x80";
+        const QJsonDocument mended = QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(batch)), &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QCOMPARE(mended.object().value("machine").toString(),
+                 QString::fromUtf8("a\uFFFDb\uFFFDc\uFFFD\uFFFD\uFFFD \U0001F600"));
+
+        QVERIFY(Plain::pushOutcome(200, R"({"ok":true,"messages":2})").ok());
+        QVERIFY(!Plain::pushOutcome(200, "<html>").ok());
+        QVERIFY(!Plain::pushOutcome(200, R"({"ok":false})").ok());
+        QCOMPARE(Plain::pushOutcome(401, R"({"ok":false,"error":"no key"})").error,
+                 std::string("The hub refused the push (HTTP 401): no key"));
+    }
+
+    void pushStateSurvivesAndIsHeldByOne() {
+        const QTemporaryDir dir;
+        const std::string folder = toStd(dir.filePath("state/allot"));
+        QVERIFY(Plain::makePrivateFolder(folder));
+        QCOMPARE(QFileInfo(toQt(folder)).permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        // One that others could read is closed to them.
+        QVERIFY(QFile::setPermissions(toQt(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
+                                                        | QFile::ReadOther | QFile::ExeOther));
+        QVERIFY(Plain::makePrivateFolder(folder));
+        QCOMPARE(QFileInfo(toQt(folder)).permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        Plain::CursorFiles files(folder);
+        QVERIFY(files.cursor("p").positions.empty());
+        UsageCursor cursor;
+        cursor.positions = {{"/a \"b\"/é.jsonl", 12},
+                            {"/a/b#tail", std::int64_t{9223372036854775807}},
+                            {"/c#tail", std::int64_t{4611686018427387905}}};
+        cursor.projects = {{"-work-app", "/work/app"}};
+        QVERIFY(files.setCursor("p", cursor));
+        QCOMPARE(files.cursor("p").positions.at("/a \"b\"/é.jsonl"), std::int64_t{12});
+        // Checksums: a double would round them.
+        QCOMPARE(files.cursor("p").positions, cursor.positions);
+        QCOMPARE(files.cursor("p").projects, cursor.projects);
+        QVERIFY(files.cursor("other").positions.empty());
+        QVERIFY(!Plain::CursorFiles(toStd(dir.filePath("none"))).setCursor("p", cursor));
+
+        const std::string lock = folder + "/push.lock";
+        {
+            const Plain::FileLock first(lock, std::chrono::milliseconds{0});
+            QVERIFY(first.held());
+            QVERIFY(!Plain::FileLock(lock, std::chrono::milliseconds{60}).held());
+        }
+        QVERIFY(Plain::FileLock(lock, std::chrono::milliseconds{0}).held());
+    }
+
+    void allotPushIsSetUpByItsEnvironment() {
+        const QTemporaryDir dir;
+        std::map<std::string, std::string> set;
+        const Environment env = [&set](const std::string &name) {
+            const auto found = set.find(name);
+            return found == set.end() ? std::string() : found->second;
+        };
+        QVERIFY(pushConfig(env).error.find("ALLOT_HUB_URL") != std::string::npos);
+        set["ALLOT_HUB_URL"] = "http://allot.example/";
+        QVERIFY(pushConfig(env).error.find("https://") != std::string::npos);
+        // Plain http only to this machine, whatever an address is made to look like.
+        for (const char *url :
+             {"http://127.0.0.1:x@203.0.113.1:9", "http://127.0.0.1:80@203.0.113.1",
+              "http://127.0.0.1:", "http://127.0.0.1:0", "http://127.0.0.1:70000", "http://127.0.0.1:80?@h"}) {
+            set["ALLOT_HUB_URL"] = url;
+            QVERIFY2(pushConfig(env).error.find("https://") != std::string::npos, url);
+        }
+        set["ALLOT_HUB_URL"] = "http://127.0.0.1:17300/";
+        QVERIFY(pushConfig(env).error.find("ALLOT_CLIENT_CERT") != std::string::npos);
+        set["ALLOT_HUB_URL"] = "https://allot.example/";
+        QVERIFY(pushConfig(env).error.find("ALLOT_CLIENT_CERT") != std::string::npos);
+        set["ADJUTANT_TLS_CERT"] = "/tls/cert";
+        set["ADJUTANT_TLS_KEY"] = "/tls/key";
+        set["ADJUTANT_TLS_CA"] = "/tls/ca";
+        QVERIFY(pushConfig(env).error.find("ALLOT_MACHINE") != std::string::npos);
+        set["ADJUTANT_AGENT_NAME"] = "agent-1";
+        set["ADJUTANT_WORKSPACE"] = toStd(dir.filePath("workspace"));
+        QVERIFY(pushConfig(env).error.find("ALLOT_STATE_DIR") != std::string::npos);
+        set["ADJUTANT_STATE_DIR"] = "/state";
+        PushConfig config = pushConfig(env);
+        QCOMPARE(config.error, std::string());
+        QCOMPARE(config.hub.url, std::string("https://allot.example"));
+        QCOMPARE(config.hub.certFile, std::string("/tls/cert"));
+        QCOMPARE(config.hub.caFile, std::string("/tls/ca"));
+        QCOMPARE(config.machine, std::string("agent-1"));
+        QCOMPARE(config.stateFolder, std::string("/state/allot"));
+        // The project: the folder, its origin, or what it is told.
+        QCOMPARE(config.project, std::string("workspace"));
+        write(dir.filePath("workspace/.git/config"),
+              "[core]\n\turl = no\n[remote \"fork\"]\n\turl = https://h/x/fork.git\n"
+              "[remote \"origin\"]\n\tfetch = +refs\n\tURL = https://h/me/shop.git\n[branch \"b\"]\n\turl = no\n");
+        QCOMPARE(pushConfig(env).project, std::string("shop"));
+        write(dir.filePath("workspace/.git/config"),
+              "[remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
+        QCOMPARE(pushConfig(env).project, std::string("shop two"));
+        // A linked worktree has its repository's origin, by either kind of path.
+        write(dir.filePath("workspace/.git/worktrees/fix/commondir"), "../..\n");
+        for (const QString &git : {dir.filePath("workspace"), QString("../workspace")}) {
+            write(dir.filePath("fix/.git"), QString("gitdir: %1/.git/worktrees/fix\n").arg(git).toUtf8());
+            set["ADJUTANT_WORKSPACE"] = toStd(dir.filePath("fix"));
+            QCOMPARE(pushConfig(env).project, std::string("shop two"));
+        }
+        set["ALLOT_PROJECT"] = "told";
+        // A key is used alone.
+        set["ALLOT_TOKEN_FILE"] = "/run/key";
+        config = pushConfig(env);
+        QCOMPARE(config.project, std::string("told"));
+        QCOMPARE(config.hub.tokenFile, std::string("/run/key"));
+        QVERIFY(config.hub.certFile.empty());
+        for (const char *url : {"git@h:me/shop.git", "https://h/me/shop", "ssh://h/shop.git/", "shop"})
+            QCOMPARE(toQt(Plain::nameInUrl(url)), GitWorkspace::nameInUrl(url));
+
+        QVERIFY(pushSources(env).empty());
+        set["CLAUDE_CONFIG_DIR"] = "/state/claude";
+        set["ADJUTANT_GEMINI_DIR"] = "/state/gemini";
+        QCOMPARE(pushSources(env).size(), std::size_t{2});
+    }
+
     // A push goes out in batches, names each response's account and fills in
     // a reading's, and moves the cursor only when the hub took the batch.
     void pushingCatchesUpAndResumesAfterAFailure() {
@@ -3038,9 +3574,9 @@ class AllotTests : public QObject {
         QCOMPARE(family("gpt-5-4-high"), QString("3p-gpt"));
         QCOMPARE(family("Gemini-4-Neon-High"), QString("gemini-neon"));
         QCOMPARE(family("mystery-1"), QString("other-mystery-1"));
-        QCOMPARE(AgyModels::group("gemini-neon"), QString("gemini"));
-        QCOMPARE(AgyModels::group("3p-opus"), QString("3p"));
-        QVERIFY(AgyModels::group("other-mystery-1").isEmpty());
+        QCOMPARE(AgyModels::group("gemini-neon"), std::string_view("gemini"));
+        QCOMPARE(AgyModels::group("3p-opus"), std::string_view("3p"));
+        QVERIFY(AgyModels::group("other-mystery-1").empty());
         // The windows count a family by the prefix their declaration gives.
         const ProviderInfo info = AgyProvider::describe();
         QVERIFY(info.window("agy.gemini.weekly")->counts("gemini-neon"));
@@ -3064,9 +3600,10 @@ class AllotTests : public QObject {
     }
 
     void agyParsesModelSteps() {
-        QString model;
+        std::string model;
         Message m;
-        QVERIFY(AgyScanner::parseLine(AgyWorld::step(4, "gemini-4-neon-high", 2670, 138, 8201), "conv1", model, m));
+        QVERIFY(AgyScanner::parseLine(AgyWorld::step(4, "gemini-4-neon-high", 2670, 138, 8201).toStdString(), "conv1",
+                                      model, m));
         QCOMPARE(m.id, std::string("conv1:4"));
         QCOMPARE(m.tokens.input, 2670);
         QCOMPARE(m.tokens.output, 138);
@@ -3100,7 +3637,7 @@ class AllotTests : public QObject {
         world.summary("conv1", AgyWorld::uris({"file:///work/app/docs", "file:///work/app"}));
         write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 1000)
                                              + AgyWorld::step(1, "claude-opus-5-5-medium", 200, 20, 2000));
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         AgyHandedOver first;
         const ScanResult one = scanner.scanAll(cursor, first.sink());
@@ -3143,7 +3680,7 @@ class AllotTests : public QObject {
         const QByteArray inserted = AgyWorld::step(9, "gemini-4-neon-high", 1, 1, 0);
         const auto scenario = [&](const QByteArray &before, const QByteArray &after) {
             write(world.transcript("conv1"), before);
-            AgyScanner scanner(world.brain(), world.summaries());
+            AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
             UsageCursor cursor;
             AgyHandedOver first;
             static_cast<void>(scanner.scanAll(cursor, first.sink()));
@@ -3188,9 +3725,9 @@ class AllotTests : public QObject {
         QVERIFY(!summaries.projectOf("orphan").settled);
         QCOMPARE(summaries.projectOf("loop-a").path, QString("/work/loop"));
         QVERIFY(!summaries.projectOf("loop-a").settled);
-        QVERIFY(summaries.projectOf("unknown").path.isEmpty());
+        QVERIFY(summaries.projectOf("unknown").path.empty());
         // No database at all is "unknown", not a failure.
-        QVERIFY(AgySummaries(world.dir.filePath("none.db")).projectOf("root").path.isEmpty());
+        QVERIFY(AgySummaries(world.dir.filePath("none.db")).projectOf("root").path.empty());
     }
 
     // A subagent whose parent has no summary yet stays on the stand-in, and is
@@ -3200,7 +3737,7 @@ class AllotTests : public QObject {
         const AgyWorld world;
         world.summary("child", AgyWorld::uris({"file:///work/app/sub"}), "root");
         write(world.transcript("child"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         AgyHandedOver first;
         static_cast<void>(scanner.scanAll(cursor, first.sink()));
@@ -3248,7 +3785,7 @@ class AllotTests : public QObject {
         world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
         const QByteArray whole = AgyWorld::step(1, "gemini-4-neon-high", 9, 9, 9);
         write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 1, 1, 1) + whole.left(20));
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         bool finished = false;
         std::vector<Message> stored;
@@ -3270,7 +3807,7 @@ class AllotTests : public QObject {
     void agyLinksAConversationOnceItsSummaryExists() {
         const AgyWorld world;
         write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         AgyHandedOver first;
         static_cast<void>(scanner.scanAll(cursor, first.sink()));
@@ -3294,7 +3831,7 @@ class AllotTests : public QObject {
         write(world.transcript("conv1"), "not json\n{\"a\":[1,2\n" + AgyWorld::step(1, "gemini-4-neon-high", 7, 7, 7));
         write(world.transcript("empty"), "");
         write(world.brain() + "/stray/notes.txt", "x");
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         AgyHandedOver found;
         const ScanResult result = scanner.scanAll(cursor, found.sink());
@@ -3302,12 +3839,26 @@ class AllotTests : public QObject {
         QCOMPARE(result.messages, 1);
     }
 
+    // A conversation moved to another disk and linked back is still read.
+    void agyFollowsALinkedConversation() {
+        const AgyWorld world;
+        const QTemporaryDir other;
+        write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
+        QVERIFY(QDir().rename(world.brain() + "/conv1", other.filePath("conv1")));
+        QVERIFY(QFile::link(other.filePath("conv1"), world.brain() + "/conv1"));
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
+        UsageCursor cursor;
+        AgyHandedOver found;
+        QCOMPARE(scanner.scanAll(cursor, found.sink()).messages, 1);
+        QCOMPARE(found.messages().front().id, std::string("conv1:0"));
+    }
+
     // A batch the store refuses is read again, and nothing is believed of it.
     void agyReadsARefusedBatchAgain() {
         const AgyWorld world;
         world.summary("conv1", AgyWorld::uris({"file:///work/app"}));
         write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
         QVERIFY(refused.failed);
@@ -3324,7 +3875,7 @@ class AllotTests : public QObject {
         const QByteArray nameless = "{\"step_index\":5,\"status\":\"DONE\",\"created_at\":\"2026-12-03T01:43:00Z\","
                                     "\"input_tokens\":10,\"output_tokens\":1,\"cache_read_tokens\":0}\n";
         write(world.transcript("conv1"), AgyWorld::step(0, "claude-opus-5-5-medium", 100, 10, 0));
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         AgyHandedOver first;
         static_cast<void>(scanner.scanAll(cursor, first.sink()));
@@ -3352,7 +3903,7 @@ class AllotTests : public QObject {
             content += AgyWorld::step(i, "gemini-4-neon-high", 1, 1, 1);
         content += huge;
         write(world.transcript("conv1"), content);
-        AgyScanner scanner(world.brain(), world.summaries());
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
         UsageCursor cursor;
         AgyHandedOver found;
         const ScanResult result = scanner.scanAll(cursor, found.sink());
@@ -6023,7 +6574,7 @@ class AllotTests : public QObject {
         QDir().mkpath(dir.filePath("claude/projects/-a"));
         const QString file = dir.filePath("claude/projects/-a/s.jsonl");
         write(file, assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100, "/a"));
-        Scanner scanner(dir.filePath("claude/projects"));
+        Scanner scanner(toStd(dir.filePath("claude/projects")));
         UsageCursor cursor;
         const ScanResult refused = scanner.scanAll(cursor, [](const ScanBatch &) { return -1; });
         QVERIFY(refused.failed);
