@@ -3045,14 +3045,14 @@ class AllotTests : public QObject {
     }
 
     void readsTheHubsPolicy() {
-        const QByteArray text =
-            "{ // who may do what\n"
-            " \"groups\": {\"admin\": [\"alice\", \"ops-*\",],},\n"
-            " \"hive\": [{\"team\": \"*\"}], /* another service's, \"}\" and all */\n"
-            " \"allot\": [\n"
-            "  {\"principals\": [\"group:admin\"], \"capabilities\": [\"*\"]},\n"
-            "  {\"principals\": [\"worker-*\", \"lead\"], \"capabilities\": [\"usage:push\"]}, // last\n"
-            " ],\n}\n";
+        const QByteArray text = "{ // who may do what\n"
+                                " \"groups\": {\"admin\": [\"alice\", \"ops-*\",],},\n"
+                                " \"hive\": [{\"team\": \"*\"}], /* another service's, \"}\" and all */\n"
+                                " \"allot\": [\n"
+                                "  {\"principals\": [\"group:admin\"], \"capabilities\": [\"*\"]},\n"
+                                "  {\"principals\": [\"worker-*\", \"lead\"], \"capabilities\": [\"usage:push\"]},\n"
+                                "  {\"principals\": [\"lead\"], \"capabilities\": [\"readings:push\"]}, // last\n"
+                                " ],\n}\n";
         QString error;
         const std::optional<HubPolicy> read = parseHubPolicy(text, &error);
         QVERIFY2(read.has_value(), qPrintable(error));
@@ -3062,6 +3062,10 @@ class AllotTests : public QObject {
         QVERIFY(policy.allows("worker-7", HubAction::Push));
         QVERIFY(policy.allows("lead", HubAction::Push));
         QVERIFY(!policy.allows("worker-7", HubAction::Read));
+        // Pushing usage is not pushing the plan's readings: those are asked for apart, or with "*".
+        QVERIFY(!policy.allows("worker-7", HubAction::PushReadings));
+        QVERIFY(policy.allows("lead", HubAction::PushReadings));
+        QVERIFY(policy.allows("ops-1", HubAction::PushReadings));
         QVERIFY(!policy.allows("leader", HubAction::Push));
         QVERIFY(!policy.allows("worker", HubAction::Push));
         QVERIFY(!policy.allows("group:admin", HubAction::Read));

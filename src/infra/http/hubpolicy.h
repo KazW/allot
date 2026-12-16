@@ -12,6 +12,7 @@
 //     "allot": [
 //       {"principals": ["group:admin"], "capabilities": ["*"]},
 //       {"principals": ["worker-*"], "capabilities": ["usage:push"]},
+//       {"principals": ["lead"], "capabilities": ["readings:push"]},
 //     ],
 //   }
 // Other sections belong to other services that share the file and are left

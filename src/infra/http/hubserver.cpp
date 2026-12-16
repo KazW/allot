@@ -186,6 +186,13 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
     if (!caller.machine.isEmpty() && toStd(caller.machine) != batch.machine)
         return failure(QStringLiteral("%1 pushes as the machine %1, not %2").arg(caller.machine, toQt(batch.machine)),
                        Status::Forbidden);
+    // The plan's readings set every pool's headroom, so a caller may push
+    // usage without being trusted with them: a batch that carries any is
+    // refused whole, and nothing of it is kept.
+    if (!batch.readings.empty()
+        && m_auth.access(request, HubAction::PushReadings).verdict != HubCaller::Verdict::Allowed)
+        return failure(QStringLiteral("The hub's policy doesn't let %1 push plan readings").arg(caller.principal),
+                       Status::Forbidden);
     bool stored = false;
     const IngestCount count = m_hub.ingest(batch, &stored);
     if (!stored)

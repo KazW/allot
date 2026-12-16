@@ -10,7 +10,9 @@
 namespace {
 constexpr std::string_view GroupPrefix = "group:";
 
-[[nodiscard]] bool known(HubAction action) { return action == HubAction::Push || action == HubAction::Read; }
+[[nodiscard]] bool known(HubAction action) {
+    return action == HubAction::Push || action == HubAction::Read || action == HubAction::PushReadings;
+}
 
 [[nodiscard]] bool names(const std::string &pattern, const std::string &principal) {
     ALLOT_EXPECT(!principal.empty());

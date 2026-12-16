@@ -7,8 +7,9 @@
 
 // What a caller may ask of the hub.
 enum class HubAction : std::uint8_t {
-    Push,  // send a machine's usage
-    Read,  // ask for pools and reports
+    Push,          // send a machine's usage
+    Read,          // ask for pools and reports
+    PushReadings,  // send the plan's readings with it, which set every pool's headroom
 };
 
 // Who may do what on the hub. Whoever no rule names may do nothing.

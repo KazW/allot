@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <string_view>
 
@@ -77,18 +78,32 @@ bool readGroups(const QJsonValue &value, HubPolicy *policy, QString *error) {
     return true;
 }
 
+// The capabilities a rule may name, besides "*" for all of them.
+struct Capability {
+    const char *name;
+    HubAction action;
+};
+constexpr std::array Capabilities{
+    Capability{"usage:push", HubAction::Push},
+    Capability{"usage:read", HubAction::Read},
+    Capability{"readings:push", HubAction::PushReadings},
+};
+
 bool readActions(const std::vector<std::string> &capabilities, HubPolicy::Rule *rule, QString *error) {
     for (const std::string &capability : capabilities) {
-        const bool all = capability == "*";
-        if (!all && capability != "usage:push" && capability != "usage:read") {
-            *error =
-                QStringLiteral("no capability \"%1\"; there are usage:push, usage:read and *").arg(toQt(capability));
+        if (capability == "*") {
+            std::transform(Capabilities.begin(), Capabilities.end(), std::back_inserter(rule->actions),
+                           [](Capability each) { return each.action; });
+            continue;
+        }
+        const auto *const found = std::find_if(Capabilities.begin(), Capabilities.end(),
+                                               [&capability](Capability each) { return capability == each.name; });
+        if (found == Capabilities.end()) {
+            *error = QStringLiteral("no capability \"%1\"; there are usage:push, usage:read, readings:push and *")
+                         .arg(toQt(capability));
             return false;
         }
-        if (all || capability == "usage:push")
-            rule->actions.push_back(HubAction::Push);
-        if (all || capability == "usage:read")
-            rule->actions.push_back(HubAction::Read);
+        rule->actions.push_back(found->action);
     }
     return true;
 }

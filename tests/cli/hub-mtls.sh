@@ -67,6 +67,7 @@ as() {
   curl -s -o "$sandbox/body" -w '%{http_code}' --cacert "$tls/ca.crt" --cert "$tls/$who.crt" --key "$tls/$who.key" "$@" || true
 }
 push='{"machine": "agent-1", "messages": []}'
+readings='{"machine": "agent-1", "messages": [], "readings": [{"provider": "claude", "ts": 1, "source": "line", "window": "weekly", "percent": 99, "account": "work"}]}'
 
 # --- who gets in ---
 expect "no certificate, no connection" "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$tls/ca.crt" "$url/v1/health" || true)" 000
@@ -82,6 +83,8 @@ expect "nothing, without a policy" "$(as agent-1 --data "$push" "$url/v1/ingest"
 hub policy import "$sandbox/policy.hujson" >/dev/null
 expect "a push, from the next request on" "$(as agent-1 --data "$push" "$url/v1/ingest")" 200
 expect "but not as another machine" "$(as agent-1 --data '{"machine": "agent-2", "messages": []}' "$url/v1/ingest")" 403
+expect "nor the plan's readings" "$(as agent-1 --data "$readings" "$url/v1/ingest")" 403
+grep -q 'plan readings' "$sandbox/body" || fail "no reason for refusing readings: $(cat "$sandbox/body")"
 expect "nor to read" "$(as agent-1 "$url/v1/pools")" 403
 expect "nor one that isn't in the policy" "$(as reader "$url/v1/pools")" 403
 expect "the laptop's key still reads" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "$plain/v1/pools")" 200
@@ -96,3 +99,8 @@ agent_push() {
 }
 if agent_push ADJUTANT_TLS_CA="$tls/stranger-ca.crt" >/dev/null 2>&1; then fail "pushed to a hub it can't trust"; fi
 expect "allot-push gets through" "$(agent_push)" "claude: 1 sent"
+
+# --- the plan's readings, once the policy trusts the agent with them ---
+sed 's/"usage:push"/"usage:push", "readings:push"/' "$sandbox/policy.hujson" >"$sandbox/readings.hujson"
+hub policy import "$sandbox/readings.hujson" >/dev/null
+expect "the plan's readings, when the policy allows them" "$(as agent-1 --data "$readings" "$url/v1/ingest")" 200

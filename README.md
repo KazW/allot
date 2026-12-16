@@ -354,10 +354,17 @@ anything. Renewed certificate files are picked up within a minute.
   // Sections of other services in the same file are ignored.
   "allot": [
     {"principals": ["group:agents"], "capabilities": ["usage:push"]},
-    {"principals": ["dispatcher"], "capabilities": ["usage:read"]},  // or "*" for both
+    {"principals": ["docs-lead"], "capabilities": ["readings:push"]},
+    {"principals": ["dispatcher"], "capabilities": ["usage:read"]},  // or "*" for all three
   ],
 }
 ```
+
+`usage:push` sends responses; `readings:push` sends the plan's readings too,
+which set every pool's headroom and so the pool `recommended` to everyone. A
+push that carries readings from an agent without `readings:push` is refused
+whole (403), and nothing of it is kept. `allot-push` sends no readings, so
+`usage:push` is all it needs. A key may do everything.
 
 ## Build
 
