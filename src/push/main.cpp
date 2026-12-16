@@ -16,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -32,10 +33,26 @@ std::string variable(const std::string &name) {
     return value ? value : "";
 }
 
+std::string problemText(const RelayService::Report &report) {
+    switch (report.problem) {
+    case RelayService::Problem::None:
+        break;
+    case RelayService::Problem::Refused:
+        return report.reason;
+    case RelayService::Problem::NotKept:
+        return "Sent, but couldn't record how far: it will be sent again";
+    case RelayService::Problem::OutOfTime:
+        return "Out of time; the rest goes with the next push";
+    case RelayService::Problem::Unread:
+        return "Couldn't read " + std::to_string(report.unread) + " of the files or folders";
+    }
+    return {};
+}
+
 int push(const PushConfig &config, const std::vector<PushSource> &sources) {
     const auto deadline = std::chrono::steady_clock::now() + MostTime;
     if (!Plain::makePrivateFolder(config.stateFolder)) {
-        std::cerr << "allot-push: can't write to " << config.stateFolder << '\n';
+        std::cerr << "allot-push: can't keep a private folder at " << config.stateFolder << '\n';
         return NotSent;
     }
     const Plain::FileLock lock(config.stateFolder + "/push.lock", MostTime / 2);
@@ -52,12 +69,13 @@ int push(const PushConfig &config, const std::vector<PushSource> &sources) {
             result = NotSent;
             continue;
         }
-        RelayService relay({source.provider, config.machine, config.account, config.project}, *source.usage, cursors,
-                           hub);
+        RelayService::Setup setup{source.provider, config.machine, config.account, config.project};
+        setup.outOfTime = [deadline] { return std::chrono::steady_clock::now() >= deadline; };
+        RelayService relay(std::move(setup), *source.usage, cursors, hub);
         const RelayService::Report report = relay.relay();
         std::cout << source.provider << ": " << report.messages << " sent\n";
-        if (!report.error.empty()) {
-            std::cerr << "allot-push: " << source.provider << ": " << report.error << '\n';
+        if (report.problem != RelayService::Problem::None) {
+            std::cerr << "allot-push: " << source.provider << ": " << problemText(report) << '\n';
             result = NotSent;
         }
     }

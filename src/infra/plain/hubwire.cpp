@@ -15,10 +15,48 @@
 
 namespace Plain {
 namespace {
+// How many bytes the UTF-8 character at the start of a text takes; 0 when it isn't one.
+std::size_t characterAt(std::string_view text) {
+    const auto byte = [text](std::size_t i) { return static_cast<unsigned char>(text[i]); };
+    const unsigned char lead = byte(0);
+    if (lead < 0x80)
+        return 1;
+    if (lead < 0xC2 || lead > 0xF4)
+        return 0;
+    const std::size_t size = lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    if (text.size() < size)
+        return 0;
+    for (std::size_t i = 1; i < size; ++i)
+        if ((byte(i) & 0xC0U) != 0x80)
+            return 0;
+    // Written longer than it need be, half of a pair, or past the last character.
+    const unsigned char next = byte(1);
+    const bool wrong = (lead == 0xE0 && next < 0xA0) || (lead == 0xED && next > 0x9F) || (lead == 0xF0 && next < 0x90)
+                       || (lead == 0xF4 && next > 0x8F);
+    return wrong ? 0 : size;
+}
+
+// The text with every byte that isn't UTF-8 replaced: the hub refuses a push
+// that has one, so it would never get past it.
+std::string validText(std::string_view text) {
+    std::string valid;
+    valid.reserve(text.size());
+    // loop bound: each pass takes at least one byte off the text
+    while (!text.empty()) {
+        const std::size_t size = characterAt(text);
+        if (size == 0)
+            valid += "\xEF\xBF\xBD";
+        else
+            valid += text.substr(0, size);
+        text.remove_prefix(size == 0 ? 1 : size);
+    }
+    return valid;
+}
+
 // Writes one object, member by member.
 class ObjectText {
   public:
-    ObjectText &put(std::string_view key, std::string_view value) { return raw(key, jsonString(value)); }
+    ObjectText &put(std::string_view key, std::string_view value) { return raw(key, jsonString(validText(value))); }
     ObjectText &put(std::string_view key, std::int64_t value) { return raw(key, std::to_string(value)); }
     ObjectText &put(std::string_view key, double value) {
         std::array<char, 32> digits{};

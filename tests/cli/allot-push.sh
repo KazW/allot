@@ -12,6 +12,7 @@ if ldd "$push_bin" | grep -i qt; then fail "allot-push links Qt"; fi
 db="$sandbox/hub.db"
 pid=
 start_hub() {
+  : >"$sandbox/hub.out"  # the last hub's address isn't this one's
   "$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
   pid=$!
   for _ in $(seq 50); do grep -q listening "$sandbox/hub.out" && break; sleep 0.1; done

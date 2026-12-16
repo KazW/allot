@@ -4,8 +4,12 @@
 #include "infra/plain/gitorigin.h"
 #include "infra/plain/text.h"
 
+#include <charconv>
+#include <cstddef>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace {
 std::string projectOf(const Environment &env) {
@@ -36,10 +40,24 @@ HubAccess accessOf(const Environment &env) {
     return hub;
 }
 
+// Whether an address is this machine's own, the one place http is safe for: a
+// port and nothing more, since "127.0.0.1:x@host" goes to the host.
+bool onThisMachine(std::string_view url) {
+    constexpr std::string_view Start = "http://127.0.0.1:";
+    if (!Plain::startsWith(url, Start))
+        return false;
+    const std::string_view rest = url.substr(Start.size());
+    const std::string port(rest.substr(0, rest.find('/')));
+    int number = 0;
+    const char *last = std::next(port.data(), static_cast<std::ptrdiff_t>(port.size()));
+    const auto [end, error] = std::from_chars(port.data(), last, number);
+    return error == std::errc() && end == last && number > 0 && number <= 65535;
+}
+
 std::string_view missingFrom(const PushConfig &config) {
     if (config.hub.url.empty())
         return "set ALLOT_HUB_URL to the hub's address";
-    if (!Plain::startsWith(config.hub.url, "https://") && !Plain::startsWith(config.hub.url, "http://127.0.0.1:"))
+    if (!Plain::startsWith(config.hub.url, "https://") && !onThisMachine(config.hub.url))
         return "ALLOT_HUB_URL must start with https://";
     if (config.hub.tokenFile.empty() && (config.hub.certFile.empty() || config.hub.keyFile.empty()))
         return "set ALLOT_CLIENT_CERT and ALLOT_CLIENT_KEY (or ALLOT_TOKEN_FILE)";

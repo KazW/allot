@@ -92,8 +92,13 @@ FileLock::~FileLock() {
 
 bool makePrivateFolder(const std::string &path) {
     std::error_code error;
-    if (fs::create_directories(path, error))
+    fs::create_directories(path, error);
+    const fs::file_status found = fs::status(path, error);
+    if (error || !fs::is_directory(found))
+        return false;
+    // One that was there already may be open to others.
+    if ((found.permissions() & (fs::perms::group_all | fs::perms::others_all)) != fs::perms::none)
         fs::permissions(path, fs::perms::owner_all, error);
-    return fs::is_directory(path, error);
+    return !error;
 }
 }

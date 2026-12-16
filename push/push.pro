@@ -37,4 +37,5 @@ SOURCES += \
     $$PWD/../src/infra/plain/hubwire.cpp \
     $$PWD/../src/infra/plain/isotime.cpp \
     $$PWD/../src/infra/plain/json.cpp \
+    $$PWD/../src/infra/plain/lines.cpp \
     $$PUSH_ONLY_SOURCES

@@ -41,6 +41,7 @@ class AgyScanner : public UsageSource {
         std::int64_t offset = 0;
         std::string last;
         std::string model;
+        bool unreadable = false;  // the last read failed, rather than meeting the end
     };
     // The project a scan has charged a conversation to so far.
     struct Charge {

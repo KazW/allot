@@ -31,7 +31,7 @@ std::vector<std::size_t> lastCopies(const std::vector<Message> &messages) {
 bool RelayService::keep(const UsageCursor &sent, Report &report) {
     if (m_cursors.setCursor(m_setup.provider, sent))
         return true;
-    report.error = "Sent, but couldn't record how far: it will be sent again";
+    report.problem = Problem::NotKept;
     return false;
 }
 
@@ -52,7 +52,8 @@ bool RelayService::send(const ScanBatch &found, UsageCursor &sent, Report &repor
         }
         ALLOT_EXPECT(!batch.messages.empty() && batch.messages.size() <= m_setup.batchSize);
         if (const Outcome taken = m_hub.send(batch); !taken.ok()) {
-            report.error = taken.error;
+            report.problem = Problem::Refused;
+            report.reason = taken.error;
             return false;
         }
         report.messages += static_cast<int>(to - from);
@@ -73,6 +74,11 @@ RelayService::Report RelayService::relay() {
     UsageCursor sent = m_cursors.cursor(m_setup.provider);
     UsageCursor scanned = sent;
     const ScanResult result = m_usage.scanAll(scanned, [this, &sent, &report](const ScanBatch &found) {
+        // A batch without a size belongs to the one before it, and goes with it.
+        if (found.size > 0 && m_setup.outOfTime && m_setup.outOfTime()) {
+            report.problem = Problem::OutOfTime;
+            return -1;
+        }
         const int before = report.messages;
         if (!send(found, sent, report))
             return -1;
@@ -82,10 +88,11 @@ RelayService::Report RelayService::relay() {
             sent.projects.insert_or_assign(link.folder, link.path);
         return keep(sent, report) ? report.messages - before : -1;
     });
-    if (result.failed && report.error.empty())
-        report.error = "Couldn't read all of the records";
-    if (result.unread > 0 && report.error.empty())
-        report.error = "Couldn't read " + std::to_string(result.unread) + " of the files or folders";
+    report.unread = result.unread;
+    // A scan stops early only when a batch was turned down, which says why itself.
+    ALLOT_EXPECT(!result.failed || report.problem != Problem::None);
+    if (result.unread > 0 && report.problem == Problem::None)
+        report.problem = Problem::Unread;
     ALLOT_EXPECT(report.messages >= result.messages);
     return report;
 }

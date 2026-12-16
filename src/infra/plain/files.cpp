@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -12,6 +13,31 @@
 namespace fs = std::filesystem;
 
 namespace Plain {
+namespace {
+constexpr std::size_t MostEntries = 1000000;
+
+// Nothing is there, as opposed to something that can't be looked at.
+bool absent(std::error_code error) {
+    return error == std::errc::no_such_file_or_directory || error == std::errc::not_a_directory
+           || error == std::errc::too_many_symbolic_link_levels;
+}
+
+// Puts an entry where it belongs; false when it can't be told what it is.
+bool sortEntry(const fs::directory_entry &entry, Listing &found) {
+    std::error_code error;
+    if (entry.is_regular_file(error)) {
+        found.files.push_back(entry.path().string());
+        return true;
+    }
+    if (entry.is_directory(error)) {
+        std::error_code ignored;  // it was looked at just now
+        (entry.is_symlink(ignored) ? found.links : found.directories).push_back(entry.path().string());
+        return true;
+    }
+    return !error || absent(error);
+}
+}  // namespace
+
 std::string cleanPath(std::string_view path) {
     std::string clean = fs::path(path).lexically_normal().string();
     if (clean.size() > 1 && clean.back() == '/')
@@ -42,15 +68,17 @@ bool isDirectory(const std::string &path) {
     return fs::is_directory(path, error);
 }
 
-std::int64_t fileSize(const std::string &path) {
+std::optional<std::int64_t> fileSize(const std::string &path) {
     std::error_code error;
     const std::uintmax_t size = fs::file_size(path, error);
-    return error ? 0 : static_cast<std::int64_t>(size);
+    if (error)
+        return absent(error) ? std::optional<std::int64_t>(0) : std::nullopt;
+    return static_cast<std::int64_t>(size);
 }
 
 std::string readFile(const std::string &path) {
     constexpr std::int64_t Most = std::int64_t{64} * 1024 * 1024;
-    const std::int64_t size = fileSize(path);
+    const std::int64_t size = fileSize(path).value_or(0);
     std::ifstream file(path, std::ios::binary);
     if (size > Most || !file.is_open())
         return {};
@@ -63,17 +91,17 @@ std::string readFile(const std::string &path) {
 Listing list(const std::string &directory) {
     Listing found;
     std::error_code error;
-    for (fs::directory_iterator it(directory, error); !error && it != fs::directory_iterator(); it.increment(error)) {
+    bool sorted = true;
+    std::size_t entries = 0;
+    fs::directory_iterator it(directory, error);
+    for (; !error && it != fs::directory_iterator() && entries < MostEntries; it.increment(error)) {
+        ++entries;
         const std::string name = it->path().filename().string();
-        if (name.empty() || name.front() == '.')
-            continue;
-        std::error_code ignored;
-        if (it->is_regular_file(ignored))
-            found.files.push_back(it->path().string());
-        else if (it->is_directory(ignored))
-            (it->is_symlink(ignored) ? found.links : found.directories).push_back(it->path().string());
+        if (!name.empty() && name.front() != '.')
+            sorted = sortEntry(*it, found) && sorted;
     }
-    found.complete = !error || error == std::errc::no_such_file_or_directory;
+    const bool all = error ? error == std::errc::no_such_file_or_directory : it == fs::directory_iterator();
+    found.complete = sorted && all;
     return found;
 }
 }

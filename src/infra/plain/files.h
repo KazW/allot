@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,8 +18,8 @@ std::string absolutePath(const std::string &path);
 std::string firstFolder(const std::string &root, const std::string &path);
 
 bool isFile(const std::string &path);
-// 0 when it can't be read.
-std::int64_t fileSize(const std::string &path);
+// 0 when there is no such file; nothing when it is there but can't be looked at.
+std::optional<std::int64_t> fileSize(const std::string &path);
 
 // A small file's contents; empty when it can't be read or is larger than 64 MiB.
 std::string readFile(const std::string &path);
@@ -31,7 +32,7 @@ struct Listing {
     std::vector<std::string> files;
     std::vector<std::string> directories;
     std::vector<std::string> links;
-    bool complete = true;  // false when it is there but couldn't all be read
+    bool complete = true;  // false when it is there but couldn't all be read, or holds over a million entries
 };
 Listing list(const std::string &directory);
 }

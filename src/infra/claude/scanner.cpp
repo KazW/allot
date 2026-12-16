@@ -4,6 +4,7 @@
 #include "infra/plain/files.h"
 #include "infra/plain/isotime.h"
 #include "infra/plain/json.h"
+#include "infra/plain/lines.h"
 #include "infra/plain/text.h"
 
 #include <algorithm>
@@ -21,7 +22,13 @@
 
 using Plain::contains;
 using Plain::endsWith;
+using Plain::Line;
 using Plain::startsWith;
+
+namespace {
+// A scan stores what it has read in batches of about this many responses.
+constexpr std::size_t BatchMessages = 2000;
+}  // namespace
 
 Scanner::Scanner(const std::string &projectsDir, LimitReader limits)
     : m_root(Plain::absolutePath(projectsDir)), m_limits(std::move(limits)) {}
@@ -79,7 +86,8 @@ void Scanner::rememberProject(UsageCursor &cursor, const std::string &folder, co
     // of this batch.
     const std::string provisional = decodeFolder(folder);
     const ProjectLink link{folder, path, provisional};
-    if (m_withhold == link.folder)
+    // A repair stores it at the very end, when every row is known to have moved.
+    if (m_repair.count(link.folder) > 0)
         m_deferred.insert_or_assign(link.folder, link);
     else
         batch.projects.push_back(link);
@@ -158,42 +166,61 @@ ScanResult Scanner::scanUnit(const std::string &unit, UsageCursor &cursor, const
     return scanFile(unit, cursor, sink);
 }
 
-std::int64_t Scanner::readLines(std::istream &file, FileRead &read, UsageCursor &cursor, ScanBatch &batch) {
-    std::int64_t position = read.offset;
+std::vector<Reading> Scanner::limitHits(std::string_view line) const {
+    if (!m_limits)
+        return {};
+    const Plain::Json json(line);
+    const Plain::JsonValue o = json.root();
+    return m_limits(o["message"]["content"].first()["text"].text(), Plain::parseIsoTime(o["timestamp"].text()),
+                    o["sessionId"].text());
+}
+
+void Scanner::settleProject(const std::string &cwd, FileRead &read, UsageCursor &cursor, ScanBatch &batch) {
+    if (cwd.empty() || folderKey(cwd) != read.folder)
+        return;
+    if (!read.projectsBefore)
+        read.projectsBefore = cursor.projects;
+    rememberProject(cursor, read.folder, canonicalProject(cwd), batch);
+    read.settled = true;
+}
+
+Line Scanner::readLines(std::istream &file, FileRead &read, UsageCursor &cursor, ScanBatch &batch) {
+    // A line read past the end of the last batch is read again.
+    file.clear();
+    file.seekg(read.offset);
+    std::int64_t lastFind = read.offset;
     std::string line;
-    // loop bound: the lines of the file. One still being written has no newline
-    // yet, so reading it meets the end; it is left for the next scan.
-    while (std::getline(file, line) && !file.eof()) {
-        position += static_cast<std::int64_t>(line.size()) + 1;
-        // Claude Code writes "You've hit your weekly limit · resets ..." when a
-        // limit stops a session: an exact 100% reading of that window.
-        if (contains(line, "hit your") && contains(line, "<synthetic>")) {
-            if (!m_limits)
-                continue;
-            const Plain::Json json(line);
-            const Plain::JsonValue o = json.root();
-            const std::vector<Reading> hits =
-                m_limits(o["message"]["content"].first()["text"].text(), Plain::parseIsoTime(o["timestamp"].text()),
-                         o["sessionId"].text());
-            batch.readings.insert(batch.readings.end(), hits.begin(), hits.end());
-            continue;
-        }
+    // loop bound: the responses and the bytes a batch may take. A line still
+    // being written is left for the next scan.
+    while (read.offset - lastFind < Plain::BatchBytes) {
+        std::int64_t length = 0;
+        const Line kind = Plain::nextLine(file, line, length);
+        if (kind != Line::Complete && kind != Line::Oversize)
+            return kind;
         Message m;
         std::string cwd;
-        const bool billable = parseLine(line, m, read.settled ? nullptr : &cwd);
-        if (!cwd.empty() && folderKey(cwd) == read.folder) {
-            if (!read.projectsBefore)
-                read.projectsBefore = cursor.projects;
-            rememberProject(cursor, read.folder, canonicalProject(cwd), batch);
-            read.settled = true;
+        // Claude Code writes "You've hit your weekly limit · resets ..." when a
+        // limit stops a session: an exact 100% reading of that window.
+        const bool limit = contains(line, "hit your") && contains(line, "<synthetic>");
+        const bool billable = kind == Line::Complete && !limit && parseLine(line, m, read.settled ? nullptr : &cwd);
+        // A response is written once for each part it has, with the same id:
+        // they stay in one batch, where the last can be told from the others.
+        if (billable && batch.messages.size() >= BatchMessages && m.id != batch.messages.back().id)
+            return Line::Complete;
+        read.offset += length;
+        if (limit && kind == Line::Complete) {
+            const std::vector<Reading> hits = limitHits(line);
+            batch.readings.insert(batch.readings.end(), hits.begin(), hits.end());
         }
+        settleProject(cwd, read, cursor, batch);
         if (!billable)
             continue;
         m.project = projectFor(cursor, read.folder);
-        batch.messages.push_back(m);
-        batch.ends.push_back(position);
+        batch.messages.push_back(std::move(m));
+        batch.ends.push_back(read.offset);
+        lastFind = read.offset;
     }
-    return position;
+    return Line::Complete;
 }
 
 void Scanner::finishRepair(FileRead &read, UsageCursor &cursor, ScanBatch &batch) {
@@ -223,12 +250,20 @@ void Scanner::finishRepair(FileRead &read, UsageCursor &cursor, ScanBatch &batch
 ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const std::string path = Plain::absolutePath(unit);
-    if (!Plain::isFile(path) || !startsWith(path, m_root + "/"))
+    if (!startsWith(path, m_root + "/"))
+        return result;
+    const std::optional<std::int64_t> found = Plain::fileSize(path);
+    if (!found) {
+        m_skipped.insert(folderOf(path));  // its folder cannot be called repaired
+        result.unread = 1;
+        return result;
+    }
+    if (!Plain::isFile(path))
         return result;
 
     const auto read = cursor.positions.find(path);
     std::int64_t offset = read != cursor.positions.end() ? read->second : 0;
-    const std::int64_t size = Plain::fileSize(path);
+    const std::int64_t size = *found;
     if (size < offset)  // Rewritten or truncated: read it again from the top.
         offset = 0;
     if (size == offset)
@@ -242,6 +277,8 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
     }
 
     FileRead state;
+    state.path = path;
+    state.size = size;
     state.folder = folderOf(path);
     state.offset = offset;
     // Settled once a cwd that encodes to the folder has been seen (or was in an
@@ -252,23 +289,38 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
     state.settled = stored != cursor.projects.end() && stored->second != decodeFolder(state.folder)
                     && pathFitsFolder(stored->second, state.folder);
 
-    ScanBatch batch;
-    batch.path = path;
-    batch.size = size;
-    const std::int64_t position = readLines(file, state, cursor, batch);
-    batch.offset = position;
-    finishRepair(state, cursor, batch);
-    const int written = sink(batch);
-    if (written < 0) {
-        if (state.projectsBefore)
-            cursor.projects = std::move(*state.projectsBefore);
-        result.failed = true;  // not stored, so not read: the next scan starts at the same line
-        return result;
+    return scanBatches(file, state, cursor, sink);
+}
+
+ScanResult Scanner::scanBatches(std::istream &file, FileRead &state, UsageCursor &cursor, const BatchSink &sink) {
+    ScanResult result;
+    // loop bound: the batches in the file; each but the last moves the offset on
+    for (Line stopped = Line::Complete; stopped == Line::Complete;) {
+        ScanBatch batch;
+        batch.path = state.path;
+        batch.size = state.size;
+        const std::int64_t from = state.offset;
+        state.projectsBefore.reset();
+        stopped = readLines(file, state, cursor, batch);
+        batch.offset = state.offset;
+        if (stopped == Line::Unreadable) {
+            m_skipped.insert(state.folder);
+            result.unread = 1;
+        }
+        if (stopped != Line::Complete)
+            finishRepair(state, cursor, batch);
+        const int written = sink(batch);
+        if (written < 0) {
+            if (state.projectsBefore)
+                cursor.projects = std::move(*state.projectsBefore);
+            result.failed = true;  // not stored, so not read: the next scan starts at the same line
+            return result;
+        }
+        result.messages += written;
+        cursor.positions.insert_or_assign(batch.path, batch.offset);
+        result.files = result.files > 0 || state.offset > from ? 1 : 0;
+        result.bytes += state.offset - from;
     }
-    result.messages = written;
-    cursor.positions.insert_or_assign(batch.path, batch.offset);
-    result.files = position > offset ? 1 : 0;
-    result.bytes = position - offset;
     return result;
 }
 
@@ -307,10 +359,12 @@ std::vector<Scanner::PendingFile> Scanner::pendingFiles(const std::map<std::stri
         for (const std::string &path : found.files) {
             if (!endsWith(path, ".jsonl"))
                 continue;
-            const std::int64_t size = Plain::fileSize(path);
+            // One that can't be looked at is left to scanFile, which says so.
+            const std::optional<std::int64_t> known = Plain::fileSize(path);
+            const std::int64_t size = known.value_or(0);
             const auto seen = offsets.find(path);
             const std::int64_t offset = seen != offsets.end() ? seen->second : 0;
-            if (size == offset)
+            if (known && size == offset)
                 continue;
             pending.push_back({path, size});
             *total += size > offset ? size - offset : size;

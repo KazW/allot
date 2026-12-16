@@ -31,6 +31,7 @@ HEADERS += \
     $$PWD/src/infra/plain/hubwire.h \
     $$PWD/src/infra/plain/isotime.h \
     $$PWD/src/infra/plain/json.h \
+    $$PWD/src/infra/plain/lines.h \
     $$PWD/src/infra/plain/text.h \
     $$PWD/src/infra/agy/plan.h \
     $$PWD/src/infra/agy/jsonfile.h \
@@ -85,6 +86,7 @@ SOURCES += \
     $$PWD/src/infra/plain/hubwire.cpp \
     $$PWD/src/infra/plain/isotime.cpp \
     $$PWD/src/infra/plain/json.cpp \
+    $$PWD/src/infra/plain/lines.cpp \
     $$PWD/src/infra/agy/projects.cpp \
     $$PWD/src/infra/agy/accounts.cpp \
     $$PWD/src/infra/agy/summaries.cpp \

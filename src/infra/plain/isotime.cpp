@@ -37,10 +37,11 @@ class Reader {
         return value;
     }
 
-    // The digits after a decimal point as ms, rounded, so up to 1000.
-    std::optional<int> milliseconds() {
+    // The digits after a decimal point as ms of a unit that is `unit` ms long,
+    // rounded, so up to the whole unit.
+    std::optional<int> fraction(int unit) {
         double value = 0;
-        double scale = 1000;
+        double scale = unit;
         std::size_t read = 0;
         for (; read < m_text.size() && m_text[read] >= '0' && m_text[read] <= '9'; ++read) {
             scale /= 10;
@@ -55,6 +56,9 @@ class Reader {
   private:
     std::string_view m_text;
 };
+
+// No clock is further from UTC than this, in seconds; it is also Qt's limit.
+constexpr std::int64_t MostOffset = std::int64_t{16} * 3600;
 
 struct Fields {
     int year = 0;
@@ -73,7 +77,9 @@ bool valid(const Fields &f) {
     if (f.year < 1 || f.month < 1 || f.month > 12 || f.day < 1)
         return false;
     const int last = days.at(static_cast<std::size_t>(f.month) - 1) + (f.month == 2 && leap(f.year) ? 1 : 0);
-    return f.day <= last && f.hour < 24 && f.minute < 60 && f.second < 60;
+    // 24:00 is the midnight that ends the day.
+    const bool midnight = f.hour == 24 && f.minute == 0 && f.second == 0 && f.ms == 0;
+    return f.day <= last && (f.hour < 24 || midnight) && f.minute < 60 && f.second < 60;
 }
 
 // Days from 1970-01-01 in the Gregorian calendar, counting years from March so
@@ -95,10 +101,12 @@ bool readFields(Reader &in, Fields &f) {
         return false;
     if ((!in.take('T') && !in.take(' ')) || !part(f.hour, 2) || !in.take(':') || !part(f.minute, 2))
         return false;
-    if (in.take(':') && !part(f.second, 2))
+    const bool seconds = in.take(':');
+    if (seconds && !part(f.second, 2))
         return false;
-    if (in.take('.')) {
-        const std::optional<int> ms = in.milliseconds();
+    if (in.take('.') || in.take(',')) {
+        // Of the last field there is.
+        const std::optional<int> ms = in.fraction(seconds ? 1000 : 60000);
         f.ms = ms.value_or(0);
         return ms.has_value() && valid(f);
     }
@@ -136,7 +144,10 @@ std::int64_t parseIsoTime(std::string_view text) {
         const std::optional<int> minutes = in.atEnd() && !colon ? std::optional<int>(0) : in.number(2);
         if (!hours || !minutes || *minutes > 59)
             return 0;
-        offset = ((*hours * 60LL) + *minutes) * 60 * (east ? 1 : -1);
+        const std::int64_t away = ((*hours * 60LL) + *minutes) * 60;
+        if (away > MostOffset)
+            return 0;
+        offset = east ? away : -away;
     }
     if (!in.atEnd())
         return 0;

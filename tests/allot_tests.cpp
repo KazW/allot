@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <cstdint>
 #include <limits>
+#include <sstream>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
@@ -62,6 +63,7 @@
 #include "infra/plain/gitorigin.h"
 #include "infra/plain/hubwire.h"
 #include "infra/plain/json.h"
+#include "infra/plain/lines.h"
 #include "infra/plain/pushstate.h"
 #include "app/relayservice.h"
 #include "push/config.h"
@@ -584,6 +586,18 @@ class AllotTests : public QObject {
                                 "2026-12-03T25:00:00Z",
                                 "2026-12-03T01:60:00Z",
                                 "2026-12-03T01:42:34.Z",
+                                "2026-12-03T24:00:00Z",
+                                "2026-12-31T24:00:00",
+                                "2026-12-03T24:00Z",
+                                "2026-12-03T24:00:01Z",
+                                "2026-12-03T24:00:00.5Z",
+                                "2026-12-03T01:42:34,125Z",
+                                "2026-12-03T01:42.5Z",
+                                "2026-12-03T01:42,25Z",
+                                "2026-12-03T01:42:34+14:00",
+                                "2026-12-03T01:42:34-16:00",
+                                "2026-12-03T01:42:34+16:01",
+                                "2026-12-03T01:42:34+99:00",
                                 "2026-12-03T01:42:34Zjunk",
                                 "2026-12-03T01:42:34+",
                                 "2026-12-03T",
@@ -622,7 +636,97 @@ class AllotTests : public QObject {
         QVERIFY(Plain::list(toStd(dir.filePath("none"))).files.empty());
         QVERIFY(Plain::list(toStd(dir.filePath("none"))).complete);
         QVERIFY(!Plain::list(toStd(dir.filePath("seen.jsonl"))).complete);
-        QCOMPARE(Plain::fileSize(toStd(dir.filePath("none"))), std::int64_t(0));
+        QVERIFY(Plain::fileSize(toStd(dir.filePath("none"))) == std::int64_t{0});
+        QVERIFY(Plain::fileSize(toStd(dir.filePath("seen.jsonl"))) == std::int64_t{1});
+    }
+
+    // What can't be looked at is not the same as what isn't there.
+    void tellsTheUnreadableFromTheAbsent() {
+        if (geteuid() == 0)
+            QSKIP("nothing is closed to root");
+        const QTemporaryDir dir;
+        write(dir.filePath("closed/inner/s.jsonl"), "x");
+        QVERIFY(QDir(dir.path()).mkpath("seen"));
+        QVERIFY(QFile::link(dir.filePath("gone"), dir.filePath("seen/dangling")));
+        QVERIFY(Plain::list(toStd(dir.filePath("seen"))).complete);
+        QVERIFY(QFile::link(dir.filePath("closed/inner"), dir.filePath("seen/link")));
+        QVERIFY(Plain::list(toStd(dir.filePath("seen"))).complete);
+        QVERIFY(QFile::setPermissions(dir.filePath("closed"), QFile::Permissions()));
+        const bool complete = Plain::list(toStd(dir.filePath("seen"))).complete;
+        const std::optional<std::int64_t> size = Plain::fileSize(toStd(dir.filePath("closed/inner/s.jsonl")));
+        QVERIFY(QFile::setPermissions(dir.filePath("closed"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(!complete);
+        QVERIFY(!size);
+    }
+
+    void readsLinesOfAnyLength() {
+        std::string line;
+        std::int64_t length = 0;
+        // Around the size of the pieces it reads in, and of the longest line.
+        for (const std::size_t size : {std::size_t{0}, std::size_t{16382}, std::size_t{16383}, std::size_t{16384},
+                                       std::size_t{40000}, Plain::MaxLine}) {
+            std::istringstream file(std::string(size, 'x') + "\nnext\npart");
+            QVERIFY(Plain::nextLine(file, line, length) == Plain::Line::Complete);
+            QCOMPARE(line, std::string(size, 'x'));
+            QCOMPARE(length, static_cast<std::int64_t>(size) + 1);
+            QVERIFY(Plain::nextLine(file, line, length) == Plain::Line::Complete);
+            QCOMPARE(line, std::string("next"));
+            QVERIFY(Plain::nextLine(file, line, length) == Plain::Line::Partial);
+            QCOMPARE(length, std::int64_t{4});
+        }
+        std::istringstream big(std::string(Plain::MaxLine * 2, 'x') + "\nnext\n");
+        QVERIFY(Plain::nextLine(big, line, length) == Plain::Line::Oversize);
+        QCOMPARE(length, static_cast<std::int64_t>(Plain::MaxLine * 2) + 1);
+        QVERIFY(line.size() < Plain::MaxLine + 20000);
+        QVERIFY(Plain::nextLine(big, line, length) == Plain::Line::Complete);
+        QCOMPARE(line, std::string("next"));
+        QVERIFY(Plain::nextLine(big, line, length) == Plain::Line::End);
+
+        FailingDisk disk("whole\nhalf");
+        std::istream failing(&disk);
+        QVERIFY(Plain::nextLine(failing, line, length) == Plain::Line::Complete);
+        QVERIFY(Plain::nextLine(failing, line, length) == Plain::Line::Unreadable);
+    }
+
+    // A transcript with more responses than a batch takes: none is lost, and
+    // the copies of one response stay together.
+    void scansALongTranscriptInBatches() {
+        const QTemporaryDir dir;
+        QByteArray text;
+        for (int i = 0; i < 1999; ++i)
+            text += assistantLine(QString("msg_%1").arg(i), "2026-11-27T10:00:00.000Z", 1);
+        for (int copy = 1; copy <= 3; ++copy)
+            text += assistantLine("msg_copied", "2026-11-27T10:00:00.000Z", copy);
+        text += QByteArray(static_cast<qsizetype>(Plain::MaxLine) + 1, 'x') + "\n";
+        text += assistantLine("msg_last", "2026-11-27T10:00:00.000Z", 1);
+        write(dir.filePath("projects/-work-app/s1.jsonl"), text);
+        Scanner scanner(toStd(dir.filePath("projects")));
+        UsageCursor cursor;
+        std::vector<ScanBatch> batches;
+        const BatchSink sink = [&batches](const ScanBatch &batch) {
+            batches.push_back(batch);
+            return static_cast<int>(batch.messages.size());
+        };
+        const ScanResult result = scanner.scanAll(cursor, sink);
+        QCOMPARE(batches.size(), std::size_t{2});
+        QCOMPARE(batches[0].messages.size(), std::size_t{2002});
+        QCOMPARE(batches[0].messages.back().tokens.output, std::int64_t{3});
+        // Up to the next response, past the long line before it.
+        QVERIFY(batches[0].offset > batches[0].ends.back() + static_cast<std::int64_t>(Plain::MaxLine));
+        QCOMPARE(batches[1].messages.size(), std::size_t{1});
+        QCOMPARE(batches[1].messages.front().project, std::string("/work/app"));
+        QCOMPARE(result.messages, 2003);
+        QCOMPARE(result.files, 1);
+        QCOMPARE(result.bytes, static_cast<std::int64_t>(text.size()));
+        QCOMPARE(batches[1].offset, static_cast<std::int64_t>(text.size()));
+
+        // A second batch that is refused leaves the first one read.
+        batches.clear();
+        cursor = {};
+        const BatchSink once = [&batches, &sink](const ScanBatch &batch) { return batches.empty() ? sink(batch) : -1; };
+        QVERIFY(scanner.scanAll(cursor, once).failed);
+        QCOMPARE(cursor.positions.begin()->second, batches[0].offset);
+        QCOMPARE(scanner.scanAll(cursor, sink).messages, 1);
     }
 
     void prefersIterationsOverZeroTopLevel() {
@@ -2750,12 +2854,12 @@ class AllotTests : public QObject {
         RelayService relay({"p", "agent-1", "work", "shop", 2}, scanner, cursors, hub);
 
         hub.down = true;
-        QCOMPARE(relay.relay().error, std::string("down"));
+        QCOMPARE(relay.relay().reason, std::string("down"));
         QVERIFY(cursors.cursors.empty());
 
         hub.down = false;
         const RelayService::Report report = relay.relay();
-        QCOMPARE(report.error, std::string());
+        QVERIFY(report.problem == RelayService::Problem::None);
         QCOMPARE(report.messages, 3);
         QCOMPARE(hub.sent.size(), std::size_t{2});  // two to a batch
         for (const IngestBatch &batch : hub.sent) {
@@ -2779,7 +2883,7 @@ class AllotTests : public QObject {
         // A cursor that can't be kept is an error, and the same is sent again.
         write(file, assistantLine("msg_e", "2026-11-27T10:04:00.000Z", 1), true);
         cursors.broken = true;
-        QVERIFY(!relay.relay().error.empty());
+        QVERIFY(relay.relay().problem == RelayService::Problem::NotKept);
         cursors.broken = false;
         QCOMPARE(relay.relay().messages, 1);
     }
@@ -2799,14 +2903,15 @@ class AllotTests : public QObject {
 
         hub.most = 2;
         const RelayService::Report cut = relay.relay();
-        QCOMPARE(cut.error, std::string("down"));
+        QVERIFY(cut.problem == RelayService::Problem::Refused);
+        QCOMPARE(cut.reason, std::string("down"));
         QCOMPARE(cut.messages, 2);
         QCOMPARE(hub.sent.front().messages.front().message.id, std::string("msg_a"));
         QCOMPARE(hub.sent.front().messages.front().message.tokens.output, std::int64_t{100});
 
         hub.most = 3;
         const RelayService::Report rest = relay.relay();
-        QCOMPARE(rest.error, std::string());
+        QVERIFY(rest.problem == RelayService::Problem::None);
         QCOMPARE(rest.messages, 1);
         QCOMPARE(hub.sent.back().messages.front().message.id, std::string("msg_c"));
     }
@@ -2819,7 +2924,44 @@ class AllotTests : public QObject {
         FakeCursorStore cursors;
         FakeHubClient hub;
         RelayService relay({"p", "agent-1", "work", "shop", 2}, scanner, cursors, hub);
-        QVERIFY(!relay.relay().error.empty());
+        const RelayService::Report report = relay.relay();
+        QVERIFY(report.problem == RelayService::Problem::Unread);
+        QCOMPARE(report.unread, 1);
+    }
+
+    // Out of time between two transcripts: the first is kept, and the next push
+    // goes on with the second.
+    void relayingStopsWhenTimeIsUp() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects/-work-app/s1.jsonl"), assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1));
+        write(dir.filePath("projects/-work-app/s2.jsonl"), assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 1));
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService::Setup setup{"p", "agent-1", "work", "shop"};
+        setup.outOfTime = [&hub] { return hub.sent.size() == 1; };
+        RelayService relay(setup, scanner, cursors, hub);
+        const RelayService::Report cut = relay.relay();
+        QVERIFY(cut.problem == RelayService::Problem::OutOfTime);
+        QCOMPARE(cut.messages, 1);
+        QCOMPARE(cursors.cursors.at("p").positions.size(), std::size_t{1});
+        setup.outOfTime = {};
+        QCOMPARE(RelayService(setup, scanner, cursors, hub).relay().messages, 1);
+        QVERIFY(hub.sent[0].messages[0].message.id != hub.sent[1].messages[0].message.id);
+    }
+
+    void relayingNeedsAWholeSetup() {
+        MismatchedSource source;
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        const auto relay = [&](const RelayService::Setup &setup) {
+            return runForDeath([&] { static_cast<void>(RelayService(setup, source, cursors, hub).relay()); });
+        };
+        expectAbort(relay({"", "agent-1", "work", "shop"}), "!m_setup.provider.empty()");
+        expectAbort(relay({"p", "", "work", "shop"}), "!m_setup.machine.empty()");
+        expectAbort(relay({"p", "agent-1", "work", ""}), "!m_setup.project.empty()");
+        expectAbort(relay({"p", "agent-1", "work", "shop", 0}), "m_setup.batchSize > 0");
+        expectAbort(relay({"p", "agent-1", "", "shop"}), "found.ends.size() == found.messages.size()");
     }
 
     // What pushes write, the hub reads back as it was.
@@ -2858,6 +3000,15 @@ class AllotTests : public QObject {
         QCOMPARE(read.readings.at(0).window, reading.window);
         QCOMPARE(read.readings.at(0).resetsAt, reading.resetsAt);
 
+        // A byte that isn't UTF-8 would have the hub refuse the push for ever.
+        batch.machine = "a\xFF"
+                        "b\xC3"
+                        "c\xED\xA0\x80 \xF0\x9F\x98\x80";
+        const QJsonDocument mended = QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(batch)), &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QCOMPARE(mended.object().value("machine").toString(),
+                 QString::fromUtf8("a\uFFFDb\uFFFDc\uFFFD\uFFFD\uFFFD \U0001F600"));
+
         QVERIFY(Plain::pushOutcome(200, R"({"ok":true,"messages":2})").ok());
         QVERIFY(!Plain::pushOutcome(200, "<html>").ok());
         QVERIFY(!Plain::pushOutcome(200, R"({"ok":false})").ok());
@@ -2868,6 +3019,11 @@ class AllotTests : public QObject {
     void pushStateSurvivesAndIsHeldByOne() {
         const QTemporaryDir dir;
         const std::string folder = toStd(dir.filePath("state/allot"));
+        QVERIFY(Plain::makePrivateFolder(folder));
+        QCOMPARE(QFileInfo(toQt(folder)).permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        // One that others could read is closed to them.
+        QVERIFY(QFile::setPermissions(toQt(folder), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
+                                                        | QFile::ReadOther | QFile::ExeOther));
         QVERIFY(Plain::makePrivateFolder(folder));
         QCOMPARE(QFileInfo(toQt(folder)).permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
         Plain::CursorFiles files(folder);
@@ -2904,6 +3060,15 @@ class AllotTests : public QObject {
         QVERIFY(pushConfig(env).error.find("ALLOT_HUB_URL") != std::string::npos);
         set["ALLOT_HUB_URL"] = "http://allot.example/";
         QVERIFY(pushConfig(env).error.find("https://") != std::string::npos);
+        // Plain http only to this machine, whatever an address is made to look like.
+        for (const char *url :
+             {"http://127.0.0.1:x@203.0.113.1:9", "http://127.0.0.1:80@203.0.113.1",
+              "http://127.0.0.1:", "http://127.0.0.1:0", "http://127.0.0.1:70000", "http://127.0.0.1:80?@h"}) {
+            set["ALLOT_HUB_URL"] = url;
+            QVERIFY2(pushConfig(env).error.find("https://") != std::string::npos, url);
+        }
+        set["ALLOT_HUB_URL"] = "http://127.0.0.1:17300/";
+        QVERIFY(pushConfig(env).error.find("ALLOT_CLIENT_CERT") != std::string::npos);
         set["ALLOT_HUB_URL"] = "https://allot.example/";
         QVERIFY(pushConfig(env).error.find("ALLOT_CLIENT_CERT") != std::string::npos);
         set["ADJUTANT_TLS_CERT"] = "/tls/cert";
@@ -2927,6 +3092,16 @@ class AllotTests : public QObject {
               "[core]\n\turl = no\n[remote \"fork\"]\n\turl = https://h/x/fork.git\n"
               "[remote \"origin\"]\n\tfetch = +refs\n\tURL = https://h/me/shop.git\n[branch \"b\"]\n\turl = no\n");
         QCOMPARE(pushConfig(env).project, std::string("shop"));
+        write(dir.filePath("workspace/.git/config"),
+              "[remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
+        QCOMPARE(pushConfig(env).project, std::string("shop two"));
+        // A linked worktree has its repository's origin, by either kind of path.
+        write(dir.filePath("workspace/.git/worktrees/fix/commondir"), "../..\n");
+        for (const QString &git : {dir.filePath("workspace"), QString("../workspace")}) {
+            write(dir.filePath("fix/.git"), QString("gitdir: %1/.git/worktrees/fix\n").arg(git).toUtf8());
+            set["ADJUTANT_WORKSPACE"] = toStd(dir.filePath("fix"));
+            QCOMPARE(pushConfig(env).project, std::string("shop two"));
+        }
         set["ALLOT_PROJECT"] = "told";
         // A key is used alone.
         set["ALLOT_TOKEN_FILE"] = "/run/key";

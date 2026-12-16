@@ -4,6 +4,7 @@
 #include "infra/plain/files.h"
 #include "infra/plain/isotime.h"
 #include "infra/plain/json.h"
+#include "infra/plain/lines.h"
 #include "infra/plain/text.h"
 
 #include <algorithm>
@@ -22,11 +23,13 @@
 #include <utility>
 #include <vector>
 
+using Plain::Line;
+using Plain::MaxLine;
+
 namespace {
 constexpr const char *TranscriptTail = "/.system_generated/logs/transcript.jsonl";
 constexpr std::int64_t Chunk = std::int64_t{64} * 1024;
-// A line longer than this is skipped, whole, and stands in the cursor as a marker.
-constexpr std::size_t MaxLine = std::size_t{4} * 1024 * 1024;
+// What stands in the cursor for a line that was too long to keep.
 constexpr const char *OversizeLine = "#oversize";
 // A scan stores what it has read in batches of at most this many responses.
 constexpr std::size_t BatchMessages = 500;
@@ -92,26 +95,6 @@ std::string modelBefore(std::istream &file, std::int64_t offset) {
         text = text.substr(0, from);
     }
     return {};
-}
-
-enum class Line : std::uint8_t { Complete, Oversize, Partial, End };
-
-// The next line without its newline, and how many bytes it takes in the file.
-// At most MaxLine of it is kept: a longer one is read through to its newline
-// and dropped. One that has no newline yet (still being written) is Partial.
-Line nextLine(std::istream &file, std::string &line, std::int64_t &length) {
-    line.clear();
-    length = 0;
-    char c = '\0';
-    // Through the stream, not its buffer, which throws when the disk fails.
-    while (file.get(c)) {
-        ++length;
-        if (c == '\n')
-            return line.size() > MaxLine ? Line::Oversize : Line::Complete;
-        if (line.size() <= MaxLine)
-            line.push_back(c);
-    }
-    return length == 0 ? Line::End : Line::Partial;
 }
 
 // Whether a file was last written to long enough ago.
@@ -202,7 +185,7 @@ int AgyScanner::link(const std::string &path, const std::string &conversation, U
         return 0;
     ScanBatch batch;
     batch.path = path;
-    batch.size = Plain::fileSize(path);
+    batch.size = Plain::fileSize(path).value_or(0);
     batch.offset = cursor.positions[batch.path];
     batch.projects.push_back({conversation, found, "agy:" + conversation});
     // The rows it moves were counted under the stand-in, and so were the shares held from them.
@@ -223,12 +206,16 @@ ScanBatch AgyScanner::readBatch(std::istream &file, const std::string &path, con
                                 Position &at) {
     ScanBatch batch;
     batch.path = path;
-    batch.size = Plain::fileSize(path);
+    batch.size = Plain::fileSize(path).value_or(0);
+    at.unreadable = false;
+    const std::int64_t start = at.offset;
     std::string line;
-    while (batch.messages.size() < BatchMessages) {
+    // loop bound: the responses and the bytes a batch may take
+    while (batch.messages.size() < BatchMessages && at.offset - start < Plain::BatchBytes) {
         std::int64_t length = 0;
-        const Line kind = nextLine(file, line, length);
-        if (kind == Line::End || kind == Line::Partial)
+        const Line kind = Plain::nextLine(file, line, length);
+        at.unreadable = kind == Line::Unreadable;
+        if (kind == Line::End || kind == Line::Partial || at.unreadable)
             break;  // a partial line waits for its newline
         at.offset += length;
         at.last = kind == Line::Oversize ? OversizeLine : line;
@@ -288,9 +275,13 @@ AgyScanner::attribute(ScanBatch &batch, const std::string &conversation, Charge 
 ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const std::string path = Plain::absolutePath(unit);
-    if (!Plain::isFile(path) || !Plain::startsWith(path, m_root + "/"))
+    if (!Plain::startsWith(path, m_root + "/"))
         return result;
-    const std::int64_t size = Plain::fileSize(path);
+    const std::optional<std::int64_t> found = Plain::fileSize(path);
+    result.unread = found ? 0 : 1;
+    if (!found || !Plain::isFile(path))
+        return result;
+    const std::int64_t size = *found;
     const std::int64_t offset = resumeOffset(path, size, cursor);
     if (size == offset && (size == 0 || cursor.positions.count(tailKey(path)) > 0))
         return result;
@@ -302,8 +293,10 @@ ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, co
     // The lines after the offset inherit the model the lines before it named.
     Position at{offset, {}, offset > 0 ? modelBefore(file, offset) : std::string()};
     file.clear();
-    if (!file.seekg(offset))
+    if (!file.seekg(offset)) {
+        result.unread = 1;
         return result;
+    }
 
     const std::string conversation = conversationOf(path);
     const auto known = cursor.projects.find(conversation);
@@ -326,6 +319,7 @@ ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, co
         result.files = 1;
         consumed = batch.offset;
     }
+    result.unread = at.unreadable ? 1 : 0;
     return result;
 }
 
@@ -344,9 +338,11 @@ ScanResult AgyScanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const
     directories.insert(directories.end(), conversations.links.begin(), conversations.links.end());
     for (const std::string &directory : directories) {
         const std::string path = directory + TranscriptTail;
-        if (!Plain::isFile(path))
+        const std::optional<std::int64_t> found = Plain::fileSize(path);
+        result.unread += found ? 0 : 1;
+        if (!found || !Plain::isFile(path))
             continue;
-        const std::int64_t size = Plain::fileSize(path);
+        const std::int64_t size = *found;
         const std::int64_t offset = resumeOffset(path, size, cursor);
         if (size == offset && (size == 0 || cursor.positions.count(tailKey(path)) > 0)) {
             // Nothing new, but the conversation may have been read before its

@@ -5,6 +5,8 @@
 #include "domain/usage_source.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -20,22 +22,34 @@ class RelayService {
         std::string account;  // whose plan the agent uses; empty when not known
         std::string project;  // the key everything here is counted under
         std::size_t batchSize = 2000;
+        // Asked before each batch; once true, the rest is left for the next
+        // push. Without it there is no limit.
+        std::function<bool()> outOfTime = nullptr;
     };
 
     RelayService(Setup setup, UsageSource &usage, CursorStore &cursors, HubClient &hub)
         : m_setup(std::move(setup)), m_usage(usage), m_cursors(cursors), m_hub(hub) {}
 
+    enum class Problem : std::uint8_t {
+        None,       // the hub has everything
+        Refused,    // the hub didn't take it: `reason` says why
+        NotKept,    // sent, but the cursor couldn't be stored: it is sent again
+        OutOfTime,  // what got through is kept
+        Unread,     // `unread` files or folders couldn't be read; the rest was sent
+    };
     struct Report {
-        int messages = 0;
-        std::string error;  // empty when the hub has everything
+        int messages = 0;  // how many the hub took, whatever went wrong after
+        Problem problem = Problem::None;
+        std::string reason;
+        int unread = 0;
     };
     [[nodiscard]] Report relay();
 
   private:
     // Sends what a scan found, moving the cursor along as the hub takes it;
-    // false, with the report's error, when it doesn't.
+    // false, with the report's problem, when it doesn't.
     [[nodiscard]] bool send(const ScanBatch &found, UsageCursor &sent, Report &report);
-    // Stores the cursor; false, with the report's error, when it can't.
+    // Stores the cursor; false, with the report's problem, when it can't.
     [[nodiscard]] bool keep(const UsageCursor &sent, Report &report);
 
     Setup m_setup;
