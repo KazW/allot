@@ -11,6 +11,6 @@ HubRuntime::HubRuntime(const QString &path)
     }
     m_hub = std::make_unique<SqliteHub>(*m_db);
     m_service = std::make_unique<HubService>(*m_hub, m_clock);
-    m_reports = std::make_unique<FleetReports>(Runtime::declarations(), FleetReports::Stores{*m_hub, *m_db, *m_db},
+    m_reports = std::make_unique<FleetReports>(Runtime::declarations(), FleetReports::Stores{*m_hub, *m_hub, *m_db},
                                                m_names, m_clock);
 }

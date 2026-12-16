@@ -344,12 +344,27 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
     run(q);
 }
 
+QString SqliteStore::sessionSql(Sessions sessions, const QString &prefix) {
+    if (sessions == Sessions::AsStored)
+        return prefix + "session";
+    // An empty session is none, on any machine. char(31), the unit
+    // separator, is in no machine's name that anyone would choose.
+    return QStringLiteral("CASE WHEN IFNULL(%1session, '') = '' THEN %1session"
+                          " ELSE IFNULL(%1machine, '') || char(31) || %1session END")
+        .arg(prefix);
+}
+
 std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since) const {
+    return messages(provider, since, Sessions::AsStored);
+}
+
+std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since, Sessions sessions) const {
     std::vector<Message> rows;
     QSqlQuery q(m_db);
-    prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr,"
-               " m.session FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
-               " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
+    prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr, "
+                   + sessionSql(sessions, "m.")
+                   + " FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+                     " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(since));
     run(q);
@@ -384,8 +399,13 @@ std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider
 }
 
 std::int64_t SqliteStore::lastMessageAt(const std::string &provider, const std::string &session) const {
+    return lastMessageAt(provider, session, Sessions::AsStored);
+}
+
+std::int64_t SqliteStore::lastMessageAt(const std::string &provider, const std::string &session,
+                                        Sessions sessions) const {
     QSqlQuery q(m_db);
-    prepare(q, "SELECT MAX(ts) FROM messages WHERE provider = ? AND session = ?");
+    prepare(q, "SELECT MAX(ts) FROM messages WHERE provider = ? AND " + sessionSql(sessions) + " = ?");
     q.addBindValue(toQt(provider));
     q.addBindValue(toQt(session));
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
@@ -399,9 +419,13 @@ std::int64_t SqliteStore::firstMessageAt(const std::string &provider) const {
 }
 
 std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
+    return readings(query, Sessions::AsStored);
+}
+
+std::vector<Reading> SqliteStore::readings(const ReadingQuery &query, Sessions sessions) const {
     std::vector<Reading> readings;
-    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(session, ''), IFNULL(account, '') FROM readings"
-                  " WHERE provider = ? AND window = ? AND ts >= ?";
+    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(" + sessionSql(sessions)
+                  + ", ''), IFNULL(account, '') FROM readings WHERE provider = ? AND window = ? AND ts >= ?";
     if (!query.source.empty())
         sql += " AND source = ?";
     if (query.withAccount)
@@ -430,9 +454,14 @@ std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
 }
 
 std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
+    return latestReading(series, Sessions::AsStored);
+}
+
+std::optional<Reading> SqliteStore::latestReading(const Reading &series, Sessions sessions) const {
     QSqlQuery q(m_db);
     prepare(q, "SELECT ts, percent, resets_at FROM readings WHERE provider = ? AND window = ? AND source = ?"
-               " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
+               " AND IFNULL(account, '') = ? AND IFNULL("
+                   + sessionSql(sessions) + ", '') = ? ORDER BY ts DESC LIMIT 1");
     q.addBindValue(toQt(series.provider));
     q.addBindValue(toQt(series.window));
     q.addBindValue(toQt(series.source));

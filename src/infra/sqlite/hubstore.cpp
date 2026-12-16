@@ -153,8 +153,9 @@ std::vector<Reading> SqliteHub::latestReadings() const {
 std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provider) const {
     std::vector<SessionAccount> spans;
     QSqlQuery q(m_store.db());
-    static_cast<void>(q.prepare("SELECT session, account, ts FROM messages WHERE provider = ? AND session IS NOT NULL"
-                                " AND account IS NOT NULL ORDER BY session, ts, id"));
+    static_cast<void>(q.prepare("SELECT " + SqliteStore::sessionSql(SqliteStore::Sessions::ByMachine)
+                                + " AS key, account, ts FROM messages WHERE provider = ? AND session IS NOT NULL"
+                                  " AND account IS NOT NULL ORDER BY key, ts, id"));
     q.addBindValue(toQt(provider));
     if (!q.exec())
         return spans;
@@ -167,6 +168,32 @@ std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provid
             spans.push_back(std::move(next));
     }
     return spans;
+}
+
+std::vector<Message> SqliteHub::messages(const std::string &provider, std::int64_t since) const {
+    return m_store.messages(provider, since, SqliteStore::Sessions::ByMachine);
+}
+
+std::vector<ProjectTotal> SqliteHub::projectTotals(const std::string &provider) const {
+    return m_store.projectTotals(provider);
+}
+
+std::int64_t SqliteHub::lastMessageAt(const std::string &provider, const std::string &session) const {
+    return m_store.lastMessageAt(provider, session, SqliteStore::Sessions::ByMachine);
+}
+
+std::int64_t SqliteHub::firstMessageAt(const std::string &provider) const { return m_store.firstMessageAt(provider); }
+
+std::vector<Reading> SqliteHub::readings(const ReadingQuery &query) const {
+    return m_store.readings(query, SqliteStore::Sessions::ByMachine);
+}
+
+std::optional<Reading> SqliteHub::latestReading(const Reading &series) const {
+    return m_store.latestReading(series, SqliteStore::Sessions::ByMachine);
+}
+
+std::vector<SeatChange> SqliteHub::seatChanges(const std::string &provider) const {
+    return m_store.seatChanges(provider);
 }
 
 std::map<std::string, std::string> SqliteHub::accountAliases() const {

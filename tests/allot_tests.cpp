@@ -2767,6 +2767,44 @@ class AllotTests : public QObject {
         QVERIFY(db.shareGeneration("p") > shares);
     }
 
+    // A session is one machine's on the hub: another machine that pushes a
+    // response in it, under another account, changes nothing of whose the
+    // first machine's responses were.
+    void anotherMachineCantMoveAMachinesSession() {
+        constexpr std::int64_t now = 1'800'000'000'000;
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        const auto response = [](const char *id, std::int64_t ago, const char *project) {
+            Message m{id, now - ago, project, std::string("s1"), {}, {}, {}};
+            m.tokens.output = 100;
+            return m;
+        };
+        // The laptop's second response didn't know its account: it is the session's, as the laptop saw it.
+        const IngestBatch laptop{
+            "laptop",
+            {{"fake", response("m1", 3 * Hour, "shop"), "personal"}, {"fake", response("m3", Hour, "shop"), ""}},
+            {}};
+        QVERIFY(hub.ingest(laptop, now));
+        const IngestBatch other{"agent-2", {{"fake", response("m2", 2 * Hour, "blog"), "work"}}, {}};
+        QVERIFY(hub.ingest(other, now));
+
+        const FakeProvider declared;
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FakeClock clock(now);
+        const FleetReports fleet({declared.info()}, {hub, hub, cache}, names, clock);
+        const Report personal = fleet.status("fake", "personal").report.value_or(Report());
+        const ProjectUsage *shop = personal.find("shop");
+        QVERIFY(shop != nullptr && personal.find("blog") == nullptr);
+        QCOMPARE(shop->total.output, std::int64_t{200});
+        const Report work = fleet.status("fake", "work").report.value_or(Report());
+        const ProjectUsage *blog = work.find("blog");
+        QVERIFY(blog != nullptr && work.find("shop") == nullptr);
+        QCOMPARE(blog->total.output, std::int64_t{100});
+    }
+
     // What a hub took before it knew who pushed what belongs to the one
     // machine whose readings carry its session; the rest to no machine, so no
     // push can correct them.
