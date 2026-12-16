@@ -1,0 +1,30 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Paths and directory listings on the standard library alone. Nothing here
+// throws for a file that is missing or can't be read.
+namespace Plain {
+// The path without "//", ".", "..", and a "/" at the end, worked out from the
+// text alone.
+std::string cleanPath(std::string_view path);
+// The path from the root, cleaned.
+std::string absolutePath(const std::string &path);
+// The first folder of a path below root; empty when the path isn't below it.
+std::string firstFolder(const std::string &root, const std::string &path);
+
+bool isFile(const std::string &path);
+// 0 when it can't be read.
+std::int64_t fileSize(const std::string &path);
+
+// What a directory holds. Hidden entries and, as directories, symbolic links
+// are left out; one that can't be read is empty.
+struct Listing {
+    std::vector<std::string> files;
+    std::vector<std::string> directories;
+};
+Listing list(const std::string &directory);
+}

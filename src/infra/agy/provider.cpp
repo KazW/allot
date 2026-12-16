@@ -1,6 +1,8 @@
 #include "infra/agy/provider.h"
 
 #include "infra/agy/paths.h"
+#include "infra/agy/summaries.h"
+#include "qtstd.h"
 
 #include <cstdint>
 
@@ -34,7 +36,7 @@ Prices prices() {
 
 AgyProvider::AgyProvider()
     : m_info(describe()), m_plan(AgyPaths::usageCache(), AgyPaths::brain()),
-      m_scanner(AgyPaths::brain(), AgyPaths::summaries()) {}
+      m_scanner(toStd(AgyPaths::brain()), AgySummaries::opener(AgyPaths::summaries())) {}
 
 ProviderInfo AgyProvider::describe() {
     ProviderInfo agy;

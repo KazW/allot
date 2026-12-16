@@ -58,10 +58,10 @@ std::int64_t parseReset(const QString &when, const QString &zone, std::int64_t t
     return reset.toMSecsSinceEpoch();
 }
 
-std::vector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, const QString &session) {
+std::vector<Reading> fromLimitMessage(const std::string &text, std::int64_t ts, const std::string &session) {
     static const QRegularExpression pattern(
         R"(You've hit your (weekly|5-hour|session|Fable) limit · resets (.+?) \(([A-Za-z_/+-]+)\))");
-    const auto m = pattern.match(text);
+    const auto m = pattern.match(toQt(text));
     if (!m.hasMatch())
         return {};
     const QString kind = m.captured(1);
@@ -72,9 +72,7 @@ std::vector<Reading> fromLimitMessage(const QString &text, std::int64_t ts, cons
     static const ProviderInfo claude = ClaudeProvider::describe();
     const WindowSpec *spec = claude.window(toStd(window));
     const std::string stdWindow = toStd(window);
-    const std::string stdSession = toStd(session);
-    return {
-        {reset - (spec ? spec->length : 0), stdWindow, 0, reset, std::string(Sources::LimitHit), stdSession, {}, {}},
-        {ts, stdWindow, 100, reset, std::string(Sources::LimitHit), stdSession, {}, {}}};
+    return {{reset - (spec ? spec->length : 0), stdWindow, 0, reset, std::string(Sources::LimitHit), session, {}, {}},
+            {ts, stdWindow, 100, reset, std::string(Sources::LimitHit), session, {}, {}}};
 }
 }

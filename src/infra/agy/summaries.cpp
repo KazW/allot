@@ -1,6 +1,7 @@
 #include "infra/agy/summaries.h"
 
 #include "infra/agy/projects.h"
+#include "qtstd.h"
 
 #include <QFileInfo>
 #include <QJsonArray>
@@ -9,6 +10,8 @@
 #include <QSqlQuery>
 #include <QUrl>
 #include <QUuid>
+#include <memory>
+#include <string>
 
 namespace {
 constexpr int MaxDepth = 16;
@@ -47,7 +50,12 @@ bool AgySummaries::row(const QString &conversation, Row &found) const {
     return true;
 }
 
-AgySummaries::Project AgySummaries::projectOf(const QString &conversation) const {
+AgyWorkspaces::Opener AgySummaries::opener(const QString &path) {
+    return [path] { return std::make_unique<AgySummaries>(path); };
+}
+
+AgySummaries::Project AgySummaries::projectOf(const std::string &id) const {
+    const QString conversation = toQt(id);
     Row own;
     if (!row(conversation, own))
         return {};
@@ -55,14 +63,14 @@ AgySummaries::Project AgySummaries::projectOf(const QString &conversation) const
     Row current = own;
     for (int depth = 0; depth < MaxDepth && !current.parent.isEmpty(); ++depth) {
         if (seen.contains(current.parent))
-            return {own.workspace, false};  // a loop
+            return {toStd(own.workspace), false};  // a loop
         seen.insert(current.parent);
         Row parent;
         if (!row(current.parent, parent))
-            return {own.workspace, false};  // the parent has no row (yet)
+            return {toStd(own.workspace), false};  // the parent has no row (yet)
         current = parent;
     }
     if (!current.parent.isEmpty())
-        return {own.workspace, false};  // too deep
-    return {current.workspace.isEmpty() ? own.workspace : current.workspace, true};
+        return {toStd(own.workspace), false};  // too deep
+    return {toStd(current.workspace.isEmpty() ? own.workspace : current.workspace), true};
 }

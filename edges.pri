@@ -26,6 +26,11 @@ HEADERS += \
     $$PWD/src/infra/agy/accounts.h \
     $$PWD/src/infra/agy/summaries.h \
     $$PWD/src/infra/agy/scanner.h \
+    $$PWD/src/infra/agy/workspaces.h \
+    $$PWD/src/infra/plain/files.h \
+    $$PWD/src/infra/plain/isotime.h \
+    $$PWD/src/infra/plain/json.h \
+    $$PWD/src/infra/plain/text.h \
     $$PWD/src/infra/agy/plan.h \
     $$PWD/src/infra/agy/jsonfile.h \
     $$PWD/src/infra/agy/hook.h \
@@ -75,6 +80,9 @@ SOURCES += \
     $$PWD/src/infra/paths.cpp \
     $$PWD/src/infra/agy/paths.cpp \
     $$PWD/src/infra/agy/models.cpp \
+    $$PWD/src/infra/plain/files.cpp \
+    $$PWD/src/infra/plain/isotime.cpp \
+    $$PWD/src/infra/plain/json.cpp \
     $$PWD/src/infra/agy/projects.cpp \
     $$PWD/src/infra/agy/accounts.cpp \
     $$PWD/src/infra/agy/summaries.cpp \
