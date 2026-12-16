@@ -366,6 +366,15 @@ push that carries readings from an agent without `readings:push` is refused
 whole (403), and nothing of it is kept. `allot-push` sends no readings, so
 `usage:push` is all it needs. A key may do everything.
 
+A response belongs to the machine that pushed it first, and only that machine
+can correct it (a new project name, an account it didn't know). A session is
+one machine's too: what another machine pushes about a session of the same
+name never changes whose this machine's usage was. Responses a hub took
+before it kept who pushed them are given, when it upgrades, to the one
+machine whose readings name their session; where no machine's do, or more
+than one's, they belong to none, and no push can correct them. Going back to
+an older allot after that upgrade isn't supported.
+
 ## Build
 
 Qt 6 and GCC come from Omarchy's packages (the installed binary links the

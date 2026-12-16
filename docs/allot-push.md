@@ -32,7 +32,8 @@ name under the suffix it was started with (`--mtls-san-suffix`): the one label
 before the suffix, in lower case. With the suffix `agents.example`, a
 certificate for `shop-lead.agents.example` (or `Shop-Lead.agents.example`) is
 the machine `shop-lead`, so `ALLOT_MACHINE` must be `shop-lead`; the hub
-refuses a push that names another machine.
+refuses a push that names another machine. The hub's policy needs to give the
+agent `usage:push`, and nothing more: allot-push sends no plan readings.
 
 At least one of the two agent folders must be set. Both count towards the same
 `ALLOT_ACCOUNT`, so set only the one the agent uses.
