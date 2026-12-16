@@ -2795,8 +2795,10 @@ class AllotTests : public QObject {
                            {"p", Message{"m3", 30, "y", {}, {}, {}, {}}, ""}};
         QVERIFY(hub.ingest(resent, 100));
         // In time order: m1, m2, m3.
+        const auto stored = store.messages("p", 0);
         std::vector<std::string> projects;
-        for (const Message &m : store.messages("p", 0))
+        projects.reserve(stored.size());
+        for (const Message &m : stored)
             projects.push_back(m.project);
         QVERIFY((projects == std::vector<std::string>{"y", "x", "x"}));
     }
@@ -3128,6 +3130,7 @@ class AllotTests : public QObject {
 
         const auto list = [](const QByteArray &item, qsizetype count) {
             QByteArrayList items;
+            items.reserve(count);
             for (qsizetype i = 0; i < count; ++i)
                 items.append(item);
             return items.join(',');
@@ -3142,6 +3145,7 @@ class AllotTests : public QObject {
         QVERIFY(!parseHubPolicy(R"({"groups": {"g": )" + names + R"(}, "allot": []})", &error));
         QVERIFY2(error.contains("groups.g"), qPrintable(error));
         QByteArrayList groups;
+        groups.reserve(MaxPolicyEntries + 1);
         for (qsizetype i = 0; i <= MaxPolicyEntries; ++i)
             groups.append("\"g" + QByteArray::number(i) + "\": []");
         QVERIFY(!parseHubPolicy(R"({"groups": {)" + groups.join(',') + R"(}, "allot": []})", &error));
