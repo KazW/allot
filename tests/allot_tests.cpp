@@ -2638,10 +2638,77 @@ class AllotTests : public QObject {
         QCOMPARE(rows.messages.size(), std::size_t{1});
         QCOMPARE(rows.messages.front().second.project, std::string("shop"));
         QCOMPARE(rows.readings.size(), std::size_t{1});
-        QVERIFY(store.setPushCursor("p", {rows.messages.front().first, rows.readings.front().first}));
+        PushCursor cursor = store.pushCursor("p");
+        cursor.messages = rows.messages.front().first;
+        cursor.readings = rows.readings.front().first;
+        QVERIFY(store.setPushCursor("p", cursor));
         rows = store.pending("p", store.pushCursor("p"), 10);
         QVERIFY(rows.messages.empty() && rows.readings.empty());
         QCOMPARE(store.pushCursor("other").messages, std::int64_t{0});
+    }
+
+    // Usage the hub has under a wrong project key is sent again when the key
+    // is put right, and the hub moves it, shares and all.
+    void aRepairedProjectKeyReachesTheHub() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        ScanBatch batch;
+        batch.provider = "p";
+        batch.path = "/t/a.jsonl";
+        batch.messages = {Message{"msg_1", 10, "/w/blog", std::string("s1"), {}, {}, {}},
+                          Message{"msg_2", 20, "/w/shop", std::string("s2"), {}, {}, {}},
+                          Message{"msg_3", 30, "/w/late", std::string("s3"), {}, {}, {}}};
+        QCOMPARE(store.commit(batch), 3);
+        QVERIFY(store.addProjectKeys({{"/w/blog", "blog"}, {"/w/shop", "w"}}));
+        SqliteStore hubDb(dir.filePath("hub.db"));
+        SqliteHub hub(hubDb);
+        const auto push = [&hub](const Outgoing &rows) {
+            IngestBatch sent;
+            sent.machine = "laptop";
+            for (const auto &[row, message] : rows.messages)
+                sent.messages.push_back({"p", message, "main"});
+            return hub.ingest(sent, 100);
+        };
+        const auto projects = [&hubDb] {
+            const std::vector<Message> rows = hubDb.messages("p", 0);
+            std::vector<std::string> found;
+            found.reserve(rows.size());
+            for (const Message &m : rows)
+                found.push_back(m.project);
+            return found;
+        };
+
+        // A path without a key stays here, as the hub never gets a path.
+        PushCursor cursor = store.pushCursor("p");
+        Outgoing rows = store.pending("p", cursor, 10);
+        QCOMPARE(rows.messages.size(), std::size_t{2});
+        QVERIFY(push(rows));
+        QVERIFY((projects() == std::vector<std::string>{"blog", "w"}));
+        cursor.messages = rows.messages.back().first;
+        QVERIFY(store.setPushCursor("p", cursor));
+        const std::int64_t shares = hubDb.shareGeneration("p");
+        QVERIFY(push(rows));
+        QCOMPARE(hubDb.shareGeneration("p"), shares);
+
+        // The key is put right while a push is under way: that push can't
+        // move the cursor, and the next one starts at the project's first message.
+        QVERIFY(store.repairProjectKeys({{"/w/shop", "shop"}}));
+        QVERIFY(!store.setPushCursor("p", cursor));
+        cursor = store.pushCursor("p");
+        rows = store.pending("p", cursor, 10);
+        QCOMPARE(rows.messages.size(), std::size_t{1});
+        QCOMPARE(rows.messages.front().second.project, std::string("shop"));
+        QVERIFY(push(rows));
+        QVERIFY((projects() == std::vector<std::string>{"blog", "shop"}));
+        QVERIFY(hubDb.shareGeneration("p") > shares);
+
+        // The path that had no key is sent once it has one, though the cursor was past it.
+        cursor.messages = 1000;
+        QVERIFY(store.setPushCursor("p", cursor));
+        QVERIFY(store.addProjectKeys({{"/w/late", "late"}}));
+        rows = store.pending("p", store.pushCursor("p"), 10);
+        QCOMPARE(rows.messages.size(), std::size_t{1});
+        QCOMPARE(rows.messages.front().second.project, std::string("late"));
     }
 
     // The budgets live in the database's settings: written whole, read back,

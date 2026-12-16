@@ -307,7 +307,8 @@ Each machine connects to it once; then its daemon pushes what it records on
 every tick, named by project keys rather than its folders' paths, with the
 account each response was answered as, as far as this machine knows. A push the hub doesn't take
 (it's down, the machine is offline) is sent again later, and a resend is
-taken once.
+taken once. When a project's name is put right, its usage is sent again and the
+hub moves it to the new name.
 
 ```sh
 echo "$KEY" | allot hub connect https://allot.example [--ca FILE]   # key on stdin; kept in ~/.config/allot/hub (0600)
