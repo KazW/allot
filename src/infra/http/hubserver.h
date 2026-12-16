@@ -49,7 +49,8 @@ class HubServer {
 
     // Reads the certificate files again, for the connections made from now on.
     // Certificates are renewed while the hub runs, so it does this every minute
-    // itself. False when they can't be read: the ones it has stay.
+    // itself. False when they can't be read, or the key isn't the certificate's:
+    // the ones it has stay.
     bool reloadCertificates();
 
     // The largest push taken, in bytes.

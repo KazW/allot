@@ -8,6 +8,9 @@
 #include <QSqlQuery>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
+#include <QProcess>
+#include <QSslCertificate>
+#include <QSslSocket>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
@@ -43,6 +46,7 @@
 #include "infra/http/hubauth.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubpolicy.h"
+#include "infra/http/hubserver.h"
 #include "infra/http/hubkeys.h"
 #include "app/fleetreports.h"
 #include "app/hubservice.h"
@@ -3153,6 +3157,72 @@ class AllotTests : public QObject {
                                     "shop-agents.example", ".agents.example",    "shop.agents.example.evil"};
         for (const QString &name : strangers)
             QVERIFY2(CertificateAuthorizer::agentIn({name}, suffix).isEmpty(), qPrintable(name));
+    }
+
+    // A certificate renewed before its key doesn't fit the key the hub has:
+    // the hub keeps serving the pair it had until both are new, and won't
+    // start with a pair that doesn't fit.
+    void theHubTakesOnlyACertificateThatFitsItsKey() {
+        const QTemporaryDir dir;
+        const auto make = [&dir](const QString &name) {
+            QProcess openssl;
+            openssl.start("openssl", {"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                                      "-days", "2", "-subj", "/CN=" + name, "-keyout", dir.filePath(name + ".key"),
+                                      "-out", dir.filePath(name + ".crt")});
+            return openssl.waitForFinished(30000) && openssl.exitStatus() == QProcess::NormalExit
+                   && openssl.exitCode() == 0;
+        };
+        QVERIFY(make("one") && make("two"));
+        const auto install = [&dir](const QString &name, const char *kind) {
+            const QString live = dir.filePath(QString("live.") + kind);
+            return (!QFile::exists(live) || QFile::remove(live)) && QFile::copy(dir.filePath(name + "." + kind), live);
+        };
+        QVERIFY(install("one", "crt") && install("one", "key"));
+
+        struct Nobody : HubAuthorizer {
+            [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
+                                           HubAction /*action*/) const override {
+                return {};
+            }
+            [[nodiscard]] QString needed() const override { return {}; }
+        };
+        const Nobody nobody;
+        FakeHubStore store;
+        const FakeClock clock(1'000);
+        HubService service(store, clock);
+        const FakeUsageStore usage;
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FleetReports reports({}, {store, usage, cache}, names, clock);
+        HubListen where;
+        where.port = 0;
+        where.certFile = dir.filePath("live.crt");
+        where.keyFile = dir.filePath("live.key");
+        HubServer server(service, reports, nobody);
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        const auto served = [&server] {
+            QSslSocket socket;
+            socket.setPeerVerifyMode(QSslSocket::VerifyNone);
+            socket.connectToHostEncrypted("127.0.0.1", server.port());
+            if (!QTest::qWaitFor([&socket] { return socket.isEncrypted(); }, QDeadlineTimer(10000)))
+                return QString("no handshake: %1").arg(socket.errorString());
+            return socket.peerCertificate().subjectInfo(QSslCertificate::CommonName).value(0);
+        };
+        QCOMPARE(served(), QString("one"));
+
+        QVERIFY(install("two", "crt"));
+        QVERIFY(!server.reloadCertificates());
+        QCOMPARE(served(), QString("one"));
+        QVERIFY(install("two", "key"));
+        QVERIFY(server.reloadCertificates());
+        QCOMPARE(served(), QString("two"));
+
+        where.keyFile = dir.filePath("one.key");
+        HubServer mismatched(service, reports, nobody);
+        QVERIFY(!mismatched.listen(where, &error));
+        QVERIFY2(error.contains("isn't the certificate"), qPrintable(error));
     }
 
     // What pushes write, the hub reads back as it was.

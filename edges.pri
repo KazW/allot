@@ -12,6 +12,8 @@ include($$PWD/hardening.pri)
 # from app/app.pro and tests/allot_tests.pro, so $$OUT_PWD/../core is the
 # library's build directory next to theirs.
 LIBS += -L$$OUT_PWD/../core -lallot-core
+# OpenSSL's own, for what Qt's TLS has no call for: whether a key is a certificate's.
+LIBS += -lcrypto
 PRE_TARGETDEPS += $$OUT_PWD/../core/liballot-core.a
 
 # Objects go in folders that mirror the sources: domain/report.cpp and
