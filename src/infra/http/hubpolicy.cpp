@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <algorithm>
 #include <iterator>
+#include <string_view>
 
 namespace {
 // Where the string that starts at `from` ends: past its closing quote.
@@ -25,12 +26,19 @@ qsizetype pastComment(const QByteArray &text, qsizetype from) {
         const qsizetype end = text.indexOf('\n', from);
         return end < 0 ? text.size() : end;
     }
+    // One that never closes is left in, for the JSON reader to refuse:
+    // whatever follows it would be read as a comment.
     if (opening == "/*") {
         const qsizetype end = text.indexOf("*/", from + 2);
-        return end < 0 ? text.size() : end + 2;
+        return end < 0 ? from : end + 2;
     }
     return from;
 }
+
+// Whether a comma after this character, the last one that wasn't space or a
+// comment, follows a member or an element: one after an opening bracket, a
+// colon or another comma is a mistake, and is left for the JSON reader.
+bool endsValue(char last) { return last != '\0' && std::string_view("[{,:").find(last) == std::string_view::npos; }
 
 // A list of names that aren't empty; false when it is anything else.
 bool readNames(const QJsonValue &value, std::vector<std::string> *names) {
@@ -113,7 +121,8 @@ QByteArray plainJson(const QByteArray &hujson) {
             if (json.at(i) != '\n')
                 json[i] = ' ';
     };
-    qsizetype comma = -1;  // the last comma, while nothing has followed it
+    qsizetype comma = -1;  // the last comma after a value, while nothing has followed it
+    char last = '\0';      // the last character that isn't space or a comment
     // loop bound: each pass moves on by at least one character
     for (qsizetype at = 0; at < hujson.size();) {
         const char c = hujson.at(at);
@@ -122,12 +131,14 @@ QByteArray plainJson(const QByteArray &hujson) {
             at = end;
             continue;
         }
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++at;
+            continue;
+        }
         if ((c == '}' || c == ']') && comma >= 0)
             blank(comma, comma + 1);
-        if (c == ',')
-            comma = at;
-        else if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
-            comma = -1;
+        comma = c == ',' && endsValue(last) ? at : -1;
+        last = c;
         at = c == '"' ? pastString(hujson, at) : at + 1;
     }
     return json;

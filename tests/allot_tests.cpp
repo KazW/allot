@@ -3082,6 +3082,27 @@ class AllotTests : public QObject {
         QCOMPARE(plainJson("{\"a\": \"// \\\" /* ,]\",}"), QByteArray("{\"a\": \"// \\\" /* ,]\" }"));
     }
 
+    // A comment that never closes and a comma that follows no value are
+    // mistakes, not something to blank out; a comment to the end of the file
+    // and a comma after the last value are not.
+    void aPolicysCommentsAndCommasAreChecked() {
+        for (const QByteArray &right :
+             {QByteArray("{\"allot\": []} // the end"), QByteArray("{\"allot\": []} /* the end */"),
+              QByteArray(R"({"allot": [{"principals": ["a",], "capabilities": ["*",],},],})")}) {
+            QString error;
+            QVERIFY2(parseHubPolicy(right, &error).has_value(), qPrintable(right + ": " + error));
+        }
+        for (const QByteArray &wrong :
+             {QByteArray("{\"allot\": []} /*"), QByteArray("{\"allot\": [] /* }"), QByteArray(R"({"allot": [,]})"),
+              QByteArray(R"({"allot": [], ,})"), QByteArray(R"({, "allot": []})"),
+              QByteArray(R"({"allot": [{"principals": ["a",,], "capabilities": ["*"]}]})"),
+              QByteArray(R"({"allot":, []})")}) {
+            QString error;
+            QVERIFY2(!parseHubPolicy(wrong, &error), wrong.constData());
+            QVERIFY2(error.contains("line 1"), qPrintable(error));
+        }
+    }
+
     void takesTheAgentFromItsCertificate() {
         const QString suffix = "agents.example";
         QCOMPARE(CertificateAuthorizer::agentIn({"other.example", "shop-lead.agents.example"}, suffix),
