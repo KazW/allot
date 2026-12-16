@@ -6,15 +6,18 @@
 #include "infra/http/hubauth.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubkeys.h"
+#include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
 #include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTextStream>
+#include <optional>
 
 namespace {
 QTextStream &out() {
@@ -59,6 +62,43 @@ bool parseListen(const QString &text, HubListen *where) {
     return !where->address.isNull();
 }
 
+// Starts one listener and says where it is; false, after saying why, when it can't.
+bool start(HubServer &server, const HubListen &where, const QString &callers) {
+    QString problem;
+    if (!server.listen(where, &problem)) {
+        fail(problem, false);
+        return false;
+    }
+    out() << "allot hub: listening on " << (where.certFile.isEmpty() ? "http" : "https") << "://"
+          << where.address.toString() << ":" << server.port() << callers << Qt::endl;
+    return true;
+}
+
+// The listener for client certificates, when `--mtls-listen` asks for one;
+// false, with the reason, when it isn't all there.
+bool takeMtls(QStringList &args, std::optional<HubListen> *mtls, QString *suffix, QString *error) {
+    const QString listen = takeOption(args, "--mtls-listen");
+    HubListen where;
+    where.certFile = takeOption(args, "--mtls-cert");
+    where.keyFile = takeOption(args, "--mtls-key");
+    where.clientCaFile = takeOption(args, "--mtls-client-ca");
+    *suffix = takeOption(args, "--mtls-san-suffix");
+    const QStringList rest{where.certFile, where.keyFile, where.clientCaFile, *suffix};
+    if (listen.isEmpty() && rest.join(QString()).isEmpty())
+        return true;
+    if (listen.isEmpty() || rest.contains(QString())) {
+        *error = QStringLiteral("--mtls-listen, --mtls-cert, --mtls-key, --mtls-client-ca and --mtls-san-suffix"
+                                " go together");
+        return false;
+    }
+    if (!parseListen(listen, &where)) {
+        *error = QStringLiteral("--mtls-listen takes HOST:PORT, e.g. 0.0.0.0:17301");
+        return false;
+    }
+    *mtls = where;
+    return true;
+}
+
 int serve(HubRuntime &runtime, QStringList args) {
     HubListen where;
     if (!parseListen(takeOption(args, "--listen"), &where))
@@ -67,14 +107,53 @@ int serve(HubRuntime &runtime, QStringList args) {
     where.keyFile = takeOption(args, "--tls-key");
     if (where.certFile.isEmpty() != where.keyFile.isEmpty())
         return fail("--tls-cert and --tls-key go together", false);
+    std::optional<HubListen> mtls;
+    QString suffix;
+    QString problem;
+    if (!takeMtls(args, &mtls, &suffix, &problem))
+        return fail(problem, false);
+    // Left out, a mistyped option would start a hub that isn't what was asked for.
+    if (!args.isEmpty())
+        return fail("serve doesn't take " + args.first(), false);
     const KeyAuthorizer keys(runtime.store());
     HubServer server(runtime.service(), runtime.reports(), keys);
-    QString problem;
-    if (!server.listen(where, &problem))
-        return fail(problem, false);
-    out() << "allot hub: listening on " << (where.certFile.isEmpty() ? "http" : "https") << "://"
-          << where.address.toString() << ":" << server.port() << Qt::endl;
+    const CertificateAuthorizer certificates(runtime.store(), suffix);
+    HubServer agents(runtime.service(), runtime.reports(), certificates);
+    if (!start(server, where, {}) || (mtls && !start(agents, *mtls, " for client certificates")))
+        return 1;
+    if (mtls && runtime.store().policy().isEmpty())
+        QTextStream(stderr) << "allot: no policy yet, so no certificate may do anything: "
+                               "allot hub policy import FILE"
+                            << Qt::endl;
     return QCoreApplication::exec();
+}
+
+// `allot hub policy import FILE | check FILE | show`: what callers with a
+// client certificate may do. A running hub uses a new one from the next request.
+int policyCommand(HubRuntime &runtime, const QStringList &args, bool json) {
+    const QString action = args.value(0);
+    if (action == "show") {
+        const QString text = runtime.store().policy();
+        json ? printJson({{"policy", text}}) : void(out() << text << Qt::flush);
+        return 0;
+    }
+    const QString path = args.value(1);
+    if ((action != "import" && action != "check") || path.isEmpty())
+        return fail("Usage: allot hub policy import FILE | check FILE | show", json);
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return fail("Can't read " + path, json);
+    const QByteArray text = file.readAll();
+    QString problem;
+    const std::optional<HubPolicy> policy = parseHubPolicy(text, &problem);
+    if (!policy)
+        return fail(path + ": " + problem, json);
+    if (action == "import" && !runtime.store().setPolicy(QString::fromUtf8(text)))
+        return fail("Can't store the policy", json);
+    const auto rules = static_cast<int>(policy->rules.size());
+    json ? printJson({{"ok", true}, {"rules", rules}})
+         : void(out() << (action == "import" ? "Imported " : "Valid: ") << rules << " rules" << Qt::endl);
+    return 0;
 }
 
 int keyCommand(HubRuntime &runtime, const QStringList &args, bool json) {
@@ -228,6 +307,8 @@ int hub(const QStringList &arguments) {
         return serve(runtime, args.mid(1));
     if (action == "key")
         return keyCommand(runtime, args.mid(1), json);
+    if (action == "policy")
+        return policyCommand(runtime, args.mid(1), json);
     if (action == "alias")
         return aliasCommand(runtime, args.mid(1), json);
     if (action == "pools")
@@ -235,7 +316,9 @@ int hub(const QStringList &arguments) {
     if (action == "fresh")
         return freshCommand(runtime, args.mid(1), json);
     return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push"
-                " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] | key add|list|revoke"
+                " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE]"
+                " [--mtls-listen HOST:PORT --mtls-cert FILE --mtls-key FILE --mtls-client-ca FILE"
+                " --mtls-san-suffix DOMAIN] | key add|list|revoke | policy import|check|show"
                 " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json]   (each takes --db PATH)",
                 json);
 }

@@ -15,10 +15,13 @@
 #include <QSslConfiguration>
 #include <QSslKey>
 #include <QSslServer>
+#include <QSslSocket>
 #include <QTcpServer>
 #include <QUrlQuery>
 #include <algorithm>
+#include <chrono>
 #include <iterator>
+#include <utility>
 
 namespace {
 using Status = QHttpServerResponse::StatusCode;
@@ -46,6 +49,18 @@ bool loadTls(const HubListen &where, QSslConfiguration *tls, QString *error) {
     *tls = QSslConfiguration::defaultConfiguration();
     tls->setLocalCertificateChain(chain);
     tls->setPrivateKey(key);
+    tls->setPeerVerifyMode(QSslSocket::VerifyNone);
+    if (where.clientCaFile.isEmpty())
+        return true;
+    const QList<QSslCertificate> authorities = QSslCertificate::fromPath(where.clientCaFile, QSsl::Pem);
+    if (authorities.isEmpty()) {
+        *error = QStringLiteral("Can't read the client authorities %1").arg(where.clientCaFile);
+        return false;
+    }
+    // These alone, not the system's.
+    tls->setCaCertificates(authorities);
+    tls->setPeerVerifyMode(QSslSocket::VerifyPeer);
+    tls->setProtocol(QSsl::TlsV1_3OrLater);
     return true;
 }
 }  // namespace
@@ -71,6 +86,7 @@ bool HubServer::listen(const HubListen &where, QString *error) {
             return false;
         auto *ssl = new QSslServer(&m_server);
         ssl->setSslConfiguration(tls);
+        m_tls = ssl;
         tcp = ssl;
     }
     if (!tcp->listen(where.address, where.port) || !m_server.bind(tcp)) {
@@ -79,8 +95,23 @@ bool HubServer::listen(const HubListen &where, QString *error) {
                      .arg(where.port)
                      .arg(tcp->errorString());
         delete tcp;
+        m_tls = nullptr;
         return false;
     }
+    m_where = where;
+    if (m_tls) {
+        QObject::connect(&m_reload, &QTimer::timeout, &m_server, [this] { reloadCertificates(); });
+        m_reload.start(std::chrono::minutes(1));
+    }
+    return true;
+}
+
+bool HubServer::reloadCertificates() {
+    QSslConfiguration tls;
+    QString problem;
+    if (!m_tls || !loadTls(m_where, &tls, &problem))
+        return false;
+    m_tls->setSslConfiguration(tls);
     return true;
 }
 
@@ -89,11 +120,27 @@ quint16 HubServer::port() const {
     return servers.isEmpty() ? 0 : servers.first()->serverPort();
 }
 
-bool HubServer::authorized(const QHttpServerRequest &request) const { return m_auth.principal(request).has_value(); }
+std::optional<QHttpServerResponse> HubServer::refusal(const QHttpServerRequest &request, HubAction action,
+                                                      HubCaller *caller) const {
+    const HubCaller found = m_auth.access(request, action);
+    if (caller)
+        *caller = found;
+    switch (found.verdict) {
+    case HubCaller::Verdict::Allowed:
+        return std::nullopt;
+    case HubCaller::Verdict::Forbidden:
+        return failure(QStringLiteral("The hub's policy doesn't let %1 do this").arg(found.principal),
+                       Status::Forbidden);
+    case HubCaller::Verdict::Unknown:
+        break;
+    }
+    return failure(m_auth.needed(), Status::Unauthorized);
+}
 
 QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
-    if (!authorized(request))
-        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    HubCaller caller;
+    if (std::optional<QHttpServerResponse> refused = refusal(request, HubAction::Push, &caller))
+        return std::move(*refused);
     const QByteArray body = request.body();
     if (body.size() > MaxBody)
         return failure(QStringLiteral("A push is at most %1 bytes").arg(MaxBody), Status::PayloadTooLarge);
@@ -107,6 +154,9 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
         return failure(problem, Status::BadRequest);
     if (batch.machine.empty())
         return failure("A push names its machine", Status::BadRequest);
+    if (!caller.machine.isEmpty() && toStd(caller.machine) != batch.machine)
+        return failure(QStringLiteral("%1 pushes as the machine %1, not %2").arg(caller.machine, toQt(batch.machine)),
+                       Status::Forbidden);
     bool stored = false;
     const IngestCount count = m_hub.ingest(batch, &stored);
     if (!stored)
@@ -117,8 +167,8 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
 }
 
 QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
-    if (!authorized(request))
-        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    if (std::optional<QHttpServerResponse> refused = refusal(request, HubAction::Read))
+        return std::move(*refused);
     return {poolsJson(m_hub.pools())};
 }
 
@@ -137,8 +187,8 @@ QString problemText(const FleetReports::Answer &answer, const QString &provider)
 }  // namespace
 
 QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
-    if (!authorized(request))
-        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    if (std::optional<QHttpServerResponse> refused = refusal(request, HubAction::Read))
+        return std::move(*refused);
     const QUrlQuery query = request.query();
     const QString provider = query.queryItemValue("provider", QUrl::FullyDecoded);
     const QString account = query.queryItemValue("account", QUrl::FullyDecoded);

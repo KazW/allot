@@ -333,6 +333,32 @@ knew is left out). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_…`.
 
+Agents in a cluster can show a client certificate instead of a key, on a
+listener of its own (TLS 1.3):
+
+```sh
+allot hub serve --listen 0.0.0.0:17300 --mtls-listen 0.0.0.0:17301 --mtls-cert FILE --mtls-key FILE \
+  --mtls-client-ca FILE --mtls-san-suffix agents.example
+allot hub policy import policy.hujson   # or: check FILE, show
+```
+
+The certificate of the agent `shop-lead` has the DNS name
+`shop-lead.agents.example`, and that agent pushes only as the machine
+`shop-lead`. What it may do is in the policy, kept in the hub's database: a new
+one counts from the next request, and without one no certificate may do
+anything. Renewed certificate files are picked up within a minute.
+
+```jsonc
+{
+  "groups": {"agents": ["shop-*", "docs-lead"]},
+  // Sections of other services in the same file are ignored.
+  "allot": [
+    {"principals": ["group:agents"], "capabilities": ["usage:push"]},
+    {"principals": ["dispatcher"], "capabilities": ["usage:read"]},  // or "*" for both
+  ],
+}
+```
+
 ## Build
 
 Qt 6 and GCC come from Omarchy's packages (the installed binary links the

@@ -19,6 +19,7 @@ QVariant textOrNull(const std::string &text) { return text.empty() ? QVariant() 
 
 QString aliasesKey() { return QStringLiteral("hub.aliases"); }
 QString freshForKey() { return QStringLiteral("hub.fresh_for_ms"); }
+QString policyKey() { return QStringLiteral("hub.policy"); }
 
 bool writeMessage(QSqlQuery &q, const PushedMessage &pushed) {
     const Message &m = pushed.message;
@@ -204,6 +205,10 @@ std::int64_t SqliteHub::freshFor() const {
 bool SqliteHub::setFreshFor(std::int64_t ms) {
     return m_store.setSetting(freshForKey(), QString::number(std::max<std::int64_t>(0, ms)));
 }
+
+QString SqliteHub::policy() const { return m_store.setting(policyKey()).value_or(QString()); }
+
+bool SqliteHub::setPolicy(const QString &text) { return m_store.setSetting(policyKey(), text); }
 
 std::map<std::string, std::int64_t> SqliteHub::machines() const {
     std::map<std::string, std::int64_t> seen;

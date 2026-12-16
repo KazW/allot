@@ -28,6 +28,11 @@ class SqliteHub : public HubStore {
     // Sets how long a reading stays fresh, in ms; 0 goes back to the default.
     [[nodiscard]] bool setFreshFor(std::int64_t ms);
 
+    // The policy for callers with a certificate, as it was imported; empty
+    // when none was.
+    [[nodiscard]] QString policy() const;
+    [[nodiscard]] bool setPolicy(const QString &text);
+
     // Renames an account across the fleet; an empty name removes the rename.
     [[nodiscard]] bool setAccountAlias(const std::string &account, const std::string &name);
 

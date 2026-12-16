@@ -40,7 +40,9 @@
 #include "infra/agy/hook.h"
 #include "infra/sqlite/budgetsettings.h"
 #include "infra/sqlite/hubstore.h"
+#include "infra/http/hubauth.h"
 #include "infra/http/hubjson.h"
+#include "infra/http/hubpolicy.h"
 #include "infra/http/hubkeys.h"
 #include "app/fleetreports.h"
 #include "app/hubservice.h"
@@ -2964,6 +2966,63 @@ class AllotTests : public QObject {
         expectAbort(relay({"p", "agent-1", "", "shop"}), "found.ends.size() == found.messages.size()");
     }
 
+    void readsTheHubsPolicy() {
+        const QByteArray text =
+            "{ // who may do what\n"
+            " \"groups\": {\"admin\": [\"alice\", \"ops-*\",],},\n"
+            " \"hive\": [{\"team\": \"*\"}], /* another service's, \"}\" and all */\n"
+            " \"allot\": [\n"
+            "  {\"principals\": [\"group:admin\"], \"capabilities\": [\"*\"]},\n"
+            "  {\"principals\": [\"worker-*\", \"lead\"], \"capabilities\": [\"usage:push\"]}, // last\n"
+            " ],\n}\n";
+        QString error;
+        const std::optional<HubPolicy> read = parseHubPolicy(text, &error);
+        QVERIFY2(read.has_value(), qPrintable(error));
+        const HubPolicy policy = read.value_or(HubPolicy());
+        QVERIFY(policy.allows("alice", HubAction::Read));
+        QVERIFY(policy.allows("ops-1", HubAction::Push));
+        QVERIFY(policy.allows("worker-7", HubAction::Push));
+        QVERIFY(policy.allows("lead", HubAction::Push));
+        QVERIFY(!policy.allows("worker-7", HubAction::Read));
+        QVERIFY(!policy.allows("leader", HubAction::Push));
+        QVERIFY(!policy.allows("worker", HubAction::Push));
+        QVERIFY(!policy.allows("group:admin", HubAction::Read));
+        QVERIFY(!policy.allows("", HubAction::Push));
+        QVERIFY(!HubPolicy().allows("alice", HubAction::Read));
+    }
+
+    void refusesAPolicyWithAMistake() {
+        const QList<std::pair<QByteArray, QString>> wrong{
+            {"", "line 1"},
+            {"[]", "object"},
+            {"{\n\"allot\": [1 2]}", "line 2"},
+            {"{}", "no \"allot\""},
+            {R"({"groups": {"a": "alice"}, "allot": []})", "groups.a"},
+            {R"({"allot": [{"principals": ["a"]}]})", "allot[0]"},
+            {R"({"allot": [{"principals": ["a"], "capabilities": ["usage:write"]}]})", "usage:write"},
+            {R"({"allot": [{"principals": ["group:b"], "capabilities": ["*"]}]})", "no group"},
+            {R"({"allot": [{"principals": ["a"], "capabilities": ["*"], "team": "*"}]})", "team"},
+        };
+        for (const auto &[text, reason] : wrong) {
+            QString error;
+            QVERIFY2(!parseHubPolicy(text, &error), text.constData());
+            QVERIFY2(error.contains(reason), qPrintable(error));
+        }
+        // A comment's marks inside a string are the string's.
+        QCOMPARE(plainJson("{\"a\": \"// \\\" /* ,]\",}"), QByteArray("{\"a\": \"// \\\" /* ,]\" }"));
+    }
+
+    void takesTheAgentFromItsCertificate() {
+        const QString suffix = "agents.example";
+        QCOMPARE(CertificateAuthorizer::agentIn({"other.example", "shop-lead.agents.example"}, suffix),
+                 QString("shop-lead"));
+        QCOMPARE(CertificateAuthorizer::agentIn({"shop.agents.example"}, "." + suffix), QString("shop"));
+        const QStringList strangers{"agents.example",      "a.b.agents.example", "*.agents.example",
+                                    "shop-agents.example", ".agents.example",    "shop.agents.example.evil"};
+        for (const QString &name : strangers)
+            QVERIFY2(CertificateAuthorizer::agentIn({name}, suffix).isEmpty(), qPrintable(name));
+    }
+
     // What pushes write, the hub reads back as it was.
     void theHubReadsWhatPushesWrite() {
         IngestBatch batch;
@@ -3093,7 +3152,7 @@ class AllotTests : public QObject {
               "[remote \"origin\"]\n\tfetch = +refs\n\tURL = https://h/me/shop.git\n[branch \"b\"]\n\turl = no\n");
         QCOMPARE(pushConfig(env).project, std::string("shop"));
         write(dir.filePath("workspace/.git/config"),
-              "[remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
+              "[Remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
         QCOMPARE(pushConfig(env).project, std::string("shop two"));
         // A linked worktree has its repository's origin, by either kind of path.
         write(dir.filePath("workspace/.git/worktrees/fix/commondir"), "../..\n");

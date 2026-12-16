@@ -24,7 +24,7 @@ certificates are files, named by their paths.
 | `ADJUTANT_GEMINI_DIR` | Antigravity's folder |
 | `ALLOT_ACCOUNT` | The account the agent is signed in to. Without it the hub stores the usage but can't count it towards a plan |
 | `ALLOT_PROJECT` | The project. Default: the name of the `origin` remote, then of the folder, of `ADJUTANT_WORKSPACE` (or the current folder) |
-| `ALLOT_MACHINE` | This machine's name. Default: `ADJUTANT_AGENT_NAME` |
+| `ALLOT_MACHINE` | This machine's name. With a certificate it must be the name in it. Default: `ADJUTANT_AGENT_NAME` |
 | `ALLOT_STATE_DIR` | Where it keeps how far it got, readable by its own user alone. Default: `allot` in `ADJUTANT_STATE_DIR` |
 
 At least one of the two agent folders must be set. Both count towards the same

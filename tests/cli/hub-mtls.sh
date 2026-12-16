@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# The hub's listener for client certificates: the certificate says which agent
+# is calling, the policy says what it may do, and allot-push gets through it.
+# shellcheck source=tests/cli/lib.bash
+source "$(dirname "$0")/lib.bash"
+
+push_bin="$(dirname "$ALLOT_BIN")/../push/allot-push"
+db="$sandbox/hub.db"
+tls="$sandbox/tls"
+mkdir -p "$tls"
+hub() { allot hub "$@" --db "$db"; }
+
+# authority NAME, and cert NAME AUTHORITY DNS
+authority() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=$1" \
+    -keyout "$tls/$1.key" -out "$tls/$1.crt" 2>/dev/null
+}
+cert() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=$1" \
+    -CA "$tls/$2.crt" -CAkey "$tls/$2.key" -addext "subjectAltName=$3" -addext "basicConstraints=critical,CA:FALSE" \
+    -keyout "$tls/$1.key" -out "$tls/$1.crt" 2>/dev/null
+}
+authority ca
+authority stranger-ca
+cert server ca "IP:127.0.0.1"
+cert agent-1 ca "DNS:agent-1.agents.example"
+cert reader ca "DNS:reader.agents.example"
+cert outsider ca "DNS:outsider.elsewhere.example"
+cert impostor stranger-ca "DNS:agent-1.agents.example"
+
+# --- the options and the policy are checked before anything starts ---
+if hub serve --listen 127.0.0.1:0 --mtls-listen 127.0.0.1:0 2>"$sandbox/err"; then fail "started half set up"; fi
+grep -q 'go together' "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+if hub serve --listen 127.0.0.1:0 --mtls-lisen 127.0.0.1:0 2>"$sandbox/err"; then fail "took a mistyped option"; fi
+cat >"$sandbox/policy.hujson" <<'POLICY'
+{
+  // Shared with other services.
+  "groups": {"agents": ["agent-*"]},
+  "allot": [
+    {"principals": ["group:agents"], "capabilities": ["usage:push"]},
+  ],
+}
+POLICY
+echo '{"allot": [{"principals": ["a"], "capabilities": ["all"]}]}' >"$sandbox/wrong.hujson"
+if hub policy import "$sandbox/wrong.hujson" 2>/dev/null; then fail "imported a policy with a mistake"; fi
+expect "a policy to check" "$(hub policy check "$sandbox/policy.hujson")" "Valid: 1 rules"
+expect "checking doesn't import" "$(hub policy show)" ""
+
+key="$(hub key add laptop)"
+"$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" --mtls-listen 127.0.0.1:0 --mtls-cert "$tls/server.crt" \
+  --mtls-key "$tls/server.key" --mtls-client-ca "$tls/ca.crt" --mtls-san-suffix agents.example \
+  >"$sandbox/out" 2>"$sandbox/err" &
+pid=$!
+trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
+for _ in $(seq 50); do grep -q 'client certificates' "$sandbox/out" && break; sleep 0.1; done
+url="$(grep -o 'https://[^ ]*' "$sandbox/out")" || fail "the hub didn't start: $(cat "$sandbox/err")"
+plain="$(grep -o 'http://[^ ]*' "$sandbox/out")"
+
+# as WHO CURL-ARGS: the status, 000 when the connection itself is refused
+as() {
+  local who="$1"
+  shift
+  curl -s -o "$sandbox/body" -w '%{http_code}' --cacert "$tls/ca.crt" --cert "$tls/$who.crt" --key "$tls/$who.key" "$@" || true
+}
+push='{"machine": "agent-1", "messages": []}'
+
+# --- who gets in ---
+expect "no certificate, no connection" "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$tls/ca.crt" "$url/v1/health" || true)" 000
+expect "nor with another authority's" "$(as impostor "$url/v1/health")" 000
+expect "nor over TLS 1.2" "$(as agent-1 --tls-max 1.2 "$url/v1/health")" 000
+expect "health" "$(as agent-1 "$url/v1/health")" 200
+expect "a certificate that names no agent" "$(as outsider "$url/v1/pools")" 401
+expect "a key is no use here" "$(as outsider -H "Authorization: Bearer $key" "$url/v1/pools")" 401
+expect "a certificate is no use to the other listener" "$(as agent-1 "$plain/v1/pools")" 401
+
+# --- what it may do ---
+expect "nothing, without a policy" "$(as agent-1 --data "$push" "$url/v1/ingest")" 403
+hub policy import "$sandbox/policy.hujson" >/dev/null
+expect "a push, from the next request on" "$(as agent-1 --data "$push" "$url/v1/ingest")" 200
+expect "but not as another machine" "$(as agent-1 --data '{"machine": "agent-2", "messages": []}' "$url/v1/ingest")" 403
+expect "nor to read" "$(as agent-1 "$url/v1/pools")" 403
+expect "nor one that isn't in the policy" "$(as reader "$url/v1/pools")" 403
+expect "the laptop's key still reads" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "$plain/v1/pools")" 200
+
+# --- allot-push, with what Adjutant gives it ---
+workspace="$sandbox/vm/shop"
+transcript "$workspace" s1 msg_1 30 4000 >/dev/null
+agent_push() {
+  env -i PATH="$PATH" HOME="$sandbox/vm" ADJUTANT_STATE_DIR="$sandbox/vm/state" ADJUTANT_WORKSPACE="$workspace" \
+    ADJUTANT_AGENT_NAME=agent-1 CLAUDE_CONFIG_DIR="$ALLOT_CLAUDE_DIR" ALLOT_ACCOUNT=work ALLOT_HUB_URL="$url" \
+    ADJUTANT_TLS_CERT="$tls/agent-1.crt" ADJUTANT_TLS_KEY="$tls/agent-1.key" ADJUTANT_TLS_CA="$tls/ca.crt" "$@" "$push_bin"
+}
+if agent_push ADJUTANT_TLS_CA="$tls/stranger-ca.crt" >/dev/null 2>&1; then fail "pushed to a hub it can't trust"; fi
+expect "allot-push gets through" "$(agent_push)" "claude: 1 sent"
