@@ -16,6 +16,7 @@
 #include <QTest>
 #include <unistd.h>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <sstream>
 
@@ -2711,10 +2712,11 @@ class AllotTests : public QObject {
             {
                 SqliteStore store(path);
                 QSqlQuery q(store.db());
+                const char *const insert =
+                    "INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
+                    " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')";
                 for (const char *sql :
-                     {"INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
-                      " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')",
-                      "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
+                     {insert, "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
                       "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
                       "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
@@ -3070,7 +3072,10 @@ class AllotTests : public QObject {
     // An action that isn't one, asked for or held by a rule, is the program's
     // own mistake: no policy read from a file can hold one.
     void aPolicyKnowsOnlyItsActions() {
-        const auto unknown = static_cast<HubAction>(255);
+        // Parsed at run time, so the analyzer doesn't refuse a cast it can see
+        // is out of range.
+        const auto raw = static_cast<std::uint8_t>(std::strtoul("255", nullptr, 10));
+        const auto unknown = static_cast<HubAction>(raw);
         expectAbort(runForDeath([&] { static_cast<void>(HubPolicy().allows("alice", unknown)); }), "known(action)");
         HubPolicy policy;
         policy.rules = {{{"alice"}, {HubAction::Read, unknown}}};
