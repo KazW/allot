@@ -3283,6 +3283,15 @@ class AllotTests : public QObject {
               "[core]\n\turl = no\n[remote \"fork\"]\n\turl = https://h/x/fork.git\n"
               "[remote \"origin\"]\n\tfetch = +refs\n\tURL = https://h/me/shop.git\n[branch \"b\"]\n\turl = no\n");
         QCOMPARE(pushConfig(env).project, std::string("shop"));
+        // Any spaces or tabs between the section and the remote; the remote's case counts.
+        for (const char *header : {"[remote  \"origin\"]", "[REMOTE\t\"origin\"]", "[remote \t \"origin\"]"}) {
+            write(dir.filePath("workspace/.git/config"), QByteArray(header) + "\n\turl = https://h/me/spaced.git\n");
+            QVERIFY2(pushConfig(env).project == "spaced", header);
+        }
+        for (const char *header : {"[remote\"origin\"]", "[remote \"Origin\"]", "[remotes \"origin\"]"}) {
+            write(dir.filePath("workspace/.git/config"), QByteArray(header) + "\n\turl = https://h/me/spaced.git\n");
+            QVERIFY2(pushConfig(env).project == "workspace", header);
+        }
         write(dir.filePath("workspace/.git/config"),
               "[Remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
         QCOMPARE(pushConfig(env).project, std::string("shop two"));
