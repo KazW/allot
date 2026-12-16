@@ -75,7 +75,10 @@ std::string originName(const std::string &checkout) {
     while (std::getline(config, line)) {
         const std::string_view text = trimmed(line);
         if (startsWith(text, "[")) {
-            origin = startsWith(text, "[remote \"origin\"]");
+            // git ignores case in the section's name, but not in the remote's.
+            constexpr std::string_view Section = "[remote ";
+            origin = lower(text.substr(0, Section.size())) == Section
+                     && startsWith(text.substr(Section.size()), "\"origin\"]");
             continue;
         }
         const std::size_t equals = text.find('=');
