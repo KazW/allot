@@ -16,7 +16,6 @@
 #include <istream>
 #include <map>
 #include <optional>
-#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -100,17 +99,17 @@ enum class Line : std::uint8_t { Complete, Oversize, Partial, End };
 // The next line without its newline, and how many bytes it takes in the file.
 // At most MaxLine of it is kept: a longer one is read through to its newline
 // and dropped. One that has no newline yet (still being written) is Partial.
-Line nextLine(const std::istream &file, std::string &line, std::int64_t &length) {
-    using Traits = std::istream::traits_type;
-    std::streambuf &bytes = *file.rdbuf();
+Line nextLine(std::istream &file, std::string &line, std::int64_t &length) {
     line.clear();
     length = 0;
-    for (Traits::int_type c = bytes.sbumpc(); !Traits::eq_int_type(c, Traits::eof()); c = bytes.sbumpc()) {
+    char c = '\0';
+    // Through the stream, not its buffer, which throws when the disk fails.
+    while (file.get(c)) {
         ++length;
-        if (Traits::to_char_type(c) == '\n')
+        if (c == '\n')
             return line.size() > MaxLine ? Line::Oversize : Line::Complete;
         if (line.size() <= MaxLine)
-            line.push_back(Traits::to_char_type(c));
+            line.push_back(c);
     }
     return length == 0 ? Line::End : Line::Partial;
 }
@@ -296,8 +295,10 @@ ScanResult AgyScanner::scanFile(const std::string &unit, UsageCursor &cursor, co
     if (size == offset && (size == 0 || cursor.positions.count(tailKey(path)) > 0))
         return result;
     std::ifstream file(path, std::ios::binary);
-    if (!file.is_open())
+    if (!file.is_open()) {
+        result.unread = 1;
         return result;
+    }
     // The lines after the offset inherit the model the lines before it named.
     Position at{offset, {}, offset > 0 ? modelBefore(file, offset) : std::string()};
     file.clear();
@@ -336,8 +337,12 @@ ScanResult AgyScanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const
     std::vector<Pending> pending;
     std::int64_t total = 0;
     ScanResult result;
-    const Plain::Listing conversations = Plain::list(m_root);
-    for (const std::string &directory : conversations.directories) {
+    Plain::Listing conversations = Plain::list(m_root);
+    result.unread = conversations.complete ? 0 : 1;
+    // A conversation moved elsewhere and linked back still counts.
+    std::vector<std::string> &directories = conversations.directories;
+    directories.insert(directories.end(), conversations.links.begin(), conversations.links.end());
+    for (const std::string &directory : directories) {
         const std::string path = directory + TranscriptTail;
         if (!Plain::isFile(path))
             continue;
@@ -360,6 +365,7 @@ ScanResult AgyScanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const
         result.files += one.files;
         result.bytes += one.bytes;
         result.messages += one.messages;
+        result.unread += one.unread;
         done += one.bytes;
         if (one.failed) {
             result.failed = true;

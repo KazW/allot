@@ -32,8 +32,11 @@ class RelayService {
     [[nodiscard]] Report relay();
 
   private:
-    // Sends what a scan found; false, with the report's error, when the hub doesn't take it.
-    [[nodiscard]] bool send(const ScanBatch &found, Report &report);
+    // Sends what a scan found, moving the cursor along as the hub takes it;
+    // false, with the report's error, when it doesn't.
+    [[nodiscard]] bool send(const ScanBatch &found, UsageCursor &sent, Report &report);
+    // Stores the cursor; false, with the report's error, when it can't.
+    [[nodiscard]] bool keep(const UsageCursor &sent, Report &report);
 
     Setup m_setup;
     UsageSource &m_usage;

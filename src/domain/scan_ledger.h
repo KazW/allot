@@ -27,6 +27,9 @@ struct ScanBatch {
     // attribution are forgotten in the same step, so reports rebuild them.
     bool reattributed = false;
     std::vector<Message> messages;
+    // Where reading could resume after each message, for a source that can stop
+    // between any two; empty when only `offset` will do.
+    std::vector<std::int64_t> ends;
     std::vector<Reading> readings;  // limit hits the transcript recorded
 };
 

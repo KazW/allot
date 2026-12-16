@@ -12,6 +12,7 @@ struct ScanResult {
     std::int64_t bytes = 0;  // bytes read
     int messages = 0;        // responses written (new or updated)
     bool failed = false;     // a batch could not be stored: the cursor stops before it, so it is read again
+    int unread = 0;          // files and folders that are there but couldn't be read
 };
 
 using ScanProgress = std::function<void(std::int64_t done, std::int64_t total)>;

@@ -617,7 +617,11 @@ class AllotTests : public QObject {
         const Plain::Listing found = Plain::list(toStd(dir.path()));
         QCOMPARE(found.files, std::vector<std::string>{toStd(dir.filePath("seen.jsonl"))});
         QCOMPARE(found.directories, std::vector<std::string>{toStd(dir.filePath("folder"))});
+        QCOMPARE(found.links, std::vector<std::string>{toStd(dir.filePath("link"))});
+        QVERIFY(found.complete);
         QVERIFY(Plain::list(toStd(dir.filePath("none"))).files.empty());
+        QVERIFY(Plain::list(toStd(dir.filePath("none"))).complete);
+        QVERIFY(!Plain::list(toStd(dir.filePath("seen.jsonl"))).complete);
         QCOMPARE(Plain::fileSize(toStd(dir.filePath("none"))), std::int64_t(0));
     }
 
@@ -2780,6 +2784,44 @@ class AllotTests : public QObject {
         QCOMPARE(relay.relay().messages, 1);
     }
 
+    // A hub that gives up part-way through a long transcript: the next push goes
+    // on from there. A response written twice goes once, as it was last.
+    void relayingKeepsWhatGotThrough() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects/-work-app/s1.jsonl"), assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1)
+                                                               + assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 100)
+                                                               + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 50)
+                                                               + assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 7));
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService relay({"p", "agent-1", "work", "shop", 1}, scanner, cursors, hub);
+
+        hub.most = 2;
+        const RelayService::Report cut = relay.relay();
+        QCOMPARE(cut.error, std::string("down"));
+        QCOMPARE(cut.messages, 2);
+        QCOMPARE(hub.sent.front().messages.front().message.id, std::string("msg_a"));
+        QCOMPARE(hub.sent.front().messages.front().message.tokens.output, std::int64_t{100});
+
+        hub.most = 3;
+        const RelayService::Report rest = relay.relay();
+        QCOMPARE(rest.error, std::string());
+        QCOMPARE(rest.messages, 1);
+        QCOMPARE(hub.sent.back().messages.front().message.id, std::string("msg_c"));
+    }
+
+    // Records that are there but can't be read aren't "everything sent".
+    void relayingReportsWhatItCannotRead() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects"), "a file where the folder should be");
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService relay({"p", "agent-1", "work", "shop", 2}, scanner, cursors, hub);
+        QVERIFY(!relay.relay().error.empty());
+    }
+
     // What pushes write, the hub reads back as it was.
     void theHubReadsWhatPushesWrite() {
         IngestBatch batch;
@@ -3620,6 +3662,20 @@ class AllotTests : public QObject {
         const ScanResult result = scanner.scanAll(cursor, found.sink());
         QVERIFY(!result.failed);
         QCOMPARE(result.messages, 1);
+    }
+
+    // A conversation moved to another disk and linked back is still read.
+    void agyFollowsALinkedConversation() {
+        const AgyWorld world;
+        const QTemporaryDir other;
+        write(world.transcript("conv1"), AgyWorld::step(0, "gemini-4-neon-high", 100, 10, 0));
+        QVERIFY(QDir().rename(world.brain() + "/conv1", other.filePath("conv1")));
+        QVERIFY(QFile::link(other.filePath("conv1"), world.brain() + "/conv1"));
+        AgyScanner scanner(toStd(world.brain()), AgySummaries::opener(world.summaries()));
+        UsageCursor cursor;
+        AgyHandedOver found;
+        QCOMPARE(scanner.scanAll(cursor, found.sink()).messages, 1);
+        QCOMPARE(found.messages().front().id, std::string("conv1:0"));
     }
 
     // A batch the store refuses is read again, and nothing is believed of it.

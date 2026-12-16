@@ -4,6 +4,7 @@
 
 #include "app/relayservice.h"
 #include "infra/curl/hubclient.h"
+#include "infra/plain/files.h"
 #include "infra/plain/pushstate.h"
 #include "push/config.h"
 #include "runtime.push.h"
@@ -39,13 +40,18 @@ int push(const PushConfig &config, const std::vector<PushSource> &sources) {
     }
     const Plain::FileLock lock(config.stateFolder + "/push.lock", MostTime / 2);
     if (!lock.held()) {
-        std::cerr << "allot-push: another push is still running\n";
+        std::cerr << "allot-push: another push is still running, or its lock can't be opened\n";
         return NotSent;
     }
     Plain::CursorFiles cursors(config.stateFolder);
     CurlHubClient hub(config.hub, deadline);
     int result = Sent;
     for (const PushSource &source : sources) {
+        if (!Plain::isDirectory(source.folder)) {
+            std::cerr << "allot-push: " << source.provider << ": " << source.folder << " isn't a folder it can read\n";
+            result = NotSent;
+            continue;
+        }
         RelayService relay({source.provider, config.machine, config.account, config.project}, *source.usage, cursors,
                            hub);
         const RelayService::Report report = relay.relay();

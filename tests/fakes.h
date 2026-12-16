@@ -595,9 +595,10 @@ class FakeCursorStore : public CursorStore {
 class FakeHubClient : public HubClient {
   public:
     bool down = false;
+    std::size_t most = SIZE_MAX;  // goes down once it has taken this many
     std::vector<IngestBatch> sent;
     Outcome send(const IngestBatch &batch) override {
-        if (down)
+        if (down || sent.size() >= most)
             return Outcome::failure("down");
         sent.push_back(batch);
         return {};

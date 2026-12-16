@@ -10,8 +10,8 @@
 std::vector<PushSource> pushSources(const Environment &env) {
     std::vector<PushSource> sources;
     if (const std::string claude = env("CLAUDE_CONFIG_DIR"); !claude.empty())
-        sources.push_back({"claude", std::make_unique<Scanner>(claude + "/projects")});
+        sources.push_back({"claude", claude, std::make_unique<Scanner>(claude + "/projects")});
     if (const std::string gemini = env("ADJUTANT_GEMINI_DIR"); !gemini.empty())
-        sources.push_back({"agy", std::make_unique<AgyScanner>(gemini + "/antigravity-cli/brain")});
+        sources.push_back({"agy", gemini, std::make_unique<AgyScanner>(gemini + "/antigravity-cli/brain")});
     return sources;
 }

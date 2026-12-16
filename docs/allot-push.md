@@ -41,5 +41,5 @@ send the plan's percentages; those come from a machine running allot itself.
 | Code | Meaning |
 |---|---|
 | 0 | The hub has everything |
-| 1 | Something wasn't sent; the next run sends it. The reason is on stderr |
+| 1 | Something couldn't be read or wasn't sent; the next run tries again. The reason is on stderr |
 | 2 | It isn't set up; stderr says what is missing |

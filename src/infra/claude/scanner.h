@@ -63,7 +63,7 @@ class Scanner : public UsageSource {
         std::int64_t size = 0;
     };
     [[nodiscard]] std::vector<PendingFile> pendingFiles(const std::map<std::string, std::int64_t> &offsets,
-                                                        std::int64_t *total) const;
+                                                        std::int64_t *total, int *unread) const;
 
     // One transcript being read: its folder, where the read started, whether
     // the folder's project path is settled, and the folders' paths as they

@@ -191,6 +191,7 @@ std::int64_t Scanner::readLines(std::istream &file, FileRead &read, UsageCursor 
             continue;
         m.project = projectFor(cursor, read.folder);
         batch.messages.push_back(m);
+        batch.ends.push_back(position);
     }
     return position;
 }
@@ -236,6 +237,7 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open() || !file.seekg(offset)) {
         m_skipped.insert(folderOf(path));  // its folder cannot be called repaired
+        result.unread = 1;
         return result;
     }
 
@@ -293,13 +295,14 @@ void Scanner::beginRepair(UsageCursor &cursor) {
 // Only files that grew (or shrank) are opened, so an idle scan is one stat per
 // transcript. Adds the bytes to read to `total`.
 std::vector<Scanner::PendingFile> Scanner::pendingFiles(const std::map<std::string, std::int64_t> &offsets,
-                                                        std::int64_t *total) const {
+                                                        std::int64_t *total, int *unread) const {
     std::vector<PendingFile> pending;
     std::vector<std::string> directories{m_root};
     // loop bound: the directories under the root; links to others aren't followed
     while (!directories.empty()) {
         const Plain::Listing found = Plain::list(directories.back());
         directories.pop_back();
+        *unread += found.complete ? 0 : 1;
         directories.insert(directories.end(), found.directories.begin(), found.directories.end());
         for (const std::string &path : found.files) {
             if (!endsWith(path, ".jsonl"))
@@ -321,12 +324,12 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
     const std::map<std::string, std::int64_t> offsets = cursor.positions;
 
     std::int64_t total = 0;
-    const std::vector<PendingFile> pending = pendingFiles(offsets, &total);
+    ScanResult result;
+    const std::vector<PendingFile> pending = pendingFiles(offsets, &total, &result.unread);
 
     std::map<std::string, std::size_t> lastOf;
     for (std::size_t i = 0; i < pending.size(); ++i)
         lastOf[folderOf(pending[i].path)] = i;
-    ScanResult result;
     std::int64_t done = 0;
     std::size_t index = 0;
     for (const auto &file : pending) {
@@ -337,6 +340,7 @@ ScanResult Scanner::scanAll(UsageCursor &cursor, const BatchSink &sink, const Sc
         result.files += one.files;
         result.bytes += one.bytes;
         result.messages += one.messages;
+        result.unread += one.unread;
         done += one.bytes;
         if (one.failed) {
             result.failed = true;

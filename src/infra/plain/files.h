@@ -23,11 +23,15 @@ std::int64_t fileSize(const std::string &path);
 // A small file's contents; empty when it can't be read or is larger than 64 MiB.
 std::string readFile(const std::string &path);
 
-// What a directory holds. Hidden entries and, as directories, symbolic links
-// are left out; one that can't be read is empty.
+bool isDirectory(const std::string &path);
+
+// What a directory holds, without hidden entries. Links to directories are
+// kept apart, so that walking a tree can't go round in circles.
 struct Listing {
     std::vector<std::string> files;
     std::vector<std::string> directories;
+    std::vector<std::string> links;
+    bool complete = true;  // false when it is there but couldn't all be read
 };
 Listing list(const std::string &directory);
 }

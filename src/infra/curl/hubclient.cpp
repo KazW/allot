@@ -43,6 +43,19 @@ std::string tokenIn(const std::string &file) {
     const std::string text = Plain::readFile(file);
     return text.substr(0, text.find_first_of(" \t\r\n"));
 }
+
+// Whom to trust, and who this is.
+void setCertificates(CURL *curl, const HubAccess &access) {
+    if (!access.caFile.empty()) {
+        curl_easy_setopt(curl, CURLOPT_CAINFO, access.caFile.c_str());
+        // Without this, a libcurl built with a folder of authorities trusts those too.
+        curl_easy_setopt(curl, CURLOPT_CAPATH, static_cast<const char *>(nullptr));
+    }
+    if (!access.certFile.empty())
+        curl_easy_setopt(curl, CURLOPT_SSLCERT, access.certFile.c_str());
+    if (!access.keyFile.empty())
+        curl_easy_setopt(curl, CURLOPT_SSLKEY, access.keyFile.c_str());
+}
 }  // namespace
 
 Outcome CurlHubClient::send(const IngestBatch &batch) {
@@ -67,10 +80,6 @@ Outcome CurlHubClient::send(const IngestBatch &batch) {
     std::array<char, CURL_ERROR_SIZE> problem{};
     CURL *curl = handle.get();
     const auto set = [curl](CURLoption option, auto value) { curl_easy_setopt(curl, option, value); };
-    const auto setFile = [&set](CURLoption option, const std::string &file) {
-        if (!file.empty())
-            set(option, file.c_str());
-    };
     set(CURLOPT_URL, url.c_str());
     set(CURLOPT_PROTOCOLS_STR, "http,https");
     set(CURLOPT_HTTPHEADER, headers.get());
@@ -78,12 +87,11 @@ Outcome CurlHubClient::send(const IngestBatch &batch) {
     set(CURLOPT_POSTFIELDS, body.c_str());
     set(CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
     set(CURLOPT_NOSIGNAL, 1L);
+    set(CURLOPT_QUICK_EXIT, 1L);  // a name lookup that hangs doesn't outlast the time limit
     set(CURLOPT_ERRORBUFFER, problem.data());
     set(CURLOPT_WRITEFUNCTION, &keep);
     set(CURLOPT_WRITEDATA, static_cast<void *>(&answer));
-    setFile(CURLOPT_CAINFO, m_access.caFile);
-    setFile(CURLOPT_SSLCERT, m_access.certFile);
-    setFile(CURLOPT_SSLKEY, m_access.keyFile);
+    setCertificates(curl, m_access);
 
     const CURLcode result = curl_easy_perform(curl);
     if (result != CURLE_OK)

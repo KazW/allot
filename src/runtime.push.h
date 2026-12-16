@@ -10,6 +10,7 @@
 // The composition root of allot-push: which providers it reads, and where.
 struct PushSource {
     std::string provider;
+    std::string folder;  // the agent's own, which must be there
     std::unique_ptr<UsageSource> usage;
 };
 

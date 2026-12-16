@@ -37,6 +37,11 @@ bool isFile(const std::string &path) {
     return fs::is_regular_file(path, error);
 }
 
+bool isDirectory(const std::string &path) {
+    std::error_code error;
+    return fs::is_directory(path, error);
+}
+
 std::int64_t fileSize(const std::string &path) {
     std::error_code error;
     const std::uintmax_t size = fs::file_size(path, error);
@@ -65,9 +70,10 @@ Listing list(const std::string &directory) {
         std::error_code ignored;
         if (it->is_regular_file(ignored))
             found.files.push_back(it->path().string());
-        else if (it->is_directory(ignored) && !it->is_symlink(ignored))
-            found.directories.push_back(it->path().string());
+        else if (it->is_directory(ignored))
+            (it->is_symlink(ignored) ? found.links : found.directories).push_back(it->path().string());
     }
+    found.complete = !error || error == std::errc::no_such_file_or_directory;
     return found;
 }
 }

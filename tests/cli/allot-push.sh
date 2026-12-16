@@ -38,6 +38,9 @@ expect "the version" "$("$push_bin" --version | cut -d' ' -f1)" allot-push
 rc=0; agent_push ALLOT_HUB_URL= 2>"$sandbox/err" || rc=$?
 expect "without a hub it isn't set up" "$rc" 2
 
+rc=0; agent_push CLAUDE_CONFIG_DIR="$sandbox/none" >/dev/null 2>"$sandbox/err" || rc=$?
+expect "a missing agent folder isn't success" "$rc" 1
+
 expect "a first push" "$(agent_push)" "claude: 1 sent"
 expect "a second sends nothing" "$(agent_push)" "claude: 0 sent"
 
