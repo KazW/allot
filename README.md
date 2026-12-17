@@ -380,6 +380,13 @@ machine whose readings name their session; where no machine's do, or more
 than one's, they belong to none, and no push can correct them. Going back to
 an older allot after that upgrade isn't supported.
 
+Machine names are one namespace for keys and certificates alike: a key's
+machine is the one its pushes name, a certificate's is its DNS label, and the
+hub takes the same name as the same machine. Give each agent a name no key
+pushes as. A machine that may push usage may also say which account each
+response was answered as; the hub doesn't limit a machine to some accounts,
+so give `usage:push` only to agents you trust to report every account.
+
 ## Build
 
 Qt 6 and GCC come from Omarchy's packages (the installed binary links the
