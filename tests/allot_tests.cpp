@@ -12,6 +12,7 @@
 #include <QSemaphore>
 #include <QSslCertificate>
 #include <QSslSocket>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
@@ -3347,7 +3348,7 @@ class AllotTests : public QObject {
 
         struct Nobody : HubAuthorizer {
             [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
-                                           HubAction /*action*/) const override {
+                                           const std::vector<HubAction> & /*actions*/) const override {
                 return {};
             }
             [[nodiscard]] QString needed() const override { return {}; }
@@ -3389,6 +3390,71 @@ class AllotTests : public QObject {
         HubServer mismatched(service, reports, nobody);
         QVERIFY(!mismatched.listen(where, &error));
         QVERIFY2(error.contains("isn't the certificate"), qPrintable(error));
+    }
+
+    // A push with the plan's readings is let in by one version of the policy
+    // for both its usage and its readings: one imported while it is looked at
+    // can't make up a permission no version gives.
+    void aPushIsDecidedOnOnePolicy() {
+        // Reads the next of its policies each time it is asked, as the
+        // certificate authorizer reads whatever was imported last.
+        struct Changing : HubAuthorizer {
+            std::vector<HubPolicy> policies;
+            mutable std::size_t reads = 0;
+            [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
+                                           const std::vector<HubAction> &actions) const override {
+                const HubPolicy &policy = policies[std::min(reads++, policies.size() - 1)];
+                HubCaller caller{HubCaller::Verdict::Allowed, "agent-1", "agent-1", {}};
+                for (const HubAction action : actions)
+                    if (!policy.allows("agent-1", action))
+                        caller.refused.push_back(action);
+                if (!caller.refused.empty())
+                    caller.verdict = HubCaller::Verdict::Forbidden;
+                return caller;
+            }
+            [[nodiscard]] QString needed() const override { return {}; }
+        };
+        const HubPolicy usage{{}, {{{"agent-1"}, {HubAction::Push}}}};
+        const HubPolicy readings{{}, {{{"agent-1"}, {HubAction::PushReadings}}}};
+        const HubPolicy both{{}, {{{"agent-1"}, {HubAction::Push, HubAction::PushReadings}}}};
+        const QByteArray body = R"({"machine": "agent-1", "messages": [], "readings": [{"provider": "p", "ts": 1,)"
+                                R"( "source": "line", "window": "week", "percent": 9, "account": "main"}]})";
+        const auto post = [&body](quint16 port) {
+            QTcpSocket socket;
+            socket.connectToHost(QHostAddress::LocalHost, port);
+            socket.write("POST /v1/ingest HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                         "Content-Length: "
+                         + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            QByteArray answer;
+            static_cast<void>(QTest::qWaitFor(
+                [&socket, &answer] {
+                    answer += socket.readAll();
+                    return answer.contains("\r\n");
+                },
+                QDeadlineTimer(10000)));
+            return answer.left(answer.indexOf("\r\n"));
+        };
+        FakeHubStore store;
+        const FakeClock clock(1'000);
+        HubService service(store, clock);
+        const FakeUsageStore fleetUsage;
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FleetReports reports({}, {store, fleetUsage, cache}, names, clock);
+        HubListen where;
+        where.port = 0;
+        for (const auto &[seen, answer] : std::vector<std::pair<std::vector<HubPolicy>, QByteArray>>{
+                 {{usage, readings}, "403"}, {{usage, usage}, "403"}, {{both, both}, "200"}}) {
+            Changing changing;
+            changing.policies = seen;
+            HubServer server(service, reports, changing);
+            QString error;
+            QVERIFY2(server.listen(where, &error), qPrintable(error));
+            const QByteArray status = post(server.port());
+            QVERIFY2(status.contains(" " + answer + " "), status.constData());
+        }
+        QCOMPARE(store.batches.size(), std::size_t{1});
     }
 
     // What pushes write, the hub reads back as it was.

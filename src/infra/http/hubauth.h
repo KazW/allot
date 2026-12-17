@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 class QHttpServerRequest;
 class SqliteHub;
@@ -21,6 +22,8 @@ struct HubCaller {
     QString principal;
     // The machine it may push for; empty when any.
     QString machine;
+    // What of the actions asked about it may not do, when it is Forbidden.
+    std::vector<HubAction> refused;
 };
 
 // Who a request to the hub comes from, and whether it may do what it asks.
@@ -34,7 +37,11 @@ class HubAuthorizer {
     HubAuthorizer(HubAuthorizer &&) = delete;
     HubAuthorizer &operator=(HubAuthorizer &&) = delete;
     virtual ~HubAuthorizer() = default;
-    [[nodiscard]] virtual HubCaller access(const QHttpServerRequest &request, HubAction action) const = 0;
+    // Whether it may do every one of `actions`, all decided on one reading of
+    // what lets it in: a policy changed meanwhile can't let through what no
+    // single version of it allows.
+    [[nodiscard]] virtual HubCaller access(const QHttpServerRequest &request,
+                                           const std::vector<HubAction> &actions) const = 0;
     // What a caller nobody knows should show instead.
     [[nodiscard]] virtual QString needed() const = 0;
 };
@@ -44,7 +51,8 @@ class HubAuthorizer {
 class KeyAuthorizer : public HubAuthorizer {
   public:
     explicit KeyAuthorizer(const SqliteHub &keys) : m_keys(keys) {}
-    [[nodiscard]] HubCaller access(const QHttpServerRequest &request, HubAction action) const override;
+    [[nodiscard]] HubCaller access(const QHttpServerRequest &request,
+                                   const std::vector<HubAction> &actions) const override;
     [[nodiscard]] QString needed() const override;
 
   private:
@@ -59,7 +67,8 @@ class CertificateAuthorizer : public HubAuthorizer {
     // `suffix` is the domain the agents' names are under.
     CertificateAuthorizer(const SqliteHub &policies, QString suffix)
         : m_policies(policies), m_suffix(std::move(suffix)) {}
-    [[nodiscard]] HubCaller access(const QHttpServerRequest &request, HubAction action) const override;
+    [[nodiscard]] HubCaller access(const QHttpServerRequest &request,
+                                   const std::vector<HubAction> &actions) const override;
     [[nodiscard]] QString needed() const override;
 
     // The agent among a certificate's DNS names: the one label before the

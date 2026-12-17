@@ -27,6 +27,7 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <utility>
+#include <vector>
 
 namespace {
 using Status = QHttpServerResponse::StatusCode;
@@ -149,15 +150,18 @@ quint16 HubServer::port() const {
     return servers.isEmpty() ? 0 : servers.first()->serverPort();
 }
 
-std::optional<QHttpServerResponse> HubServer::refusal(const QHttpServerRequest &request, HubAction action,
-                                                      HubCaller *caller) const {
-    const HubCaller found = m_auth.access(request, action);
+std::optional<QHttpServerResponse> HubServer::refusal(const QHttpServerRequest &request,
+                                                      const std::vector<HubAction> &actions, HubCaller *caller) const {
+    const HubCaller found = m_auth.access(request, actions);
     if (caller)
         *caller = found;
     switch (found.verdict) {
     case HubCaller::Verdict::Allowed:
         return std::nullopt;
     case HubCaller::Verdict::Forbidden:
+        if (found.refused == std::vector<HubAction>{HubAction::PushReadings})
+            return failure(QStringLiteral("The hub's policy doesn't let %1 push plan readings").arg(found.principal),
+                           Status::Forbidden);
         return failure(QStringLiteral("The hub's policy doesn't let %1 do this").arg(found.principal),
                        Status::Forbidden);
     case HubCaller::Verdict::Unknown:
@@ -168,7 +172,7 @@ std::optional<QHttpServerResponse> HubServer::refusal(const QHttpServerRequest &
 
 QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
     HubCaller caller;
-    if (std::optional<QHttpServerResponse> refused = refusal(request, HubAction::Push, &caller))
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Push}, &caller))
         return std::move(*refused);
     const QByteArray body = request.body();
     if (body.size() > MaxBody)
@@ -188,11 +192,14 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
                        Status::Forbidden);
     // The plan's readings set every pool's headroom, so a caller may push
     // usage without being trusted with them: a batch that carries any is
-    // refused whole, and nothing of it is kept.
-    if (!batch.readings.empty()
-        && m_auth.access(request, HubAction::PushReadings).verdict != HubCaller::Verdict::Allowed)
-        return failure(QStringLiteral("The hub's policy doesn't let %1 push plan readings").arg(caller.principal),
-                       Status::Forbidden);
+    // refused whole, and nothing of it is kept. Both are decided again
+    // together, on one reading of the policy: the one above may have been
+    // replaced since.
+    if (!batch.readings.empty()) {
+        if (std::optional<QHttpServerResponse> refused =
+                refusal(request, {HubAction::Push, HubAction::PushReadings}, &caller))
+            return std::move(*refused);
+    }
     bool stored = false;
     const IngestCount count = m_hub.ingest(batch, &stored);
     if (!stored)
@@ -203,7 +210,7 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
 }
 
 QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
-    if (std::optional<QHttpServerResponse> refused = refusal(request, HubAction::Read))
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
         return std::move(*refused);
     return {poolsJson(m_hub.pools())};
 }
@@ -223,7 +230,7 @@ QString problemText(const FleetReports::Answer &answer, const QString &provider)
 }  // namespace
 
 QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
-    if (std::optional<QHttpServerResponse> refused = refusal(request, HubAction::Read))
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
         return std::move(*refused);
     const QUrlQuery query = request.query();
     const QString provider = query.queryItemValue("provider", QUrl::FullyDecoded);

@@ -9,8 +9,10 @@
 #include <QHttpServerRequest>
 #include <QSslCertificate>
 #include <QSslConfiguration>
+#include <algorithm>
+#include <iterator>
 
-HubCaller KeyAuthorizer::access(const QHttpServerRequest &request, HubAction /*action*/) const {
+HubCaller KeyAuthorizer::access(const QHttpServerRequest &request, const std::vector<HubAction> & /*actions*/) const {
     const QByteArray header = request.headers().value(QHttpHeaders::WellKnownHeader::Authorization).toByteArray();
     const QByteArray scheme = "Bearer ";
     if (!header.startsWith(scheme))
@@ -19,7 +21,7 @@ HubCaller KeyAuthorizer::access(const QHttpServerRequest &request, HubAction /*a
     if (!key.startsWith("alk_"))
         return {};
     const std::optional<QString> name = m_keys.keyNamed(hubKeyHash(key));
-    return name ? HubCaller{HubCaller::Verdict::Allowed, *name, {}} : HubCaller{};
+    return name ? HubCaller{HubCaller::Verdict::Allowed, *name, {}, {}} : HubCaller{};
 }
 
 QString KeyAuthorizer::needed() const { return QStringLiteral("A valid key is needed: Authorization: Bearer alk_…"); }
@@ -35,17 +37,22 @@ QString CertificateAuthorizer::agentIn(const QStringList &dnsNames, const QStrin
     return {};
 }
 
-HubCaller CertificateAuthorizer::access(const QHttpServerRequest &request, HubAction action) const {
+HubCaller CertificateAuthorizer::access(const QHttpServerRequest &request,
+                                        const std::vector<HubAction> &actions) const {
     const QSslCertificate certificate = request.sslConfiguration().peerCertificate();
     const QString agent = agentIn(certificate.subjectAlternativeNames().values(QSsl::DnsEntry), m_suffix);
     if (agent.isEmpty())
         return {};
-    // Read each time, so a new policy counts from the next request. One that
-    // can't be read lets nobody in.
+    // Read each time, so a new policy counts from the next request, and once
+    // for all the actions. One that can't be read lets nobody in.
     QString problem;
     const std::optional<HubPolicy> policy = parseHubPolicy(m_policies.policy().toUtf8(), &problem);
-    const bool allowed = policy && policy->allows(toStd(agent), action);
-    return {allowed ? HubCaller::Verdict::Allowed : HubCaller::Verdict::Forbidden, agent, agent};
+    HubCaller caller{HubCaller::Verdict::Allowed, agent, agent, {}};
+    std::copy_if(actions.cbegin(), actions.cend(), std::back_inserter(caller.refused),
+                 [&policy, &agent](HubAction action) { return !policy || !policy->allows(toStd(agent), action); });
+    if (!policy || !caller.refused.empty())
+        caller.verdict = HubCaller::Verdict::Forbidden;
+    return caller;
 }
 
 QString CertificateAuthorizer::needed() const {

@@ -8,6 +8,7 @@
 #include <QString>
 #include <QTimer>
 #include <optional>
+#include <vector>
 
 class FleetReports;
 class HubService;
@@ -58,8 +59,9 @@ class HubServer {
 
   private:
     void route();
-    // The answer for a caller who may not do this; none when it may.
-    [[nodiscard]] std::optional<QHttpServerResponse> refusal(const QHttpServerRequest &request, HubAction action,
+    // The answer for a caller who may not do all of these; none when it may.
+    [[nodiscard]] std::optional<QHttpServerResponse> refusal(const QHttpServerRequest &request,
+                                                             const std::vector<HubAction> &actions,
                                                              HubCaller *caller = nullptr) const;
     [[nodiscard]] QHttpServerResponse ingest(const QHttpServerRequest &request);
     [[nodiscard]] QHttpServerResponse pools(const QHttpServerRequest &request) const;
