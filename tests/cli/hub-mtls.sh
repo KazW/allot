@@ -27,6 +27,9 @@ cert agent-1 ca "DNS:agent-1.agents.example"
 cert reader ca "DNS:reader.agents.example"
 cert outsider ca "DNS:outsider.elsewhere.example"
 cert impostor stranger-ca "DNS:agent-1.agents.example"
+# The agent's name only in the common name, and only in the DNS name.
+cert agent-1.agents.example ca "IP:192.0.2.1"
+cert outsider.elsewhere.example ca "DNS:agent-1.agents.example"
 
 # --- the options and the policy are checked before anything starts ---
 if hub serve --listen 127.0.0.1:0 --mtls-listen 127.0.0.1:0 2>"$sandbox/err"; then fail "started half set up"; fi
@@ -86,6 +89,9 @@ expect "but not as another machine" "$(as agent-1 --data '{"machine": "agent-2",
 expect "nor the plan's readings" "$(as agent-1 --data "$readings" "$url/v1/ingest")" 403
 grep -q 'plan readings' "$sandbox/body" || fail "no reason for refusing readings: $(cat "$sandbox/body")"
 expect "nor to read" "$(as agent-1 "$url/v1/pools")" 403
+expect "the common name counts for nothing" "$(as agent-1.agents.example --data "$push" "$url/v1/ingest")" 401
+expect "the DNS name is what counts" "$(as outsider.elsewhere.example --data "$push" "$url/v1/ingest")" 200
+expect "no metrics on this listener" "$(as agent-1 "$url/metrics")" 404
 expect "nor one that isn't in the policy" "$(as reader "$url/v1/pools")" 403
 expect "the laptop's key still reads" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "$plain/v1/pools")" 200
 

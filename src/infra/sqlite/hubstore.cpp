@@ -3,11 +3,14 @@
 #include "infra/sqlite/store.h"
 #include "qtstd.h"
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
 #include <algorithm>
+#include <cstdio>
 #include <set>
 #include <string>
 #include <vector>
@@ -250,6 +253,39 @@ std::map<std::string, std::int64_t> SqliteHub::machines() const {
     while (q.next())
         seen.insert_or_assign(toStd(q.value(0).toString()), q.value(1).toLongLong());
     return seen;
+}
+
+bool SqliteHub::usable() const {
+    // One read of each table the hub can't work without; each reads no more
+    // than its first row.
+    QSqlQuery q(m_store.db());
+    return q.exec("SELECT EXISTS(SELECT 1 FROM messages), EXISTS(SELECT 1 FROM readings),"
+                  " EXISTS(SELECT 1 FROM hub_keys), EXISTS(SELECT 1 FROM settings)")
+           && q.next();
+}
+
+bool SqliteHub::backup(const QString &file, QString *error) const {
+    // Written beside it and renamed over it, so `file` is never half a copy.
+    const QString partial = file + ".partial";
+    if (QFile::exists(partial) && !QFile::remove(partial)) {
+        *error = QStringLiteral("Can't remove %1").arg(partial);
+        return false;
+    }
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("VACUUM INTO ?"));
+    q.addBindValue(partial);
+    if (!q.exec()) {
+        *error = QStringLiteral("Can't copy the database to %1: %2").arg(partial, q.lastError().text());
+        QFile::remove(partial);
+        return false;
+    }
+    // QFile::rename won't replace a file; rename(2) does, in one step.
+    if (std::rename(QFile::encodeName(partial).constData(), QFile::encodeName(file).constData()) != 0) {
+        *error = QStringLiteral("Can't move %1 to %2").arg(partial, file);
+        QFile::remove(partial);
+        return false;
+    }
+    return true;
 }
 
 bool SqliteHub::addKey(const QString &name, const QString &hash, std::int64_t at) {

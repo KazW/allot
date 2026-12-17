@@ -547,6 +547,8 @@ class FakeHubStore : public HubStore {
     [[nodiscard]] std::map<std::string, std::string> accountAliases() const override { return aliases; }
     [[nodiscard]] std::int64_t freshFor() const override { return fresh; }
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override { return pushed; }
+    [[nodiscard]] bool usable() const override { return !unusable; }
+    bool unusable = false;
     std::int64_t fresh = 0;
     std::map<std::string, std::int64_t> pushed;
 };

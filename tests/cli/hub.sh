@@ -26,6 +26,10 @@ for _ in $(seq 50); do grep -q listening "$sandbox/out" && break; sleep 0.1; don
 url="$(grep -o 'http://[^ ]*' "$sandbox/out")" || fail "the hub didn't start: $(cat "$sandbox/err")"
 
 call() { curl -sS -o "$sandbox/body" -w '%{http_code}' "$@"; }
+# Without --tls-cert it speaks plain HTTP, for a proxy in front to terminate TLS.
+[[ $url == http://* ]] || fail "not plain HTTP: $url"
+expect "no TLS without a certificate" "$(curl -sk -o /dev/null -w '%{http_code}' "https://${url#http://}/v1/health" || true)" 000
+if hub serve --listen 127.0.0.1:0 --tls-cert "$sandbox/none.crt" 2>/dev/null; then fail "started with a certificate and no key"; fi
 expect "health needs no key" "$(call "$url/v1/health")" 200
 expect "health" "$(jq -r .ok "$sandbox/body")" true
 expect "pools need a key" "$(call "$url/v1/pools")" 401
@@ -95,3 +99,38 @@ expect "the switching session's push" "$(send "$swap")" 200
 swapped() { status "?provider=claude&account=$1" >/dev/null; jq -c '.projects[] | select(.path == "swap") | .weekly.tokens.output' "$sandbox/body"; }
 expect "before and after the switch" "$(swapped main)" 5
 expect "during the switch" "$(swapped work)" 2
+
+# --- metrics: Prometheus text, with no key, on the key listener ---
+expect "metrics need no key" "$(call -D "$sandbox/headers" "$url/metrics")" 200
+grep -qi '^content-type: text/plain; version=0.0.4' "$sandbox/headers" || fail "not Prometheus text: $(cat "$sandbox/headers")"
+call "$url/nothing/here" >/dev/null || true
+call "$url/metrics" >/dev/null
+metric() { grep -Fx "$1" "$sandbox/body" >/dev/null || fail "no '$1' in: $(cat "$sandbox/body")"; }
+metric 'allot_hub_requests_total{route="/v1/ingest",status="200"} 5'
+metric 'allot_hub_requests_total{route="/v1/ingest",status="400"} 2'
+metric 'allot_hub_requests_total{route="/v1/pools",status="401"} 3'
+metric 'allot_hub_requests_total{route="other",status="404"} 1'
+metric 'allot_hub_ingested_messages_total 7'
+metric 'allot_hub_database_up 1'
+metric 'allot_hub_pools 4'
+metric 'allot_hub_pool_headroom_percent{pool="p-main",provider="p",account="main",window="session"} 30'
+grep -q '^allot_hub_pool_age_seconds{pool="p-main"} [0-9.]*$' "$sandbox/body" || fail "no age: $(cat "$sandbox/body")"
+"$ALLOT_BIN" hub serve --listen 0.0.0.0:0 --no-metrics --db "$db" >"$sandbox/quiet" 2>&1 &
+quiet=$!
+trap 'kill -TERM "$pid" "$quiet" 2>/dev/null; wait 2>/dev/null || true; rm -rf "$sandbox"' EXIT
+for _ in $(seq 50); do grep -q listening "$sandbox/quiet" && break; sleep 0.1; done
+port="$(grep -o 'http://[^ ]*' "$sandbox/quiet" | sed 's/.*://')" || fail "the second hub didn't start: $(cat "$sandbox/quiet")"
+expect "listening on every address" "$(call "http://127.0.0.1:$port/v1/health")" 200
+expect "no metrics when turned off" "$(call "http://127.0.0.1:$port/metrics")" 404
+kill -TERM "$quiet" && wait "$quiet" 2>/dev/null || true
+trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
+
+# --- backup: a copy made while the hub runs, which a hub can open; the database stays in WAL mode ---
+if hub backup 2>/dev/null; then fail "backed up to nowhere"; fi
+expect "backed up" "$(hub backup "$sandbox/copy.db" --json | jq -r .ok)" true
+send "$push" >/dev/null
+expect "a newer backup replaces it" "$(hub backup "$sandbox/copy.db")" "Backed up to $sandbox/copy.db"
+[[ ! -e $sandbox/copy.db.partial ]] || fail "a partial copy was left behind"
+expect "the copy's keys" "$(allot hub key list --json --db "$sandbox/copy.db" | jq -c '[.keys[].name]')" '["laptop","spare"]'
+expect "the copy's pools" "$(allot hub pools --json --db "$sandbox/copy.db" | jq -c '[.pools[].id]')" "$(hub pools --json | jq -c '[.pools[].id]')"
+expect "still WAL" "$(od -An -tu1 -j18 -N2 "$db" | tr -s ' ')" " 2 2"

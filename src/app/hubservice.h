@@ -33,6 +33,9 @@ class HubService {
     };
     [[nodiscard]] PoolsAnswer pools() const;
 
+    // Whether the hub can do its work: its store answers.
+    [[nodiscard]] bool healthy() const { return m_store.usable(); }
+
   private:
     HubStore &m_store;
     const Clock &m_clock;

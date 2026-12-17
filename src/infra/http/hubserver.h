@@ -11,6 +11,7 @@
 #include <vector>
 
 class FleetReports;
+class HubMetrics;
 class HubService;
 class QSslServer;
 
@@ -29,19 +30,24 @@ struct HubListen {
 };
 
 // The hub's HTTP API:
-//   GET  /v1/health  {"ok": true}, with no key
+//   GET  /v1/health  {"ok": true}, with no key; 503 when the database doesn't answer
 //   POST /v1/ingest  a machine's push (see hubjson.h); answers what was taken
 //   GET  /v1/pools   each pool's headroom, and the one to route work to
 //   GET  /v1/status?provider=P&account=A  the account's report over every machine
-// Every call but health needs what its authorizer asks for. One server is one
-// listener: the hub runs one for keys and, in a cluster, another for client
-// certificates.
+//   GET  /metrics    HubMetrics' counts, with no key, once serveMetrics() asks for it
+// Every call but health and metrics needs what its authorizer asks for. One
+// server is one listener: the hub runs one for keys and, in a cluster, another
+// for client certificates.
 class HubServer {
   public:
-    HubServer(HubService &hub, const FleetReports &reports, const HubAuthorizer &auth)
-        : m_hub(hub), m_reports(reports), m_auth(auth) {
+    // With `metrics`, every request it answers is counted there.
+    HubServer(HubService &hub, const FleetReports &reports, const HubAuthorizer &auth, HubMetrics *metrics = nullptr)
+        : m_hub(hub), m_reports(reports), m_auth(auth), m_metrics(metrics) {
         route();
     }
+
+    // Answers GET /metrics too, from the metrics it was given.
+    void serveMetrics();
 
     // Starts listening; false, with the reason, when it can't.
     [[nodiscard]] bool listen(const HubListen &where, QString *error);
@@ -66,10 +72,12 @@ class HubServer {
     [[nodiscard]] QHttpServerResponse ingest(const QHttpServerRequest &request);
     [[nodiscard]] QHttpServerResponse pools(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse status(const QHttpServerRequest &request) const;
+    [[nodiscard]] QHttpServerResponse health() const;
 
     HubService &m_hub;
     const FleetReports &m_reports;
     const HubAuthorizer &m_auth;
+    HubMetrics *m_metrics;
     HubListen m_where;
     QSslServer *m_tls = nullptr;  // m_server's, when it speaks TLS
     QTimer m_reload;

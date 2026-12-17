@@ -37,6 +37,7 @@ class SqliteHub : public HubStore, public UsageReader {
     [[nodiscard]] std::map<std::string, std::string> accountAliases() const override;
     [[nodiscard]] std::int64_t freshFor() const override;
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override;
+    [[nodiscard]] bool usable() const override;
 
     // Sets how long a reading stays fresh, in ms; 0 goes back to the default.
     [[nodiscard]] bool setFreshFor(std::int64_t ms);
@@ -48,6 +49,12 @@ class SqliteHub : public HubStore, public UsageReader {
 
     // Renames an account across the fleet; an empty name removes the rename.
     [[nodiscard]] bool setAccountAlias(const std::string &account, const std::string &name);
+
+    // Copies the database to `file` as it is at one moment, while the hub
+    // goes on writing (VACUUM INTO, a read like any other in WAL mode). A
+    // backup that fails leaves no file behind, and one that is made replaces
+    // `file` whole. False, with the reason, when it can't.
+    [[nodiscard]] bool backup(const QString &file, QString *error) const;
 
     struct Key {
         QString name;

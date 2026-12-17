@@ -6,6 +6,7 @@
 #include "infra/http/hubauth.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubkeys.h"
+#include "infra/http/hubmetrics.h"
 #include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
 #include "qtstd.h"
@@ -107,6 +108,8 @@ int serve(HubRuntime &runtime, QStringList args) {
     where.keyFile = takeOption(args, "--tls-key");
     if (where.certFile.isEmpty() != where.keyFile.isEmpty())
         return fail("--tls-cert and --tls-key go together", false);
+    // Metrics are read without a key, on the key listener only.
+    const bool metrics = args.removeAll("--no-metrics") == 0;
     std::optional<HubListen> mtls;
     QString suffix;
     QString problem;
@@ -115,10 +118,13 @@ int serve(HubRuntime &runtime, QStringList args) {
     // Left out, a mistyped option would start a hub that isn't what was asked for.
     if (!args.isEmpty())
         return fail("serve doesn't take " + args.first(), false);
+    HubMetrics counts;
     const KeyAuthorizer keys(runtime.store());
-    HubServer server(runtime.service(), runtime.reports(), keys);
+    HubServer server(runtime.service(), runtime.reports(), keys, &counts);
+    if (metrics)
+        server.serveMetrics();
     const CertificateAuthorizer certificates(runtime.store(), suffix);
-    HubServer agents(runtime.service(), runtime.reports(), certificates);
+    HubServer agents(runtime.service(), runtime.reports(), certificates, &counts);
     if (!start(server, where, {}) || (mtls && !start(agents, *mtls, " for client certificates")))
         return 1;
     if (mtls && runtime.store().policy().isEmpty())
@@ -154,6 +160,19 @@ int policyCommand(HubRuntime &runtime, const QStringList &args, bool json) {
     const auto rules = static_cast<int>(policy->rules.size());
     json ? printJson({{"ok", true}, {"rules", rules}})
          : void(out() << (action == "import" ? "Imported " : "Valid: ") << rules << " rules" << Qt::endl);
+    return 0;
+}
+
+// `allot hub backup FILE`: a copy of the database as it is now, made while
+// the hub runs.
+int backupCommand(HubRuntime &runtime, const QStringList &args, bool json) {
+    const QString file = args.value(0);
+    if (file.isEmpty() || args.size() > 1)
+        return fail("Usage: allot hub backup FILE", json);
+    QString problem;
+    if (!runtime.store().backup(file, &problem))
+        return fail(problem, json);
+    json ? printJson({{"ok", true}, {"file", file}}) : void(out() << "Backed up to " << file << Qt::endl);
     return 0;
 }
 
@@ -316,11 +335,13 @@ int hub(const QStringList &arguments) {
         return poolsCommand(runtime, json);
     if (action == "fresh")
         return freshCommand(runtime, args.mid(1), json);
+    if (action == "backup")
+        return backupCommand(runtime, args.mid(1), json);
     return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push"
-                " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE]"
+                " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] [--no-metrics]"
                 " [--mtls-listen HOST:PORT --mtls-cert FILE --mtls-key FILE --mtls-client-ca FILE"
                 " --mtls-san-suffix DOMAIN] | key add|list|revoke | policy import|check|show"
-                " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json]   (each takes --db PATH)",
+                " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json] | backup FILE   (each takes --db PATH)",
                 json);
 }
 }  // namespace Cli

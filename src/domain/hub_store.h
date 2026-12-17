@@ -59,4 +59,7 @@ class HubStore {
     [[nodiscard]] virtual std::int64_t freshFor() const = 0;
     // The machines that have pushed, with when each last did (ms since epoch).
     [[nodiscard]] virtual std::map<std::string, std::int64_t> machines() const = 0;
+    // Whether the store answers a read of what the hub keeps: false when it
+    // can't be read (a lost volume, a damaged file, tables that aren't there).
+    [[nodiscard]] virtual bool usable() const = 0;
 };
