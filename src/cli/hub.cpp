@@ -171,9 +171,8 @@ int backupCommand(HubRuntime &runtime, const QStringList &args, bool json) {
     const QString file = args.value(0);
     if (file.isEmpty() || args.size() > 1)
         return fail("Usage: allot hub backup FILE", json);
-    QString problem;
-    if (!runtime.store().backup(file, &problem))
-        return fail(problem, json);
+    if (const Outcome backedUp = runtime.store().backup(file); !backedUp.ok())
+        return fail(toQt(backedUp.error), json);
     json ? printJson({{"ok", true}, {"file", file}}) : void(out() << "Backed up to " << file << Qt::endl);
     return 0;
 }

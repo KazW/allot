@@ -348,13 +348,16 @@ freshness. `--no-metrics` turns it off. A scrape with a key of its own
 ```yaml
 scrape_configs:
   - job_name: allot-hub
+    scheme: https
     authorization:
       credentials_file: /etc/prometheus/allot-hub.key   # the alk_ key, alone
     static_configs:
       - targets: ["hub.example:17300"]
 ```
 
-Without `--tls-cert` the key
+A remote keyed scrape needs TLS — either on the hub itself (`--tls-cert` and
+`--tls-key`) or on a TLS-terminating proxy in front of it; an HTTP-to-HTTPS
+redirect does not protect the first request. Without `--tls-cert` the key
 listener speaks plain HTTP, for a proxy in front that terminates TLS.
 
 `allot hub backup FILE` copies the database as it is at one moment (`VACUUM

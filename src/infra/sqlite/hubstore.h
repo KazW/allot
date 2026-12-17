@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/hub_store.h"
+#include "domain/outcome.h"
 
 #include <QString>
 #include <cstdint>
@@ -54,11 +55,11 @@ class SqliteHub : public HubStore, public UsageReader {
 
     // Copies the database to `file` as it is at one moment, while the hub
     // goes on writing (VACUUM INTO, a read like any other in WAL mode). The
-    // copy is made in a private directory beside `file` and renamed over it,
-    // so a backup that fails leaves no file behind and one that is made
-    // replaces `file` whole. It refuses to write over the database itself or
-    // its -wal, -shm or -journal file. False, with the reason, when it can't.
-    [[nodiscard]] bool backup(const QString &file, QString *error) const;
+    // copy is made in a private directory beside `file`, restricted to the
+    // owner and renamed over it, so a backup that fails leaves no file behind
+    // and one that is made replaces `file` whole. It refuses to write over the
+    // database itself or its -wal, -shm or -journal file.
+    [[nodiscard]] Outcome backup(const QString &file) const;
 
     struct Key {
         QString name;

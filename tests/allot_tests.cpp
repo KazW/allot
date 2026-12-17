@@ -3616,7 +3616,6 @@ class AllotTests : public QObject {
         QVERIFY(hub.ingest(batch, 100));
         QVERIFY(hub.addKey("laptop", hubKeyHash(newHubKey()), 1));
         const QString copy = dir.filePath("copy.db");
-        QString error;
         {
             QSqlDatabase writer = QSqlDatabase::addDatabase("QSQLITE", "hub-writer");
             writer.setDatabaseName(dir.filePath("hub.db"));
@@ -3624,11 +3623,18 @@ class AllotTests : public QObject {
             QSqlQuery w(writer);
             QVERIFY(w.exec("BEGIN IMMEDIATE"));
             QVERIFY(w.exec("INSERT INTO hub_keys(name, hash, created) VALUES('half', 'h', 1)"));
-            QVERIFY2(hub.backup(copy, &error), qPrintable(error));
+            const Outcome first = hub.backup(copy);
+            QVERIFY2(first.ok(), first.error.c_str());
             QVERIFY(w.exec("COMMIT"));
         }
         QSqlDatabase::removeDatabase("hub-writer");
         QVERIFY(!QFile::exists(copy + ".partial"));
+        const QFileDevice::Permissions world = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+                                               | QFileDevice::ReadOther | QFileDevice::WriteOther
+                                               | QFileDevice::ExeOther;
+        QCOMPARE(QFile::permissions(copy) & world, QFileDevice::Permissions());
+        QVERIFY((QFile::permissions(copy) & (QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+                == (QFileDevice::ReadOwner | QFileDevice::WriteOwner));
         const auto keysIn = [](const QString &file) {
             SqliteStore store(file);
             const std::vector<SqliteHub::Key> keys = SqliteHub(store).keys();
@@ -3654,11 +3660,14 @@ class AllotTests : public QObject {
             QCOMPARE(mode.value(0).toString(), QString("wal"));
         }
 
-        QVERIFY2(hub.backup(copy, &error), qPrintable(error));
+        const Outcome second = hub.backup(copy);
+        QVERIFY2(second.ok(), second.error.c_str());
+        QCOMPARE(QFile::permissions(copy) & world, QFileDevice::Permissions());
         QCOMPARE(keysIn(copy), (QStringList{"half", "laptop"}));
         const QString nowhere = dir.filePath("missing/copy.db");
-        QVERIFY(!hub.backup(nowhere, &error));
-        QVERIFY(!error.isEmpty());
+        const Outcome missing = hub.backup(nowhere);
+        QVERIFY(!missing.ok());
+        QVERIFY(!missing.error.empty());
         QVERIFY(!QFile::exists(nowhere) && !QFile::exists(nowhere + ".partial"));
         // The copy was made in a directory of its own, gone once it is done.
         QCOMPARE(
@@ -3675,12 +3684,24 @@ class AllotTests : public QObject {
         QVERIFY(hub.addKey("laptop", hubKeyHash(newHubKey()), 1));
         QVERIFY(QFile::link(dir.filePath("hub.db"), dir.filePath("link.db")));
         QVERIFY(QDir(dir.path()).mkdir("sub"));
-        for (const QString &file :
-             {dir.filePath("hub.db"), dir.filePath("hub.db-wal"), dir.filePath("hub.db-shm"),
-              dir.filePath("hub.db-journal"), dir.filePath("link.db"), dir.filePath("sub/../hub.db")}) {
-            QString error;
-            QVERIFY2(!hub.backup(file, &error), qPrintable(file));
-            QVERIFY2(error.contains("is the hub's database"), qPrintable(error));
+        const QStringList forbidden{dir.filePath("hub.db"),     dir.filePath("hub.db-wal"),
+                                    dir.filePath("hub.db-shm"), dir.filePath("hub.db-journal"),
+                                    dir.filePath("link.db"),    dir.filePath("sub/../hub.db")};
+        for (const QString &file : forbidden) {
+            const Outcome r = hub.backup(file);
+            QVERIFY2(!r.ok(), qPrintable(file));
+            QVERIFY2(r.error.find("is the hub's database") != std::string::npos, r.error.c_str());
+        }
+        // Opened through a symlink, SQLite still keeps its sidecars beside the
+        // target, so those must be refused too.
+        {
+            SqliteStore viaLink(dir.filePath("link.db"));
+            const SqliteHub linkedHub(viaLink);
+            for (const QString &file : forbidden) {
+                const Outcome r = linkedHub.backup(file);
+                QVERIFY2(!r.ok(), qPrintable(file));
+                QVERIFY2(r.error.find("is the hub's database") != std::string::npos, r.error.c_str());
+            }
         }
         QVERIFY(!QFile::exists(dir.filePath("hub.db-journal")));
         QVERIFY(hub.usable());
@@ -3689,18 +3710,20 @@ class AllotTests : public QObject {
 
     // A database whose tables are gone doesn't answer, and says so.
     void aHubStoreWithoutItsTablesIsntUsable() {
-        const QTemporaryDir dir;
-        SqliteStore db(dir.filePath("hub.db"));
-        const SqliteHub hub(db);
-        QVERIFY(hub.usable());
-        {
-            QSqlDatabase other = QSqlDatabase::addDatabase("QSQLITE", "hub-breaker");
-            other.setDatabaseName(dir.filePath("hub.db"));
-            QVERIFY(other.open());
-            QVERIFY(QSqlQuery(other).exec("DROP TABLE hub_keys"));
+        for (const char *table : {"hub_keys", "machines"}) {
+            const QTemporaryDir dir;
+            SqliteStore db(dir.filePath("hub.db"));
+            const SqliteHub hub(db);
+            QVERIFY(hub.usable());
+            {
+                QSqlDatabase other = QSqlDatabase::addDatabase("QSQLITE", "hub-breaker");
+                other.setDatabaseName(dir.filePath("hub.db"));
+                QVERIFY(other.open());
+                QVERIFY(QSqlQuery(other).exec(QStringLiteral("DROP TABLE %1").arg(table)));
+            }
+            QSqlDatabase::removeDatabase("hub-breaker");
+            QVERIFY2(!hub.usable(), table);
         }
-        QSqlDatabase::removeDatabase("hub-breaker");
-        QVERIFY(!hub.usable());
     }
 
     // A database whose file was deleted, or replaced by another, still answers
