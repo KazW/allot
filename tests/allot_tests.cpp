@@ -2841,6 +2841,46 @@ class AllotTests : public QObject {
         QVERIFY(stored[0].session == std::optional<std::string>("") && stored[1].session == stored[0].session);
     }
 
+    // A machine's session is told from another's whatever their names hold:
+    // a machine named like another's name and the start of its session
+    // doesn't share that session, in the responses, the accounts or the
+    // readings.
+    void machinesWhoseNamesRunTogetherKeepTheirSessions() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        const std::string unit(1, '\x1f');
+        const auto batch = [](const std::string &machine, const std::string &session, std::int64_t ts,
+                              const char *account) {
+            Reading reading = poolReading(account, "week", 10, ts);
+            reading.session = session;
+            return IngestBatch{
+                machine, {{"p", Message{"m" + machine, ts, "x", session, {}, {}, {}}, account}}, {reading}};
+        };
+        QVERIFY(hub.ingest(batch("alice" + unit + "x", "y", 10, "a"), 100));
+        QVERIFY(hub.ingest(batch("alice", "x" + unit + "y", 20, "b"), 100));
+
+        const std::vector<SessionAccount> spans = hub.sessionAccounts("p");
+        QCOMPARE(spans.size(), std::size_t{2});
+        QVERIFY(spans[0].session != spans[1].session);
+        const std::vector<Message> read = hub.messages("p", 0);
+        QCOMPARE(read.size(), std::size_t{2});
+        QVERIFY(read[0].session && read[1].session);
+        const std::string first = read[0].session.value_or("");
+        const std::string second = read[1].session.value_or("");
+        QVERIFY(first != second);
+        QCOMPARE(hub.lastMessageAt("p", first), std::int64_t{10});
+        QCOMPARE(hub.lastMessageAt("p", second), std::int64_t{20});
+        ReadingQuery query;
+        query.provider = "p";
+        query.window = "week";
+        const std::vector<Reading> readings = hub.readings(query);
+        QCOMPARE(readings.size(), std::size_t{2});
+        QVERIFY(readings[0].session == first && readings[1].session == second);
+        const std::optional<Reading> latest = hub.latestReading(readings[0]);
+        QVERIFY(latest && latest->ts == 10);
+    }
+
     // What a hub took before it knew who pushed what belongs to the one
     // machine whose readings carry its session; the rest to no machine, so no
     // push can correct them.

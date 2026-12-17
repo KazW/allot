@@ -350,10 +350,11 @@ QString SqliteStore::sessionSql(Sessions sessions, const QString &prefix) {
     if (sessions == Sessions::AsStored)
         return prefix + "session";
     // No session is none, on any machine; an empty one is still a session,
-    // and one machine's alone. char(31), the unit separator, is in no
-    // machine's name that anyone would choose.
+    // and one machine's alone. The machine goes first in hex, which has no
+    // ':', so the first ':' ends it whatever either name holds, and two
+    // machines' sessions are never read as one.
     return QStringLiteral("CASE WHEN %1session IS NULL THEN NULL"
-                          " ELSE IFNULL(%1machine, '') || char(31) || %1session END")
+                          " ELSE hex(IFNULL(%1machine, '')) || ':' || %1session END")
         .arg(prefix);
 }
 
