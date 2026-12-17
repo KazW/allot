@@ -3191,13 +3191,15 @@ class AllotTests : public QObject {
     void aPolicysCommentsAndCommasAreChecked() {
         for (const QByteArray &right :
              {QByteArray("{\"allot\": []} // the end"), QByteArray("{\"allot\": []} /* the end */"),
-              QByteArray(R"({"allot": [{"principals": ["a",], "capabilities": ["*",],},],})")}) {
+              QByteArray(R"({"allot": [{"principals": ["a",], "capabilities": ["*",],},],})"),
+              QByteArray(R"({"groups": { }, "allot": [ /* none yet */ ],})")}) {
             QString error;
             QVERIFY2(parseHubPolicy(right, &error).has_value(), qPrintable(right + ": " + error));
         }
         for (const QByteArray &wrong :
              {QByteArray("{\"allot\": []} /*"), QByteArray("{\"allot\": [] /* }"), QByteArray(R"({"allot": [,]})"),
               QByteArray(R"({"allot": [], ,})"), QByteArray(R"({, "allot": []})"),
+              QByteArray(R"({"groups": {,}, "allot": []})"), QByteArray(R"({"allot": [ /* none */ , ]})"),
               QByteArray(R"({"allot": [{"principals": ["a",,], "capabilities": ["*"]}]})"),
               QByteArray(R"({"allot":, []})")}) {
             QString error;
