@@ -2807,6 +2807,40 @@ class AllotTests : public QObject {
         QCOMPARE(blog->total.output, std::int64_t{100});
     }
 
+    // An empty session is still a session, and one machine's: two machines'
+    // responses in empty sessions keep their own accounts apart on the hub.
+    // A response with no session stays in none.
+    void aMachinesEmptySessionIsItsOwn() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        const auto answered = [](const char *id, std::int64_t ts, std::optional<std::string> session,
+                                 const char *account) {
+            return PushedMessage{"p", Message{id, ts, "x", std::move(session), {}, {}, {}}, account};
+        };
+        QVERIFY(hub.ingest({"laptop", {answered("m1", 10, "", "a"), answered("m3", 30, {}, "a")}, {}}, 100));
+        QVERIFY(hub.ingest({"vm-1", {answered("m2", 20, "", "b")}, {}}, 100));
+
+        const std::vector<SessionAccount> spans = hub.sessionAccounts("p");
+        QCOMPARE(spans.size(), std::size_t{2});
+        QVERIFY(spans[0].session != spans[1].session);
+        std::map<std::string, std::string> accountOf;
+        for (const SessionAccount &span : spans)
+            accountOf[span.session] = span.account;
+        const std::vector<Message> read = hub.messages("p", 0);
+        QCOMPARE(read.size(), std::size_t{3});
+        QVERIFY(read[0].session && read[1].session && !read[2].session);
+        const std::string laptop = read[0].session.value_or("");
+        const std::string vm = read[1].session.value_or("");
+        QVERIFY(!laptop.empty() && accountOf[laptop] == "a");
+        QVERIFY(!vm.empty() && accountOf[vm] == "b");
+        QCOMPARE(hub.lastMessageAt("p", laptop), std::int64_t{10});
+        QCOMPARE(hub.lastMessageAt("p", vm), std::int64_t{20});
+        // A machine's own store reads them as they were.
+        const std::vector<Message> stored = db.messages("p", 0);
+        QVERIFY(stored[0].session == std::optional<std::string>("") && stored[1].session == stored[0].session);
+    }
+
     // What a hub took before it knew who pushed what belongs to the one
     // machine whose readings carry its session; the rest to no machine, so no
     // push can correct them.

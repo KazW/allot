@@ -349,9 +349,10 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
 QString SqliteStore::sessionSql(Sessions sessions, const QString &prefix) {
     if (sessions == Sessions::AsStored)
         return prefix + "session";
-    // An empty session is none, on any machine. char(31), the unit
-    // separator, is in no machine's name that anyone would choose.
-    return QStringLiteral("CASE WHEN IFNULL(%1session, '') = '' THEN %1session"
+    // No session is none, on any machine; an empty one is still a session,
+    // and one machine's alone. char(31), the unit separator, is in no
+    // machine's name that anyone would choose.
+    return QStringLiteral("CASE WHEN %1session IS NULL THEN NULL"
                           " ELSE IFNULL(%1machine, '') || char(31) || %1session END")
         .arg(prefix);
 }
