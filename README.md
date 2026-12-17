@@ -337,10 +337,15 @@ Agents in a cluster can show a client certificate instead of a key, on a
 listener of its own (TLS 1.3):
 
 ```sh
-allot hub serve --listen 0.0.0.0:17300 --mtls-listen 0.0.0.0:17301 --mtls-cert FILE --mtls-key FILE \
+allot hub serve --listen 127.0.0.1:17300 --mtls-listen 0.0.0.0:17301 --mtls-cert FILE --mtls-key FILE \
   --mtls-client-ca FILE --mtls-san-suffix agents.example
 allot hub policy import policy.hujson   # or: check FILE, show
 ```
+
+The key listener (`--listen`) here speaks plain HTTP, so it stays on the
+loopback. To reach it from other machines, give it `--tls-cert` and
+`--tls-key`, or put a proxy that terminates TLS in front of it, and let only
+the machines that push reach its port.
 
 The certificate of the agent `shop-lead` has the DNS name
 `shop-lead.agents.example`, and that agent pushes only as the machine
