@@ -120,8 +120,10 @@ void HubServer::route() {
 void HubServer::serveMetrics() {
     if (!m_metrics)
         return;
-    m_server.route("/metrics", QHttpServerRequest::Method::Get, [this] {
-        return QHttpServerResponse(HubMetrics::ContentType, m_metrics->text(m_hub.pools(), m_hub.healthy()));
+    m_server.route("/metrics", QHttpServerRequest::Method::Get, [this](const QHttpServerRequest &request) {
+        // Each pool's series only for a caller who may read /v1/pools, decided as it is there.
+        const bool readable = !refusal(request, {HubAction::Read});
+        return QHttpServerResponse(HubMetrics::ContentType, m_metrics->text(m_hub.pools(), m_hub.healthy(), readable));
     });
 }
 

@@ -9,11 +9,13 @@
 #include "infra/http/hubmetrics.h"
 #include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
+#include "infra/paths.h"
 #include "qtstd.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -108,7 +110,7 @@ int serve(HubRuntime &runtime, QStringList args) {
     where.keyFile = takeOption(args, "--tls-key");
     if (where.certFile.isEmpty() != where.keyFile.isEmpty())
         return fail("--tls-cert and --tls-key go together", false);
-    // Metrics are read without a key, on the key listener only.
+    // Metrics, on the key listener only: the totals without a key, each pool's series with one.
     const bool metrics = args.removeAll("--no-metrics") == 0;
     std::optional<HubListen> mtls;
     QString suffix;
@@ -319,7 +321,11 @@ int hub(const QStringList &arguments) {
         return forgetHubConnection() ? 0 : fail("Can't remove the hub connection", json);
     if (args.value(0) == "push")
         return push(json);
-    HubRuntime runtime(takeOption(args, "--db"));
+    const QString db = takeOption(args, "--db");
+    // Opening the hub would make an empty database where none is: a backup of that is no backup.
+    if (args.value(0) == "backup" && !QFileInfo::exists(db.isEmpty() ? Paths::hubDatabase() : db))
+        return fail("There is no hub database at " + (db.isEmpty() ? Paths::hubDatabase() : db), json);
+    HubRuntime runtime(db);
     if (!runtime.ok())
         return fail(runtime.error(), json);
     const QString action = args.value(0);

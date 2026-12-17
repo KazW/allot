@@ -21,7 +21,12 @@ QByteArray header(const char *name, const char *type, const char *help) {
     return QByteArray("# HELP ") + name + ' ' + help + "\n# TYPE " + name + ' ' + type + '\n';
 }
 
-QByteArray poolsText(const HubService::PoolsAnswer &answer) {
+QByteArray poolsText(const HubService::PoolsAnswer &answer, bool withPools) {
+    QByteArray count = header("allot_hub_pools", "gauge", "Pools (an account of a plan) with a reading.")
+                       + "allot_hub_pools " + number(static_cast<std::uint64_t>(answer.pools.size())) + '\n';
+    if (!withPools)
+        return count;
+    // No window label: the tightest window changes, and with it would the series.
     QByteArray headroom = header("allot_hub_pool_headroom_percent", "gauge",
                                  "Percent left on the pool's tightest window, as its latest readings have it.");
     QByteArray age = header("allot_hub_pool_age_seconds", "gauge", "Seconds since the pool's newest reading.");
@@ -30,14 +35,12 @@ QByteArray poolsText(const HubService::PoolsAnswer &answer) {
     for (const Pool &pool : answer.pools) {
         const QByteArray id = "{pool=" + label(toQt(pool.id));
         headroom += "allot_hub_pool_headroom_percent" + id + ",provider=" + label(toQt(pool.provider))
-                    + ",account=" + label(toQt(pool.account)) + ",window=" + label(toQt(pool.tightest)) + "} "
-                    + number(pool.headroom) + '\n';
+                    + ",account=" + label(toQt(pool.account)) + "} " + number(pool.headroom) + '\n';
         age += "allot_hub_pool_age_seconds" + id + "} "
                + number(static_cast<double>(answer.at - pool.updatedAt) / 1000.0) + '\n';
         fresh += "allot_hub_pool_fresh" + id + "} " + (pool.fresh ? "1" : "0") + '\n';
     }
-    return header("allot_hub_pools", "gauge", "Pools (an account of a plan) with a reading.") + "allot_hub_pools "
-           + number(static_cast<std::uint64_t>(answer.pools.size())) + '\n' + headroom + age + fresh;
+    return count + headroom + age + fresh;
 }
 }  // namespace
 
@@ -54,7 +57,7 @@ void HubMetrics::ingested(IngestCount count) {
     m_refused += static_cast<std::uint64_t>(count.refused);
 }
 
-QByteArray HubMetrics::text(const HubService::PoolsAnswer &pools, bool healthy) const {
+QByteArray HubMetrics::text(const HubService::PoolsAnswer &pools, bool healthy, bool withPools) const {
     QByteArray text = header("allot_hub_requests_total", "counter", "Requests answered, by route and status.");
     for (const auto &[key, count] : m_requests)
         text += "allot_hub_requests_total{route=" + label(key.first) + ",status=\"" + QByteArray::number(key.second)
@@ -67,5 +70,5 @@ QByteArray HubMetrics::text(const HubService::PoolsAnswer &pools, bool healthy) 
             + "allot_hub_refused_items_total " + number(m_refused) + '\n';
     text += header("allot_hub_database_up", "gauge", "Whether the hub's database answers.") + "allot_hub_database_up "
             + (healthy ? "1" : "0") + '\n';
-    return text + poolsText(pools);
+    return text + poolsText(pools, withPools);
 }

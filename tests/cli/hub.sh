@@ -100,7 +100,7 @@ swapped() { status "?provider=claude&account=$1" >/dev/null; jq -c '.projects[] 
 expect "before and after the switch" "$(swapped main)" 5
 expect "during the switch" "$(swapped work)" 2
 
-# --- metrics: Prometheus text, with no key, on the key listener ---
+# --- metrics: Prometheus text on the key listener; the totals with no key, each pool's with one ---
 expect "metrics need no key" "$(call -D "$sandbox/headers" "$url/metrics")" 200
 grep -qi '^content-type: text/plain; version=0.0.4' "$sandbox/headers" || fail "not Prometheus text: $(cat "$sandbox/headers")"
 call "$url/nothing/here" >/dev/null || true
@@ -113,7 +113,13 @@ metric 'allot_hub_requests_total{route="other",status="404"} 1'
 metric 'allot_hub_ingested_messages_total 7'
 metric 'allot_hub_database_up 1'
 metric 'allot_hub_pools 4'
-metric 'allot_hub_pool_headroom_percent{pool="p-main",provider="p",account="main",window="session"} 30'
+# Each pool's series name its account: only for a caller who may read /v1/pools.
+if grep -q '^allot_hub_pool_' "$sandbox/body"; then fail "pool series without a key: $(cat "$sandbox/body")"; fi
+expect "metrics with a revoked key" "$(call -H "Authorization: Bearer $spare" "$url/metrics")" 200
+if grep -q '^allot_hub_pool_' "$sandbox/body"; then fail "pool series for a revoked key"; fi
+expect "metrics with a key" "$(call -H "Authorization: Bearer $key" "$url/metrics")" 200
+metric 'allot_hub_pools 4'
+metric 'allot_hub_pool_headroom_percent{pool="p-main",provider="p",account="main"} 30'
 grep -q '^allot_hub_pool_age_seconds{pool="p-main"} [0-9.]*$' "$sandbox/body" || fail "no age: $(cat "$sandbox/body")"
 "$ALLOT_BIN" hub serve --listen 0.0.0.0:0 --no-metrics --db "$db" >"$sandbox/quiet" 2>&1 &
 quiet=$!
@@ -127,10 +133,18 @@ trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "
 
 # --- backup: a copy made while the hub runs, which a hub can open; the database stays in WAL mode ---
 if hub backup 2>/dev/null; then fail "backed up to nowhere"; fi
+for self in "$db" "$db-wal" "$db-shm" "$sandbox/./hub.db"; do
+  if hub backup "$self" 2>"$sandbox/err"; then fail "backed up over the database: $self"; fi
+  grep -q "is the hub's database" "$sandbox/err" || fail "no reason for $self: $(cat "$sandbox/err")"
+done
+if allot hub backup "$sandbox/typo.copy" --db "$sandbox/typo.db" 2>"$sandbox/err"; then fail "backed up a database that isn't there"; fi
+grep -q "no hub database" "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+[[ ! -e $sandbox/typo.db && ! -e $sandbox/typo.copy ]] || fail "made a database to back up"
 expect "backed up" "$(hub backup "$sandbox/copy.db" --json | jq -r .ok)" true
 send "$push" >/dev/null
 expect "a newer backup replaces it" "$(hub backup "$sandbox/copy.db")" "Backed up to $sandbox/copy.db"
 [[ ! -e $sandbox/copy.db.partial ]] || fail "a partial copy was left behind"
+if compgen -G "$sandbox/.allot-backup-*" >/dev/null; then fail "the backup's directory was left behind"; fi
 expect "the copy's keys" "$(allot hub key list --json --db "$sandbox/copy.db" | jq -c '[.keys[].name]')" '["laptop","spare"]'
 expect "the copy's pools" "$(allot hub pools --json --db "$sandbox/copy.db" | jq -c '[.pools[].id]')" "$(hub pools --json | jq -c '[.pools[].id]')"
 expect "still WAL" "$(od -An -tu1 -j18 -N2 "$db" | tr -s ' ')" " 2 2"

@@ -34,7 +34,9 @@ struct HubListen {
 //   POST /v1/ingest  a machine's push (see hubjson.h); answers what was taken
 //   GET  /v1/pools   each pool's headroom, and the one to route work to
 //   GET  /v1/status?provider=P&account=A  the account's report over every machine
-//   GET  /metrics    HubMetrics' counts, with no key, once serveMetrics() asks for it
+//   GET  /metrics    HubMetrics' counts, once serveMetrics() asks for it: with no
+//                    key, only the totals; each pool's series too for a caller
+//                    who may read /v1/pools
 // Every call but health and metrics needs what its authorizer asks for. One
 // server is one listener: the hub runs one for keys and, in a cluster, another
 // for client certificates.
@@ -46,7 +48,8 @@ class HubServer {
         route();
     }
 
-    // Answers GET /metrics too, from the metrics it was given.
+    // Answers GET /metrics too, from the metrics it was given; the pools' own
+    // series only to a caller this listener's authorizer lets read them.
     void serveMetrics();
 
     // Starts listening; false, with the reason, when it can't.

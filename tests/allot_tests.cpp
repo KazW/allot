@@ -3529,7 +3529,7 @@ class AllotTests : public QObject {
         QCOMPARE(plainGet(server.port(), "/nothing/here"), QByteArray("HTTP/1.1 404 Not Found"));
 
         // Each was counted, under its route.
-        const QByteArrayList lines = metrics.text(hub.service.pools(), hub.service.healthy()).split('\n');
+        const QByteArrayList lines = metrics.text(hub.service.pools(), hub.service.healthy(), false).split('\n');
         for (const char *line :
              {R"(allot_hub_requests_total{route="/v1/health",status="200"} 1)",
               R"(allot_hub_requests_total{route="/v1/health",status="503"} 1)",
@@ -3545,7 +3545,8 @@ class AllotTests : public QObject {
     }
 
     // The metrics are Prometheus' text format: each with its HELP and TYPE,
-    // labels escaped, and made-up paths counted under one route.
+    // labels escaped, and made-up paths counted under one route. Each pool's
+    // own series are only for a caller who may read the pools.
     void theHubsMetricsAreInPrometheusText() {
         HubMetrics metrics;
         metrics.answered("/v1/pools", 200);
@@ -3569,7 +3570,11 @@ class AllotTests : public QObject {
         pool.updatedAt = 40'000;
         pool.fresh = true;
         pools.pools = {pool};
-        const QByteArray text = metrics.text(pools, true);
+        // Without leave to read the pools, only how many there are.
+        const QByteArray bare = metrics.text(pools, true, false);
+        QVERIFY(bare.split('\n').contains("allot_hub_pools 1"));
+        QVERIFY2(!bare.contains("allot_hub_pool_") && !bare.contains("p-a"), bare.constData());
+        const QByteArray text = metrics.text(pools, true, true);
         const QByteArrayList lines = text.split('\n');
         for (const char *line : {R"(allot_hub_requests_total{route="/v1/pools",status="200"} 2)",
                                  R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
@@ -3578,9 +3583,10 @@ class AllotTests : public QObject {
                                  "allot_hub_refused_items_total 2", "allot_hub_database_up 1", "allot_hub_pools 1"})
             QVERIFY2(lines.contains(line), line);
         const QByteArray id = "{pool=\"p-" + escaped + '"';
-        for (const QByteArray &line : {"allot_hub_pool_headroom_percent" + id + R"(,provider="p",account=")" + escaped
-                                           + R"(",window="week"} 12.5)",
-                                       "allot_hub_pool_age_seconds" + id + "} 60", "allot_hub_pool_fresh" + id + "} 1"})
+        // No window label: a series stays one series when its tightest window changes.
+        for (const QByteArray &line :
+             {"allot_hub_pool_headroom_percent" + id + R"(,provider="p",account=")" + escaped + R"("} 12.5)",
+              "allot_hub_pool_age_seconds" + id + "} 60", "allot_hub_pool_fresh" + id + "} 1"})
             QVERIFY2(lines.contains(line), line.constData());
         QVERIFY(text.endsWith('\n'));
         // Every sample is a metric that was declared, as NAME{LABELS} VALUE.
@@ -3654,6 +3660,31 @@ class AllotTests : public QObject {
         QVERIFY(!hub.backup(nowhere, &error));
         QVERIFY(!error.isEmpty());
         QVERIFY(!QFile::exists(nowhere) && !QFile::exists(nowhere + ".partial"));
+        // The copy was made in a directory of its own, gone once it is done.
+        QCOMPARE(
+            QDir(dir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).filter("allot-backup"),
+            QStringList());
+    }
+
+    // A backup never writes over the database it copies, or the files SQLite
+    // keeps beside it, by whatever path it is named.
+    void theHubWontBackUpOverItsOwnDatabase() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        QVERIFY(hub.addKey("laptop", hubKeyHash(newHubKey()), 1));
+        QVERIFY(QFile::link(dir.filePath("hub.db"), dir.filePath("link.db")));
+        QVERIFY(QDir(dir.path()).mkdir("sub"));
+        for (const QString &file :
+             {dir.filePath("hub.db"), dir.filePath("hub.db-wal"), dir.filePath("hub.db-shm"),
+              dir.filePath("hub.db-journal"), dir.filePath("link.db"), dir.filePath("sub/../hub.db")}) {
+            QString error;
+            QVERIFY2(!hub.backup(file, &error), qPrintable(file));
+            QVERIFY2(error.contains("is the hub's database"), qPrintable(error));
+        }
+        QVERIFY(!QFile::exists(dir.filePath("hub.db-journal")));
+        QVERIFY(hub.usable());
+        QCOMPARE(hub.keys().size(), std::size_t{1});
     }
 
     // A database whose tables are gone doesn't answer, and says so.
@@ -3669,6 +3700,28 @@ class AllotTests : public QObject {
             QVERIFY(QSqlQuery(other).exec("DROP TABLE hub_keys"));
         }
         QSqlDatabase::removeDatabase("hub-breaker");
+        QVERIFY(!hub.usable());
+    }
+
+    // A database whose file was deleted, or replaced by another, still answers
+    // reads from the file the hub has open; it isn't usable all the same.
+    void aHubStoreWhoseFileIsGoneIsntUsable() {
+        const QTemporaryDir dir;
+        {
+            SqliteStore db(dir.filePath("hub.db"));
+            const SqliteHub hub(db);
+            QVERIFY(hub.usable());
+            QVERIFY(QFile::remove(dir.filePath("hub.db")));
+            QVERIFY(!hub.usable());
+        }
+        SqliteStore db(dir.filePath("other.db"));
+        const SqliteHub hub(db);
+        QVERIFY(hub.usable());
+        {
+            const SqliteStore elsewhere(dir.filePath("new.db"));
+        }
+        QVERIFY(QFile::remove(dir.filePath("other.db")));
+        QVERIFY(QFile::rename(dir.filePath("new.db"), dir.filePath("other.db")));
         QVERIFY(!hub.usable());
     }
 

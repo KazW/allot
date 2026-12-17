@@ -19,8 +19,11 @@ class HubMetrics {
     // A push stored, with what of it was taken and refused.
     void ingested(IngestCount count);
 
-    // Every metric, with the pools as they are now and whether the database answers.
-    [[nodiscard]] QByteArray text(const HubService::PoolsAnswer &pools, bool healthy) const;
+    // Every metric, with the pools as they are now and whether the database
+    // answers. Each pool's own series (its id, provider and account, its
+    // headroom and age) are there only `withPools`, for a caller who may read
+    // the pools; without it, only how many there are.
+    [[nodiscard]] QByteArray text(const HubService::PoolsAnswer &pools, bool healthy, bool withPools) const;
 
     // The route a path counts under: one of the hub's, or "other", so that
     // requests for made-up paths can't add a series each.

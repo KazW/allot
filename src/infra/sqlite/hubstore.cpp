@@ -4,16 +4,20 @@
 #include "qtstd.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QTemporaryDir>
 #include <QVariant>
 #include <algorithm>
 #include <cstdio>
 #include <set>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 namespace {
 QVariant sqlInt(std::int64_t value) { return {static_cast<qlonglong>(value)}; }
@@ -23,6 +27,14 @@ QVariant textOrNull(const std::string &text) { return text.empty() ? QVariant() 
 QString aliasesKey() { return QStringLiteral("hub.aliases"); }
 QString freshForKey() { return QStringLiteral("hub.fresh_for_ms"); }
 QString policyKey() { return QStringLiteral("hub.policy"); }
+
+// Where `path` is once its directory's links are followed; empty when its
+// directory isn't there. It needn't exist itself.
+QString canonicalTarget(const QString &path) {
+    const QFileInfo info(path);
+    const QString dir = QFileInfo(info.absolutePath()).canonicalFilePath();
+    return dir.isEmpty() ? QString() : dir + '/' + info.fileName();
+}
 
 bool writeMessage(QSqlQuery &q, const std::string &machine, const PushedMessage &pushed) {
     const Message &m = pushed.message;
@@ -255,7 +267,31 @@ std::map<std::string, std::int64_t> SqliteHub::machines() const {
     return seen;
 }
 
+SqliteHub::SqliteHub(SqliteStore &store)
+    : m_store(store), m_path(QFileInfo(store.db().databaseName()).absoluteFilePath()), m_file(fileId(m_path)) {}
+
+std::optional<SqliteHub::FileId> SqliteHub::fileId(const QString &path) {
+    struct stat info{};
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0)
+        return std::nullopt;
+    return FileId{static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
+}
+
+bool SqliteHub::isDatabase(const QString &file) const {
+    const std::optional<FileId> id = fileId(file);
+    const QString target = canonicalTarget(file);
+    static const std::vector<const char *> suffixes{"", "-wal", "-shm", "-journal"};
+    return std::any_of(suffixes.cbegin(), suffixes.cend(), [&](const char *suffix) {
+        const QString path = m_path + suffix;
+        return (id && id == fileId(path)) || (!target.isEmpty() && target == canonicalTarget(path));
+    });
+}
+
 bool SqliteHub::usable() const {
+    // The file it opened is still at its path: a deleted file, or a volume
+    // gone from under it, would otherwise go on answering from the open handle.
+    if (m_file && fileId(m_path) != m_file)
+        return false;
     // One read of each table the hub can't work without; each reads no more
     // than its first row.
     QSqlQuery q(m_store.db());
@@ -265,24 +301,30 @@ bool SqliteHub::usable() const {
 }
 
 bool SqliteHub::backup(const QString &file, QString *error) const {
-    // Written beside it and renamed over it, so `file` is never half a copy.
-    const QString partial = file + ".partial";
-    if (QFile::exists(partial) && !QFile::remove(partial)) {
-        *error = QStringLiteral("Can't remove %1").arg(partial);
+    if (isDatabase(file)) {
+        *error = QStringLiteral("%1 is the hub's database (or a file SQLite keeps beside it); back up to another file")
+                     .arg(file);
         return false;
     }
+    // Made in a directory of its own beside `file` (on the same file system,
+    // so it can be renamed over it), which only this user can get into.
+    const QString dir = QFileInfo(file).absolutePath();
+    const QTemporaryDir scratch(dir + "/.allot-backup-XXXXXX");
+    if (!scratch.isValid()) {
+        *error = QStringLiteral("Can't make a directory in %1: %2").arg(dir, scratch.errorString());
+        return false;
+    }
+    const QString partial = scratch.filePath("hub.db");
     QSqlQuery q(m_store.db());
     static_cast<void>(q.prepare("VACUUM INTO ?"));
     q.addBindValue(partial);
     if (!q.exec()) {
-        *error = QStringLiteral("Can't copy the database to %1: %2").arg(partial, q.lastError().text());
-        QFile::remove(partial);
+        *error = QStringLiteral("Can't copy the database to %1: %2").arg(file, q.lastError().text());
         return false;
     }
     // QFile::rename won't replace a file; rename(2) does, in one step.
     if (std::rename(QFile::encodeName(partial).constData(), QFile::encodeName(file).constData()) != 0) {
-        *error = QStringLiteral("Can't move %1 to %2").arg(partial, file);
-        QFile::remove(partial);
+        *error = QStringLiteral("Can't move the copy to %1").arg(file);
         return false;
     }
     return true;
