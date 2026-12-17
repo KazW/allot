@@ -1,0 +1,7 @@
+# The hub image's build context (container/Dockerfile): the sources, without
+# a build tree or packages left from a local build.
+.git
+build
+pkgbuild/pkg
+pkgbuild/src
+*.pkg.tar.*

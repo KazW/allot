@@ -3,14 +3,21 @@
 #include "infra/sqlite/store.h"
 #include "qtstd.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSqlError>
 #include <QSqlQuery>
+#include <QTemporaryDir>
 #include <QVariant>
 #include <algorithm>
+#include <cstdio>
 #include <set>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 namespace {
 QVariant sqlInt(std::int64_t value) { return {static_cast<qlonglong>(value)}; }
@@ -20,6 +27,14 @@ QVariant textOrNull(const std::string &text) { return text.empty() ? QVariant() 
 QString aliasesKey() { return QStringLiteral("hub.aliases"); }
 QString freshForKey() { return QStringLiteral("hub.fresh_for_ms"); }
 QString policyKey() { return QStringLiteral("hub.policy"); }
+
+// Where `path` is once its directory's links are followed; empty when its
+// directory isn't there. It needn't exist itself.
+QString canonicalTarget(const QString &path) {
+    const QFileInfo info(path);
+    const QString dir = QFileInfo(info.absolutePath()).canonicalFilePath();
+    return dir.isEmpty() ? QString() : dir + '/' + info.fileName();
+}
 
 bool writeMessage(QSqlQuery &q, const std::string &machine, const PushedMessage &pushed) {
     const Message &m = pushed.message;
@@ -250,6 +265,77 @@ std::map<std::string, std::int64_t> SqliteHub::machines() const {
     while (q.next())
         seen.insert_or_assign(toStd(q.value(0).toString()), q.value(1).toLongLong());
     return seen;
+}
+
+SqliteHub::SqliteHub(SqliteStore &store)
+    : m_store(store), m_path(QFileInfo(store.db().databaseName()).absoluteFilePath()), m_file(fileId(m_path)) {}
+
+std::optional<SqliteHub::FileId> SqliteHub::fileId(const QString &path) {
+    struct stat info{};
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0)
+        return std::nullopt;
+    return FileId{static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
+}
+
+bool SqliteHub::isDatabase(const QString &file) const {
+    const std::optional<FileId> id = fileId(file);
+    const QString target = canonicalTarget(file);
+    // SQLite resolves symlinks on the database path before opening sidecars, so
+    // a hub opened via a link keeps its -wal/-shm/-journal beside the target.
+    const QString resolved = QFileInfo(m_path).canonicalFilePath();
+    const QString base = resolved.isEmpty() ? m_path : resolved;
+    static const std::vector<const char *> suffixes{"", "-wal", "-shm", "-journal"};
+    if (!target.isEmpty() && target == canonicalTarget(m_path))
+        return true;
+    return std::any_of(suffixes.cbegin(), suffixes.cend(), [&](const char *suffix) {
+        const QString path = base + suffix;
+        return (id && id == fileId(path)) || (!target.isEmpty() && target == canonicalTarget(path));
+    });
+}
+
+bool SqliteHub::usable() const {
+    // The file it opened is still at its path: a deleted file, or a volume
+    // gone from under it, would otherwise go on answering from the open handle.
+    if (m_file && fileId(m_path) != m_file)
+        return false;
+    // One read of each table the hub can't work without; each reads no more
+    // than its first row.
+    QSqlQuery q(m_store.db());
+    return q.exec("SELECT EXISTS(SELECT 1 FROM messages), EXISTS(SELECT 1 FROM readings),"
+                  " EXISTS(SELECT 1 FROM hub_keys), EXISTS(SELECT 1 FROM settings),"
+                  " EXISTS(SELECT 1 FROM machines)")
+           && q.next();
+}
+
+Outcome SqliteHub::backup(const QString &file) const {
+    if (isDatabase(file)) {
+        return Outcome::failure(
+            toStd(QStringLiteral("%1 is the hub's database (or a file SQLite keeps beside it); back up to another file")
+                      .arg(file)));
+    }
+    // Made in a directory of its own beside `file` (on the same file system,
+    // so it can be renamed over it), which only this user can get into.
+    const QString dir = QFileInfo(file).absolutePath();
+    const QTemporaryDir scratch(dir + "/.allot-backup-XXXXXX");
+    if (!scratch.isValid())
+        return Outcome::failure(
+            toStd(QStringLiteral("Can't make a directory in %1: %2").arg(dir, scratch.errorString())));
+    const QString partial = scratch.filePath("hub.db");
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("VACUUM INTO ?"));
+    q.addBindValue(partial);
+    if (!q.exec()) {
+        return Outcome::failure(
+            toStd(QStringLiteral("Can't copy the database to %1: %2").arg(file, q.lastError().text())));
+    }
+    // VACUUM INTO creates the copy with the umask's mode, so restrict it to
+    // the owner before it replaces the destination.
+    if (!QFile::setPermissions(partial, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+        return Outcome::failure(toStd(QStringLiteral("Can't restrict the copy at %1").arg(partial)));
+    // QFile::rename won't replace a file; rename(2) does, in one step.
+    if (std::rename(QFile::encodeName(partial).constData(), QFile::encodeName(file).constData()) != 0)
+        return Outcome::failure(toStd(QStringLiteral("Can't move the copy to %1").arg(file)));
+    return {};
 }
 
 bool SqliteHub::addKey(const QString &name, const QString &hash, std::int64_t at) {

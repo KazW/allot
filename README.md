@@ -299,8 +299,9 @@ server mode, keeping its own database (`ALLOT_HUB_DB`, or `--db PATH`).
 ```sh
 allot hub key add laptop          # prints an alk_ key once; the hub keeps its hash
 allot hub alias main personal     # this machine's account "main" is the fleet's "personal"
-allot hub serve --listen 0.0.0.0:17300 [--tls-cert FILE --tls-key FILE]
+allot hub serve --listen 0.0.0.0:17300 [--tls-cert FILE --tls-key FILE] [--no-metrics]
 allot hub pools                   # each pool's headroom; * marks the one to route to
+allot hub backup FILE             # a consistent copy of the database, while the hub runs
 ```
 
 Each machine connects to it once; then its daemon pushes what it records on
@@ -321,7 +322,9 @@ An agent in a container or VM has no daemon: it runs
 [`allot-push`](docs/allot-push.md) after each turn instead.
 Only what it needs to start is given on the command line; keys and account
 names live in its database and change while it runs. Its API: `GET
-/v1/health` (no key), `POST /v1/ingest` (a machine's messages, each with
+/v1/health` (no key; 200 while its database file is still where it was opened
+and answers a read, 503 when it doesn't; it only reads, so a full or read-only
+disk still answers 200), `POST /v1/ingest` (a machine's messages, each with
 its account, and plan readings; a resend is taken once), and `GET /v1/pools` (for each
 pool, `<provider>-<account>`, the latest reading of each window, the headroom
 on the tightest, its age and whether it is `stale`, and `recommended`: the
@@ -332,6 +335,68 @@ the account goes by its name in the fleet, and usage whose account no machine
 knew is left out). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_…`.
+
+`GET /metrics`, on the key listener, is in Prometheus' text format. With no
+key it has the totals: requests by route and status
+(`allot_hub_requests_total`), responses and readings taken from pushes, whether
+the database answers, and the number of pools. Each pool's own series name its
+account, so they come only with a key, as `/v1/pools` does: its headroom on the
+tightest window (`allot_hub_pool_headroom_percent`), age in seconds and
+freshness. `--no-metrics` turns it off. A scrape with a key of its own
+(`allot hub key add prometheus`):
+
+```yaml
+scrape_configs:
+  - job_name: allot-hub
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/allot-hub.key   # the alk_ key, alone
+    static_configs:
+      - targets: ["hub.example:17300"]
+```
+
+A remote keyed scrape needs TLS — either on the hub itself (`--tls-cert` and
+`--tls-key`) or on a TLS-terminating proxy in front of it; an HTTP-to-HTTPS
+redirect does not protect the first request. Without `--tls-cert` the key
+listener speaks plain HTTP, for a proxy in front that terminates TLS.
+
+`allot hub backup FILE` copies the database as it is at one moment (`VACUUM
+INTO`) while the hub goes on taking pushes; the database stays in WAL mode. The
+copy is made in a private directory beside FILE and renamed over it, so FILE is
+never half a copy, and a hub opens it as it is (`--db FILE`). It refuses a FILE
+that is the database itself (or its `-wal` or `-shm`), and a `--db` with no
+database there.
+
+### In a container
+
+Each release publishes the hub as an image, `ghcr.io/kazw/allot-hub`, tagged
+with its version (`vX.Y.Z`) and `latest`. It runs `allot hub serve --listen
+0.0.0.0:17300` as an unprivileged user (uid 10001), with its database at
+`ALLOT_HUB_DB=/data/hub.db` on the `/data` volume. Its arguments are `allot
+hub`'s, so every setting is a flag or an environment variable:
+
+```sh
+docker volume create allot-hub
+docker run --rm -v allot-hub:/data ghcr.io/kazw/allot-hub key add laptop
+docker run -d --name allot-hub -v allot-hub:/data -p 127.0.0.1:17300:17300 ghcr.io/kazw/allot-hub
+docker exec allot-hub allot hub backup /data/hub-backup.db
+# With the listener for client certificates; the files come in on a volume of their own:
+docker run -d -v allot-hub:/data -v /path/to/certs:/certs:ro -p 17301:17301 ghcr.io/kazw/allot-hub \
+  serve --listen 0.0.0.0:17300 --mtls-listen 0.0.0.0:17301 --mtls-cert /certs/hub.crt \
+  --mtls-key /certs/hub.key --mtls-client-ca /certs/ca.crt --mtls-san-suffix agents.example
+```
+
+`/data` must be writable by uid 10001. A named volume, as above, is; a
+directory on the host bind-mounted there needs `chown 10001:10001 DIR` first.
+
+GHCR makes a new package private: after the image's first release, make
+`allot-hub` public once in the package's settings, or `docker pull` needs a
+login.
+
+Its `HEALTHCHECK` asks `ALLOT_HUB_HEALTH_URL` (`http://127.0.0.1:17300/v1/health`):
+set it too when the key listener moves to another port or gets `--tls-cert`
+(an `https://` URL). Build the image yourself with `docker build -f
+container/Dockerfile --build-arg ALLOT_VERSION=X.Y.Z .` from the repository.
 
 Agents in a cluster can show a client certificate instead of a key, on a
 listener of its own (TLS 1.3):
@@ -351,7 +416,9 @@ The certificate of the agent `shop-lead` has the DNS name
 `shop-lead.agents.example`, and that agent pushes only as the machine
 `shop-lead`. What it may do is in the policy, kept in the hub's database: a new
 one counts from the next request, and without one no certificate may do
-anything. Renewed certificate files are picked up within a minute.
+anything. Renewed files (the hub's certificate and key, and the client CA)
+are picked up within a minute, without a restart. Only the certificate's DNS
+names count; its common name never does.
 
 ```jsonc
 {

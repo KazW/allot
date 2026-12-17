@@ -1,12 +1,14 @@
 #pragma once
 
 #include "domain/hub_store.h"
+#include "domain/outcome.h"
 
 #include <QString>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 class SqliteStore;
@@ -21,7 +23,8 @@ class SqliteStore;
 // pushes about a session can't change whose another machine's responses were.
 class SqliteHub : public HubStore, public UsageReader {
   public:
-    explicit SqliteHub(SqliteStore &store) : m_store(store) {}
+    // Notes which file the store's database is, for usable() to see it is still there.
+    explicit SqliteHub(SqliteStore &store);
 
     [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t at) override;
     [[nodiscard]] std::vector<Reading> latestReadings() const override;
@@ -37,6 +40,7 @@ class SqliteHub : public HubStore, public UsageReader {
     [[nodiscard]] std::map<std::string, std::string> accountAliases() const override;
     [[nodiscard]] std::int64_t freshFor() const override;
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override;
+    [[nodiscard]] bool usable() const override;
 
     // Sets how long a reading stays fresh, in ms; 0 goes back to the default.
     [[nodiscard]] bool setFreshFor(std::int64_t ms);
@@ -48,6 +52,14 @@ class SqliteHub : public HubStore, public UsageReader {
 
     // Renames an account across the fleet; an empty name removes the rename.
     [[nodiscard]] bool setAccountAlias(const std::string &account, const std::string &name);
+
+    // Copies the database to `file` as it is at one moment, while the hub
+    // goes on writing (VACUUM INTO, a read like any other in WAL mode). The
+    // copy is made in a private directory beside `file`, restricted to the
+    // owner and renamed over it, so a backup that fails leaves no file behind
+    // and one that is made replaces `file` whole. It refuses to write over the
+    // database itself or its -wal, -shm or -journal file.
+    [[nodiscard]] Outcome backup(const QString &file) const;
 
     struct Key {
         QString name;
@@ -62,5 +74,13 @@ class SqliteHub : public HubStore, public UsageReader {
     [[nodiscard]] std::optional<QString> keyNamed(const QString &hash) const;
 
   private:
+    // A file as the system knows it: its device and inode.
+    using FileId = std::pair<std::uint64_t, std::uint64_t>;
+    [[nodiscard]] static std::optional<FileId> fileId(const QString &path);
+    // Whether `file` is the database or one of the files SQLite keeps beside it.
+    [[nodiscard]] bool isDatabase(const QString &file) const;
+
     SqliteStore &m_store;
+    QString m_path;                // the database file, absolute
+    std::optional<FileId> m_file;  // which file it was when opened; none when it is no file
 };

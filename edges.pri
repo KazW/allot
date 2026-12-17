@@ -66,6 +66,7 @@ HEADERS += \
     $$PWD/src/infra/http/hubjson.h \
     $$PWD/src/infra/http/hubkeys.h \
     $$PWD/src/infra/http/hubpolicy.h \
+    $$PWD/src/infra/http/hubmetrics.h \
     $$PWD/src/infra/http/hubserver.h \
     $$PWD/src/infra/sqlite/hubstore.h \
     $$PWD/src/qtstd.h \
@@ -127,6 +128,7 @@ SOURCES += \
     $$PWD/src/infra/http/hubjson.cpp \
     $$PWD/src/infra/http/hubkeys.cpp \
     $$PWD/src/infra/http/hubpolicy.cpp \
+    $$PWD/src/infra/http/hubmetrics.cpp \
     $$PWD/src/infra/http/hubserver.cpp \
     $$PWD/src/infra/sqlite/hubstore.cpp \
     $$PWD/src/infra/claude/readings.cpp \

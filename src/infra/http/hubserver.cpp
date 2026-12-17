@@ -4,10 +4,12 @@
 #include "app/hubservice.h"
 #include "infra/http/hubjson.h"
 #include "infra/http/hubauth.h"
+#include "infra/http/hubmetrics.h"
 #include "qtstd.h"
 
 #include <QFile>
 #include <QHttpServerRequest>
+#include <QHttpServerResponder>
 #include <QHttpServerResponse>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -96,14 +98,39 @@ bool loadTls(const HubListen &where, QSslConfiguration *tls, QString *error) {
 }  // namespace
 
 void HubServer::route() {
-    m_server.route("/v1/health", QHttpServerRequest::Method::Get,
-                   [] { return QHttpServerResponse(QJsonObject{{"ok", true}}); });
+    m_server.route("/v1/health", QHttpServerRequest::Method::Get, [this] { return health(); });
     m_server.route("/v1/ingest", QHttpServerRequest::Method::Post,
                    [this](const QHttpServerRequest &request) { return ingest(request); });
     m_server.route("/v1/pools", QHttpServerRequest::Method::Get,
                    [this](const QHttpServerRequest &request) { return pools(request); });
     m_server.route("/v1/status", QHttpServerRequest::Method::Get,
                    [this](const QHttpServerRequest &request) { return status(request); });
+    m_server.setMissingHandler(&m_server, [this](const QHttpServerRequest &request, QHttpServerResponder &responder) {
+        if (m_metrics)
+            m_metrics->answered(request.url().path(), static_cast<int>(Status::NotFound));
+        responder.sendResponse(failure(QStringLiteral("No such route"), Status::NotFound));
+    });
+    if (m_metrics)
+        m_server.addAfterRequestHandler(
+            &m_server, [this](const QHttpServerRequest &request, QHttpServerResponse &response) {
+                m_metrics->answered(request.url().path(), static_cast<int>(response.statusCode()));
+            });
+}
+
+void HubServer::serveMetrics() {
+    if (!m_metrics)
+        return;
+    m_server.route("/metrics", QHttpServerRequest::Method::Get, [this](const QHttpServerRequest &request) {
+        // Each pool's series only for a caller who may read /v1/pools, decided as it is there.
+        const bool readable = !refusal(request, {HubAction::Read});
+        return QHttpServerResponse(HubMetrics::ContentType, m_metrics->text(m_hub.pools(), m_hub.healthy(), readable));
+    });
+}
+
+QHttpServerResponse HubServer::health() const {
+    if (!m_hub.healthy())
+        return failure(QStringLiteral("The hub's database doesn't answer"), Status::ServiceUnavailable);
+    return {QJsonObject{{"ok", true}}};
 }
 
 bool HubServer::listen(const HubListen &where, QString *error) {
@@ -204,6 +231,8 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
     const IngestCount count = m_hub.ingest(batch, &stored);
     if (!stored)
         return failure("The hub couldn't store the push; send it again", Status::ServiceUnavailable);
+    if (m_metrics)
+        m_metrics->ingested(count);
     QJsonObject answer = countJson(count);
     answer.insert("ok", true);
     return {answer};

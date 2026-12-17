@@ -9,6 +9,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSemaphore>
 #include <QSslCertificate>
 #include <QSslSocket>
@@ -52,6 +53,7 @@
 #include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
 #include "infra/http/hubkeys.h"
+#include "infra/http/hubmetrics.h"
 #include "app/fleetreports.h"
 #include "app/hubservice.h"
 #include "app/pushservice.h"
@@ -476,6 +478,83 @@ void ageAgyCache(const QString &path) {
     state.insert("nextAttemptAt", 0);
     write(path, QJsonDocument(state).toJson(QJsonDocument::Compact));
 }
+
+// A made-up certificate and its key, NAME.crt and NAME.key in `dir`: signed
+// by the authority `by` (NAME's own when empty), with the subject alternative
+// names `san` (in openssl's form) when given.
+bool makeCertificate(const QTemporaryDir &dir, const QString &name, const QString &by = {}, const QString &san = {}) {
+    QStringList args{"req",
+                     "-x509",
+                     "-newkey",
+                     "ec",
+                     "-pkeyopt",
+                     "ec_paramgen_curve:P-256",
+                     "-nodes",
+                     "-days",
+                     "2",
+                     "-subj",
+                     "/CN=" + name,
+                     "-keyout",
+                     dir.filePath(name + ".key"),
+                     "-out",
+                     dir.filePath(name + ".crt")};
+    if (!by.isEmpty())
+        args << "-CA" << dir.filePath(by + ".crt") << "-CAkey" << dir.filePath(by + ".key") << "-addext"
+             << "basicConstraints=critical,CA:FALSE";
+    if (!san.isEmpty())
+        args << "-addext" << "subjectAltName=" + san;
+    QProcess openssl;
+    openssl.start("openssl", args);
+    return openssl.waitForFinished(30000) && openssl.exitStatus() == QProcess::NormalExit && openssl.exitCode() == 0;
+}
+
+// Copies NAME.EXT in `dir` over `live`, as a renewal writes a file in place.
+bool installFile(const QTemporaryDir &dir, const QString &name, const QString &live) {
+    const QString path = dir.filePath(live);
+    return (!QFile::exists(path) || QFile::remove(path)) && QFile::copy(dir.filePath(name), path);
+}
+
+// The status line the answer to `request` starts with, on a socket that is
+// connecting; empty when the connection ends first.
+QByteArray statusLineOf(QAbstractSocket &socket, const QByteArray &request) {
+    socket.write(request);
+    QByteArray answer;
+    static_cast<void>(QTest::qWaitFor(
+        [&socket, &answer] {
+            answer += socket.readAll();
+            return answer.contains("\r\n") || socket.state() == QAbstractSocket::UnconnectedState;
+        },
+        QDeadlineTimer(10000)));
+    return answer.contains("\r\n") ? answer.left(answer.indexOf("\r\n")) : QByteArray();
+}
+
+// A GET of `path` from a hub's plain HTTP listener on this machine.
+QByteArray plainGet(quint16 port, const QByteArray &path) {
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    return statusLineOf(socket, "GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+}
+
+// Lets nobody in: for what a hub answers without asking who calls.
+struct Nobody : HubAuthorizer {
+    [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
+                                   const std::vector<HubAction> & /*actions*/) const override {
+        return {};
+    }
+    [[nodiscard]] QString needed() const override { return {}; }
+};
+
+// A hub's service and reports over fakes.
+struct FakeHub {
+    FakeHubStore store;
+    FakeClock clock{1'000};
+    HubService service{store, clock};
+    FakeUsageStore usage;
+    FakeFitCache cache;
+    FakeWorkspaces workspaces;
+    ProjectNames names{workspaces};
+    FleetReports reports{{}, {store, usage, cache}, names, clock};
+};
 
 class AllotTests : public QObject {
     Q_OBJECT
@@ -3346,13 +3425,6 @@ class AllotTests : public QObject {
         };
         QVERIFY(install("one", "crt") && install("one", "key"));
 
-        struct Nobody : HubAuthorizer {
-            [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
-                                           const std::vector<HubAction> & /*actions*/) const override {
-                return {};
-            }
-            [[nodiscard]] QString needed() const override { return {}; }
-        };
         const Nobody nobody;
         FakeHubStore store;
         const FakeClock clock(1'000);
@@ -3390,6 +3462,290 @@ class AllotTests : public QObject {
         HubServer mismatched(service, reports, nobody);
         QVERIFY(!mismatched.listen(where, &error));
         QVERIFY2(error.contains("isn't the certificate"), qPrintable(error));
+    }
+
+    // The listener for client certificates reads its certificate, its key and
+    // the authorities it lets in again, without a restart (its timer does it
+    // every minute): a renewed server certificate is served, and a client CA
+    // replaced lets in the new authority's agents and no longer the old one's.
+    void theMtlsListenerRereadsItsFiles() {
+        const QTemporaryDir dir;
+        QVERIFY(makeCertificate(dir, "ca-one") && makeCertificate(dir, "ca-two"));
+        QVERIFY(makeCertificate(dir, "server-one") && makeCertificate(dir, "server-two"));
+        QVERIFY(makeCertificate(dir, "agent-one", "ca-one", "DNS:one.agents.example"));
+        QVERIFY(makeCertificate(dir, "agent-two", "ca-two", "DNS:two.agents.example"));
+        QVERIFY(installFile(dir, "server-one.crt", "live.crt") && installFile(dir, "server-one.key", "live.key"));
+        QVERIFY(installFile(dir, "ca-one.crt", "live-ca.crt"));
+        HubListen where;
+        where.port = 0;
+        where.certFile = dir.filePath("live.crt");
+        where.keyFile = dir.filePath("live.key");
+        where.clientCaFile = dir.filePath("live-ca.crt");
+        FakeHub hub;
+        const Nobody nobody;
+        HubServer server(hub.service, hub.reports, nobody);
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        // The server's name and the health status line, for an agent's
+        // certificate; no status when it isn't let in.
+        const auto health = [&dir, &server](const QString &agent) {
+            QSslSocket socket;
+            socket.setPeerVerifyMode(QSslSocket::VerifyNone);
+            socket.setLocalCertificate(dir.filePath(agent + ".crt"));
+            socket.setPrivateKey(dir.filePath(agent + ".key"), QSsl::Ec);
+            socket.connectToHostEncrypted("127.0.0.1", server.port());
+            const QByteArray status = statusLineOf(socket, "GET /v1/health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            return socket.peerCertificate().subjectInfo(QSslCertificate::CommonName).value(0) + " "
+                   + QString::fromLatin1(status);
+        };
+        QCOMPARE(health("agent-one"), QString("server-one HTTP/1.1 200 OK"));
+        QVERIFY(!health("agent-two").contains("200"));
+
+        QVERIFY(installFile(dir, "ca-two.crt", "live-ca.crt"));
+        QVERIFY(installFile(dir, "server-two.crt", "live.crt") && installFile(dir, "server-two.key", "live.key"));
+        QVERIFY(server.reloadCertificates());
+        QCOMPARE(health("agent-two"), QString("server-two HTTP/1.1 200 OK"));
+        QVERIFY(!health("agent-one").contains("200"));
+    }
+
+    // Health is the database's: 200 while it answers and 503 once it doesn't,
+    // with no key, over plain HTTP when the listener has no certificate (a
+    // proxy in front terminates TLS).
+    void theHubsHealthIsItsDatabases() {
+        FakeHub hub;
+        const Nobody nobody;
+        HubMetrics metrics;
+        HubServer server(hub.service, hub.reports, nobody, &metrics);
+        server.serveMetrics();
+        HubListen where;
+        where.port = 0;
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        QCOMPARE(plainGet(server.port(), "/v1/health"), QByteArray("HTTP/1.1 200 OK"));
+        QCOMPARE(plainGet(server.port(), "/v1/pools"), QByteArray("HTTP/1.1 401 Unauthorized"));
+        QCOMPARE(plainGet(server.port(), "/metrics"), QByteArray("HTTP/1.1 200 OK"));
+        hub.store.unusable = true;
+        QCOMPARE(plainGet(server.port(), "/v1/health"), QByteArray("HTTP/1.1 503 Service Unavailable"));
+        QCOMPARE(plainGet(server.port(), "/nothing/here"), QByteArray("HTTP/1.1 404 Not Found"));
+
+        // Each was counted, under its route.
+        const QByteArrayList lines = metrics.text(hub.service.pools(), hub.service.healthy(), false).split('\n');
+        for (const char *line :
+             {R"(allot_hub_requests_total{route="/v1/health",status="200"} 1)",
+              R"(allot_hub_requests_total{route="/v1/health",status="503"} 1)",
+              R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
+              R"(allot_hub_requests_total{route="/metrics",status="200"} 1)",
+              R"(allot_hub_requests_total{route="other",status="404"} 1)", "allot_hub_database_up 0"})
+            QVERIFY2(lines.contains(line), line);
+
+        // Without serveMetrics() there are none to read.
+        HubServer quiet(hub.service, hub.reports, nobody, &metrics);
+        QVERIFY2(quiet.listen(where, &error), qPrintable(error));
+        QCOMPARE(plainGet(quiet.port(), "/metrics"), QByteArray("HTTP/1.1 404 Not Found"));
+    }
+
+    // The metrics are Prometheus' text format: each with its HELP and TYPE,
+    // labels escaped, and made-up paths counted under one route. Each pool's
+    // own series are only for a caller who may read the pools.
+    void theHubsMetricsAreInPrometheusText() {
+        HubMetrics metrics;
+        metrics.answered("/v1/pools", 200);
+        metrics.answered("/v1/pools", 200);
+        metrics.answered("/v1/pools", 401);
+        metrics.answered("/wp-admin", 404);
+        metrics.answered("/.env", 404);
+        metrics.ingested({3, 1, 2});
+        metrics.ingested({1, 0, 0});
+        HubService::PoolsAnswer pools;
+        pools.at = 100'000;
+        Pool pool;
+        // An account named a"b\, whose quote and backslash are escaped in a label.
+        const std::string odd = std::string("a") + '"' + "b" + '\\';
+        const QByteArray escaped = QByteArray("a") + '\\' + '"' + "b" + '\\' + '\\';
+        pool.id = "p-" + odd;
+        pool.provider = "p";
+        pool.account = odd;
+        pool.tightest = "week";
+        pool.headroom = 12.5;
+        pool.updatedAt = 40'000;
+        pool.fresh = true;
+        pools.pools = {pool};
+        // Without leave to read the pools, only how many there are.
+        const QByteArray bare = metrics.text(pools, true, false);
+        QVERIFY(bare.split('\n').contains("allot_hub_pools 1"));
+        QVERIFY2(!bare.contains("allot_hub_pool_") && !bare.contains("p-a"), bare.constData());
+        const QByteArray text = metrics.text(pools, true, true);
+        const QByteArrayList lines = text.split('\n');
+        for (const char *line : {R"(allot_hub_requests_total{route="/v1/pools",status="200"} 2)",
+                                 R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
+                                 R"(allot_hub_requests_total{route="other",status="404"} 2)",
+                                 "allot_hub_ingested_messages_total 4", "allot_hub_ingested_readings_total 1",
+                                 "allot_hub_refused_items_total 2", "allot_hub_database_up 1", "allot_hub_pools 1"})
+            QVERIFY2(lines.contains(line), line);
+        const QByteArray id = "{pool=\"p-" + escaped + '"';
+        // No window label: a series stays one series when its tightest window changes.
+        for (const QByteArray &line :
+             {"allot_hub_pool_headroom_percent" + id + R"(,provider="p",account=")" + escaped + R"("} 12.5)",
+              "allot_hub_pool_age_seconds" + id + "} 60", "allot_hub_pool_fresh" + id + "} 1"})
+            QVERIFY2(lines.contains(line), line.constData());
+        QVERIFY(text.endsWith('\n'));
+        // Every sample is a metric that was declared, as NAME{LABELS} VALUE.
+        static const QRegularExpression sample("^([a-z_]+)(\\{.*\\})? [0-9.e+-]+$");
+        for (const QByteArray &line : lines) {
+            if (line.isEmpty() || line.startsWith('#'))
+                continue;
+            const QRegularExpressionMatch match = sample.match(QString::fromUtf8(line));
+            QVERIFY2(match.hasMatch(), line.constData());
+            QVERIFY2(text.contains("# TYPE " + match.captured(1).toUtf8() + " "), line.constData());
+            QVERIFY2(text.contains("# HELP " + match.captured(1).toUtf8() + " "), line.constData());
+        }
+    }
+
+    // A backup is the database as it was at one moment, made while another
+    // connection is in the middle of writing, and the database stays in WAL
+    // mode. A failed one leaves nothing behind; a new one replaces the old.
+    void theHubBacksUpWhileItRuns() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        QVERIFY(hub.usable());
+        IngestBatch batch;
+        batch.machine = "vm-1";
+        batch.messages = {{"p", Message{"msg_1", 10, "allot", std::string("s1"), {}, {}, {}}, "main"}};
+        batch.readings = {poolReading("main", "week", 40, 10)};
+        QVERIFY(hub.ingest(batch, 100));
+        QVERIFY(hub.addKey("laptop", hubKeyHash(newHubKey()), 1));
+        const QString copy = dir.filePath("copy.db");
+        {
+            QSqlDatabase writer = QSqlDatabase::addDatabase("QSQLITE", "hub-writer");
+            writer.setDatabaseName(dir.filePath("hub.db"));
+            QVERIFY(writer.open());
+            QSqlQuery w(writer);
+            QVERIFY(w.exec("BEGIN IMMEDIATE"));
+            QVERIFY(w.exec("INSERT INTO hub_keys(name, hash, created) VALUES('half', 'h', 1)"));
+            const Outcome first = hub.backup(copy);
+            QVERIFY2(first.ok(), first.error.c_str());
+            QVERIFY(w.exec("COMMIT"));
+        }
+        QSqlDatabase::removeDatabase("hub-writer");
+        QVERIFY(!QFile::exists(copy + ".partial"));
+        const QFileDevice::Permissions world = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+                                               | QFileDevice::ReadOther | QFileDevice::WriteOther
+                                               | QFileDevice::ExeOther;
+        QCOMPARE(QFile::permissions(copy) & world, QFileDevice::Permissions());
+        QVERIFY((QFile::permissions(copy) & (QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+                == (QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        const auto keysIn = [](const QString &file) {
+            SqliteStore store(file);
+            const std::vector<SqliteHub::Key> keys = SqliteHub(store).keys();
+            QStringList names;
+            names.reserve(static_cast<qsizetype>(keys.size()));
+            for (const SqliteHub::Key &key : keys)
+                names.append(key.name);
+            return names;
+        };
+        QCOMPARE(keysIn(copy), QStringList{"laptop"});
+        {
+            SqliteStore copied(copy);
+            const SqliteHub copiedHub(copied);
+            QCOMPARE(copied.messages("p", 0).size(), std::size_t{1});
+            QCOMPARE(copiedHub.latestReadings().size(), std::size_t{1});
+            QSqlQuery check(copied.db());
+            QVERIFY(check.exec("PRAGMA integrity_check") && check.next());
+            QCOMPARE(check.value(0).toString(), QString("ok"));
+        }
+        {
+            QSqlQuery mode(db.db());
+            QVERIFY(mode.exec("PRAGMA journal_mode") && mode.next());
+            QCOMPARE(mode.value(0).toString(), QString("wal"));
+        }
+
+        const Outcome second = hub.backup(copy);
+        QVERIFY2(second.ok(), second.error.c_str());
+        QCOMPARE(QFile::permissions(copy) & world, QFileDevice::Permissions());
+        QCOMPARE(keysIn(copy), (QStringList{"half", "laptop"}));
+        const QString nowhere = dir.filePath("missing/copy.db");
+        const Outcome missing = hub.backup(nowhere);
+        QVERIFY(!missing.ok());
+        QVERIFY(!missing.error.empty());
+        QVERIFY(!QFile::exists(nowhere) && !QFile::exists(nowhere + ".partial"));
+        // The copy was made in a directory of its own, gone once it is done.
+        QCOMPARE(
+            QDir(dir.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).filter("allot-backup"),
+            QStringList());
+    }
+
+    // A backup never writes over the database it copies, or the files SQLite
+    // keeps beside it, by whatever path it is named.
+    void theHubWontBackUpOverItsOwnDatabase() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        QVERIFY(hub.addKey("laptop", hubKeyHash(newHubKey()), 1));
+        QVERIFY(QFile::link(dir.filePath("hub.db"), dir.filePath("link.db")));
+        QVERIFY(QDir(dir.path()).mkdir("sub"));
+        const QStringList forbidden{dir.filePath("hub.db"),     dir.filePath("hub.db-wal"),
+                                    dir.filePath("hub.db-shm"), dir.filePath("hub.db-journal"),
+                                    dir.filePath("link.db"),    dir.filePath("sub/../hub.db")};
+        for (const QString &file : forbidden) {
+            const Outcome r = hub.backup(file);
+            QVERIFY2(!r.ok(), qPrintable(file));
+            QVERIFY2(r.error.find("is the hub's database") != std::string::npos, r.error.c_str());
+        }
+        // Opened through a symlink, SQLite still keeps its sidecars beside the
+        // target, so those must be refused too.
+        {
+            SqliteStore viaLink(dir.filePath("link.db"));
+            const SqliteHub linkedHub(viaLink);
+            for (const QString &file : forbidden) {
+                const Outcome r = linkedHub.backup(file);
+                QVERIFY2(!r.ok(), qPrintable(file));
+                QVERIFY2(r.error.find("is the hub's database") != std::string::npos, r.error.c_str());
+            }
+        }
+        QVERIFY(!QFile::exists(dir.filePath("hub.db-journal")));
+        QVERIFY(hub.usable());
+        QCOMPARE(hub.keys().size(), std::size_t{1});
+    }
+
+    // A database whose tables are gone doesn't answer, and says so.
+    void aHubStoreWithoutItsTablesIsntUsable() {
+        for (const char *table : {"hub_keys", "machines"}) {
+            const QTemporaryDir dir;
+            SqliteStore db(dir.filePath("hub.db"));
+            const SqliteHub hub(db);
+            QVERIFY(hub.usable());
+            {
+                QSqlDatabase other = QSqlDatabase::addDatabase("QSQLITE", "hub-breaker");
+                other.setDatabaseName(dir.filePath("hub.db"));
+                QVERIFY(other.open());
+                QVERIFY(QSqlQuery(other).exec(QStringLiteral("DROP TABLE %1").arg(table)));
+            }
+            QSqlDatabase::removeDatabase("hub-breaker");
+            QVERIFY2(!hub.usable(), table);
+        }
+    }
+
+    // A database whose file was deleted, or replaced by another, still answers
+    // reads from the file the hub has open; it isn't usable all the same.
+    void aHubStoreWhoseFileIsGoneIsntUsable() {
+        const QTemporaryDir dir;
+        {
+            SqliteStore db(dir.filePath("hub.db"));
+            const SqliteHub hub(db);
+            QVERIFY(hub.usable());
+            QVERIFY(QFile::remove(dir.filePath("hub.db")));
+            QVERIFY(!hub.usable());
+        }
+        SqliteStore db(dir.filePath("other.db"));
+        const SqliteHub hub(db);
+        QVERIFY(hub.usable());
+        {
+            const SqliteStore elsewhere(dir.filePath("new.db"));
+        }
+        QVERIFY(QFile::remove(dir.filePath("other.db")));
+        QVERIFY(QFile::rename(dir.filePath("new.db"), dir.filePath("other.db")));
+        QVERIFY(!hub.usable());
     }
 
     // A push with the plan's readings is let in by one version of the policy
