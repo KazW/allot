@@ -15,16 +15,45 @@
 #include <QSslConfiguration>
 #include <QSslKey>
 #include <QSslServer>
+#include <QSslSocket>
 #include <QTcpServer>
 #include <QUrlQuery>
 #include <algorithm>
+#include <chrono>
 #include <iterator>
+#include <memory>
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <utility>
+#include <vector>
 
 namespace {
 using Status = QHttpServerResponse::StatusCode;
 
 QHttpServerResponse failure(const QString &message, Status status) {
     return {QJsonObject{{"ok", false}, {"error", message}}, status};
+}
+
+// Whether the private key in PEM is the certificate's own. Qt takes a key and
+// a certificate that don't belong together, and every handshake then fails: a
+// certificate renewed before its key is written is that, for a moment.
+bool keyFits(const QSslCertificate &certificate, const QByteArray &keyPem) {
+    using Bio = std::unique_ptr<BIO, decltype(&BIO_free)>;
+    const QByteArray certificatePem = certificate.toPem();
+    const Bio certificateBio(BIO_new_mem_buf(certificatePem.constData(), static_cast<int>(certificatePem.size())),
+                             &BIO_free);
+    const Bio keyBio(BIO_new_mem_buf(keyPem.constData(), static_cast<int>(keyPem.size())), &BIO_free);
+    if (!certificateBio || !keyBio)
+        return false;
+    // No passphrase: a key that needs one isn't asked for one on the terminal.
+    pem_password_cb *const none = [](char * /*buffer*/, int /*size*/, int /*writing*/, void * /*data*/) { return 0; };
+    const std::unique_ptr<X509, decltype(&X509_free)> x509(
+        PEM_read_bio_X509(certificateBio.get(), nullptr, none, nullptr), &X509_free);
+    const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+        PEM_read_bio_PrivateKey(keyBio.get(), nullptr, none, nullptr), &EVP_PKEY_free);
+    return x509 && key && X509_check_private_key(x509.get(), key.get()) == 1;
 }
 
 // The key and certificate in two PEM files; false, with the reason, when not.
@@ -43,9 +72,25 @@ bool loadTls(const HubListen &where, QSslConfiguration *tls, QString *error) {
         *error = QStringLiteral("%1 isn't an EC or RSA private key in PEM").arg(where.keyFile);
         return false;
     }
+    if (!keyFits(chain.first(), pem)) {
+        *error = QStringLiteral("The key %1 isn't the certificate %2's").arg(where.keyFile, where.certFile);
+        return false;
+    }
     *tls = QSslConfiguration::defaultConfiguration();
     tls->setLocalCertificateChain(chain);
     tls->setPrivateKey(key);
+    tls->setPeerVerifyMode(QSslSocket::VerifyNone);
+    if (where.clientCaFile.isEmpty())
+        return true;
+    const QList<QSslCertificate> authorities = QSslCertificate::fromPath(where.clientCaFile, QSsl::Pem);
+    if (authorities.isEmpty()) {
+        *error = QStringLiteral("Can't read the client authorities %1").arg(where.clientCaFile);
+        return false;
+    }
+    // These alone, not the system's.
+    tls->setCaCertificates(authorities);
+    tls->setPeerVerifyMode(QSslSocket::VerifyPeer);
+    tls->setProtocol(QSsl::TlsV1_3OrLater);
     return true;
 }
 }  // namespace
@@ -71,6 +116,7 @@ bool HubServer::listen(const HubListen &where, QString *error) {
             return false;
         auto *ssl = new QSslServer(&m_server);
         ssl->setSslConfiguration(tls);
+        m_tls = ssl;
         tcp = ssl;
     }
     if (!tcp->listen(where.address, where.port) || !m_server.bind(tcp)) {
@@ -79,8 +125,23 @@ bool HubServer::listen(const HubListen &where, QString *error) {
                      .arg(where.port)
                      .arg(tcp->errorString());
         delete tcp;
+        m_tls = nullptr;
         return false;
     }
+    m_where = where;
+    if (m_tls) {
+        QObject::connect(&m_reload, &QTimer::timeout, &m_server, [this] { reloadCertificates(); });
+        m_reload.start(std::chrono::minutes(1));
+    }
+    return true;
+}
+
+bool HubServer::reloadCertificates() {
+    QSslConfiguration tls;
+    QString problem;
+    if (!m_tls || !loadTls(m_where, &tls, &problem))
+        return false;
+    m_tls->setSslConfiguration(tls);
     return true;
 }
 
@@ -89,11 +150,30 @@ quint16 HubServer::port() const {
     return servers.isEmpty() ? 0 : servers.first()->serverPort();
 }
 
-bool HubServer::authorized(const QHttpServerRequest &request) const { return m_auth.principal(request).has_value(); }
+std::optional<QHttpServerResponse> HubServer::refusal(const QHttpServerRequest &request,
+                                                      const std::vector<HubAction> &actions, HubCaller *caller) const {
+    const HubCaller found = m_auth.access(request, actions);
+    if (caller)
+        *caller = found;
+    switch (found.verdict) {
+    case HubCaller::Verdict::Allowed:
+        return std::nullopt;
+    case HubCaller::Verdict::Forbidden:
+        if (found.refused == std::vector<HubAction>{HubAction::PushReadings})
+            return failure(QStringLiteral("The hub's policy doesn't let %1 push plan readings").arg(found.principal),
+                           Status::Forbidden);
+        return failure(QStringLiteral("The hub's policy doesn't let %1 do this").arg(found.principal),
+                       Status::Forbidden);
+    case HubCaller::Verdict::Unknown:
+        break;
+    }
+    return failure(m_auth.needed(), Status::Unauthorized);
+}
 
 QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
-    if (!authorized(request))
-        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    HubCaller caller;
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Push}, &caller))
+        return std::move(*refused);
     const QByteArray body = request.body();
     if (body.size() > MaxBody)
         return failure(QStringLiteral("A push is at most %1 bytes").arg(MaxBody), Status::PayloadTooLarge);
@@ -107,6 +187,19 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
         return failure(problem, Status::BadRequest);
     if (batch.machine.empty())
         return failure("A push names its machine", Status::BadRequest);
+    if (!caller.machine.isEmpty() && toStd(caller.machine) != batch.machine)
+        return failure(QStringLiteral("%1 pushes as the machine %1, not %2").arg(caller.machine, toQt(batch.machine)),
+                       Status::Forbidden);
+    // The plan's readings set every pool's headroom, so a caller may push
+    // usage without being trusted with them: a batch that carries any is
+    // refused whole, and nothing of it is kept. Both are decided again
+    // together, on one reading of the policy: the one above may have been
+    // replaced since.
+    if (!batch.readings.empty()) {
+        if (std::optional<QHttpServerResponse> refused =
+                refusal(request, {HubAction::Push, HubAction::PushReadings}, &caller))
+            return std::move(*refused);
+    }
     bool stored = false;
     const IngestCount count = m_hub.ingest(batch, &stored);
     if (!stored)
@@ -117,8 +210,8 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
 }
 
 QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
-    if (!authorized(request))
-        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
+        return std::move(*refused);
     return {poolsJson(m_hub.pools())};
 }
 
@@ -137,8 +230,8 @@ QString problemText(const FleetReports::Answer &answer, const QString &provider)
 }  // namespace
 
 QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
-    if (!authorized(request))
-        return failure("A valid key is needed: Authorization: Bearer alk_…", Status::Unauthorized);
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
+        return std::move(*refused);
     const QUrlQuery query = request.query();
     const QString provider = query.queryItemValue("provider", QUrl::FullyDecoded);
     const QString account = query.queryItemValue("account", QUrl::FullyDecoded);

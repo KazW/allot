@@ -14,19 +14,37 @@ class SqliteStore;
 // The hub's storage, in the same database (and schema) as a desktop's, on
 // the connection of the SqliteStore it is given. It also keeps the hub's
 // access keys, by the hash of each (never the key itself).
-class SqliteHub : public HubStore {
+//
+// It reads the usage back as the hub's reports need it: every session is
+// one machine's (SqliteStore::Sessions::ByMachine), in the responses, the
+// readings and the accounts each session ran as alike, so what one machine
+// pushes about a session can't change whose another machine's responses were.
+class SqliteHub : public HubStore, public UsageReader {
   public:
     explicit SqliteHub(SqliteStore &store) : m_store(store) {}
 
     [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t at) override;
     [[nodiscard]] std::vector<Reading> latestReadings() const override;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
+
+    [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override;
+    [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string &provider) const override;
+    [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const override;
+    [[nodiscard]] std::int64_t firstMessageAt(const std::string &provider) const override;
+    [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query) const override;
+    [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override;
+    [[nodiscard]] std::vector<SeatChange> seatChanges(const std::string &provider) const override;
     [[nodiscard]] std::map<std::string, std::string> accountAliases() const override;
     [[nodiscard]] std::int64_t freshFor() const override;
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override;
 
     // Sets how long a reading stays fresh, in ms; 0 goes back to the default.
     [[nodiscard]] bool setFreshFor(std::int64_t ms);
+
+    // The policy for callers with a certificate, as it was imported; empty
+    // when none was.
+    [[nodiscard]] QString policy() const;
+    [[nodiscard]] bool setPolicy(const QString &text);
 
     // Renames an account across the fleet; an empty name removes the rename.
     [[nodiscard]] bool setAccountAlias(const std::string &account, const std::string &name);

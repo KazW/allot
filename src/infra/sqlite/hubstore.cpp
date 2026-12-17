@@ -19,8 +19,9 @@ QVariant textOrNull(const std::string &text) { return text.empty() ? QVariant() 
 
 QString aliasesKey() { return QStringLiteral("hub.aliases"); }
 QString freshForKey() { return QStringLiteral("hub.fresh_for_ms"); }
+QString policyKey() { return QStringLiteral("hub.policy"); }
 
-bool writeMessage(QSqlQuery &q, const PushedMessage &pushed) {
+bool writeMessage(QSqlQuery &q, const std::string &machine, const PushedMessage &pushed) {
     const Message &m = pushed.message;
     q.addBindValue(toQt(pushed.provider));
     q.addBindValue(toQt(m.id));
@@ -35,6 +36,7 @@ bool writeMessage(QSqlQuery &q, const PushedMessage &pushed) {
     q.addBindValue(sqlInt(m.tokens.cacheWrite1h));
     q.addBindValue(sqlInt(m.tokens.cacheRead));
     q.addBindValue(textOrNull(pushed.account));
+    q.addBindValue(toQt(machine));
     return q.exec();
 }
 
@@ -52,21 +54,24 @@ bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
 }
 
 // Corrects the responses a machine sent again: the project it now counts them
-// under, and the account that wasn't known the first time. The shares were
-// worked out without either, so they are dropped.
-bool correctResent(SqliteStore &store, const std::vector<PushedMessage> &messages) {
+// under, and the account that wasn't known the first time. Only its own: a
+// response another machine pushed (or one from before the hub knew who pushed
+// what) stays as it is. The shares were worked out without either, so they
+// are dropped.
+bool correctResent(SqliteStore &store, const IngestBatch &batch) {
     QSqlQuery q(store.db());
     static_cast<void>(q.prepare("UPDATE messages SET project = ?, account = COALESCE(account, ?)"
-                                " WHERE provider = ? AND id = ?"
+                                " WHERE provider = ? AND id = ? AND machine = ?"
                                 " AND (project <> ? OR (account IS NULL AND ? IS NOT NULL))"));
     std::set<std::string> corrected;
-    for (const PushedMessage &pushed : messages) {
+    for (const PushedMessage &pushed : batch.messages) {
         const QVariant project = toQt(pushed.message.project);
         const QVariant account = textOrNull(pushed.account);
         q.addBindValue(project);
         q.addBindValue(account);
         q.addBindValue(toQt(pushed.provider));
         q.addBindValue(toQt(pushed.message.id));
+        q.addBindValue(toQt(batch.machine));
         q.addBindValue(project);
         q.addBindValue(account);
         if (!q.exec())
@@ -81,15 +86,16 @@ bool correctResent(SqliteStore &store, const std::vector<PushedMessage> &message
 // Writes every row of a batch; false at the first that fails.
 bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at) {
     const QSqlDatabase &db = store.db();
-    // A response is taken once; sent again, all it can change is its project
-    // and an account that wasn't known the first time.
+    // A response is taken once, from the machine that pushed it first; sent
+    // again by that machine, all it can change is its project and an account
+    // that wasn't known the first time.
     QSqlQuery messages(db);
     static_cast<void>(messages.prepare(
         "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr,"
-        " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
+        " account, machine) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
     if (!std::all_of(batch.messages.begin(), batch.messages.end(),
-                     [&messages](const PushedMessage &m) { return writeMessage(messages, m); })
-        || !correctResent(store, batch.messages))
+                     [&messages, &batch](const PushedMessage &m) { return writeMessage(messages, batch.machine, m); })
+        || !correctResent(store, batch))
         return false;
     QSqlQuery readings(db);
     static_cast<void>(
@@ -147,8 +153,9 @@ std::vector<Reading> SqliteHub::latestReadings() const {
 std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provider) const {
     std::vector<SessionAccount> spans;
     QSqlQuery q(m_store.db());
-    static_cast<void>(q.prepare("SELECT session, account, ts FROM messages WHERE provider = ? AND session IS NOT NULL"
-                                " AND account IS NOT NULL ORDER BY session, ts, id"));
+    static_cast<void>(q.prepare("SELECT " + SqliteStore::sessionSql(SqliteStore::Sessions::ByMachine)
+                                + " AS key, account, ts FROM messages WHERE provider = ? AND session IS NOT NULL"
+                                  " AND account IS NOT NULL ORDER BY key, ts, id"));
     q.addBindValue(toQt(provider));
     if (!q.exec())
         return spans;
@@ -161,6 +168,32 @@ std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provid
             spans.push_back(std::move(next));
     }
     return spans;
+}
+
+std::vector<Message> SqliteHub::messages(const std::string &provider, std::int64_t since) const {
+    return m_store.messages(provider, since, SqliteStore::Sessions::ByMachine);
+}
+
+std::vector<ProjectTotal> SqliteHub::projectTotals(const std::string &provider) const {
+    return m_store.projectTotals(provider);
+}
+
+std::int64_t SqliteHub::lastMessageAt(const std::string &provider, const std::string &session) const {
+    return m_store.lastMessageAt(provider, session, SqliteStore::Sessions::ByMachine);
+}
+
+std::int64_t SqliteHub::firstMessageAt(const std::string &provider) const { return m_store.firstMessageAt(provider); }
+
+std::vector<Reading> SqliteHub::readings(const ReadingQuery &query) const {
+    return m_store.readings(query, SqliteStore::Sessions::ByMachine);
+}
+
+std::optional<Reading> SqliteHub::latestReading(const Reading &series) const {
+    return m_store.latestReading(series, SqliteStore::Sessions::ByMachine);
+}
+
+std::vector<SeatChange> SqliteHub::seatChanges(const std::string &provider) const {
+    return m_store.seatChanges(provider);
 }
 
 std::map<std::string, std::string> SqliteHub::accountAliases() const {
@@ -204,6 +237,10 @@ std::int64_t SqliteHub::freshFor() const {
 bool SqliteHub::setFreshFor(std::int64_t ms) {
     return m_store.setSetting(freshForKey(), QString::number(std::max<std::int64_t>(0, ms)));
 }
+
+QString SqliteHub::policy() const { return m_store.setting(policyKey()).value_or(QString()); }
+
+bool SqliteHub::setPolicy(const QString &text) { return m_store.setSetting(policyKey(), text); }
 
 std::map<std::string, std::int64_t> SqliteHub::machines() const {
     std::map<std::string, std::int64_t> seen;

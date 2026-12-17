@@ -42,6 +42,21 @@ class SqliteStore : public UsageStore,
     [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query) const override;
     [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
+
+    // How sessions are read back: as they were stored (a machine's own), or
+    // each behind the machine that pushed it, so that one machine's session is
+    // never another's even when both name it alike (a hub's: see SqliteHub).
+    enum class Sessions : std::uint8_t { AsStored, ByMachine };
+    [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since,
+                                                Sessions sessions) const;
+    [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session,
+                                             Sessions sessions) const;
+    [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query, Sessions sessions) const;
+    [[nodiscard]] std::optional<Reading> latestReading(const Reading &series, Sessions sessions) const;
+    // The SQL that reads a row's session that way, from the columns session
+    // and machine behind `prefix` ("m." for a table named m). NULL stays NULL.
+    [[nodiscard]] static QString sessionSql(Sessions sessions, const QString &prefix = {});
+
     [[nodiscard]] std::vector<SeatChange> seatChanges(const std::string &provider) const override;
     bool insertReading(const Reading &reading) override;
     bool writeReading(const Reading &reading, bool *failed);
@@ -86,7 +101,7 @@ class SqliteStore : public UsageStore,
 
   private:
     bool migrate();
-    bool upgrade(QSqlQuery &q, int version);
+    bool upgrade(QSqlQuery &q);
     [[nodiscard]] QString meta(const QString &key) const;
     void setMeta(const QString &key, const QString &value);
     // Has every provider's messages under a path pushed (again): see PushCursor. The caller holds the transaction.

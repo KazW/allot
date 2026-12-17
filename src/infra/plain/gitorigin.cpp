@@ -55,6 +55,17 @@ std::string configValue(std::string_view text) {
     value.resize(kept);
     return value;
 }
+
+// Whether a section's header is origin's: git ignores case in the section's
+// name, but not in the remote's, and takes any spaces or tabs between them.
+bool isOriginSection(std::string_view header) {
+    constexpr std::string_view Section = "[remote";
+    if (lower(header.substr(0, Section.size())) != Section)
+        return false;
+    const std::string_view rest = header.substr(Section.size());
+    const std::size_t name = rest.find_first_not_of(" \t");
+    return name != 0 && name != std::string_view::npos && startsWith(rest.substr(name), "\"origin\"]");
+}
 }  // namespace
 
 std::string nameInUrl(std::string_view url) {
@@ -75,7 +86,7 @@ std::string originName(const std::string &checkout) {
     while (std::getline(config, line)) {
         const std::string_view text = trimmed(line);
         if (startsWith(text, "[")) {
-            origin = startsWith(text, "[remote \"origin\"]");
+            origin = isOriginSection(text);
             continue;
         }
         const std::size_t equals = text.find('=');

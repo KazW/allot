@@ -8,11 +8,18 @@
 #include <QSqlQuery>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QMutex>
+#include <QProcess>
+#include <QSemaphore>
+#include <QSslCertificate>
+#include <QSslSocket>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
+#include <QThread>
 #include <unistd.h>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <sstream>
 
@@ -40,7 +47,10 @@
 #include "infra/agy/hook.h"
 #include "infra/sqlite/budgetsettings.h"
 #include "infra/sqlite/hubstore.h"
+#include "infra/http/hubauth.h"
 #include "infra/http/hubjson.h"
+#include "infra/http/hubpolicy.h"
+#include "infra/http/hubserver.h"
 #include "infra/http/hubkeys.h"
 #include "app/fleetreports.h"
 #include "app/hubservice.h"
@@ -2705,11 +2715,13 @@ class AllotTests : public QObject {
             {
                 SqliteStore store(path);
                 QSqlQuery q(store.db());
+                const char *const insert =
+                    "INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
+                    " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')";
                 for (const char *sql :
-                     {"INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
-                      " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')",
-                      "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
-                      "ALTER TABLE messages DROP COLUMN account", "PRAGMA user_version=11"})
+                     {insert, "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
+                      "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                      "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
                 if (isHub)
                     QVERIFY(q.exec("INSERT INTO machines VALUES('laptop', 1)"));
@@ -2724,6 +2736,225 @@ class AllotTests : public QObject {
                 QCOMPARE(spans[1].since, std::int64_t{30});
             }
         }
+    }
+
+    // A machine corrects only the responses it pushed: another that names one
+    // of them can't move it to another project or give it an account.
+    void aMachineCorrectsOnlyItsOwnResponses() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        IngestBatch laptop;
+        laptop.machine = "laptop";
+        laptop.messages = {{"p", Message{"msg_1", 10, "shop", std::string("s1"), {}, {}, {}}, ""}};
+        QVERIFY(hub.ingest(laptop, 100));
+        const std::int64_t shares = db.shareGeneration("p");
+
+        IngestBatch other = laptop;
+        other.machine = "agent-2";
+        other.messages[0].message.project = "blog";
+        other.messages[0].account = "work";
+        QVERIFY(hub.ingest(other, 200));
+        std::vector<Message> rows = db.messages("p", 0);
+        QCOMPARE(rows.size(), std::size_t{1});
+        QCOMPARE(rows[0].project, std::string("shop"));
+        QVERIFY(hub.sessionAccounts("p").empty());
+        QCOMPARE(db.shareGeneration("p"), shares);
+
+        // The machine that pushed it can.
+        other.machine = "laptop";
+        QVERIFY(hub.ingest(other, 300));
+        rows = db.messages("p", 0);
+        QCOMPARE(rows[0].project, std::string("blog"));
+        QCOMPARE(hub.sessionAccounts("p").size(), std::size_t{1});
+        QVERIFY(db.shareGeneration("p") > shares);
+    }
+
+    // A session is one machine's on the hub: another machine that pushes a
+    // response in it, under another account, changes nothing of whose the
+    // first machine's responses were.
+    void anotherMachineCantMoveAMachinesSession() {
+        constexpr std::int64_t now = 1'800'000'000'000;
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        const auto response = [](const char *id, std::int64_t ago, const char *project) {
+            Message m{id, now - ago, project, std::string("s1"), {}, {}, {}};
+            m.tokens.output = 100;
+            return m;
+        };
+        // The laptop's second response didn't know its account: it is the session's, as the laptop saw it.
+        const IngestBatch laptop{
+            "laptop",
+            {{"fake", response("m1", 3 * Hour, "shop"), "personal"}, {"fake", response("m3", Hour, "shop"), ""}},
+            {}};
+        QVERIFY(hub.ingest(laptop, now));
+        const IngestBatch other{"agent-2", {{"fake", response("m2", 2 * Hour, "blog"), "work"}}, {}};
+        QVERIFY(hub.ingest(other, now));
+
+        const FakeProvider declared;
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FakeClock clock(now);
+        const FleetReports fleet({declared.info()}, {hub, hub, cache}, names, clock);
+        const Report personal = fleet.status("fake", "personal").report.value_or(Report());
+        const ProjectUsage *shop = personal.find("shop");
+        QVERIFY(shop != nullptr && personal.find("blog") == nullptr);
+        QCOMPARE(shop->total.output, std::int64_t{200});
+        const Report work = fleet.status("fake", "work").report.value_or(Report());
+        const ProjectUsage *blog = work.find("blog");
+        QVERIFY(blog != nullptr && work.find("shop") == nullptr);
+        QCOMPARE(blog->total.output, std::int64_t{100});
+    }
+
+    // An empty session is still a session, and one machine's: two machines'
+    // responses in empty sessions keep their own accounts apart on the hub.
+    // A response with no session stays in none.
+    void aMachinesEmptySessionIsItsOwn() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        const auto answered = [](const char *id, std::int64_t ts, std::optional<std::string> session,
+                                 const char *account) {
+            return PushedMessage{"p", Message{id, ts, "x", std::move(session), {}, {}, {}}, account};
+        };
+        QVERIFY(hub.ingest({"laptop", {answered("m1", 10, "", "a"), answered("m3", 30, {}, "a")}, {}}, 100));
+        QVERIFY(hub.ingest({"vm-1", {answered("m2", 20, "", "b")}, {}}, 100));
+
+        const std::vector<SessionAccount> spans = hub.sessionAccounts("p");
+        QCOMPARE(spans.size(), std::size_t{2});
+        QVERIFY(spans[0].session != spans[1].session);
+        std::map<std::string, std::string> accountOf;
+        for (const SessionAccount &span : spans)
+            accountOf[span.session] = span.account;
+        const std::vector<Message> read = hub.messages("p", 0);
+        QCOMPARE(read.size(), std::size_t{3});
+        QVERIFY(read[0].session && read[1].session && !read[2].session);
+        const std::string laptop = read[0].session.value_or("");
+        const std::string vm = read[1].session.value_or("");
+        QVERIFY(!laptop.empty() && accountOf[laptop] == "a");
+        QVERIFY(!vm.empty() && accountOf[vm] == "b");
+        QCOMPARE(hub.lastMessageAt("p", laptop), std::int64_t{10});
+        QCOMPARE(hub.lastMessageAt("p", vm), std::int64_t{20});
+        // A machine's own store reads them as they were.
+        const std::vector<Message> stored = db.messages("p", 0);
+        QVERIFY(stored[0].session == std::optional<std::string>("") && stored[1].session == stored[0].session);
+    }
+
+    // A machine's session is told from another's whatever their names hold:
+    // a machine named like another's name and the start of its session
+    // doesn't share that session, in the responses, the accounts or the
+    // readings.
+    void machinesWhoseNamesRunTogetherKeepTheirSessions() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub hub(db);
+        const std::string unit(1, '\x1f');
+        const auto batch = [](const std::string &machine, const std::string &session, std::int64_t ts,
+                              const char *account) {
+            Reading reading = poolReading(account, "week", 10, ts);
+            reading.session = session;
+            return IngestBatch{
+                machine, {{"p", Message{"m" + machine, ts, "x", session, {}, {}, {}}, account}}, {reading}};
+        };
+        QVERIFY(hub.ingest(batch("alice" + unit + "x", "y", 10, "a"), 100));
+        QVERIFY(hub.ingest(batch("alice", "x" + unit + "y", 20, "b"), 100));
+
+        const std::vector<SessionAccount> spans = hub.sessionAccounts("p");
+        QCOMPARE(spans.size(), std::size_t{2});
+        QVERIFY(spans[0].session != spans[1].session);
+        const std::vector<Message> read = hub.messages("p", 0);
+        QCOMPARE(read.size(), std::size_t{2});
+        QVERIFY(read[0].session && read[1].session);
+        const std::string first = read[0].session.value_or("");
+        const std::string second = read[1].session.value_or("");
+        QVERIFY(first != second);
+        QCOMPARE(hub.lastMessageAt("p", first), std::int64_t{10});
+        QCOMPARE(hub.lastMessageAt("p", second), std::int64_t{20});
+        ReadingQuery query;
+        query.provider = "p";
+        query.window = "week";
+        const std::vector<Reading> readings = hub.readings(query);
+        QCOMPARE(readings.size(), std::size_t{2});
+        QVERIFY(readings[0].session == first && readings[1].session == second);
+        const std::optional<Reading> latest = hub.latestReading(readings[0]);
+        QVERIFY(latest && latest->ts == 10);
+    }
+
+    // What a hub took before it knew who pushed what belongs to the one
+    // machine whose readings carry its session; the rest to no machine, so no
+    // push can correct them.
+    void aHubsOlderResponsesGainTheirMachine() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("hub.db");
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            // s1 was read on the laptop alone, s2 on two machines, s3 on none.
+            for (const char *sql :
+                 {"INSERT INTO messages(provider, id, ts, project, session) VALUES('p', 'm1', 10, 'x', 's1'),"
+                  " ('p', 'm2', 20, 'x', 's2'), ('p', 'm3', 30, 'x', 's3')",
+                  "INSERT INTO readings(provider, machine, ts, source, window, percent, session) VALUES"
+                  " ('p', 'laptop', 1, 'line', 'week', 1, 's1'), ('p', 'laptop', 2, 'line', 'week', 1, 's1'),"
+                  " ('p', 'laptop', 3, 'line', 'week', 1, 's2'), ('p', 'vm-1', 3, 'line', 'week', 1, 's2')",
+                  "INSERT INTO machines VALUES('laptop', 1), ('vm-1', 1)", "ALTER TABLE messages DROP COLUMN machine",
+                  "PRAGMA user_version=12"})
+                QVERIFY2(q.exec(sql), sql);
+        }
+        SqliteStore store(path);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        SqliteHub hub(store);
+        IngestBatch resent;
+        resent.machine = "laptop";
+        resent.messages = {{"p", Message{"m1", 10, "y", {}, {}, {}, {}}, ""},
+                           {"p", Message{"m2", 20, "y", {}, {}, {}, {}}, ""},
+                           {"p", Message{"m3", 30, "y", {}, {}, {}, {}}, ""}};
+        QVERIFY(hub.ingest(resent, 100));
+        // In time order: m1, m2, m3.
+        const auto stored = store.messages("p", 0);
+        std::vector<std::string> projects;
+        projects.reserve(stored.size());
+        for (const Message &m : stored)
+            projects.push_back(m.project);
+        QVERIFY((projects == std::vector<std::string>{"y", "x", "x"}));
+    }
+
+    // Two processes that open an older database at once upgrade it once: the
+    // one that read the old version and then waited for the other's lock
+    // finds the upgrade done, and doesn't take its steps again.
+    void anUpgradeAnotherProcessFinishedIsntTakenAgain() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("v12.db");
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("PRAGMA user_version=12"));
+        }
+        // The other process holds the lock, upgraded, until a moment after
+        // this one has read the version: it waits for the lock to commit.
+        QSemaphore locked;
+        bool upgraded = false;
+        auto other = QtConcurrent::run([&path, &locked, &upgraded] {
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "other-process");
+                db.setDatabaseName(path);
+                const bool open = db.open();
+                QSqlQuery q(db);
+                upgraded = open && q.exec("BEGIN IMMEDIATE") && q.exec("ALTER TABLE messages ADD COLUMN machine TEXT")
+                           && q.exec("PRAGMA user_version=13");
+                locked.release();
+                QThread::msleep(500);
+                upgraded = q.exec(upgraded ? "COMMIT" : "ROLLBACK") && upgraded;
+            }
+            QSqlDatabase::removeDatabase("other-process");
+        });
+        locked.acquire();
+        const SqliteStore store(path);
+        other.waitForFinished();
+        QVERIFY(upgraded);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
     }
 
     // The table of readings is rebuilt with the rows' numbers as they were, or
@@ -2746,7 +2977,8 @@ class AllotTests : public QObject {
                   " WHERE ts > 1",
                   "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
                   "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
-                  "ALTER TABLE messages DROP COLUMN account", "PRAGMA user_version=10"})
+                  "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                  "PRAGMA user_version=10"})
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(store.setPushCursor("p", {0, 2}));
         }
@@ -2964,6 +3196,267 @@ class AllotTests : public QObject {
         expectAbort(relay({"p", "agent-1", "", "shop"}), "found.ends.size() == found.messages.size()");
     }
 
+    void readsTheHubsPolicy() {
+        const QByteArray text = "{ // who may do what\n"
+                                " \"groups\": {\"admin\": [\"alice\", \"ops-*\",],},\n"
+                                " \"hive\": [{\"team\": \"*\"}], /* another service's, \"}\" and all */\n"
+                                " \"allot\": [\n"
+                                "  {\"principals\": [\"group:admin\"], \"capabilities\": [\"*\"]},\n"
+                                "  {\"principals\": [\"worker-*\", \"lead\"], \"capabilities\": [\"usage:push\"]},\n"
+                                "  {\"principals\": [\"lead\"], \"capabilities\": [\"readings:push\"]}, // last\n"
+                                " ],\n}\n";
+        QString error;
+        const std::optional<HubPolicy> read = parseHubPolicy(text, &error);
+        QVERIFY2(read.has_value(), qPrintable(error));
+        const HubPolicy policy = read.value_or(HubPolicy());
+        QVERIFY(policy.allows("alice", HubAction::Read));
+        QVERIFY(policy.allows("ops-1", HubAction::Push));
+        QVERIFY(policy.allows("worker-7", HubAction::Push));
+        QVERIFY(policy.allows("lead", HubAction::Push));
+        QVERIFY(!policy.allows("worker-7", HubAction::Read));
+        // Pushing usage is not pushing the plan's readings: those are asked for apart, or with "*".
+        QVERIFY(!policy.allows("worker-7", HubAction::PushReadings));
+        QVERIFY(policy.allows("lead", HubAction::PushReadings));
+        QVERIFY(policy.allows("ops-1", HubAction::PushReadings));
+        QVERIFY(!policy.allows("leader", HubAction::Push));
+        QVERIFY(!policy.allows("worker", HubAction::Push));
+        QVERIFY(!policy.allows("group:admin", HubAction::Read));
+        QVERIFY(!policy.allows("", HubAction::Push));
+        QVERIFY(!HubPolicy().allows("alice", HubAction::Read));
+    }
+
+    // An action that isn't one, asked for or held by a rule, is the program's
+    // own mistake: no policy read from a file can hold one.
+    void aPolicyKnowsOnlyItsActions() {
+        // Parsed at run time, so the analyzer doesn't refuse a cast it can see
+        // is out of range.
+        const auto raw = static_cast<std::uint8_t>(std::strtoul("255", nullptr, 10));
+        const auto unknown = static_cast<HubAction>(raw);
+        expectAbort(runForDeath([&] { static_cast<void>(HubPolicy().allows("alice", unknown)); }), "known(action)");
+        HubPolicy policy;
+        policy.rules = {{{"alice"}, {HubAction::Read, unknown}}};
+        expectAbort(runForDeath([&] { static_cast<void>(policy.allows("alice", HubAction::Read)); }),
+                    "rule.actions.end(), known");
+    }
+
+    void refusesAPolicyWithAMistake() {
+        const QList<std::pair<QByteArray, QString>> wrong{
+            {"", "line 1"},
+            {"[]", "object"},
+            {"{\n\"allot\": [1 2]}", "line 2"},
+            {"{}", "no \"allot\""},
+            {R"({"groups": {"a": "alice"}, "allot": []})", "groups.a"},
+            {R"({"allot": [{"principals": ["a"]}]})", "allot[0]"},
+            {R"({"allot": [{"principals": ["a"], "capabilities": ["usage:write"]}]})", "usage:write"},
+            {R"({"allot": [{"principals": ["group:b"], "capabilities": ["*"]}]})", "no group"},
+            {R"({"allot": [{"principals": ["a"], "capabilities": ["*"], "team": "*"}]})", "team"},
+        };
+        for (const auto &[text, reason] : wrong) {
+            QString error;
+            QVERIFY2(!parseHubPolicy(text, &error), text.constData());
+            QVERIFY2(error.contains(reason), qPrintable(error));
+        }
+        // A comment's marks inside a string are the string's.
+        QCOMPARE(plainJson("{\"a\": \"// \\\" /* ,]\",}"), QByteArray("{\"a\": \"// \\\" /* ,]\" }"));
+    }
+
+    // A comment that never closes and a comma that follows no value are
+    // mistakes, not something to blank out; a comment to the end of the file
+    // and a comma after the last value are not.
+    void aPolicysCommentsAndCommasAreChecked() {
+        for (const QByteArray &right :
+             {QByteArray("{\"allot\": []} // the end"), QByteArray("{\"allot\": []} /* the end */"),
+              QByteArray(R"({"allot": [{"principals": ["a",], "capabilities": ["*",],},],})"),
+              QByteArray(R"({"groups": { }, "allot": [ /* none yet */ ],})")}) {
+            QString error;
+            QVERIFY2(parseHubPolicy(right, &error).has_value(), qPrintable(right + ": " + error));
+        }
+        for (const QByteArray &wrong :
+             {QByteArray("{\"allot\": []} /*"), QByteArray("{\"allot\": [] /* }"), QByteArray(R"({"allot": [,]})"),
+              QByteArray(R"({"allot": [], ,})"), QByteArray(R"({, "allot": []})"),
+              QByteArray(R"({"groups": {,}, "allot": []})"), QByteArray(R"({"allot": [ /* none */ , ]})"),
+              QByteArray(R"({"allot": [{"principals": ["a",,], "capabilities": ["*"]}]})"),
+              QByteArray(R"({"allot":, []})")}) {
+            QString error;
+            QVERIFY2(!parseHubPolicy(wrong, &error), wrong.constData());
+            QVERIFY2(error.contains("line 1"), qPrintable(error));
+        }
+    }
+
+    // A policy is read on every request, so how large it may be is bounded.
+    void aPolicyHasItsBounds() {
+        QString error;
+        const QByteArray empty = R"({"allot": []})";
+        QVERIFY(parseHubPolicy(empty + QByteArray(MaxPolicyBytes - empty.size(), ' '), &error).has_value());
+        QVERIFY(!parseHubPolicy(empty + QByteArray(MaxPolicyBytes - empty.size() + 1, ' '), &error));
+        QVERIFY2(error.contains("larger than"), qPrintable(error));
+
+        const auto list = [](const QByteArray &item, qsizetype count) {
+            QByteArrayList items;
+            items.reserve(count);
+            for (qsizetype i = 0; i < count; ++i)
+                items.append(item);
+            return items.join(',');
+        };
+        const QByteArray rule = R"({"principals": ["a"], "capabilities": ["*"]})";
+        QVERIFY(parseHubPolicy("{\"allot\": [" + list(rule, MaxPolicyEntries) + "]}", &error).has_value());
+        QVERIFY(!parseHubPolicy("{\"allot\": [" + list(rule, MaxPolicyEntries + 1) + "]}", &error));
+        QVERIFY2(error.contains("rules"), qPrintable(error));
+        const QByteArray names = "[" + list("\"a\"", MaxPolicyEntries + 1) + "]";
+        QVERIFY(!parseHubPolicy(R"({"allot": [{"principals": )" + names + R"(, "capabilities": ["*"]}]})", &error));
+        QVERIFY2(error.contains("allot[0]"), qPrintable(error));
+        QVERIFY(!parseHubPolicy(R"({"groups": {"g": )" + names + R"(}, "allot": []})", &error));
+        QVERIFY2(error.contains("groups.g"), qPrintable(error));
+        QByteArrayList groups;
+        groups.reserve(MaxPolicyEntries + 1);
+        for (qsizetype i = 0; i <= MaxPolicyEntries; ++i)
+            groups.append("\"g" + QByteArray::number(i) + "\": []");
+        QVERIFY(!parseHubPolicy(R"({"groups": {)" + groups.join(',') + R"(}, "allot": []})", &error));
+        QVERIFY2(error.contains("groups"), qPrintable(error));
+    }
+
+    void takesTheAgentFromItsCertificate() {
+        const QString suffix = "agents.example";
+        QCOMPARE(CertificateAuthorizer::agentIn({"other.example", "shop-lead.agents.example"}, suffix),
+                 QString("shop-lead"));
+        QCOMPARE(CertificateAuthorizer::agentIn({"shop.agents.example"}, "." + suffix), QString("shop"));
+        const QStringList strangers{"agents.example",      "a.b.agents.example", "*.agents.example",
+                                    "shop-agents.example", ".agents.example",    "shop.agents.example.evil"};
+        for (const QString &name : strangers)
+            QVERIFY2(CertificateAuthorizer::agentIn({name}, suffix).isEmpty(), qPrintable(name));
+    }
+
+    // A certificate renewed before its key doesn't fit the key the hub has:
+    // the hub keeps serving the pair it had until both are new, and won't
+    // start with a pair that doesn't fit.
+    void theHubTakesOnlyACertificateThatFitsItsKey() {
+        const QTemporaryDir dir;
+        const auto make = [&dir](const QString &name) {
+            QProcess openssl;
+            openssl.start("openssl", {"req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                                      "-days", "2", "-subj", "/CN=" + name, "-keyout", dir.filePath(name + ".key"),
+                                      "-out", dir.filePath(name + ".crt")});
+            return openssl.waitForFinished(30000) && openssl.exitStatus() == QProcess::NormalExit
+                   && openssl.exitCode() == 0;
+        };
+        QVERIFY(make("one") && make("two"));
+        const auto install = [&dir](const QString &name, const char *kind) {
+            const QString live = dir.filePath(QString("live.") + kind);
+            return (!QFile::exists(live) || QFile::remove(live)) && QFile::copy(dir.filePath(name + "." + kind), live);
+        };
+        QVERIFY(install("one", "crt") && install("one", "key"));
+
+        struct Nobody : HubAuthorizer {
+            [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
+                                           const std::vector<HubAction> & /*actions*/) const override {
+                return {};
+            }
+            [[nodiscard]] QString needed() const override { return {}; }
+        };
+        const Nobody nobody;
+        FakeHubStore store;
+        const FakeClock clock(1'000);
+        HubService service(store, clock);
+        const FakeUsageStore usage;
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FleetReports reports({}, {store, usage, cache}, names, clock);
+        HubListen where;
+        where.port = 0;
+        where.certFile = dir.filePath("live.crt");
+        where.keyFile = dir.filePath("live.key");
+        HubServer server(service, reports, nobody);
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        const auto served = [&server] {
+            QSslSocket socket;
+            socket.setPeerVerifyMode(QSslSocket::VerifyNone);
+            socket.connectToHostEncrypted("127.0.0.1", server.port());
+            if (!QTest::qWaitFor([&socket] { return socket.isEncrypted(); }, QDeadlineTimer(10000)))
+                return QString("no handshake: %1").arg(socket.errorString());
+            return socket.peerCertificate().subjectInfo(QSslCertificate::CommonName).value(0);
+        };
+        QCOMPARE(served(), QString("one"));
+
+        QVERIFY(install("two", "crt"));
+        QVERIFY(!server.reloadCertificates());
+        QCOMPARE(served(), QString("one"));
+        QVERIFY(install("two", "key"));
+        QVERIFY(server.reloadCertificates());
+        QCOMPARE(served(), QString("two"));
+
+        where.keyFile = dir.filePath("one.key");
+        HubServer mismatched(service, reports, nobody);
+        QVERIFY(!mismatched.listen(where, &error));
+        QVERIFY2(error.contains("isn't the certificate"), qPrintable(error));
+    }
+
+    // A push with the plan's readings is let in by one version of the policy
+    // for both its usage and its readings: one imported while it is looked at
+    // can't make up a permission no version gives.
+    void aPushIsDecidedOnOnePolicy() {
+        // Reads the next of its policies each time it is asked, as the
+        // certificate authorizer reads whatever was imported last.
+        struct Changing : HubAuthorizer {
+            std::vector<HubPolicy> policies;
+            mutable std::size_t reads = 0;
+            [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
+                                           const std::vector<HubAction> &actions) const override {
+                const HubPolicy &policy = policies[std::min(reads++, policies.size() - 1)];
+                HubCaller caller{HubCaller::Verdict::Allowed, "agent-1", "agent-1", {}};
+                for (const HubAction action : actions)
+                    if (!policy.allows("agent-1", action))
+                        caller.refused.push_back(action);
+                if (!caller.refused.empty())
+                    caller.verdict = HubCaller::Verdict::Forbidden;
+                return caller;
+            }
+            [[nodiscard]] QString needed() const override { return {}; }
+        };
+        const HubPolicy usage{{}, {{{"agent-1"}, {HubAction::Push}}}};
+        const HubPolicy readings{{}, {{{"agent-1"}, {HubAction::PushReadings}}}};
+        const HubPolicy both{{}, {{{"agent-1"}, {HubAction::Push, HubAction::PushReadings}}}};
+        const QByteArray body = R"({"machine": "agent-1", "messages": [], "readings": [{"provider": "p", "ts": 1,)"
+                                R"( "source": "line", "window": "week", "percent": 9, "account": "main"}]})";
+        const auto post = [&body](quint16 port) {
+            QTcpSocket socket;
+            socket.connectToHost(QHostAddress::LocalHost, port);
+            socket.write("POST /v1/ingest HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                         "Content-Length: "
+                         + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            QByteArray answer;
+            static_cast<void>(QTest::qWaitFor(
+                [&socket, &answer] {
+                    answer += socket.readAll();
+                    return answer.contains("\r\n");
+                },
+                QDeadlineTimer(10000)));
+            return answer.left(answer.indexOf("\r\n"));
+        };
+        FakeHubStore store;
+        const FakeClock clock(1'000);
+        HubService service(store, clock);
+        const FakeUsageStore fleetUsage;
+        FakeFitCache cache;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FleetReports reports({}, {store, fleetUsage, cache}, names, clock);
+        HubListen where;
+        where.port = 0;
+        for (const auto &[seen, answer] : std::vector<std::pair<std::vector<HubPolicy>, QByteArray>>{
+                 {{usage, readings}, "403"}, {{usage, usage}, "403"}, {{both, both}, "200"}}) {
+            Changing changing;
+            changing.policies = seen;
+            HubServer server(service, reports, changing);
+            QString error;
+            QVERIFY2(server.listen(where, &error), qPrintable(error));
+            const QByteArray status = post(server.port());
+            QVERIFY2(status.contains(" " + answer + " "), status.constData());
+        }
+        QCOMPARE(store.batches.size(), std::size_t{1});
+    }
+
     // What pushes write, the hub reads back as it was.
     void theHubReadsWhatPushesWrite() {
         IngestBatch batch;
@@ -3092,8 +3585,17 @@ class AllotTests : public QObject {
               "[core]\n\turl = no\n[remote \"fork\"]\n\turl = https://h/x/fork.git\n"
               "[remote \"origin\"]\n\tfetch = +refs\n\tURL = https://h/me/shop.git\n[branch \"b\"]\n\turl = no\n");
         QCOMPARE(pushConfig(env).project, std::string("shop"));
+        // Any spaces or tabs between the section and the remote; the remote's case counts.
+        for (const char *header : {"[remote  \"origin\"]", "[REMOTE\t\"origin\"]", "[remote \t \"origin\"]"}) {
+            write(dir.filePath("workspace/.git/config"), QByteArray(header) + "\n\turl = https://h/me/spaced.git\n");
+            QVERIFY2(pushConfig(env).project == "spaced", header);
+        }
+        for (const char *header : {"[remote\"origin\"]", "[remote \"Origin\"]", "[remotes \"origin\"]"}) {
+            write(dir.filePath("workspace/.git/config"), QByteArray(header) + "\n\turl = https://h/me/spaced.git\n");
+            QVERIFY2(pushConfig(env).project == "workspace", header);
+        }
         write(dir.filePath("workspace/.git/config"),
-              "[remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
+              "[Remote \"origin\"] ; where it is from\n\turl = \"https://h/me/shop two.git\"  # moved\n");
         QCOMPARE(pushConfig(env).project, std::string("shop two"));
         // A linked worktree has its repository's origin, by either kind of path.
         write(dir.filePath("workspace/.git/worktrees/fix/commondir"), "../..\n");
@@ -6187,7 +6689,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -6218,6 +6720,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("PRAGMA user_version=3"));
         }
         SqliteStore store(path);
@@ -6243,7 +6746,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -6272,6 +6775,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("PRAGMA user_version=4"));
         }
         SqliteStore store(path);
@@ -6297,7 +6801,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -6326,6 +6830,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("PRAGMA user_version=5"));
         }
         SqliteStore store(path);
@@ -6351,7 +6856,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 12);
+        QCOMPARE(q.value(0).toInt(), 13);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

@@ -43,6 +43,7 @@ HEADERS += \
     $$PWD/../src/app/weekservice.h \
     $$PWD/../src/app/calibration.h \
     $$PWD/../src/domain/budgets.h \
+    $$PWD/../src/domain/hub_policy.h \
     $$PWD/../src/domain/hub_store.h \
     $$PWD/../src/domain/pools.h \
     $$PWD/../src/domain/budget_store.h \
@@ -89,6 +90,7 @@ SOURCES += \
     $$PWD/../src/app/weekservice.cpp \
     $$PWD/../src/app/calibration.cpp \
     $$PWD/../src/domain/budgets.cpp \
+    $$PWD/../src/domain/hub_policy.cpp \
     $$PWD/../src/domain/pools.cpp \
     $$PWD/../src/app/reportservice.cpp \
     $$PWD/../src/app/attribution.cpp \

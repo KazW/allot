@@ -48,7 +48,9 @@ class HubStore {
     // The latest reading of every (provider, account, window) that names its account.
     [[nodiscard]] virtual std::vector<Reading> latestReadings() const = 0;
     // The account each session ran as, from each response where it changed, as
-    // the machines named them; a session's are in time order.
+    // the machines named them; a session's are in time order. A session is one
+    // machine's: two machines that name a session alike have one each, keyed
+    // as the usage the hub's reports read keys them (see FleetReports::Stores).
     [[nodiscard]] virtual std::vector<SessionAccount> sessionAccounts(const std::string &provider) const = 0;
     // Account renames: an account as a machine names it, to its name in the fleet.
     [[nodiscard]] virtual std::map<std::string, std::string> accountAliases() const = 0;

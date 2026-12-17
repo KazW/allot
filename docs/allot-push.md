@@ -24,8 +24,16 @@ certificates are files, named by their paths.
 | `ADJUTANT_GEMINI_DIR` | Antigravity's folder |
 | `ALLOT_ACCOUNT` | The account the agent is signed in to. Without it the hub stores the usage but can't count it towards a plan |
 | `ALLOT_PROJECT` | The project. Default: the name of the `origin` remote, then of the folder, of `ADJUTANT_WORKSPACE` (or the current folder) |
-| `ALLOT_MACHINE` | This machine's name. Default: `ADJUTANT_AGENT_NAME` |
+| `ALLOT_MACHINE` | This machine's name. With a certificate it must be the name the hub reads in it (see below). Default: `ADJUTANT_AGENT_NAME` |
 | `ALLOT_STATE_DIR` | Where it keeps how far it got, readable by its own user alone. Default: `allot` in `ADJUTANT_STATE_DIR` |
+
+With a certificate, the hub takes the machine's name from the certificate's DNS
+name under the suffix it was started with (`--mtls-san-suffix`): the one label
+before the suffix, in lower case. With the suffix `agents.example`, a
+certificate for `shop-lead.agents.example` (or `Shop-Lead.agents.example`) is
+the machine `shop-lead`, so `ALLOT_MACHINE` must be `shop-lead`; the hub
+refuses a push that names another machine. The hub's policy needs to give the
+agent `usage:push`, and nothing more: allot-push sends no plan readings.
 
 At least one of the two agent folders must be set. Both count towards the same
 `ALLOT_ACCOUNT`, so set only the one the agent uses.

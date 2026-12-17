@@ -23,6 +23,8 @@
 class FleetReports {
   public:
     // What the machines pushed, and what reports remember between calls.
+    // `usage` keys each session as `hub` does, one machine's apart from
+    // another's, so no machine's responses change whose another's were.
     struct Stores {
         const HubStore &hub;
         const UsageReader &usage;

@@ -333,6 +333,60 @@ knew is left out). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_…`.
 
+Agents in a cluster can show a client certificate instead of a key, on a
+listener of its own (TLS 1.3):
+
+```sh
+allot hub serve --listen 127.0.0.1:17300 --mtls-listen 0.0.0.0:17301 --mtls-cert FILE --mtls-key FILE \
+  --mtls-client-ca FILE --mtls-san-suffix agents.example
+allot hub policy import policy.hujson   # or: check FILE, show
+```
+
+The key listener (`--listen`) here speaks plain HTTP, so it stays on the
+loopback. To reach it from other machines, give it `--tls-cert` and
+`--tls-key`, or put a proxy that terminates TLS in front of it, and let only
+the machines that push reach its port.
+
+The certificate of the agent `shop-lead` has the DNS name
+`shop-lead.agents.example`, and that agent pushes only as the machine
+`shop-lead`. What it may do is in the policy, kept in the hub's database: a new
+one counts from the next request, and without one no certificate may do
+anything. Renewed certificate files are picked up within a minute.
+
+```jsonc
+{
+  "groups": {"agents": ["shop-*", "docs-lead"]},
+  // Sections of other services in the same file are ignored.
+  "allot": [
+    {"principals": ["group:agents"], "capabilities": ["usage:push"]},
+    {"principals": ["docs-lead"], "capabilities": ["readings:push"]},
+    {"principals": ["dispatcher"], "capabilities": ["usage:read"]},  // or "*" for all three
+  ],
+}
+```
+
+`usage:push` sends responses; `readings:push` sends the plan's readings too,
+which set every pool's headroom and so the pool `recommended` to everyone. A
+push that carries readings from an agent without `readings:push` is refused
+whole (403), and nothing of it is kept. `allot-push` sends no readings, so
+`usage:push` is all it needs. A key may do everything.
+
+A response belongs to the machine that pushed it first, and only that machine
+can correct it (a new project name, an account it didn't know). A session is
+one machine's too: what another machine pushes about a session of the same
+name never changes whose this machine's usage was. Responses a hub took
+before it kept who pushed them are given, when it upgrades, to the one
+machine whose readings name their session; where no machine's do, or more
+than one's, they belong to none, and no push can correct them. Going back to
+an older allot after that upgrade isn't supported.
+
+Machine names are one namespace for keys and certificates alike: a key's
+machine is the one its pushes name, a certificate's is its DNS label, and the
+hub takes the same name as the same machine. Give each agent a name no key
+pushes as. A machine that may push usage may also say which account each
+response was answered as; the hub doesn't limit a machine to some accounts,
+so give `usage:push` only to agents you trust to report every account.
+
 ## Build
 
 Qt 6 and GCC come from Omarchy's packages (the installed binary links the

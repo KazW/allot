@@ -243,6 +243,24 @@ constexpr std::array kMessageAccounts{
     "PRAGMA user_version=12",
 };
 
+// Version 13: on a hub, a response knows the machine that pushed it, and only
+// that machine may correct it, so one agent can't move another's usage. What
+// was pushed before gets the one machine whose readings carry its session;
+// where no machine, or more than one, did, it gets none, and no push may
+// correct it.
+constexpr std::array kMessageMachines{
+    "ALTER TABLE messages ADD COLUMN machine TEXT",
+    "CREATE TEMP TABLE session_machines(provider TEXT NOT NULL, session TEXT NOT NULL, machine TEXT NOT NULL,"
+    " PRIMARY KEY(provider, session))",
+    "INSERT INTO session_machines SELECT provider, session, MIN(machine) FROM readings"
+    " WHERE session IS NOT NULL AND session <> '' AND machine <> '' GROUP BY provider, session"
+    " HAVING COUNT(DISTINCT machine) = 1",
+    "UPDATE messages SET machine = (SELECT s.machine FROM session_machines s WHERE s.provider = messages.provider"
+    " AND s.session = messages.session) WHERE EXISTS (SELECT 1 FROM machines)",
+    "DROP TABLE session_machines",
+    "PRAGMA user_version=13",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -263,25 +281,28 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 12)
+    if (version >= 13)
         return true;
-    return upgrade(q, version);
+    return upgrade(q);
 }
 
-bool SqliteStore::upgrade(QSqlQuery &q, int version) {
-    if (version < 1 && !execAll(q, kSchema, &m_error))
-        return false;
-    if (version < 2 && !execAll(q, kAccounts, &m_error))
-        return false;
+bool SqliteStore::upgrade(QSqlQuery &q) {
     if (!q.exec("BEGIN IMMEDIATE")) {
         m_error = q.lastError().text();
         return false;
     }
-    const bool done =
-        (version >= 3 || execAll(q, kProviders, &m_error)) && (version >= 11 || execAll(q, kDerivedDropped, &m_error))
-        && (version >= 7 || execAll(q, kSeats, &m_error)) && (version >= 8 || execAll(q, kProjectKeys, &m_error))
-        && (version >= 9 || execAll(q, kSettings, &m_error)) && (version >= 10 || execAll(q, kHub, &m_error))
-        && (version >= 11 || execAll(q, kReadingMachines, &m_error)) && execAll(q, kMessageAccounts, &m_error);
+    // Another process that opened the same older database at the same time
+    // may have upgraded it while this one waited for the lock: the version is
+    // read again under the lock, and only the steps still missing are taken.
+    run(q, "PRAGMA user_version");
+    const int version = q.next() ? q.value(0).toInt() : 0;
+    // A step brings a database older than `to` up to it.
+    const auto step = [this, &q, version](int to, const auto &statements) {
+        return version >= to || execAll(q, statements, &m_error);
+    };
+    const bool done = step(1, kSchema) && step(2, kAccounts) && step(3, kProviders) && step(11, kDerivedDropped)
+                      && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
+                      && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -325,12 +346,29 @@ void SqliteStore::setMeta(const QString &key, const QString &value) {
     run(q);
 }
 
+QString SqliteStore::sessionSql(Sessions sessions, const QString &prefix) {
+    if (sessions == Sessions::AsStored)
+        return prefix + "session";
+    // No session is none, on any machine; an empty one is still a session,
+    // and one machine's alone. The machine goes first in hex, which has no
+    // ':', so the first ':' ends it whatever either name holds, and two
+    // machines' sessions are never read as one.
+    return QStringLiteral("CASE WHEN %1session IS NULL THEN NULL"
+                          " ELSE hex(IFNULL(%1machine, '')) || ':' || %1session END")
+        .arg(prefix);
+}
+
 std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since) const {
+    return messages(provider, since, Sessions::AsStored);
+}
+
+std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since, Sessions sessions) const {
     std::vector<Message> rows;
     QSqlQuery q(m_db);
-    prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr,"
-               " m.session FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
-               " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
+    prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr, "
+                   + sessionSql(sessions, "m.")
+                   + " FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+                     " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(since));
     run(q);
@@ -365,8 +403,13 @@ std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider
 }
 
 std::int64_t SqliteStore::lastMessageAt(const std::string &provider, const std::string &session) const {
+    return lastMessageAt(provider, session, Sessions::AsStored);
+}
+
+std::int64_t SqliteStore::lastMessageAt(const std::string &provider, const std::string &session,
+                                        Sessions sessions) const {
     QSqlQuery q(m_db);
-    prepare(q, "SELECT MAX(ts) FROM messages WHERE provider = ? AND session = ?");
+    prepare(q, "SELECT MAX(ts) FROM messages WHERE provider = ? AND " + sessionSql(sessions) + " = ?");
     q.addBindValue(toQt(provider));
     q.addBindValue(toQt(session));
     return q.exec() && q.next() ? q.value(0).toLongLong() : 0;
@@ -380,9 +423,13 @@ std::int64_t SqliteStore::firstMessageAt(const std::string &provider) const {
 }
 
 std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
+    return readings(query, Sessions::AsStored);
+}
+
+std::vector<Reading> SqliteStore::readings(const ReadingQuery &query, Sessions sessions) const {
     std::vector<Reading> readings;
-    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(session, ''), IFNULL(account, '') FROM readings"
-                  " WHERE provider = ? AND window = ? AND ts >= ?";
+    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(" + sessionSql(sessions)
+                  + ", ''), IFNULL(account, '') FROM readings WHERE provider = ? AND window = ? AND ts >= ?";
     if (!query.source.empty())
         sql += " AND source = ?";
     if (query.withAccount)
@@ -411,9 +458,14 @@ std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
 }
 
 std::optional<Reading> SqliteStore::latestReading(const Reading &series) const {
+    return latestReading(series, Sessions::AsStored);
+}
+
+std::optional<Reading> SqliteStore::latestReading(const Reading &series, Sessions sessions) const {
     QSqlQuery q(m_db);
     prepare(q, "SELECT ts, percent, resets_at FROM readings WHERE provider = ? AND window = ? AND source = ?"
-               " AND IFNULL(account, '') = ? AND IFNULL(session, '') = ? ORDER BY ts DESC LIMIT 1");
+               " AND IFNULL(account, '') = ? AND IFNULL("
+                   + sessionSql(sessions) + ", '') = ? ORDER BY ts DESC LIMIT 1");
     q.addBindValue(toQt(series.provider));
     q.addBindValue(toQt(series.window));
     q.addBindValue(toQt(series.source));
