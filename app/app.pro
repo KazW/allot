@@ -10,6 +10,7 @@ HEADERS += \
     ../src/cli/daemon.h \
     ../src/cli/cli.h \
     ../src/cli/hub.h \
+    ../src/cli/fleet.h \
     ../src/ui/backend.h
 
 SOURCES += \
@@ -17,6 +18,7 @@ SOURCES += \
     ../src/cli/daemon.cpp \
     ../src/cli/cli.cpp \
     ../src/cli/hub.cpp \
+    ../src/cli/fleet.cpp \
     ../src/ui/backend.cpp
 
 include(../warnings.pri)

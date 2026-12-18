@@ -307,6 +307,26 @@ int push(bool json) {
         printJson({{"ok", !failed}, {"pushed", reports}});
     return failed ? 1 : 0;
 }
+
+// `allot hub status`: whether this machine is connected to a hub, and which;
+// never its key.
+int hubStatus(bool json) {
+    QString problem;
+    const std::optional<HubConnection> connection = loadHubConnection(&problem);
+    if (!problem.isEmpty())
+        return fail(problem, json);
+    if (json) {
+        QJsonObject o{{"configured", connection.has_value()}};
+        if (connection)
+            o.insert("url", connection->url);
+        printJson(o);
+        return 0;
+    }
+    out() << (connection ? "Connected to " + connection->url
+                         : QStringLiteral("No hub: connect one with allot hub connect URL"))
+          << Qt::endl;
+    return 0;
+}
 }  // namespace
 
 namespace Cli {
@@ -320,6 +340,8 @@ int hub(const QStringList &arguments) {
         return forgetHubConnection() ? 0 : fail("Can't remove the hub connection", json);
     if (args.value(0) == "push")
         return push(json);
+    if (args.value(0) == "status")
+        return hubStatus(json);
     const QString db = takeOption(args, "--db");
     // Opening the hub would make an empty database where none is: a backup of that is no backup.
     if (args.value(0) == "backup" && !QFileInfo::exists(db.isEmpty() ? Paths::hubDatabase() : db))
@@ -342,7 +364,7 @@ int hub(const QStringList &arguments) {
         return freshCommand(runtime, args.mid(1), json);
     if (action == "backup")
         return backupCommand(runtime, args.mid(1), json);
-    return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push"
+    return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push | status"
                 " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] [--no-metrics]"
                 " [--mtls-listen HOST:PORT --mtls-cert FILE --mtls-key FILE --mtls-client-ca FILE"
                 " --mtls-san-suffix DOMAIN] | key add|list|revoke | policy import|check|show"

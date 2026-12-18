@@ -8,6 +8,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -63,21 +64,32 @@ bool forgetHubConnection() {
     return !QFile::exists(path) || QFile::remove(path);
 }
 
-Outcome HttpHubClient::send(const IngestBatch &batch) {
-    QNetworkRequest request(QUrl(m_connection.url + "/v1/ingest"));
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    request.setRawHeader("Authorization", "Bearer " + m_connection.key.toLatin1());
-    request.setTransferTimeout(m_timeoutMs);
-    if (!m_connection.ca.isEmpty()) {
+namespace {
+QNetworkRequest hubRequest(const HubConnection &connection, const QString &pathAndQuery, int timeoutMs) {
+    QNetworkRequest request(QUrl(connection.url + pathAndQuery));
+    request.setRawHeader("Authorization", "Bearer " + connection.key.toLatin1());
+    request.setTransferTimeout(timeoutMs);
+    if (!connection.ca.isEmpty()) {
         QSslConfiguration tls = QSslConfiguration::defaultConfiguration();
-        tls.addCaCertificates(QSslCertificate::fromPath(m_connection.ca, QSsl::Pem));
+        tls.addCaCertificates(QSslCertificate::fromPath(connection.ca, QSsl::Pem));
         request.setSslConfiguration(tls);
     }
-    QNetworkAccessManager network;
-    QNetworkReply *reply = network.post(request, QByteArray::fromStdString(Plain::pushText(batch)));
+    return request;
+}
+
+void waitFor(const QNetworkReply *reply) {
     QEventLoop wait;
     QObject::connect(reply, &QNetworkReply::finished, &wait, &QEventLoop::quit);
     wait.exec();
+}
+}  // namespace
+
+Outcome HttpHubClient::send(const IngestBatch &batch) {
+    QNetworkRequest request = hubRequest(m_connection, "/v1/ingest", m_timeoutMs);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    QNetworkAccessManager network;
+    QNetworkReply *reply = network.post(request, QByteArray::fromStdString(Plain::pushText(batch)));
+    waitFor(reply);
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const std::string answer = reply->readAll().toStdString();
     const QString networkError = reply->errorString();
@@ -87,4 +99,52 @@ Outcome HttpHubClient::send(const IngestBatch &batch) {
         return Outcome::failure(
             toStd(QStringLiteral("Can't reach the hub at %1: %2").arg(m_connection.url, networkError)));
     return Plain::pushOutcome(status, answer);
+}
+
+FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
+    QNetworkAccessManager network;
+    QNetworkReply *reply = network.get(hubRequest(m_connection, pathAndQuery, m_timeoutMs));
+    waitFor(reply);
+    const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QByteArray body = reply->readAll();
+    const QString networkError = reply->errorString();
+    reply->deleteLater();
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (code == 200 && doc.isObject())
+        return {FleetFetch::Kind::Ok, body.toStdString(), {}, {}};
+    if (code == 0)
+        return {FleetFetch::Kind::Unreachable,
+                {},
+                {},
+                toStd(QStringLiteral("Can't reach the hub at %1: %2").arg(m_connection.url, networkError))};
+    const QString said = doc.object().value("error").toString();
+    const QString why = QStringLiteral("The hub answered %1%2").arg(code).arg(said.isEmpty() ? "" : ": " + said);
+    // A 5xx (or a 200 that isn't JSON) is the hub failing, not refusing.
+    const bool refused = code >= 400 && code < 500;
+    return {refused ? FleetFetch::Kind::Refused : FleetFetch::Kind::Unreachable, {}, {}, toStd(why)};
+}
+
+FleetFetch HttpFleetSource::pools() {
+    FleetFetch fetched = get("/v1/pools");
+    if (fetched.kind == FleetFetch::Kind::Ok)
+        fetched.pools = fleetPoolRefs(QByteArray::fromStdString(fetched.payload));
+    return fetched;
+}
+
+FleetFetch HttpFleetSource::status(const std::string &provider, const std::string &account) {
+    const auto encoded = [](const std::string &text) {
+        return QString::fromLatin1(QUrl::toPercentEncoding(toQt(text)));
+    };
+    return get("/v1/status?provider=" + encoded(provider) + "&account=" + encoded(account));
+}
+
+std::vector<FleetPoolRef> fleetPoolRefs(const QByteArray &payload) {
+    std::vector<FleetPoolRef> refs;
+    const QJsonArray pools = QJsonDocument::fromJson(payload).object().value("pools").toArray();
+    for (const auto &pool : pools) {
+        const QJsonObject o = pool.toObject();
+        refs.push_back({toStd(o.value("id").toString()), toStd(o.value("provider").toString()),
+                        toStd(o.value("account").toString())});
+    }
+    return refs;
 }

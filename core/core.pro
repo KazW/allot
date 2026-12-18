@@ -53,6 +53,8 @@ HEADERS += \
     $$PWD/../src/app/readingservice.h \
     $$PWD/../src/app/budgetservice.h \
     $$PWD/../src/app/hubservice.h \
+    $$PWD/../src/app/fleetviewservice.h \
+    $$PWD/../src/domain/fleet.h \
     $$PWD/../src/app/fleetreports.h \
     $$PWD/../src/app/pushservice.h \
     $$PWD/../src/app/relayservice.h \
@@ -97,6 +99,7 @@ SOURCES += \
     $$PWD/../src/app/readingservice.cpp \
     $$PWD/../src/app/budgetservice.cpp \
     $$PWD/../src/app/hubservice.cpp \
+    $$PWD/../src/app/fleetviewservice.cpp \
     $$PWD/../src/app/fleetreports.cpp \
     $$PWD/../src/app/pushservice.cpp \
     $$PWD/../src/app/relayservice.cpp \

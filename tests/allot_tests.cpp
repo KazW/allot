@@ -56,6 +56,7 @@
 #include "infra/http/hubmetrics.h"
 #include "app/fleetreports.h"
 #include "app/hubservice.h"
+#include "app/fleetviewservice.h"
 #include "app/pushservice.h"
 #include "domain/pools.h"
 #include "infra/agy/models.h"
@@ -3149,6 +3150,98 @@ class AllotTests : public QObject {
         QVERIFY(out.find("shop") != nullptr);
         QCOMPARE(out.find("shop")->usage("fake.week").tokens.output, std::int64_t{300});
         QCOMPARE(out.find("shop")->total.output, std::int64_t{300});
+    }
+
+    // The fleet's status: the hub's answer while it can be reached, the last
+    // one (stale, with why) while it can't, nothing when there never was one.
+    void fleetStatusFallsBackOnTheLastAnswer() {
+        const FakeProvider provider;
+        const std::string id = provider.info().id;
+        FakeFleetSource hub;
+        FakeFleetCache cache;
+        FakeClock clock(1000);
+        FleetViewService fleet(hub, cache, clock);
+
+        hub.kind = FleetFetch::Kind::Unreachable;
+        FleetViewService::View view = fleet.status(id, "work");
+        QVERIFY(!view.ok);
+        QVERIFY(!view.stale);
+        QCOMPARE(view.error, std::string("down"));
+
+        hub.kind = FleetFetch::Kind::Ok;
+        hub.statuses[{id, "work"}] = R"({"n":1})";
+        view = fleet.status(id, "work");
+        QVERIFY(view.ok);
+        QVERIFY(!view.stale);
+        QCOMPARE(view.fetchedAt, std::int64_t{1000});
+        QCOMPARE(view.payload, std::string(R"({"n":1})"));
+        const std::optional<FleetCached> first = cache.loadStatus(id, "work");
+        QVERIFY(first.has_value());
+        QCOMPARE(first.value_or(FleetCached()).payload, std::string(R"({"n":1})"));
+
+        clock.set(5000);
+        hub.kind = FleetFetch::Kind::Unreachable;
+        view = fleet.status(id, "work");
+        QVERIFY(view.ok);
+        QVERIFY(view.stale);
+        QCOMPARE(view.fetchedAt, std::int64_t{1000});
+        QCOMPARE(view.payload, std::string(R"({"n":1})"));
+        QCOMPARE(view.error, std::string("down"));
+        QVERIFY(!fleet.status(id, "other").ok);
+
+        // Back again: the new answer replaces the one kept.
+        hub.kind = FleetFetch::Kind::Ok;
+        hub.statuses[{id, "work"}] = R"({"n":2})";
+        view = fleet.status(id, "work");
+        QVERIFY(!view.stale);
+        QCOMPARE(view.fetchedAt, std::int64_t{5000});
+        const std::optional<FleetCached> saved = cache.loadStatus(id, "work");
+        QVERIFY(saved.has_value());
+        const FleetCached kept = saved.value_or(FleetCached());
+        QCOMPARE(kept.fetchedAt, std::int64_t{5000});
+        QCOMPARE(kept.payload, std::string(R"({"n":2})"));
+
+        // A refusal is the hub's answer: nothing stands in for it.
+        hub.kind = FleetFetch::Kind::Refused;
+        hub.error = "forbidden";
+        view = fleet.status(id, "work");
+        QVERIFY(!view.ok);
+        QCOMPARE(view.error, std::string("forbidden"));
+    }
+
+    // The fleet's accounts of a provider come from its pools, and from the
+    // last list read while the hub can't be reached.
+    void fleetAccountsComeFromThePools() {
+        const FakeProvider provider;
+        const std::string id = provider.info().id;
+        FakeFleetSource hub;
+        FakeFleetCache cache;
+        FakeClock clock(2000);
+        FleetViewService fleet(hub, cache, clock);
+
+        hub.kind = FleetFetch::Kind::Unreachable;
+        QVERIFY(!fleet.accounts(id).ok);
+
+        hub.kind = FleetFetch::Kind::Ok;
+        hub.poolRefs = {{id + "-a", id, "a"}, {"other-x", "other", "x"}, {id + "-b", id, "b"}};
+        FleetViewService::Accounts accounts = fleet.accounts(id);
+        QVERIFY(accounts.ok);
+        QVERIFY(!accounts.stale);
+        QCOMPARE(accounts.accounts, (std::vector<std::string>{"a", "b"}));
+        QCOMPARE(accounts.fetchedAt, std::int64_t{2000});
+
+        clock.set(9000);
+        hub.kind = FleetFetch::Kind::Unreachable;
+        accounts = fleet.accounts(id);
+        QVERIFY(accounts.ok);
+        QVERIFY(accounts.stale);
+        QCOMPARE(accounts.fetchedAt, std::int64_t{2000});
+        QCOMPARE(accounts.accounts, (std::vector<std::string>{"a", "b"}));
+        QVERIFY(fleet.accounts("other").accounts == std::vector<std::string>{"x"});
+
+        QCOMPARE(FleetViewService::pick(accounts.accounts, "b"), std::string("b"));
+        QCOMPARE(FleetViewService::pick(accounts.accounts, "zz"), std::string("a"));
+        QCOMPARE(FleetViewService::pick({}, "a"), std::string());
     }
 
     // A machine without a database: what the scan finds goes straight to the
