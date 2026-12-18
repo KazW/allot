@@ -39,20 +39,25 @@ jobs:
       - uses: jdx/mise-action@v3
       - run: mise run ci
 
-  tag:
-    name: Create Version Tag
+  # Works out the version this push would be released as, without tagging, so
+  # the binaries are built and checked before any tag exists.
+  plan:
+    name: Plan the version
     runs-on: ubuntu-latest
     needs: test
+    permissions:
+      contents: read
     outputs:
-      new_tag: ${{ steps.tag_normal.outputs.new_tag || steps.tag_minor.outputs.new_tag || steps.tag_custom.outputs.new_tag }}
-      changelog: ${{ steps.tag_normal.outputs.changelog || steps.tag_minor.outputs.changelog || steps.tag_custom.outputs.changelog }}
-      should_release: ${{ steps.check_tag.outputs.should_release }}
+      should_release: ${{ steps.planned.outputs.should_release }}
+      action: ${{ steps.decide.outputs.action }}
+      custom_tag: ${{ steps.decide.outputs.custom_tag }}
+      planned_tag: ${{ steps.planned.outputs.planned_tag }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # Works out what the action would do, without tagging.
       - name: Plan the version
         id: plan
         uses: mathieudutour/github-tag-action@v7
@@ -80,69 +85,56 @@ jobs:
           fi
           git log "$range" --format=%B | .github/scripts/release-decision.sh "$PREVIOUS_VERSION" "$RELEASE_TYPE" | tee -a "$GITHUB_OUTPUT"
 
-      - name: Bump version and create tag
-        id: tag_normal
-        if: steps.decide.outputs.action == 'normal'
-        uses: mathieudutour/github-tag-action@v7
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          default_bump: false
-          release_branches: ^master$
-          tag_prefix: v
-
-      # A breaking change while 0.x: force the minor bump. The changelog is
-      # still built from the same commits.
-      - name: Bump minor for a breaking change before 1.0
-        id: tag_minor
-        if: steps.decide.outputs.action == 'minor'
-        uses: mathieudutour/github-tag-action@v7
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          force_bump: minor
-          release_branches: ^master$
-          tag_prefix: v
-
-      - name: Tag the Release-As version
-        id: tag_custom
-        if: steps.decide.outputs.action == 'custom'
-        uses: mathieudutour/github-tag-action@v7
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          custom_tag: ${{ steps.decide.outputs.custom_tag }}
-          release_branches: ^master$
-          tag_prefix: v
-
-      - name: Check if new tag was created
-        id: check_tag
+      # The tag the tag job will create: the action's own for a normal bump,
+      # the next minor for a breaking change while 0.x, or the Release-As one.
+      - name: Name the planned tag
+        id: planned
         env:
-          NEW_TAG: ${{ steps.tag_normal.outputs.new_tag || steps.tag_minor.outputs.new_tag || steps.tag_custom.outputs.new_tag }}
+          ACTION: ${{ steps.decide.outputs.action }}
+          CUSTOM_TAG: ${{ steps.decide.outputs.custom_tag }}
+          DRY_RUN_TAG: ${{ steps.plan.outputs.new_tag }}
+          PREVIOUS_VERSION: ${{ steps.plan.outputs.previous_version }}
         run: |
-          if [ -n "$NEW_TAG" ]; then
+          case "$ACTION" in
+            normal) planned="$DRY_RUN_TAG" ;;
+            minor)
+              IFS=. read -r major minor _ <<<"$PREVIOUS_VERSION"
+              planned="v${major}.$((minor + 1)).0"
+              ;;
+            custom) planned="v${CUSTOM_TAG}" ;;
+            *) planned="" ;;
+          esac
+          if [ -n "$planned" ]; then
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "planned_tag=${planned}" >> "$GITHUB_OUTPUT"
 
   # The headless allot and allot-push for cluster VMs and containers, whatever
   # their distribution: built fully static against musl in Alpine, so no
   # glibc or libstdc++ version leaks in. libcurl looks for the authorities at
   # /etc/ssl/certs/ca-certificates.crt (or SSL_CERT_FILE); ALLOT_CA_CERT names
-  # others. adjutant-tools-updater fetches these assets by their names.
+  # others. adjutant-tools-updater fetches these assets by their names. Built
+  # from the pushed commit before it is tagged: a failure here leaves no tag.
   binaries:
     name: Build the release binaries
     runs-on: ubuntu-latest
-    needs: tag
-    if: needs.tag.outputs.should_release == 'true'
+    needs: [test, plan]
+    if: needs.plan.outputs.should_release == 'true'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.tag.outputs.new_tag }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Build static binaries in Alpine
         env:
-          TAG: ${{ needs.tag.outputs.new_tag }}
+          PLANNED_TAG: ${{ needs.plan.outputs.planned_tag }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e ALLOT_VERSION="${TAG#v}" -e ALLOT_STATIC=1 \
+          docker run --rm -v "$PWD:/src" -w /src -e ALLOT_VERSION="${PLANNED_TAG#v}" -e ALLOT_STATIC=1 \
             -e ALLOT_PORTABLE_DIR=/src/portable alpine:latest sh -euc '
               apk add --no-cache bash build-base findutils grep sed linux-headers pkgconf curl-dev curl-static \
                 openssl-libs-static zlib-static
@@ -156,7 +148,7 @@ jobs:
 
       - name: Pack and check the assets
         env:
-          TAG: ${{ needs.tag.outputs.new_tag }}
+          PLANNED_TAG: ${{ needs.plan.outputs.planned_tag }}
         run: |
           mkdir assets
           xz -9 -c portable/allot >assets/allot-linux-amd64.xz
@@ -173,9 +165,9 @@ jobs:
             echo "a binary links a shared library" >&2
             exit 1
           fi
-          test "$(check/allot --version)" = "allot ${TAG#v}"
+          test "$(check/allot --version)" = "allot ${PLANNED_TAG#v}"
           check/allot --help | grep -q ALLOT_HUB_URL
-          test "$(check/allot-push --version)" = "allot-push ${TAG#v}"
+          test "$(check/allot-push --version)" = "allot-push ${PLANNED_TAG#v}"
           # allot-push has no --help: it is set up through its environment and says so.
           if check/allot-push --help 2>check/push-help; then exit 1; fi
           grep -q 'usage: allot-push' check/push-help
@@ -186,6 +178,70 @@ jobs:
           name: release-binaries
           path: assets/
           if-no-files-found: error
+
+  # Tags only once the binaries passed, as the plan said.
+  tag:
+    name: Create Version Tag
+    runs-on: ubuntu-latest
+    needs: [test, plan, binaries]
+    if: needs.plan.outputs.should_release == 'true'
+    outputs:
+      new_tag: ${{ steps.tag_normal.outputs.new_tag || steps.tag_minor.outputs.new_tag || steps.tag_custom.outputs.new_tag }}
+      changelog: ${{ steps.tag_normal.outputs.changelog || steps.tag_minor.outputs.changelog || steps.tag_custom.outputs.changelog }}
+      should_release: ${{ steps.check_tag.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Bump version and create tag
+        id: tag_normal
+        if: needs.plan.outputs.action == 'normal'
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          default_bump: false
+          release_branches: ^master$
+          tag_prefix: v
+
+      # A breaking change while 0.x: force the minor bump. The changelog is
+      # still built from the same commits.
+      - name: Bump minor for a breaking change before 1.0
+        id: tag_minor
+        if: needs.plan.outputs.action == 'minor'
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          force_bump: minor
+          release_branches: ^master$
+          tag_prefix: v
+
+      - name: Tag the Release-As version
+        id: tag_custom
+        if: needs.plan.outputs.action == 'custom'
+        uses: mathieudutour/github-tag-action@v7
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          custom_tag: ${{ needs.plan.outputs.custom_tag }}
+          release_branches: ^master$
+          tag_prefix: v
+
+      # The binaries carry the planned version: the tag must be that one.
+      - name: Check the new tag
+        id: check_tag
+        env:
+          NEW_TAG: ${{ steps.tag_normal.outputs.new_tag || steps.tag_minor.outputs.new_tag || steps.tag_custom.outputs.new_tag }}
+          PLANNED_TAG: ${{ needs.plan.outputs.planned_tag }}
+        run: |
+          if [ -z "$NEW_TAG" ]; then
+            echo "no tag was created, though ${PLANNED_TAG} was planned" >&2
+            exit 1
+          fi
+          if [ "$NEW_TAG" != "$PLANNED_TAG" ]; then
+            echo "the tag ${NEW_TAG} isn't the planned ${PLANNED_TAG}, which the binaries carry" >&2
+            exit 1
+          fi
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
 
   release:
     name: Create GitHub Release

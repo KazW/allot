@@ -811,6 +811,20 @@ class AllotTests : public QObject {
         QCOMPARE(json.root()["none"].text(), std::string());
         // Half of a surrogate pair is no character.
         QCOMPARE(Plain::Json(R"(["\ud83d!"])").root().first().text(), std::string("\xEF\xBF\xBD!"));
+        // A control character in a string must be escaped.
+        for (const std::string &literal :
+             {std::string("[\"a\nb\"]"), std::string("[\"\t\"]"), std::string("[\"\x01\"]"), std::string("[\"\x1f\"]"),
+              std::string("{\"a\nb\":1}"), std::string("[\"\\\n\"]"), std::string("[\"", 2) + '\0' + "\"]"})
+            QVERIFY2(!Plain::Json(literal).root().exists(), literal.c_str());
+        QCOMPARE(Plain::Json(R"(["a\nb\t\u0000\u001f"])").root().first().text(), std::string("a\nb\t\0\x1f", 6));
+        // What is written is always valid JSON and UTF-8.
+        QCOMPARE(Plain::jsonString("é😀 \"\\\n\x01"), std::string("\"é😀 \\\"\\\\\\u000a\\u0001\""));
+        QCOMPARE(Plain::jsonString(std::string("a\xff") + "b"), std::string("\"a\xEF\xBF\xBD"
+                                                                            "b\""));
+        QCOMPARE(Plain::jsonString("\xc3"), std::string("\"\xEF\xBF\xBD\""));
+        QCOMPARE(Plain::jsonString("\xed\xa0\x80"), std::string("\"\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\""));
+        const std::string written = "[" + Plain::jsonString("x\xff\xe2\x82y\n") + "]";
+        QCOMPARE(Plain::Json(written).root().first().text(), std::string("x\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBDy\n"));
         QVERIFY(Plain::Json(std::string(1024, '[') + std::string(1024, ']')).root().exists());
         QVERIFY(!Plain::Json(std::string(1025, '[') + std::string(1025, ']')).root().exists());
         QVERIFY(!Plain::Json(std::string(1000000, '[')).root().exists());
@@ -4883,12 +4897,18 @@ class AllotTests : public QObject {
         const FleetFetch none = fleetFetchOf(0, {}, "Can't reach the hub at x: refused");
         QCOMPARE(none.kind, FleetFetch::Kind::Unreachable);
         QCOMPARE(none.error, std::string("Can't reach the hub at x: refused"));
+        // A pool that names no provider or no account is skipped.
         const std::vector<FleetPoolRef> refs =
-            poolRefsIn(R"({"pools": [{"id": "p-a", "provider": "p", "account": "a"}, {"id": "q-b"}]})");
-        QCOMPARE(refs.size(), std::size_t{2});
+            poolRefsIn(R"({"pools": [{"id": "p-a", "provider": "p", "account": "a"}, {"id": "q-b"},)"
+                       R"({"id": "r", "provider": "p"}, {"id": "s", "account": "a"}]})");
+        QCOMPARE(refs.size(), std::size_t{1});
         QCOMPARE(refs.front().account, std::string("a"));
-        QCOMPARE(refs.back().provider, std::string());
+        QCOMPARE(refs.front().provider, std::string("p"));
+        QVERIFY(poolRefsIn(R"({"pools":[{"id":"bad"}]})").empty());
         QVERIFY(poolRefsIn("not json").empty());
+        // A control character must be escaped in JSON: a hub that doesn't escape it isn't answering JSON.
+        QCOMPARE(fleetFetchOf(200, "{\"pools\": [{\"id\": \"a\nb\"}]}", {}).kind, FleetFetch::Kind::Unreachable);
+        QCOMPARE(fleetFetchOf(200, R"({"pools": [{"id": "a\nb\u0001"}]})", {}).kind, FleetFetch::Kind::Ok);
         QCOMPARE(percentEncoded("a b&c=d/é~._-Z9"), std::string("a%20b%26c%3Dd%2F%C3%A9~._-Z9"));
     }
 
@@ -4973,6 +4993,24 @@ class AllotTests : public QObject {
         QCOMPARE(run("status", "--account", "team"), Headless::Failed);
         QCOMPARE(run("accounts", "--json"), Headless::Failed);
         QCOMPARE(output.str(), std::string(R"({"ok":false,"error":"down"})") + "\n");
+        // A pool that names no provider (from a source that doesn't skip it) is never the provider asked for.
+        hub.fleet.kind = FleetFetch::Kind::Ok;
+        hub.fleet.poolsPayload = R"({"pools":[{"id":"bad"}]})";
+        hub.fleet.poolRefs = {{"bad", "", ""}};
+        QCOMPARE(run("status", "--json"), Headless::Failed);
+        QCOMPARE(output.str(), "{\"ok\":false,\"error\":\"The hub has no account of "
+                                   + std::string(headlessDefaultProvider()) + " yet\"}\n");
+        QCOMPARE(run("accounts", "--json"), Headless::Done);
+        const QJsonObject none = QJsonDocument::fromJson(QByteArray::fromStdString(output.str())).object();
+        QVERIFY(none.value("accounts").toArray().isEmpty());
+        hub.fleet.poolRefs = {{"bad", "fake", ""}};
+        QCOMPARE(run("accounts", "--provider", "fake"), Headless::Done);
+        QCOMPARE(output.str(), std::string("Fleet: fake\n"));
+        // What isn't UTF-8 is never written into the JSON as it is.
+        QCOMPARE(run("\xff", "--json"), Headless::NotSetUp);
+        QVERIFY(output.str().find('\xff') == std::string::npos);
+        QVERIFY(output.str().find("'\xEF\xBF\xBD' needs the desktop allot") != std::string::npos);
+        QVERIFY(QJsonDocument::fromJson(QByteArray::fromStdString(output.str())).isObject());
         config.error = "set ALLOT_HUB_URL to the hub's address";
         QCOMPARE(run("hub", "status"), Headless::NotSetUp);
         QCOMPARE(errors.str(), "allot: " + config.error + "\n");

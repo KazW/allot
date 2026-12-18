@@ -55,7 +55,8 @@ compile() {
     <"$list"
 }
 # objects LIST: what compile made of the list's sources.
-objects() { sed "s#^#$out/obj/#; s#\$#.o#" "$1"; }
+# Literal paths, whatever characters $out has.
+objects() { while IFS= read -r file; do printf '%s/obj/%s.o\n' "$out" "$file"; done <"$1"; }
 
 sources "$root/core/core.pro" >"$out/core.list"
 sources "$root/push/push.pro" "$root/push/sources.pri" >"$out/push.list"

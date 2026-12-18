@@ -96,7 +96,7 @@ std::string joined(const std::vector<std::string> &words) {
 }
 
 // The provider named, else the default when the hub has it (or can't say),
-// else the first the hub has.
+// else the first the hub names.
 std::string providerFor(const Args &args, const Context &context, FleetSource &source) {
     if (!args.provider.empty())
         return args.provider;
@@ -106,9 +106,12 @@ std::string providerFor(const Args &args, const Context &context, FleetSource &s
     const FleetFetch pools = source.pools();
     const bool has = std::any_of(pools.pools.cbegin(), pools.pools.cend(),
                                  [&fallback](const FleetPoolRef &pool) { return pool.provider == fallback; });
-    if (pools.kind != FleetFetch::Kind::Ok || pools.pools.empty() || has)
+    // Never a pool that names no provider: the fleet can't be asked for one.
+    const auto named = std::find_if(pools.pools.cbegin(), pools.pools.cend(),
+                                    [](const FleetPoolRef &pool) { return !pool.provider.empty(); });
+    if (pools.kind != FleetFetch::Kind::Ok || named == pools.pools.cend() || has)
         return fallback;
-    return pools.pools.front().provider;
+    return named->provider;
 }
 
 // The account named, else the fleet's first of the provider; empty, with the

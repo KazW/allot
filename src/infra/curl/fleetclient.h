@@ -37,5 +37,5 @@ class CurlFleetSource : public HubReader {
 // Refused for a 4xx, Unreachable for no answer or any other.
 [[nodiscard]] FleetFetch fleetFetchOf(long status, const std::string &body, const std::string &error);
 
-// The pools a /v1/pools payload lists.
+// The pools a /v1/pools payload lists that name both a provider and an account.
 [[nodiscard]] std::vector<FleetPoolRef> poolRefsIn(std::string_view payload);

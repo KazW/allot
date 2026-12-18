@@ -48,10 +48,18 @@ allot --help
 ```
 
 They print what the desktop allot's `status --fleet`, `accounts --fleet` and
-`hub pools` print, and take `--fleet` too. `--json` prints the hub's own JSON
-(`status` and `accounts` with `fleet`, `stale` and `fetchedAt` added). There
-is no older answer to fall back on: when the hub can't be reached, the command
-fails. Any other command (`daemon`, `hub serve`, `budgets`, setup...) belongs
+`hub pools` print, and take `--fleet` too. What `--json` prints differs by
+command:
+
+| Command | `--json` prints |
+|---|---|
+| `status` | The hub's `/v1/status` JSON for the account, with `"fleet": true`, `"stale"` and `"fetchedAt"` (an ISO 8601 time) added |
+| `hub pools` | The hub's `/v1/pools` JSON, as it is |
+| `accounts` | An object made from the pools the hub lists for the provider: `{"accounts": [{"id", "label", "name", "plan": "", "primary": false, "active"}...], "active": ID, "fleet": true, "stale": false, "fetchedAt": TIME}` |
+| `hub status` | An object of its own: `{"configured": true, "url": URL, "reachable": BOOL}`, with `"error"` when the hub doesn't answer |
+
+There is no older answer to fall back on: when the hub can't be reached, the
+command fails. Any other command (`daemon`, `hub serve`, `budgets`, setup...) belongs
 to the desktop allot and is refused, with `{"ok": false, "error": ...}` under
 `--json`.
 

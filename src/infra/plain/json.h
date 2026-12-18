@@ -77,6 +77,7 @@ class Json {
     std::vector<Node> m_nodes;
 };
 
-// Text as a JSON string, quotes included.
+// Text as a JSON string, quotes included; a byte that isn't valid UTF-8
+// becomes U+FFFD, so what comes out is always valid JSON.
 std::string jsonString(std::string_view text);
 }

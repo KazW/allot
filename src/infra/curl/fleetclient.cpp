@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -33,8 +34,12 @@ FleetFetch fleetFetchOf(long status, const std::string &body, const std::string 
 std::vector<FleetPoolRef> poolRefsIn(std::string_view payload) {
     std::vector<FleetPoolRef> refs;
     const Plain::Json json(payload);
-    for (Plain::JsonValue pool = json.root()["pools"].first(); pool.exists(); pool = pool.next())
-        refs.push_back({pool["id"].text(), pool["provider"].text(), pool["account"].text()});
+    for (Plain::JsonValue pool = json.root()["pools"].first(); pool.exists(); pool = pool.next()) {
+        FleetPoolRef ref{pool["id"].text(), pool["provider"].text(), pool["account"].text()};
+        // A pool that names no provider or account can't be asked for: skipped.
+        if (!ref.provider.empty() && !ref.account.empty())
+            refs.push_back(std::move(ref));
+    }
     return refs;
 }
 
