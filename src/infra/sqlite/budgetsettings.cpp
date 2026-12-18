@@ -23,7 +23,9 @@ Outcome BudgetSettings::load(Budgets &budgets) const {
         return Outcome::failure("The database isn't open, so the budgets can't be read");
     if (const Outcome imported = importFile(); !imported.ok())
         return imported;
-    const std::optional<QString> stored = m_store->setting(budgetsKey());
+    std::optional<QString> stored;
+    if (const Outcome read = m_store->readSetting(budgetsKey(), stored); !read.ok())
+        return read;
     if (!stored) {
         readBudgetsJson(budgets, {});
         return {};
@@ -51,7 +53,7 @@ Outcome BudgetSettings::store(const Budgets &budgets) const {
 }
 
 Outcome BudgetSettings::importFile() const {
-    if (!QFile::exists(m_importPath))
+    if (m_importPath.isEmpty() || !QFile::exists(m_importPath))
         return {};
     Budgets fromFile;
     if (const Outcome read = BudgetFile(m_importPath).load(fromFile); !read.ok())

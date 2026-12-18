@@ -30,3 +30,9 @@
 // What `allot status --json` prints (see reportjson.h), over every machine's
 // usage, and "machines": [{"name", "lastPush"}]. The answer has a report.
 [[nodiscard]] QJsonObject statusJson(const FleetReports::Answer &answer);
+// A dispatcher's answer: {"provider", "account", "project", "priority",
+//  "verdict": "ok"|"near"|"over"|"reserve", "allow", "fresh", "stale",
+//  "resetsAt": ms or null, "reason": "within budget"}. The answer has no problem.
+[[nodiscard]] QJsonObject budgetJson(const FleetReports::BudgetAnswer &answer);
+// Why the decision is what it is, in a few words, for a dispatcher's log.
+[[nodiscard]] QString dispatchReason(const DispatchDecision &decision);

@@ -332,9 +332,34 @@ fresh pool with the most left, or `null` when none is fresh), and `GET
 /v1/status?provider=P&account=A` (the account's report over every machine, in
 the shape of `allot status --json`, with `machines` and when each last pushed;
 the account goes by its name in the fleet, and usage whose account no machine
-knew is left out). A pool is fresh
+knew is left out), and `GET /v1/budget?provider=P&account=A[&project=X][&priority=…][&group=G]`
+(a dispatcher's check, below). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_…`.
+
+The hub holds the fleet's projects, by their keys, to budgets of its own, kept
+in its database and used from the next request:
+
+```sh
+allot hub budget set flow weekly=20 session=off   # a project's shares; WINDOW=off removes one
+allot hub budget default weekly=5                 # every project without its own (default clear)
+allot hub budget reserve weekly=10                # held back for reserve users (reserve clear)
+allot hub budget reserve-user infra on
+allot hub budget show [--json]                    # clear PROJECT removes a project's budget
+```
+
+`GET /v1/budget` says whether work of a `priority` (`low`, `normal` (the
+default), `high`, `critical`) may start for a project (none: work that is no
+project's, held only by the reserve) on that account, by the budget hook's rule
+over every machine's usage: `verdict` is `ok`, `near`, `over` or `reserve`
+(the worst window decides; with `group`, only the windows that count that
+model family). Near holds `low`; over and the reserve hold `low` and
+`normal`; `high` and `critical` start, and a reserve user is never held by
+the reserve. `allow` is the answer, `resetsAt` (ms, or `null`) when the
+windows behind the verdict reset, and `reason` says why in a few words. When
+the account's readings are `stale` (or there are none), everything is allowed:
+the check fails open. It and `/v1/status` answer 503 when the hub can't read
+its budgets.
 
 `GET /metrics`, on the key listener, is in Prometheus' text format. With no
 key it has the totals: requests by route and status

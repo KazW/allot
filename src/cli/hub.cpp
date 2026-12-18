@@ -1,6 +1,9 @@
 #include "cli/hub.h"
 
+#include "app/budgetservice.h"
+#include "budgettext.h"
 #include "hubruntime.h"
+#include "infra/config/budgetjson.h"
 #include "infra/http/hubclient.h"
 #include "runtime.h"
 #include "infra/http/hubauth.h"
@@ -20,7 +23,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTextStream>
+#include <algorithm>
+#include <iterator>
 #include <optional>
+#include <set>
+#include <utility>
 
 namespace {
 QTextStream &out() {
@@ -175,6 +182,112 @@ int backupCommand(HubRuntime &runtime, const QStringList &args, bool json) {
         return fail(toQt(backedUp.error), json);
     json ? printJson({{"ok", true}, {"file", file}}) : void(out() << "Backed up to " << file << Qt::endl);
     return 0;
+}
+
+// "weekly 25%  session 40%": a budget's shares as they are set.
+QString sharesText(const Budget &budget) {
+    QStringList shares;
+    shares.reserve(static_cast<qsizetype>(budget.shares.size()));
+    for (const auto &[window, percent] : budget.shares)
+        shares << toQt(window) + " " + QString::number(percent) + "%";
+    return shares.join("  ");
+}
+
+// The hub's budgets, as `allot hub budget show` prints them.
+int showBudgets(const BudgetStore &store, bool json) {
+    Budgets budgets;
+    if (const Outcome loaded = store.load(budgets); !loaded.ok())
+        return fail(toQt(loaded.error), json);
+    if (json) {
+        printJson(budgetsJson(budgets));
+        return 0;
+    }
+    for (const auto &[project, budget] : budgets.all())
+        out() << toQt(project) << "  " << sharesText(budget) << "\n";
+    if (budgets.all().empty())
+        out() << "No project budgets.\n";
+    if (budgets.defaultBudget().isSet())
+        out() << "default (every project without a budget)  " << sharesText(budgets.defaultBudget()) << "\n";
+    if (budgets.reserve().isSet())
+        out() << "reserve (held back for reserve users)  " << sharesText(budgets.reserve()) << "\n";
+    QStringList users;
+    users.reserve(static_cast<qsizetype>(budgets.reserveUsers().size()));
+    for (const std::string &user : budgets.reserveUsers())
+        users << toQt(user);
+    if (!users.isEmpty())
+        out() << "reserve users  " << users.join(", ") << "\n";
+    out() << Qt::flush;
+    return 0;
+}
+
+// `WINDOW=PERCENT ...` (or WINDOW=off to remove the window's share): the
+// windows are any provider's; an empty problem when they all are.
+QString parseShares(const QStringList &given, bool (*valid)(double), ShareChanges *changes) {
+    std::set<std::string> windows;
+    for (const ProviderInfo &provider : Runtime::declarations())
+        std::transform(provider.windows.cbegin(), provider.windows.cend(), std::inserter(windows, windows.end()),
+                       [](const WindowSpec &w) { return w.id; });
+    for (const QString &each : given) {
+        const qsizetype equals = each.indexOf('=');
+        const std::string window = toStd(each.left(equals));
+        const QString value = each.mid(equals + 1);
+        if (equals < 0 || windows.count(window) == 0)
+            return "Not WINDOW=PERCENT with a window a provider has: " + each;
+        if (value == "off" || value == "clear") {
+            changes->insert_or_assign(window, -1);
+            continue;
+        }
+        bool number = false;
+        const double percent = value.toDouble(&number);
+        if (!number || !valid(percent))
+            return "Not a percent this takes: " + each;
+        changes->insert_or_assign(window, percent);
+    }
+    return given.isEmpty() ? QStringLiteral("Give at least one WINDOW=PERCENT") : QString();
+}
+
+// The change one of `allot hub budget set|clear|default|reserve|reserve-user` asks for.
+std::optional<BudgetEdit> budgetChange(BudgetService &service, const QStringList &args, QString *problem) {
+    const QString action = args.value(0);
+    const QString first = args.value(1);
+    const std::string project = toStd(first);
+    ShareChanges changes;
+    if (action == "set" && !first.isEmpty()) {
+        *problem = parseShares(args.mid(2), Budget::validShare, &changes);
+        return problem->isEmpty() ? std::optional<BudgetEdit>(service.changeShares(project, changes)) : std::nullopt;
+    }
+    if (action == "clear" && !first.isEmpty() && args.size() == 2)
+        return service.clearBudget(project);
+    if ((action == "default" || action == "reserve") && first == "clear" && args.size() == 2)
+        return action == "default" ? service.clearDefault() : service.clearReserve();
+    if (action == "default" || action == "reserve") {
+        *problem = parseShares(args.mid(1), action == "default" ? Budget::validShare : Budget::validReserve, &changes);
+        if (!problem->isEmpty())
+            return std::nullopt;
+        return action == "default" ? service.changeDefault(changes) : service.changeReserve(changes);
+    }
+    const QString mark = args.value(2);
+    if (action == "reserve-user" && !first.isEmpty() && (mark == "on" || mark == "off") && args.size() == 3)
+        return service.setReserveUser(project, mark == "on");
+    *problem = QStringLiteral("Usage: allot hub budget show | set PROJECT WINDOW=PERCENT|off ... | clear PROJECT"
+                              " | default WINDOW=PERCENT|off ... | default clear | reserve WINDOW=PERCENT|off ..."
+                              " | reserve clear | reserve-user PROJECT on|off");
+    return std::nullopt;
+}
+
+// `allot hub budget ...`: the budgets the hub holds the fleet's projects to,
+// by their keys. A running hub uses a change from the next request.
+int budgetCommand(HubRuntime &runtime, const QStringList &args, bool json) {
+    BudgetService service(runtime.budgets());
+    if (args.isEmpty() || (args.value(0) == "show" && args.size() == 1))
+        return showBudgets(runtime.budgets(), json);
+    QString problem;
+    const std::optional<BudgetEdit> edit = budgetChange(service, args, &problem);
+    if (!edit)
+        return fail(problem, json);
+    if (!edit->ok())
+        return fail(budgetErrorText(edit->error), json);
+    return showBudgets(runtime.budgets(), json);
 }
 
 int keyCommand(HubRuntime &runtime, const QStringList &args, bool json) {
@@ -364,11 +477,14 @@ int hub(const QStringList &arguments) {
         return freshCommand(runtime, args.mid(1), json);
     if (action == "backup")
         return backupCommand(runtime, args.mid(1), json);
+    if (action == "budget")
+        return budgetCommand(runtime, args.mid(1), json);
     return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push | status"
                 " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] [--no-metrics]"
                 " [--mtls-listen HOST:PORT --mtls-cert FILE --mtls-key FILE --mtls-client-ca FILE"
                 " --mtls-san-suffix DOMAIN] | key add|list|revoke | policy import|check|show"
-                " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json] | backup FILE   (each takes --db PATH)",
+                " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json] | backup FILE"
+                " | budget show|set|clear|default|reserve|reserve-user   (each takes --db PATH)",
                 json);
 }
 }  // namespace Cli

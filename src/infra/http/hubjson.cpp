@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QStringList>
 #include <algorithm>
 #include <iterator>
 #include <optional>
@@ -112,4 +113,49 @@ QJsonObject statusJson(const FleetReports::Answer &answer) {
                         {"lastPush", QDateTime::fromMSecsSinceEpoch(lastPush).toUTC().toString(Qt::ISODate)}});
     o.insert("machines", machines);
     return o;
+}
+
+QString dispatchReason(const DispatchDecision &decision) {
+    QStringList windows;
+    windows.reserve(static_cast<qsizetype>(decision.windows.size()));
+    std::transform(decision.windows.cbegin(), decision.windows.cend(), std::back_inserter(windows),
+                   [](const std::string &window) { return toQt(window); });
+    const QString in = windows.join(", ");
+    QString reason;
+    switch (decision.verdict) {
+    case BudgetVerdict::Ok:
+        reason = QStringLiteral("within budget");
+        break;
+    case BudgetVerdict::Near:
+        reason = QStringLiteral("near budget or the plan's reserve in %1").arg(in);
+        break;
+    case BudgetVerdict::Over:
+        reason = QStringLiteral("over budget in %1").arg(in);
+        break;
+    case BudgetVerdict::Reserve:
+        reason = QStringLiteral("the plan's reserve is reached in %1").arg(in);
+        break;
+    }
+    const QString priority = toQt(std::string(priorityName(decision.priority)));
+    if (!decision.fresh)
+        return reason + QStringLiteral("; readings are stale, so %1 priority may start (fail-open)").arg(priority);
+    return reason
+           + (decision.allow ? QStringLiteral("; %1 priority may start") : QStringLiteral("; %1 priority waits"))
+                 .arg(priority);
+}
+
+QJsonObject budgetJson(const FleetReports::BudgetAnswer &answer) {
+    const FleetReports::BudgetQuestion &question = answer.question;
+    const DispatchDecision &decision = answer.decision;
+    const bool known = decision.verdict != BudgetVerdict::Ok && decision.resetsAt > 0;
+    return {{"provider", toQt(question.provider)},
+            {"account", toQt(question.account)},
+            {"project", toQt(question.project)},
+            {"priority", toQt(std::string(priorityName(decision.priority)))},
+            {"verdict", toQt(std::string(verdictName(decision.verdict)))},
+            {"allow", decision.allow},
+            {"fresh", decision.fresh},
+            {"stale", !decision.fresh},
+            {"resetsAt", known ? QJsonValue(static_cast<qint64>(decision.resetsAt)) : QJsonValue(QJsonValue::Null)},
+            {"reason", dispatchReason(decision)}};
 }

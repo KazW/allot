@@ -110,3 +110,21 @@ expect "allot-push gets through" "$(agent_push)" "claude: 1 sent"
 sed 's/"usage:push"/"usage:push", "readings:push"/' "$sandbox/policy.hujson" >"$sandbox/readings.hujson"
 hub policy import "$sandbox/readings.hujson" >/dev/null
 expect "the plan's readings, when the policy allows them" "$(as agent-1 --data "$readings" "$url/v1/ingest")" 200
+
+# --- the dispatch check, for a certificate the policy lets read ---
+expect "the check needs leave to read" "$(as agent-1 "$url/v1/budget?provider=claude&account=work&project=shop")" 403
+cat >"$sandbox/reader.hujson" <<'POLICY'
+{
+  "groups": {"agents": ["agent-*"]},
+  "allot": [
+    {"principals": ["group:agents"], "capabilities": ["usage:push", "readings:push"]},
+    {"principals": ["reader"], "capabilities": ["usage:read"]},
+  ],
+}
+POLICY
+hub policy import "$sandbox/reader.hujson" >/dev/null
+hub budget reserve weekly=50 >/dev/null
+expect "the check" "$(as reader "$url/v1/budget?provider=claude&account=work&project=shop&priority=low")" 200
+# The only reading is ancient: stale, so the check fails open.
+expect "stale readings let work start" "$(jq -c '[.project, .priority, .allow, .fresh, .stale]' "$sandbox/body")" '["shop","low",true,false,true]'
+expect "a priority it knows" "$(as reader "$url/v1/budget?provider=claude&account=work&priority=urgent")" 400

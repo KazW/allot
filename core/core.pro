@@ -46,6 +46,7 @@ HEADERS += \
     $$PWD/../src/domain/hub_policy.h \
     $$PWD/../src/domain/hub_store.h \
     $$PWD/../src/domain/pools.h \
+    $$PWD/../src/domain/dispatch.h \
     $$PWD/../src/domain/budget_store.h \
     $$PWD/../src/domain/outcome.h \
     $$PWD/../src/app/reportservice.h \
@@ -94,6 +95,7 @@ SOURCES += \
     $$PWD/../src/domain/budgets.cpp \
     $$PWD/../src/domain/hub_policy.cpp \
     $$PWD/../src/domain/pools.cpp \
+    $$PWD/../src/domain/dispatch.cpp \
     $$PWD/../src/app/reportservice.cpp \
     $$PWD/../src/app/attribution.cpp \
     $$PWD/../src/app/readingservice.cpp \
