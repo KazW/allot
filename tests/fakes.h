@@ -33,6 +33,7 @@
 #include <map>
 #include <set>
 #include "domain/fleet.h"
+#include "infra/curl/fleetclient.h"
 #include "domain/hub_store.h"
 #include "domain/push_outbox.h"
 #include <stdexcept>
@@ -704,6 +705,23 @@ class FakeFleetSource : public FleetSource {
         if (found == statuses.end())
             return {FleetFetch::Kind::Refused, {}, {}, "no such account"};
         return {kind, found->second, {}, {}};
+    }
+};
+
+// A hub for the headless allot: the fleet as FakeFleetSource answers it,
+// and whether it is well.
+class FakeHubReader : public HubReader {
+  public:
+    FakeFleetSource fleet;
+    FleetFetch::Kind healthKind = FleetFetch::Kind::Ok;
+    FleetFetch health() override {
+        if (healthKind != FleetFetch::Kind::Ok)
+            return {healthKind, {}, {}, "down"};
+        return {healthKind, "{\"ok\":true}", {}, {}};
+    }
+    FleetFetch pools() override { return fleet.pools(); }
+    FleetFetch status(const std::string &provider, const std::string &account) override {
+        return fleet.status(provider, account);
     }
 };
 

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#MISE description="Build the release binaries (the headless allot and allot-push) without qmake into build/portable; ALLOT_STATIC=1 links them fully static"
+set -euo pipefail
+
+# Plain bash on purpose: the release workflow runs this script in an Alpine
+# container that has neither mise nor Qt. It compiles what the qmake projects
+# list (core/core.pro, push/, headless/) with the flags hardening.pri and
+# warnings.pri set, read from those files, so the two builds can't drift.
+#   ALLOT_VERSION        the version to print (else git describe, as the build task)
+#   ALLOT_STATIC=1       link everything in, libcurl and its TLS too (musl);
+#                        otherwise libcurl stays shared and only the C++
+#                        runtime is linked in
+#   ALLOT_PORTABLE_DIR   where to build (build/portable)
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+out="${ALLOT_PORTABLE_DIR:-$root/build/portable}"
+cxx="${CXX:-g++}"
+static="${ALLOT_STATIC:-0}"
+jobs="${ALLOT_JOBS:-4}"
+mkdir -p "$out/obj"
+
+version="${ALLOT_VERSION:-}"
+if [[ -z $version ]]; then
+  version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
+fi
+version="${version#v}"
+printf '#define ALLOT_VERSION "%s"\n' "$version" >"$out/version.h"
+
+# sources FILE...: the .cpp files the project files list, as paths from the root.
+sources() {
+  # shellcheck disable=SC2016 # qmake's $$PWD, not the shell's
+  grep -ho '\$\$PWD/\.\./src/[A-Za-z0-9_./-]*\.cpp' "$@" | sed 's#^\$\$PWD/\.\./##' | sort -u
+}
+# flags FILE...: the unconditional DEFINES and QMAKE_CXXFLAGS of qmake files,
+# with their continuation lines joined.
+flags() {
+  sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$@" | awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*!?equals\(/ { next }
+    $1 == "DEFINES" && $2 == "+=" { for (i = 3; i <= NF; i++) printf "-D%s\n", $i }
+    $1 == "QMAKE_CXXFLAGS" && $2 == "+=" { for (i = 3; i <= NF; i++) print $i }'
+}
+
+mapfile -t common < <(flags "$root/hardening.pri" "$root/warnings.pri")
+common=(-std=c++17 -O2 -I"$root/src" -I"$out" "${common[@]}")
+[[ ${ALLOT_WERROR:-0} == 1 ]] && common+=(-Werror)
+mapfile -t core_only < <(flags "$root/core/core.pro")
+
+# compile LIST EXTRA-FLAGS...: each source the list names to obj/<source>.o, a
+# few at a time.
+compile() {
+  local list="$1"
+  shift
+  while IFS= read -r file; do mkdir -p "$(dirname "$out/obj/$file")"; done <"$list"
+  # shellcheck disable=SC2016 # $1 and $2 are for the inner bash
+  xargs -P "$jobs" -I{} bash -c '"$0" "${@:3}" -c "$1/{}" -o "$2/obj/{}.o"' "$cxx" "$root" "$out" "${common[@]}" "$@" \
+    <"$list"
+}
+# objects LIST: what compile made of the list's sources.
+# Literal paths, whatever characters $out has.
+objects() { while IFS= read -r file; do printf '%s/obj/%s.o\n' "$out" "$file"; done <"$1"; }
+
+sources "$root/core/core.pro" >"$out/core.list"
+sources "$root/push/push.pro" "$root/push/sources.pri" >"$out/push.list"
+sources "$root/headless/headless.pro" "$root/headless/sources.pri" >"$out/headless.list"
+# What the programs share is compiled once.
+sort -u "$out/push.list" "$out/headless.list" >"$out/edges.list"
+
+compile "$out/core.list" "${core_only[@]}"
+compile "$out/edges.list"
+rm -f "$out/liballot-core.a"
+mapfile -t core_objects < <(objects "$out/core.list")
+ar rcs "$out/liballot-core.a" "${core_objects[@]}"
+
+if [[ $static == 1 ]]; then
+  read -ra curl_libs < <(pkg-config --static --libs libcurl)
+  link=(-static "${curl_libs[@]}")
+else
+  link=(-lcurl -static-libstdc++ -static-libgcc)
+fi
+# link NAME LIST: the program from its sources' objects and the core.
+link() {
+  local name="$1" list="$2" objects=()
+  mapfile -t objects < <(objects "$list")
+  "$cxx" -o "$out/$name" "${objects[@]}" "$out/liballot-core.a" "${link[@]}"
+}
+link allot "$out/headless.list"
+link allot-push "$out/push.list"
+
+# Smoke test: both start and know their version.
+[[ $("$out/allot" --version) == "allot $version" ]] || { echo "build-portable: allot --version is wrong" >&2; exit 1; }
+"$out/allot" --help | grep -q ALLOT_HUB_URL || { echo "build-portable: allot --help is wrong" >&2; exit 1; }
+[[ $("$out/allot-push" --version) == "allot-push $version" ]] || { echo "build-portable: allot-push --version is wrong" >&2; exit 1; }
+for program in allot allot-push; do
+  if [[ $static == 1 ]] && readelf -d "$out/$program" | grep -q '(NEEDED)'; then
+    echo "build-portable: $program isn't statically linked:" >&2
+    readelf -d "$out/$program" | grep '(NEEDED)' >&2
+    exit 1
+  fi
+done
+echo "Built $out/allot and $out/allot-push ($version$([[ $static == 1 ]] && echo ', static'))"

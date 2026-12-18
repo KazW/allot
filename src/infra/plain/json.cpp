@@ -20,6 +20,8 @@ constexpr std::uint32_t Replacement = 0xFFFD;
 
 bool isDigit(char c) { return c >= '0' && c <= '9'; }
 
+bool isControl(char c) { return static_cast<unsigned char>(c) < 0x20; }
+
 // The length of the UTF-8 sequence at the start of text; 0 when it is not valid.
 std::size_t sequenceLength(std::string_view text) {
     const auto byte = [&text](std::size_t i) { return static_cast<unsigned char>(text[i]); };
@@ -288,7 +290,8 @@ class JsonParser {
                     return false;
                 continue;
             }
-            const std::size_t length = sequenceLength(m_text.substr(m_at, 4));
+            // A control character must be escaped.
+            const std::size_t length = isControl(m_text[m_at]) ? 0 : sequenceLength(m_text.substr(m_at, 4));
             if (length == 0)
                 return false;
             m_at += length;
@@ -306,7 +309,7 @@ class JsonParser {
             m_at += 4;
             return true;
         }
-        if (m_at >= m_text.size())
+        if (m_at >= m_text.size() || isControl(m_text[m_at]))
             return false;
         const std::size_t length = sequenceLength(m_text.substr(m_at, 4));
         m_at += length;
@@ -374,16 +377,26 @@ JsonValue JsonValue::next() const {
 std::string jsonString(std::string_view text) {
     static constexpr std::string_view Hex = "0123456789abcdef";
     std::string out = "\"";
-    for (const char c : text) {
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const char c = text[at];
         const auto byte = static_cast<unsigned char>(c);
+        // Valid UTF-8 is kept as it is; a byte that isn't becomes U+FFFD.
+        const std::size_t length = byte < 0x80 ? 1 : sequenceLength(text.substr(at, 4));
+        if (length == 0) {
+            appendUtf8(out, Replacement);
+            ++at;
+            continue;
+        }
         if (c == '"' || c == '\\') {
             out += {'\\', c};
         } else if (byte < 0x20) {
             out += "\\u00";
             out += {Hex[byte >> 4U], Hex[byte & 0xFU]};
         } else {
-            out += c;
+            out.append(text.substr(at, length));
         }
+        at += length;
     }
     return out + '"';
 }

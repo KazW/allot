@@ -52,7 +52,7 @@ FleetViewService::Accounts FleetViewService::accounts(const std::string &provide
     answer.ok = true;
     answer.fetchedAt = read->fetchedAt;
     for (const FleetPoolRef &pool : read->pools)
-        if (pool.provider == provider
+        if (pool.provider == provider && !pool.account.empty()
             && std::find(answer.accounts.cbegin(), answer.accounts.cend(), pool.account) == answer.accounts.cend())
             answer.accounts.push_back(pool.account);
     return answer;
