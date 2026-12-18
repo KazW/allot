@@ -45,7 +45,7 @@ QByteArray poolsText(const HubService::PoolsAnswer &answer, bool withPools) {
 }  // namespace
 
 QString HubMetrics::route(const QString &path) {
-    static const QStringList routes{"/v1/health", "/v1/ingest", "/v1/pools", "/v1/status", "/metrics"};
+    static const QStringList routes{"/v1/health", "/v1/ingest", "/v1/pools", "/v1/status", "/v1/budget", "/metrics"};
     return routes.contains(path) ? path : QStringLiteral("other");
 }
 

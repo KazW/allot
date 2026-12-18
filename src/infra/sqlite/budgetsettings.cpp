@@ -51,7 +51,7 @@ Outcome BudgetSettings::store(const Budgets &budgets) const {
 }
 
 Outcome BudgetSettings::importFile() const {
-    if (!QFile::exists(m_importPath))
+    if (m_importPath.isEmpty() || !QFile::exists(m_importPath))
         return {};
     Budgets fromFile;
     if (const Outcome read = BudgetFile(m_importPath).load(fromFile); !read.ok())

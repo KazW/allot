@@ -105,6 +105,8 @@ void HubServer::route() {
                    [this](const QHttpServerRequest &request) { return pools(request); });
     m_server.route("/v1/status", QHttpServerRequest::Method::Get,
                    [this](const QHttpServerRequest &request) { return status(request); });
+    m_server.route("/v1/budget", QHttpServerRequest::Method::Get,
+                   [this](const QHttpServerRequest &request) { return budget(request); });
     m_server.setMissingHandler(&m_server, [this](const QHttpServerRequest &request, QHttpServerResponder &responder) {
         if (m_metrics)
             m_metrics->answered(request.url().path(), static_cast<int>(Status::NotFound));
@@ -256,6 +258,13 @@ QString problemText(const FleetReports::Answer &answer, const QString &provider)
                ? QString("No such provider; there are: %1").arg(there)
                : QString("No such account of %1; there are: %2").arg(provider, there);
 }
+
+// The answer when there is no report or decision.
+QHttpServerResponse problemResponse(const FleetReports::Answer &answer, const QString &provider) {
+    if (answer.problem == FleetReports::Problem::NoBudgets)
+        return failure(QStringLiteral("The hub can't read its budgets"), Status::ServiceUnavailable);
+    return failure(problemText(answer, provider), Status::NotFound);
+}
 }  // namespace
 
 QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
@@ -268,6 +277,34 @@ QHttpServerResponse HubServer::status(const QHttpServerRequest &request) const {
         return failure("Name the plan: /v1/status?provider=P&account=A (see /v1/pools)", Status::BadRequest);
     const FleetReports::Answer answer = m_reports.status(toStd(provider), toStd(account));
     if (!answer.report)
-        return failure(problemText(answer, provider), Status::NotFound);
+        return problemResponse(answer, provider);
     return {statusJson(answer)};
+}
+
+QHttpServerResponse HubServer::budget(const QHttpServerRequest &request) const {
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
+        return std::move(*refused);
+    const QUrlQuery query = request.query();
+    const auto item = [&query](const char *name) { return query.queryItemValue(name, QUrl::FullyDecoded); };
+    FleetReports::BudgetQuestion question;
+    question.provider = toStd(item("provider"));
+    question.account = toStd(item("account"));
+    question.project = toStd(item("project"));
+    question.group = toStd(item("group"));
+    if (question.provider.empty() || question.account.empty())
+        return failure("Name the plan: /v1/budget?provider=P&account=A[&project=X][&priority=normal]",
+                       Status::BadRequest);
+    const QString priority = query.hasQueryItem("priority") ? item("priority") : QStringLiteral("normal");
+    const std::optional<Priority> wanted = priorityNamed(toStd(priority));
+    if (!wanted)
+        return failure("priority is one of low, normal, high, critical", Status::BadRequest);
+    question.priority = *wanted;
+    const FleetReports::BudgetAnswer answer = m_reports.budget(question);
+    if (answer.problem != FleetReports::Problem::None) {
+        FleetReports::Answer missing;
+        missing.problem = answer.problem;
+        missing.known = answer.known;
+        return problemResponse(missing, toQt(question.provider));
+    }
+    return {budgetJson(answer)};
 }

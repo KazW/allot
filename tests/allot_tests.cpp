@@ -19,10 +19,13 @@
 #include <QTest>
 #include <QThread>
 #include <unistd.h>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <sstream>
+#include <tuple>
+#include <utility>
 
 #include "app/attribution.h"
 #include "app/budgetservice.h"
@@ -553,10 +556,111 @@ struct FakeHub {
     HubService service{store, clock};
     FakeUsageStore usage;
     FakeFitCache cache;
+    FakeBudgetStore budgets;
     FakeWorkspaces workspaces;
     ProjectNames names{workspaces};
-    FleetReports reports{{}, {store, usage, cache}, names, clock};
+    FleetReports reports{{}, {store, usage, cache, budgets}, names, clock};
 };
+
+// The status line and JSON body of a GET of `path` from a hub's plain HTTP
+// listener on this machine.
+std::pair<QByteArray, QJsonObject> hubGet(quint16 port, const QByteArray &path) {
+    QTcpSocket socket;
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    socket.write("GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    QByteArray answer;
+    const auto complete = [&answer] {
+        const qsizetype end = answer.indexOf("\r\n\r\n");
+        if (end < 0)
+            return false;
+        static const QRegularExpression length("content-length: *([0-9]+)", QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpressionMatch match = length.match(QString::fromLatin1(answer.left(end)));
+        return match.hasMatch() && answer.size() - end - 4 >= match.captured(1).toLongLong();
+    };
+    static_cast<void>(QTest::qWaitFor(
+        [&socket, &answer, &complete] {
+            answer += socket.readAll();
+            return complete() || socket.state() == QAbstractSocket::UnconnectedState;
+        },
+        QDeadlineTimer(10000)));
+    const qsizetype end = answer.indexOf("\r\n\r\n");
+    return {answer.left(answer.indexOf("\r\n")), QJsonDocument::fromJson(answer.mid(end + 4)).object()};
+}
+
+// Lets everybody do everything: for what a hub answers a caller it lets in.
+struct Anyone : HubAuthorizer {
+    [[nodiscard]] HubCaller access(const QHttpServerRequest & /*request*/,
+                                   const std::vector<HubAction> & /*actions*/) const override {
+        return {HubCaller::Verdict::Allowed, "anyone", {}, {}};
+    }
+    [[nodiscard]] QString needed() const override { return {}; }
+};
+
+// A hub with one account's usage over two machines, for its dispatch check:
+// "personal" read 60% of fake.week a minute ago, shop and blog each used half.
+struct DispatchFleet {
+    static constexpr std::int64_t Now = 1'800'000'000'000;
+    const FakeProvider declared;
+    FakeUsageStore usage;
+    FakeHubStore hub;
+    FakeFitCache cache;
+    FakeBudgetStore budgets;
+    const FakeWorkspaces workspaces;
+    const ProjectNames names{workspaces};
+    const FakeClock clock{Now};
+    const FleetReports fleet{{declared.info()}, {hub, usage, cache, budgets}, names, clock};
+    Reading level;
+
+    DispatchFleet() {
+        const auto used = [this](const char *project, const char *session) {
+            Message m;
+            m.ts = Now - Hour;
+            m.project = project;
+            m.session = session;
+            m.tokens.output = 300;
+            usage.responses.append(m);
+        };
+        used("shop", "vm-1");
+        used("blog", "vm-2");
+        level.provider = "fake";
+        level.account = "personal";
+        level.window = "fake.week";
+        level.percent = 60;
+        level.ts = Now - Minute;
+        level.resetsAt = Now + Day;
+        level.source = "test";
+        usage.stored = {level};
+        hub.latest = {level};
+        hub.sessions = {{"vm-1", "personal", Now - Hour, "fake"}, {"vm-2", "personal", Now - Hour, "fake"}};
+        // shop is near its budget (30% of 35), blog over its own (30% of 25).
+        budgets.stored.set("shop", Budget::of({{"fake.week", 35}}));
+        budgets.stored.set("blog", Budget::of({{"fake.week", 25}}));
+        budgets.stored.setDefaultBudget(Budget::of({{"fake.week", 50}}));
+    }
+    [[nodiscard]] FleetReports::BudgetAnswer ask(const std::string &project, Priority priority = Priority::Normal,
+                                                 const std::string &account = "personal") const {
+        return fleet.budget({"fake", account, project, priority, ""});
+    }
+};
+
+// A report of the fake provider's two windows, half used, that reset at
+// their ends; fake.day only counts the "big" models.
+Report dispatchReport(std::int64_t now) {
+    const FakeProvider provider;
+    Report report;
+    report.now = now;
+    report.provider = provider.info().id;
+    for (const WindowSpec &spec : provider.info().windows) {
+        WindowState w;
+        w.spec = spec;
+        w.known = true;
+        w.current = 50;
+        w.resetsAt = now + spec.length;
+        report.windows.push_back(w);
+    }
+    report.windows[1].spec.modelFilter = "big";
+    return report;
+}
 
 class AllotTests : public QObject {
     Q_OBJECT
@@ -2878,7 +2982,8 @@ class AllotTests : public QObject {
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
         const FakeClock clock(now);
-        const FleetReports fleet({declared.info()}, {hub, hub, cache}, names, clock);
+        const FakeBudgetStore budgets;
+        const FleetReports fleet({declared.info()}, {hub, hub, cache, budgets}, names, clock);
         const Report personal = fleet.status("fake", "personal").report.value_or(Report());
         const ProjectUsage *shop = personal.find("shop");
         QVERIFY(shop != nullptr && personal.find("blog") == nullptr);
@@ -3106,7 +3211,8 @@ class AllotTests : public QObject {
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
         const FakeClock clock(now);
-        const FleetReports fleet({declared.info()}, {hub, usage, cache}, names, clock);
+        const FakeBudgetStore budgets;
+        const FleetReports fleet({declared.info()}, {hub, usage, cache, budgets}, names, clock);
 
         const FleetReports::Answer answer = fleet.status("fake", "personal");
         QVERIFY(answer.report.has_value());
@@ -3150,6 +3256,228 @@ class AllotTests : public QObject {
         QVERIFY(out.find("shop") != nullptr);
         QCOMPARE(out.find("shop")->usage("fake.week").tokens.output, std::int64_t{300});
         QCOMPARE(out.find("shop")->total.output, std::int64_t{300});
+    }
+
+    // Near holds low; over and the reserve hold low and normal; high and
+    // critical always start. Priorities are named as a dispatcher sends them.
+    void theDispatchRuleHoldsWorkByPriority() {
+        using V = BudgetVerdict;
+        const std::array<Priority, 4> priorities{Priority::Low, Priority::Normal, Priority::High, Priority::Critical};
+        const std::vector<std::pair<V, std::array<bool, 4>>> matrix{{V::Ok, {true, true, true, true}},
+                                                                    {V::Near, {false, true, true, true}},
+                                                                    {V::Over, {false, false, true, true}},
+                                                                    {V::Reserve, {false, false, true, true}}};
+        for (const auto &[verdict, allowed] : matrix)
+            for (std::size_t i = 0; i < priorities.size(); ++i)
+                QVERIFY2(dispatchAllowed(verdict, priorities.at(i)) == allowed.at(i),
+                         qPrintable(toQt(std::string(verdictName(verdict))) + " "
+                                    + toQt(std::string(priorityName(priorities.at(i))))));
+        for (const Priority priority : priorities)
+            QVERIFY(priorityNamed(priorityName(priority)) == priority);
+        QVERIFY(!priorityNamed("urgent"));
+        QVERIFY(!priorityNamed(""));
+        QVERIFY(!priorityNamed("High"));
+        QCOMPARE(std::string(verdictName(V::Reserve)), std::string("reserve"));
+        QCOMPARE(std::string(verdictName(V::Ok)), std::string("ok"));
+    }
+
+    // The worst window decides, among the windows of the work's models; the
+    // reserve outranks a budget, and the reset is the latest of the windows
+    // behind the verdict. Stale readings let everything start.
+    void aDispatchDecisionIsItsWorstWindows() {
+        const std::int64_t now = 1'800'000'000'000;
+        Report report = dispatchReport(now);
+        const std::int64_t weekReset = report.windows[0].resetsAt;
+        const std::int64_t dayReset = report.windows[1].resetsAt;
+        ProjectUsage shop;
+        shop.path = "shop";
+        WindowUsage &week = shop.windows["fake.week"];
+        week.percent = 30;
+        week.budget = 35;
+        WindowUsage &day = shop.windows["fake.day"];
+        day.percent = 50;
+        day.budget = 10;
+
+        // Without a group, only the windows of every model: the week, near.
+        QCOMPARE(dispatchWindows(report, "").size(), std::size_t{1});
+        QCOMPARE(dispatchWindows(report, "big-1").size(), std::size_t{2});
+        QCOMPARE(dispatchWindows(report, "small").size(), std::size_t{1});
+        DispatchDecision d = decideDispatch(report, &shop, {Priority::Normal, "", true});
+        QVERIFY(d.verdict == BudgetVerdict::Near);
+        QVERIFY(d.allow && d.fresh);
+        QVERIFY(d.windows == std::vector<std::string>{"fake.week"});
+        QCOMPARE(d.resetsAt, weekReset);
+        QVERIFY(!decideDispatch(report, &shop, {Priority::Low, "", true}).allow);
+
+        // The big models' work counts the day too, which is over.
+        d = decideDispatch(report, &shop, {Priority::Normal, "big", true});
+        QVERIFY(d.verdict == BudgetVerdict::Over);
+        QVERIFY(!d.allow);
+        QVERIFY(d.windows == std::vector<std::string>{"fake.day"});
+        QCOMPARE(d.resetsAt, dayReset);
+        QVERIFY(decideDispatch(report, &shop, {Priority::High, "big", true}).allow);
+
+        // The reserve outranks the day's budget; over in both, the later reset.
+        week.reserve = "reached";
+        d = decideDispatch(report, &shop, {Priority::Normal, "big", true});
+        QVERIFY(d.verdict == BudgetVerdict::Reserve);
+        QVERIFY(d.windows == std::vector<std::string>{"fake.week"});
+        QVERIFY(!d.allow);
+        QVERIFY(decideDispatch(report, &shop, {Priority::Critical, "big", true}).allow);
+        week.reserve.clear();
+        week.percent = 40;
+        d = decideDispatch(report, &shop, {Priority::Normal, "big", true});
+        QVERIFY((d.windows == std::vector<std::string>{"fake.week", "fake.day"}));
+        QCOMPARE(d.resetsAt, std::max(weekReset, dayReset));
+
+        // Stale: the verdict stands, and every priority starts.
+        d = decideDispatch(report, &shop, {Priority::Low, "big", false});
+        QVERIFY(d.verdict == BudgetVerdict::Over);
+        QVERIFY(d.allow && !d.fresh);
+
+        // Work of no project: only the plan's reserve holds it (line at 55%).
+        QVERIFY(decideDispatch(report, nullptr, {Priority::Low, "", true}).verdict == BudgetVerdict::Ok);
+        QCOMPARE(decideDispatch(report, nullptr, {Priority::Low, "", true}).resetsAt, std::int64_t{0});
+        report.windows[0].reserve = 45;
+        QVERIFY(decideDispatch(report, nullptr, {Priority::Low, "", true}).verdict == BudgetVerdict::Near);
+        report.windows[0].current = 60;
+        d = decideDispatch(report, nullptr, {Priority::Normal, "", true});
+        QVERIFY(d.verdict == BudgetVerdict::Reserve);
+        QVERIFY(!d.allow);
+        QVERIFY(decideDispatch(report, nullptr, {Priority::High, "", true}).allow);
+
+        // A provider with no window of every model is looked at whole.
+        Report filtered = report;
+        filtered.windows.erase(filtered.windows.begin());
+        QCOMPARE(dispatchWindows(filtered, "").size(), std::size_t{1});
+        QVERIFY(dispatchWindows(filtered, "small").empty());
+        QVERIFY(decideDispatch(filtered, &shop, {Priority::Normal, "", true}).verdict == BudgetVerdict::Over);
+        QVERIFY(decideDispatch(filtered, &shop, {Priority::Low, "small", true}).allow);
+    }
+
+    // The hub checks a project by its usage over every machine and its own
+    // budgets: a project's own, the default, merges and the reserve; the
+    // account's pool says whether the readings are fresh.
+    void theFleetsDispatchCheckUsesTheHubsBudgets() {
+        DispatchFleet f;
+        const FleetReports::BudgetAnswer shop = f.ask("shop");
+        QVERIFY(shop.problem == FleetReports::Problem::None);
+        QVERIFY(shop.decision.verdict == BudgetVerdict::Near);
+        QVERIFY(shop.decision.allow && shop.decision.fresh);
+        QCOMPARE(shop.decision.resetsAt, DispatchFleet::Now + Day);
+        QVERIFY(!f.ask("shop", Priority::Low).decision.allow);
+        QVERIFY(f.ask("blog").decision.verdict == BudgetVerdict::Over);
+        QVERIFY(!f.ask("blog").decision.allow);
+        QVERIFY(f.ask("blog", Priority::High).decision.allow);
+        // A project with no usage yet is held to the default budget; none is free.
+        QVERIFY(f.ask("new", Priority::Low).decision.verdict == BudgetVerdict::Ok);
+        QVERIFY(f.ask("new", Priority::Low).decision.allow);
+        QVERIFY(f.ask("", Priority::Low).decision.verdict == BudgetVerdict::Ok);
+        // A merged project is the one it ended up in.
+        QVERIFY(!f.budgets.stored.merge("old", "blog"));
+        QVERIFY(f.ask("old").decision.verdict == BudgetVerdict::Over);
+        QCOMPARE(f.ask("old").question.project, std::string("old"));
+
+        // The reserve (held back above 55%) holds every project but its users.
+        f.budgets.stored.setReserve(Budget::of({{"fake.week", 45}}));
+        QVERIFY(f.ask("new").decision.verdict == BudgetVerdict::Reserve);
+        QVERIFY(f.ask("").decision.verdict == BudgetVerdict::Reserve);
+        QVERIFY(f.ask("blog").decision.verdict == BudgetVerdict::Reserve);
+        QVERIFY(f.ask("", Priority::High).decision.allow);
+        f.budgets.stored.setReserveUser("new", true);
+        QVERIFY(f.ask("new", Priority::Low).decision.verdict == BudgetVerdict::Ok);
+
+        // Readings older than the pool's freshness, or none: stale, and it fails open.
+        f.hub.fresh = 30'000;
+        QVERIFY(!f.ask("blog", Priority::Low).decision.fresh);
+        QVERIFY(f.ask("blog", Priority::Low).decision.allow);
+        QVERIFY(f.ask("blog", Priority::Low).decision.verdict == BudgetVerdict::Reserve);
+        f.hub.fresh = 0;
+        QVERIFY(f.ask("blog").decision.fresh);
+        f.hub.latest.clear();
+        QVERIFY(!f.ask("blog").decision.fresh);
+
+        // Unknown plans, and budgets the hub can't read.
+        QVERIFY(f.ask("blog", Priority::Normal, "main").problem == FleetReports::Problem::NoSuchAccount);
+        QVERIFY(f.ask("blog", Priority::Normal, "main").known == std::set<std::string>{"personal"});
+        QVERIFY(f.fleet.budget({"nope", "personal", "", Priority::Normal, ""}).problem
+                == FleetReports::Problem::NoSuchProvider);
+        f.budgets.failure = "broken";
+        QVERIFY(f.ask("blog").problem == FleetReports::Problem::NoBudgets);
+        QVERIFY(f.fleet.status("fake", "personal").problem == FleetReports::Problem::NoBudgets);
+        QVERIFY(!f.fleet.status("fake", "personal").report);
+    }
+
+    // GET /v1/budget answers a dispatcher who may read the pools, as JSON;
+    // a question that isn't one is refused, and every answer is counted.
+    void theHubAnswersTheDispatchCheck() {
+        DispatchFleet f;
+        HubService service(f.hub, f.clock);
+        HubMetrics metrics;
+        const Anyone anyone;
+        HubServer server(service, f.fleet, anyone, &metrics);
+        HubListen where;
+        where.port = 0;
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        const auto get = [&server](const QByteArray &query) { return hubGet(server.port(), "/v1/budget" + query); };
+
+        auto [status, body] = get("?provider=fake&account=personal&project=blog&priority=high");
+        QCOMPARE(status, QByteArray("HTTP/1.1 200 OK"));
+        QCOMPARE(body.value("verdict").toString(), QString("over"));
+        QCOMPARE(body.value("allow").toBool(), true);
+        QCOMPARE(body.value("fresh").toBool(), true);
+        QCOMPARE(body.value("stale").toBool(), false);
+        QCOMPARE(body.value("resetsAt").toInteger(), DispatchFleet::Now + Day);
+        QCOMPARE(body.value("project").toString(), QString("blog"));
+        QCOMPARE(body.value("priority").toString(), QString("high"));
+        QCOMPARE(body.value("provider").toString(), QString("fake"));
+        QCOMPARE(body.value("account").toString(), QString("personal"));
+        QVERIFY2(body.value("reason").toString().contains("over budget in fake.week"),
+                 qPrintable(body.value("reason").toString()));
+        std::tie(status, body) = get("?provider=fake&account=personal&project=new");
+        QCOMPARE(body.value("priority").toString(), QString("normal"));
+        QCOMPARE(body.value("verdict").toString(), QString("ok"));
+        QVERIFY(body.value("resetsAt").isNull());
+        QCOMPARE(body.value("reason").toString(), QString("within budget; normal priority may start"));
+        std::tie(status, body) = get("?provider=fake&account=personal&project=blog&priority=low");
+        QCOMPARE(body.value("allow").toBool(), false);
+        QVERIFY(body.value("reason").toString().endsWith("low priority waits"));
+
+        QCOMPARE(get("?provider=fake").first, QByteArray("HTTP/1.1 400 Bad Request"));
+        QCOMPARE(get("?provider=fake&account=personal&priority=urgent").first, QByteArray("HTTP/1.1 400 Bad Request"));
+        QCOMPARE(get("?provider=fake&account=personal&priority=").first, QByteArray("HTTP/1.1 400 Bad Request"));
+        QCOMPARE(get("?provider=nope&account=personal").first, QByteArray("HTTP/1.1 404 Not Found"));
+        std::tie(status, body) = get("?provider=fake&account=main");
+        QCOMPARE(status, QByteArray("HTTP/1.1 404 Not Found"));
+        QVERIFY(body.value("error").toString().contains("there are: personal"));
+
+        // Stale: allowed, and said so.
+        f.hub.latest.clear();
+        std::tie(status, body) = get("?provider=fake&account=personal&project=blog&priority=low");
+        QCOMPARE(body.value("allow").toBool(), true);
+        QCOMPARE(body.value("stale").toBool(), true);
+        QVERIFY(body.value("reason").toString().contains("fail-open"));
+
+        f.budgets.failure = "broken";
+        QCOMPARE(get("?provider=fake&account=personal").first, QByteArray("HTTP/1.1 503 Service Unavailable"));
+        QCOMPARE(hubGet(server.port(), "/v1/status?provider=fake&account=personal").first,
+                 QByteArray("HTTP/1.1 503 Service Unavailable"));
+
+        // Nobody it doesn't know may ask.
+        const Nobody nobody;
+        HubServer closed(service, f.fleet, nobody, &metrics);
+        QVERIFY2(closed.listen(where, &error), qPrintable(error));
+        QCOMPARE(hubGet(closed.port(), "/v1/budget?provider=fake&account=personal").first,
+                 QByteArray("HTTP/1.1 401 Unauthorized"));
+
+        const QByteArrayList lines = metrics.text(service.pools(), true, false).split('\n');
+        for (const char *line : {R"(allot_hub_requests_total{route="/v1/budget",status="200"} 4)",
+                                 R"(allot_hub_requests_total{route="/v1/budget",status="400"} 3)",
+                                 R"(allot_hub_requests_total{route="/v1/budget",status="404"} 2)",
+                                 R"(allot_hub_requests_total{route="/v1/budget",status="503"} 1)",
+                                 R"(allot_hub_requests_total{route="/v1/budget",status="401"} 1)"})
+            QVERIFY2(lines.contains(line), line);
     }
 
     // The fleet's status: the hub's answer while it can be reached, the last
@@ -3527,7 +3855,8 @@ class AllotTests : public QObject {
         FakeFitCache cache;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const FleetReports reports({}, {store, usage, cache}, names, clock);
+        const FakeBudgetStore budgets;
+        const FleetReports reports({}, {store, usage, cache, budgets}, names, clock);
         HubListen where;
         where.port = 0;
         where.certFile = dir.filePath("live.crt");
@@ -3891,7 +4220,8 @@ class AllotTests : public QObject {
         FakeFitCache cache;
         const FakeWorkspaces workspaces;
         const ProjectNames names(workspaces);
-        const FleetReports reports({}, {store, fleetUsage, cache}, names, clock);
+        const FakeBudgetStore budgets;
+        const FleetReports reports({}, {store, fleetUsage, cache, budgets}, names, clock);
         HubListen where;
         where.port = 0;
         for (const auto &[seen, answer] : std::vector<std::pair<std::vector<HubPolicy>, QByteArray>>{

@@ -1,6 +1,7 @@
 #include "app/fleetreports.h"
 
 #include "app/attribution.h"
+#include "app/hubservice.h"
 #include "app/reportservice.h"
 #include "domain/contract.h"
 #include "domain/pools.h"
@@ -149,6 +150,23 @@ std::set<std::string> accountsOf(const std::string &provider, const FleetReader 
 }  // namespace
 
 FleetReports::Answer FleetReports::status(const std::string &provider, const std::string &account) const {
+    Budgets budgets;
+    if (!m_stores.budgets.load(budgets).ok()) {
+        Answer answer;
+        answer.problem = Problem::NoBudgets;
+        answer.machines = m_stores.hub.machines();
+        return answer;
+    }
+    ReportRequest request;
+    request.account = account;
+    Answer answer = build(provider, account, budgets, request);
+    // A report, or why there is none.
+    ALLOT_EXPECT(answer.report.has_value() == (answer.problem == Problem::None));
+    return answer;
+}
+
+FleetReports::Answer FleetReports::build(const std::string &provider, const std::string &account,
+                                         const Budgets &budgets, const ReportRequest &request) const {
     Answer answer;
     answer.machines = m_stores.hub.machines();
     const auto info = std::find_if(m_providers.cbegin(), m_providers.cend(),
@@ -168,12 +186,55 @@ FleetReports::Answer FleetReports::status(const std::string &provider, const std
     }
     const FleetPlan plan(*info, accounts);
     reader.addUp(provider, Attribution(*info, reader, plan.plan(), plan.accounts()), account);
-    ReportRequest request;
-    request.account = account;
-    // The hub has no budgets of its own yet, so this says what was used and not what may be.
-    answer.report = ReportService(plan, reader, m_stores.cache, m_names, m_clock).build(Budgets(), request);
+    answer.report = ReportService(plan, reader, m_stores.cache, m_names, m_clock).build(budgets, request);
     // The report is the one asked for.
     ALLOT_EXPECT(answer.report->account.id == account);
     ALLOT_EXPECT(answer.report->provider == provider && answer.problem == Problem::None);
+    return answer;
+}
+
+bool FleetReports::fresh(const std::string &provider, const std::string &account) const {
+    const std::int64_t freshFor = m_stores.hub.freshFor() > 0 ? m_stores.hub.freshFor() : HubService::FreshFor;
+    // Fresh for some time, as HubService::pools has it.
+    ALLOT_EXPECT(freshFor > 0);
+    const std::vector<Pool> pools =
+        poolsOf(m_stores.hub.latestReadings(), m_stores.hub.accountAliases(), m_clock.now(), freshFor);
+    return std::any_of(pools.cbegin(), pools.cend(), [&provider, &account](const Pool &pool) {
+        return pool.provider == provider && pool.account == account && pool.fresh;
+    });
+}
+
+FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) const {
+    BudgetAnswer answer;
+    answer.question = question;
+    Budgets budgets;
+    if (!m_stores.budgets.load(budgets).ok()) {
+        answer.problem = Problem::NoBudgets;
+        return answer;
+    }
+    // A merged project's usage and budget are the project it ended up in.
+    const std::string project = question.project.empty() ? std::string() : budgets.resolve(question.project);
+    ReportRequest request;
+    request.account = question.account;
+    // A project merged into another is still a project.
+    ALLOT_EXPECT(project.empty() == question.project.empty());
+    if (!project.empty())
+        request.directories = {project};
+    const Answer built = build(question.provider, question.account, budgets, request);
+    answer.problem = built.problem;
+    answer.known = built.known;
+    if (!built.report)
+        return answer;
+    const std::vector<ProjectUsage> &projects = built.report->projects;
+    const auto row = std::find_if(projects.cbegin(), projects.cend(),
+                                  [&project](const ProjectUsage &each) { return each.path == project; });
+    // A project inside another (a path under its path) is that one's.
+    const ProjectUsage *usage =
+        project.empty() ? nullptr : (row != projects.cend() ? &*row : built.report->find(project));
+    answer.decision = decideDispatch(*built.report, usage,
+                                     {question.priority, question.group, fresh(question.provider, question.account)});
+    // The decision is for the question asked.
+    ALLOT_EXPECT(answer.decision.priority == question.priority);
+    ALLOT_EXPECT(answer.problem == Problem::None);
     return answer;
 }

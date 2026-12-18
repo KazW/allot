@@ -100,6 +100,39 @@ swapped() { status "?provider=claude&account=$1" >/dev/null; jq -c '.projects[] 
 expect "before and after the switch" "$(swapped main)" 5
 expect "during the switch" "$(swapped work)" 2
 
+# --- the hub's budgets, and the dispatch check over them ---
+expect "no budgets yet" "$(hub budget show)" "No project budgets."
+expect "a budget" "$(hub budget set shop weekly=1 session=50 --json | jq -c .projects.shop)" '{"session":50,"weekly":1}'
+if hub budget set shop nope=5 2>/dev/null; then fail "set a window no provider has"; fi
+if hub budget set shop weekly=150 2>/dev/null; then fail "set a share over 100"; fi
+if hub budget set shop weekly=-5 2>/dev/null; then fail "set a negative share"; fi
+if hub budget set shop weekly=nan 2>/dev/null; then fail "set a share that is no number"; fi
+if hub budget set shop 2>/dev/null; then fail "set a budget of nothing"; fi
+if hub budget reserve weekly=100 2>/dev/null; then fail "held back the whole plan"; fi
+expect "a window's share removed" "$(hub budget set shop session=off --json | jq -c .projects.shop)" '{"weekly":1}'
+expect "the default" "$(hub budget default weekly=50 --json | jq -c .default)" '{"weekly":50}'
+expect "the reserve" "$(hub budget reserve weekly=70 --json | jq -c .reserve)" '{"weekly":70}'
+expect "a reserve user" "$(hub budget reserve-user shop on --json | jq -c .reserveUsers)" '["shop"]'
+hub budget show | grep -q '^reserve users  shop$' || fail "the text doesn't list the reserve users: $(hub budget show)"
+budget() { call -H "Authorization: Bearer $key" "$url/v1/budget$1"; }
+expect "the check needs a key" "$(call "$url/v1/budget?provider=claude&account=main")" 401
+expect "the check names its plan" "$(budget "?provider=claude")" 400
+expect "a priority it knows" "$(budget "?provider=claude&account=main&priority=urgent")" 400
+expect "no such account" "$(budget "?provider=claude&account=nobody")" 404
+expect "no such provider" "$(budget "?provider=nope&account=main")" 404
+expect "over its own budget" "$(budget "?provider=claude&account=main&project=shop")" 200
+expect "normal work waits" "$(jq -c '[.project, .verdict, .allow, .fresh, .stale, .priority, (.resetsAt > 0)]' "$sandbox/body")" \
+  '["shop","over",false,true,false,"normal",true]'
+expect "high may start" "$(budget "?provider=claude&account=main&project=shop&priority=high" >/dev/null; jq -r .allow "$sandbox/body")" true
+expect "the reserve holds every other project" "$(budget "?provider=claude&account=main&project=blog" >/dev/null; jq -c '[.verdict, .allow]' "$sandbox/body")" '["reserve",false]'
+expect "and work of no project" "$(budget "?provider=claude&account=main&priority=low" >/dev/null; jq -c '[.project, .verdict, .allow]' "$sandbox/body")" '["","reserve",false]'
+hub budget reserve clear >/dev/null
+expect "within the default" "$(budget "?provider=claude&account=main&project=blog&priority=low" >/dev/null; jq -c '[.verdict, .allow, .resetsAt, .reason]' "$sandbox/body")" \
+  '["ok",true,null,"within budget; low priority may start"]'
+hub budget clear shop >/dev/null
+hub budget default clear >/dev/null
+expect "all cleared but the mark" "$(hub budget reserve-user shop off --json | jq -c .)" '{"projects":{}}'
+
 # --- metrics: Prometheus text on the key listener; the totals with no key, each pool's with one ---
 expect "metrics need no key" "$(call -D "$sandbox/headers" "$url/metrics")" 200
 grep -qi '^content-type: text/plain; version=0.0.4' "$sandbox/headers" || fail "not Prometheus text: $(cat "$sandbox/headers")"
@@ -110,6 +143,8 @@ metric 'allot_hub_requests_total{route="/v1/ingest",status="200"} 5'
 metric 'allot_hub_requests_total{route="/v1/ingest",status="400"} 2'
 metric 'allot_hub_requests_total{route="/v1/pools",status="401"} 3'
 metric 'allot_hub_requests_total{route="other",status="404"} 1'
+metric 'allot_hub_requests_total{route="/v1/budget",status="200"} 5'
+metric 'allot_hub_requests_total{route="/v1/budget",status="400"} 2'
 metric 'allot_hub_ingested_messages_total 7'
 metric 'allot_hub_database_up 1'
 metric 'allot_hub_pools 4'

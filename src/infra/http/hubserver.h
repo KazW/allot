@@ -34,6 +34,9 @@ struct HubListen {
 //   POST /v1/ingest  a machine's push (see hubjson.h); answers what was taken
 //   GET  /v1/pools   each pool's headroom, and the one to route work to
 //   GET  /v1/status?provider=P&account=A  the account's report over every machine
+//   GET  /v1/budget?provider=P&account=A[&project=X][&priority=low|normal|high|critical][&group=G]
+//                    whether a dispatcher may start work of that priority there
+//                    (see budgetJson); both answer 503 when the budgets can't be read
 //   GET  /metrics    HubMetrics' counts, once serveMetrics() asks for it: with no
 //                    key, only the totals; each pool's series too for a caller
 //                    who may read /v1/pools
@@ -75,6 +78,7 @@ class HubServer {
     [[nodiscard]] QHttpServerResponse ingest(const QHttpServerRequest &request);
     [[nodiscard]] QHttpServerResponse pools(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse status(const QHttpServerRequest &request) const;
+    [[nodiscard]] QHttpServerResponse budget(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse health() const;
 
     HubService &m_hub;
