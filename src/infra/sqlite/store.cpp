@@ -322,12 +322,22 @@ QString SqliteStore::meta(const QString &key) const {
 }
 
 std::optional<QString> SqliteStore::setting(const QString &key) const {
+    std::optional<QString> value;
+    if (!readSetting(key, value).ok())
+        return std::nullopt;
+    return value;
+}
+
+Outcome SqliteStore::readSetting(const QString &key, std::optional<QString> &value) const {
+    value.reset();
     QSqlQuery q(m_db);
     prepare(q, "SELECT value FROM settings WHERE key = ?");
     q.addBindValue(key);
-    if (!q.exec() || !q.next())
-        return std::nullopt;
-    return q.value(0).toString();
+    if (!q.exec())
+        return Outcome::failure(toStd(QStringLiteral("Can't read the setting %1: %2").arg(key, q.lastError().text())));
+    if (q.next())
+        value = q.value(0).toString();
+    return {};
 }
 
 bool SqliteStore::setSetting(const QString &key, const QString &value) {

@@ -2,6 +2,7 @@
 
 #include "domain/fit_cache.h"
 #include "domain/notification_log.h"
+#include "domain/outcome.h"
 #include "domain/project_key_store.h"
 #include "domain/push_outbox.h"
 #include "domain/scan_ledger.h"
@@ -96,6 +97,9 @@ class SqliteStore : public UsageStore,
     // A setting that can change while allot runs (the budgets document, say);
     // none when it was never stored or can't be read.
     [[nodiscard]] std::optional<QString> setting(const QString &key) const;
+    // The same, telling a setting never stored (ok, and none) from one that
+    // can't be read (a failure).
+    [[nodiscard]] Outcome readSetting(const QString &key, std::optional<QString> &value) const;
     // Stores a setting whole, replacing what it was; false when it can't.
     [[nodiscard]] bool setSetting(const QString &key, const QString &value);
 

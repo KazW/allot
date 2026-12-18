@@ -194,7 +194,9 @@ FleetReports::Answer FleetReports::build(const std::string &provider, const std:
 }
 
 bool FleetReports::fresh(const std::string &provider, const std::string &account) const {
-    const std::int64_t freshFor = m_stores.hub.freshFor() > 0 ? m_stores.hub.freshFor() : HubService::FreshFor;
+    // Read once: the setting can change between two reads.
+    const std::int64_t configured = m_stores.hub.freshFor();
+    const std::int64_t freshFor = configured > 0 ? configured : HubService::FreshFor;
     // Fresh for some time, as HubService::pools has it.
     ALLOT_EXPECT(freshFor > 0);
     const std::vector<Pool> pools =

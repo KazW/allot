@@ -49,11 +49,7 @@ BudgetVerdict planVerdict(const WindowState &window) {
 std::optional<Priority> priorityNamed(std::string_view name) {
     const auto *const found = std::find_if(PriorityNames.cbegin(), PriorityNames.cend(),
                                            [name](const auto &entry) { return entry.second == name; });
-    const std::optional<Priority> priority =
-        found != PriorityNames.cend() ? std::optional<Priority>(found->first) : std::nullopt;
-    // A priority found is the one by that name.
-    ALLOT_EXPECT(!priority || found->second == name);
-    return priority;
+    return found != PriorityNames.cend() ? std::optional<Priority>(found->first) : std::nullopt;
 }
 
 std::string_view priorityName(Priority priority) {
@@ -121,6 +117,5 @@ DispatchDecision decideDispatch(const Report &report, const ProjectUsage *projec
     ALLOT_EXPECT(decision.windows.empty() == (decision.verdict == BudgetVerdict::Ok));
     ALLOT_EXPECT(decision.allow || query.priority != Priority::Critical);
     ALLOT_EXPECT(decision.resetsAt >= 0);
-    ALLOT_EXPECT(decision.fresh == query.fresh && decision.priority == query.priority);
     return decision;
 }

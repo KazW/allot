@@ -4632,6 +4632,29 @@ class AllotTests : public QObject {
         QVERIFY(!QFile::exists(dir.filePath("budgets.json")));
     }
 
+    // Budgets never stored are none; a settings table that can't be read is
+    // a failure, not an empty set of budgets.
+    void budgetSettingsFailWhenTheDatabaseCantBeRead() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        BudgetSettings settings(dir.filePath("budgets.json"));
+        settings.attach(&store);
+        Budgets absent;
+        QVERIFY(settings.load(absent).ok());
+        QVERIFY(absent.all().empty());
+        std::optional<QString> value = QString("left over");
+        QVERIFY(store.readSetting("budgets", value).ok());
+        QVERIFY(!value);
+
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("DROP TABLE settings"));
+        Budgets unread;
+        QVERIFY(!settings.load(unread).ok());
+        QVERIFY(!store.readSetting("budgets", value).ok());
+        QVERIFY(!value);
+        QVERIFY(!store.setting("budgets"));
+    }
+
     // A budgets file is taken in once, replacing what was stored, and moved
     // aside; one that can't be read is left alone, and so are the budgets.
     void budgetSettingsTakeInABudgetsFile() {
@@ -8756,6 +8779,29 @@ class AllotTests : public QObject {
         expectAbort(
             runForDeath([&] { static_cast<void>(Calibration::crossValidate(empty, Prices{}, {}, {}, {1.0, 1.0})); }),
             "window.length > 0");
+    }
+
+    // A priority or verdict outside its declared values has no name.
+    void anUndeclaredPriorityOrVerdictAborts() {
+        // Parsed at run time, so the analyzer doesn't refuse a cast it can see
+        // is out of range.
+        const auto raw = static_cast<std::uint8_t>(std::strtoul("9", nullptr, 10));
+        const auto priority = static_cast<Priority>(raw);
+        const auto verdict = static_cast<BudgetVerdict>(raw);
+        expectAbort(runForDeath([&] { static_cast<void>(priorityName(priority)); }), "found != PriorityNames.cend()");
+        expectAbort(runForDeath([&] { static_cast<void>(verdictName(verdict)); }), "found != VerdictNames.cend()");
+    }
+
+    // A window without an id can't be decided on, for a project or without one.
+    void aDispatchWindowNeedsAnId() {
+        Report report = dispatchReport(1'800'000'000'000);
+        report.windows[0].spec.id.clear();
+        ProjectUsage shop;
+        shop.path = "shop";
+        expectAbort(runForDeath([&] { static_cast<void>(decideDispatch(report, &shop, {Priority::Low, "", true})); }),
+                    "!window.empty()");
+        expectAbort(runForDeath([&] { static_cast<void>(decideDispatch(report, nullptr, {Priority::Low, "", true})); }),
+                    "!window.spec.id.empty()");
     }
 
     void aLeastSquaresProblemNeedsATargetForEveryRow() {

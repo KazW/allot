@@ -51,7 +51,9 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
 HubService::PoolsAnswer HubService::pools() const {
     PoolsAnswer answer;
     answer.at = m_clock.now();
-    answer.freshFor = m_store.freshFor() > 0 ? m_store.freshFor() : FreshFor;
+    // Read once: the setting can change between two reads.
+    const std::int64_t configured = m_store.freshFor();
+    answer.freshFor = configured > 0 ? configured : FreshFor;
     answer.pools = poolsOf(m_store.latestReadings(), m_store.accountAliases(), answer.at, answer.freshFor);
     answer.recommended = recommendedPool(answer.pools);
     ALLOT_EXPECT(answer.freshFor > 0);
