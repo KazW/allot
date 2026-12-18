@@ -129,6 +129,28 @@ expect "and work of no project" "$(budget "?provider=claude&account=main&priorit
 hub budget reserve clear >/dev/null
 expect "within the default" "$(budget "?provider=claude&account=main&project=blog&priority=low" >/dev/null; jq -c '[.verdict, .allow, .resetsAt, .reason]' "$sandbox/body")" \
   '["ok",true,null,"within budget; low priority may start"]'
+
+# --- the selection among accounts, by the same check ---
+choose() { call -H "Authorization: Bearer $key" -H 'Content-Type: application/json' --data "$1" "$url/v1/select"; }
+candidates='[{"id": "w", "allot": {"provider": "claude", "account": "work"}},
+  {"id": "m", "profile": "opus", "allot": {"provider": "claude", "account": "main", "group": ""}},
+  {"id": "api", "tier": "api", "allot": {"provider": "anthropic-api", "account": "default"}}]'
+expect "the selection needs a key" "$(call --data '{}' "$url/v1/select")" 401
+expect "candidates, at least one" "$(choose '{"candidates": []}')" 400
+expect "a strategy it knows" "$(choose "{\"strategy\": \"random\", \"candidates\": $candidates}")" 400
+expect "the fresh account within budget" "$(choose "{\"project\": \"blog\", \"candidates\": $candidates}")" 200
+expect "goes first" "$(jq -c '[.allow, .selected.id, .selected.tier, .verdict, .fresh, .resetsAt, [.ranked[].id]]' "$sandbox/body")" \
+  '[true,"m","subscription","ok",true,null,["m","w","api"]]'
+expect "its windows" "$(jq -c '.ranked[0] | [.headroom, (.windows[] | [.window, .percent, .active])]' "$sandbox/body")" \
+  '[60,["weekly",40,true],["session",0,false]]'
+expect "unread and overflow" "$(jq -c '[.ranked[1] | .stale, .headroom], [.ranked[2] | .tier, .allow, .headroom]' "$sandbox/body")" \
+  '[true,null]
+["overflow",true,null]'
+expect "over budget on the fresh one" "$(choose "{\"project\": \"shop\", \"candidates\": $candidates}")" 200
+expect "the unread account fails open" "$(jq -c '[.selected.id, .stale, [.ranked[] | [.id, .allow]]]' "$sandbox/body")" \
+  '["w",true,[["w",true],["api",true],["m",false]]]'
+expect "nothing may start" "$(choose '{"project": "shop", "candidates": [{"id": "m", "provider": "claude", "account": "main"}]}')" 200
+expect "and when it may" "$(jq -c '[.allow, .selected, .verdict, (.resetsAt > 0)]' "$sandbox/body")" '[false,null,"over",true]'
 hub budget clear shop >/dev/null
 hub budget default clear >/dev/null
 expect "all cleared but the mark" "$(hub budget reserve-user shop off --json | jq -c .)" '{"projects":{}}'
@@ -145,6 +167,8 @@ metric 'allot_hub_requests_total{route="/v1/pools",status="401"} 3'
 metric 'allot_hub_requests_total{route="other",status="404"} 1'
 metric 'allot_hub_requests_total{route="/v1/budget",status="200"} 5'
 metric 'allot_hub_requests_total{route="/v1/budget",status="400"} 2'
+metric 'allot_hub_requests_total{route="/v1/select",status="200"} 3'
+metric 'allot_hub_requests_total{route="/v1/select",status="400"} 2'
 metric 'allot_hub_ingested_messages_total 7'
 metric 'allot_hub_database_up 1'
 metric 'allot_hub_pools 4'

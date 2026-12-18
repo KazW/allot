@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <iterator>
 #include <set>
+#include <utility>
 
 namespace {
 using Aliases = std::map<std::string, std::string>;
@@ -193,27 +194,45 @@ FleetReports::Answer FleetReports::build(const std::string &provider, const std:
     return answer;
 }
 
-bool FleetReports::fresh(const std::string &provider, const std::string &account) const {
+std::vector<Pool> FleetReports::currentPools() const {
     // Read once: the setting can change between two reads.
     const std::int64_t configured = m_stores.hub.freshFor();
     const std::int64_t freshFor = configured > 0 ? configured : HubService::FreshFor;
     // Fresh for some time, as HubService::pools has it.
     ALLOT_EXPECT(freshFor > 0);
-    const std::vector<Pool> pools =
-        poolsOf(m_stores.hub.latestReadings(), m_stores.hub.accountAliases(), m_clock.now(), freshFor);
-    return std::any_of(pools.cbegin(), pools.cend(), [&provider, &account](const Pool &pool) {
-        return pool.provider == provider && pool.account == account && pool.fresh;
-    });
+    return poolsOf(m_stores.hub.latestReadings(), m_stores.hub.accountAliases(), m_clock.now(), freshFor);
 }
 
+namespace {
+[[nodiscard]] const Pool *poolOf(const std::vector<Pool> &pools, const std::string &provider,
+                                 const std::string &account) {
+    const auto found = std::find_if(pools.cbegin(), pools.cend(), [&provider, &account](const Pool &pool) {
+        return pool.provider == provider && pool.account == account;
+    });
+    return found != pools.cend() ? &*found : nullptr;
+}
+}  // namespace
+
 FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) const {
-    BudgetAnswer answer;
-    answer.question = question;
     Budgets budgets;
     if (!m_stores.budgets.load(budgets).ok()) {
+        BudgetAnswer answer;
+        answer.question = question;
         answer.problem = Problem::NoBudgets;
         return answer;
     }
+    BudgetAnswer answer = decide(question, budgets, currentPools()).answer;
+    // The answer is to the question, with the budgets read.
+    ALLOT_EXPECT(answer.question.priority == question.priority);
+    ALLOT_EXPECT(answer.problem != Problem::NoBudgets);
+    return answer;
+}
+
+FleetReports::Decided FleetReports::decide(const BudgetQuestion &question, const Budgets &budgets,
+                                           const std::vector<Pool> &pools) const {
+    Decided decided;
+    BudgetAnswer &answer = decided.answer;
+    answer.question = question;
     // A merged project's usage and budget are the project it ended up in.
     const std::string project = question.project.empty() ? std::string() : budgets.resolve(question.project);
     ReportRequest request;
@@ -222,21 +241,60 @@ FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) 
     ALLOT_EXPECT(project.empty() == question.project.empty());
     if (!project.empty())
         request.directories = {project};
-    const Answer built = build(question.provider, question.account, budgets, request);
+    Answer built = build(question.provider, question.account, budgets, request);
     answer.problem = built.problem;
     answer.known = built.known;
     if (!built.report)
-        return answer;
+        return decided;
     const std::vector<ProjectUsage> &projects = built.report->projects;
     const auto row = std::find_if(projects.cbegin(), projects.cend(),
                                   [&project](const ProjectUsage &each) { return each.path == project; });
     // A project inside another (a path under its path) is that one's.
     const ProjectUsage *usage =
         project.empty() ? nullptr : (row != projects.cend() ? &*row : built.report->find(project));
-    answer.decision = decideDispatch(*built.report, usage,
-                                     {question.priority, question.group, fresh(question.provider, question.account)});
+    const Pool *pool = poolOf(pools, question.provider, question.account);
+    answer.decision =
+        decideDispatch(*built.report, usage, {question.priority, question.group, pool != nullptr && pool->fresh});
+    decided.report = std::move(built.report);
     // The decision is for the question asked.
     ALLOT_EXPECT(answer.decision.priority == question.priority);
     ALLOT_EXPECT(answer.problem == Problem::None);
+    return decided;
+}
+
+CandidateState FleetReports::assess(const SelectQuestion &question, std::size_t order, const Budgets &budgets,
+                                    const std::vector<Pool> &pools) const {
+    // A candidate of the question.
+    ALLOT_EXPECT(order < question.candidates.size());
+    const SelectCandidate &candidate = question.candidates[order];
+    if (candidate.tier == CandidateTier::Overflow)
+        return overflowCandidate(candidate, order, question.priority);
+    const Decided decided = decide(
+        {candidate.provider, candidate.account, question.project, question.priority, candidate.group}, budgets, pools);
+    if (!decided.report)
+        return unknownCandidate(candidate, order, question.priority);
+    const Pool *pool = poolOf(pools, candidate.provider, candidate.account);
+    return knownCandidate(candidate, order, decided.answer.decision,
+                          candidateWindows(*decided.report, candidate.group, pool));
+}
+
+FleetReports::SelectAnswer FleetReports::select(const SelectQuestion &question) const {
+    // A choice is among some candidates.
+    ALLOT_EXPECT(!question.candidates.empty());
+    SelectAnswer answer;
+    Budgets budgets;
+    if (!m_stores.budgets.load(budgets).ok()) {
+        answer.problem = Problem::NoBudgets;
+        return answer;
+    }
+    const std::vector<Pool> now = currentPools();
+    std::vector<CandidateState> states;
+    states.reserve(question.candidates.size());
+    for (std::size_t i = 0; i < question.candidates.size(); ++i)
+        states.push_back(assess(question, i, budgets, now));
+    answer.ranked = rankCandidates(std::move(states), question.options);
+    answer.selection = summarizeSelection(answer.ranked);
+    // Every candidate, ranked.
+    ALLOT_EXPECT(answer.ranked.size() == question.candidates.size());
     return answer;
 }

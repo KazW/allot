@@ -36,7 +36,10 @@ struct HubListen {
 //   GET  /v1/status?provider=P&account=A  the account's report over every machine
 //   GET  /v1/budget?provider=P&account=A[&project=X][&priority=low|normal|high|critical][&group=G]
 //                    whether a dispatcher may start work of that priority there
-//                    (see budgetJson); both answer 503 when the budgets can't be read
+//                    (see budgetJson)
+//   POST /v1/select  which of several accounts to start work on (see readSelect
+//                    and selectJson); these three answer 503 when the budgets
+//                    can't be read
 //   GET  /metrics    HubMetrics' counts, once serveMetrics() asks for it: with no
 //                    key, only the totals; each pool's series too for a caller
 //                    who may read /v1/pools
@@ -68,6 +71,8 @@ class HubServer {
 
     // The largest push taken, in bytes.
     static constexpr qsizetype MaxBody = 16LL * 1024 * 1024;
+    // The largest selection request taken, in bytes.
+    static constexpr qsizetype MaxSelectBody = 1024LL * 1024;
 
   private:
     void route();
@@ -79,6 +84,7 @@ class HubServer {
     [[nodiscard]] QHttpServerResponse pools(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse status(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse budget(const QHttpServerRequest &request) const;
+    [[nodiscard]] QHttpServerResponse select(const QHttpServerRequest &request) const;
     [[nodiscard]] QHttpServerResponse health() const;
 
     HubService &m_hub;

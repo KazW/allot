@@ -6,10 +6,13 @@
 #include "domain/dispatch.h"
 #include "domain/fit_cache.h"
 #include "domain/hub_store.h"
+#include "domain/pools.h"
 #include "domain/report.h"
+#include "domain/select.h"
 #include "domain/usage_store.h"
 #include "domain/window.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -73,11 +76,37 @@ class FleetReports {
     // fresh as its pool is (see HubService::pools); with none it is stale.
     [[nodiscard]] BudgetAnswer budget(const BudgetQuestion &question) const;
 
+    // A dispatcher's other question: which of these accounts should work of
+    // this priority for this project start on? Each subscription is checked
+    // as budget() checks it; one the hub has no report of may start, as
+    // stale (fail-open), and overflow always may.
+    struct SelectQuestion {
+        std::string project;
+        Priority priority = Priority::Normal;
+        SelectOptions options;
+        std::vector<SelectCandidate> candidates;
+    };
+    struct SelectAnswer {
+        std::vector<CandidateState> ranked;  // every candidate, best first
+        Selection selection;                 // only without a problem
+        Problem problem = Problem::None;     // NoBudgets, or none
+    };
+    [[nodiscard]] SelectAnswer select(const SelectQuestion &question) const;
+
   private:
+    // A budget question's answer, with the report it was decided on.
+    struct Decided {
+        BudgetAnswer answer;
+        std::optional<Report> report;
+    };
+    [[nodiscard]] Decided decide(const BudgetQuestion &question, const Budgets &budgets,
+                                 const std::vector<Pool> &pools) const;
+    [[nodiscard]] CandidateState assess(const SelectQuestion &question, std::size_t order, const Budgets &budgets,
+                                        const std::vector<Pool> &pools) const;
     [[nodiscard]] Answer build(const std::string &provider, const std::string &account, const Budgets &budgets,
                                const ReportRequest &request) const;
-    // Whether the account's pool was read recently enough to go by.
-    [[nodiscard]] bool fresh(const std::string &provider, const std::string &account) const;
+    // The pools as they are now, fresh as HubService::pools has them.
+    [[nodiscard]] std::vector<Pool> currentPools() const;
 
     std::vector<ProviderInfo> m_providers;
     Stores m_stores;
