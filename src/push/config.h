@@ -1,17 +1,13 @@
 #pragma once
 
-#include "infra/curl/hubclient.h"
+#include "infra/curl/hubaccess.h"
 
-#include <functional>
 #include <string>
 
 // What allot-push is told through its environment. Names and paths only: no
 // variable holds a secret.
-//   ALLOT_HUB_URL     the hub; required
-//   ALLOT_CLIENT_CERT, ALLOT_CLIENT_KEY, ALLOT_CA_CERT
-//                     PEM files for mTLS; without them ADJUTANT_TLS_CERT,
-//                     ADJUTANT_TLS_KEY and ADJUTANT_TLS_CA
-//   ALLOT_TOKEN_FILE  a file with an alk_ key, to use instead of a certificate
+//   the hub's address and proof of who is asking, as infra/curl/hubaccess.h
+//                     lists them
 //   ALLOT_ACCOUNT     whose plan the agent uses, as the fleet calls it
 //   ALLOT_PROJECT     the project; without it the name of the workspace's
 //                     origin remote, then of the workspace folder
@@ -27,8 +23,5 @@ struct PushConfig {
     std::string stateFolder;
     std::string error;  // what is missing; empty when nothing is
 };
-
-// A variable's value; empty when it isn't set.
-using Environment = std::function<std::string(const std::string &name)>;
 
 [[nodiscard]] PushConfig pushConfig(const Environment &env);

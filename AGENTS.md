@@ -72,6 +72,11 @@ data. Never run `mise run run`: it opens the window on the user's real data.
   - `push/` and `runtime.push.*`: `allot-push`, a second program for agents in
     containers (docs/allot-push.md): `RelayService` sends what the scanners find
     through `infra/curl`. `push/push.pro` builds it with no Qt include path.
+  - `headless/` and `runtime.headless.*`: the headless `allot`
+    (docs/headless.md), the fleet commands for machines without a desktop,
+    reading a hub through `infra/curl` (`headless/headless.pro`, no Qt). The
+    release workflow ships it and allot-push statically linked
+    (`mise run build-portable`).
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP
     server, the QML window and its `Backend`). They parse and format; the
     decisions are the services'.

@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# The headless allot, as a cluster VM runs it: the fleet's status, accounts
+# and pools from a hub, over a key or a client certificate, with no Qt and
+# nothing kept; and a clear no for what only the desktop allot does.
+# shellcheck source=tests/cli/lib.bash
+source "$(dirname "$0")/lib.bash"
+
+headless="$(dirname "$ALLOT_BIN")/../headless/allot"
+[[ -x $headless ]] || fail "no headless allot beside $ALLOT_BIN"
+if ldd "$headless" | grep -i qt; then fail "the headless allot links Qt"; fi
+
+db="$sandbox/hub.db"
+tls="$sandbox/tls"
+mkdir -p "$tls" "$sandbox/vm"
+pid=
+trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
+
+# vm VAR=VALUE...: the headless allot with only what the VM gives it.
+vm() {
+  local vars=()
+  while [[ $# -gt 0 && $1 == *=* ]]; do vars+=("$1"); shift; done
+  env -i PATH="$PATH" HOME="$sandbox/vm" "${vars[@]}" "$headless" "$@"
+}
+
+# --- what needs no hub ---
+expect "the version" "$(vm --version | cut -d' ' -f1)" allot
+[[ -n $(vm --version | cut -d' ' -f2) ]] || fail "no version number"
+vm --help | grep -q 'hub pools' || fail "the help doesn't list hub pools"
+vm -h | grep -q ALLOT_HUB_URL || fail "the help doesn't list the environment"
+rc=0; vm >/dev/null 2>&1 || rc=$?
+expect "no command is a usage error" "$rc" 2
+rc=0; vm status 2>"$sandbox/err" || rc=$?
+expect "without a hub it isn't set up" "$rc" 2
+grep -q ALLOT_HUB_URL "$sandbox/err" || fail "no hint to set the hub: $(cat "$sandbox/err")"
+rc=0; vm ALLOT_HUB_URL=http://allot.example status 2>"$sandbox/err" || rc=$?
+expect "plain http only to this machine" "$rc" 2
+for command in daemon "bar install" mcp "hub serve" budgets "claude setup" "hub key add x" hub; do
+  rc=0
+  # shellcheck disable=SC2086 # the words of the command
+  vm ALLOT_HUB_URL=http://127.0.0.1:1 ALLOT_TOKEN_FILE=/none $command 2>"$sandbox/err" || rc=$?
+  expect "'$command' isn't headless" "$rc" 2
+  grep -q 'headless allot' "$sandbox/err" || fail "'$command': no reason: $(cat "$sandbox/err")"
+done
+rc=0; answer="$(vm daemon --json 2>/dev/null)" || rc=$?
+expect "a local command, in JSON" "$(jq -c '[.ok, (.error | test("desktop"))]' <<<"$answer")" '[false,true]'
+rc=0; vm status --bogus 2>"$sandbox/err" || rc=$?
+expect "an option it doesn't know" "$rc" 2
+
+# --- a hub, over a key and over client certificates ---
+authority() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=$1" \
+    -keyout "$tls/$1.key" -out "$tls/$1.crt" 2>/dev/null
+}
+cert() {
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=$1" \
+    -CA "$tls/$2.crt" -CAkey "$tls/$2.key" -addext "subjectAltName=$3" -addext "basicConstraints=critical,CA:FALSE" \
+    -keyout "$tls/$1.key" -out "$tls/$1.crt" 2>/dev/null
+}
+authority ca
+authority stranger-ca
+cert server ca "IP:127.0.0.1"
+cert reader ca "DNS:reader.agents.example"
+cat >"$sandbox/policy.hujson" <<'POLICY'
+{"allot": [{"principals": ["reader"], "capabilities": ["usage:read"]}]}
+POLICY
+allot hub policy import "$sandbox/policy.hujson" --db "$db" >/dev/null
+(umask 077 && allot hub key add vm --db "$db" >"$sandbox/key")
+
+# Nothing listens here once the hub is stopped below: a port of a hub that was.
+"$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" --mtls-listen 127.0.0.1:0 --mtls-cert "$tls/server.crt" \
+  --mtls-key "$tls/server.key" --mtls-client-ca "$tls/ca.crt" --mtls-san-suffix agents.example \
+  >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
+pid=$!
+for _ in $(seq 50); do grep -q 'client certificates' "$sandbox/hub.out" && break; sleep 0.1; done
+url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")" || fail "the hub didn't start: $(cat "$sandbox/hub.err")"
+mtls="$(grep -o 'https://[^ ]*' "$sandbox/hub.out")" || fail "no mTLS listener: $(cat "$sandbox/hub.out")"
+
+now=$(($(date +%s) * 1000))
+later=$((now + 86400000))
+batch="$(jq -nc --argjson now "$now" --argjson later "$later" '{machine: "vm-1",
+  messages: [{provider: "claude", id: "c1", ts: $now, project: "shop", session: "v1", account: "team", input: 10, output: 20}],
+  readings: [{provider: "claude", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "team"},
+             {provider: "claude", ts: ($now - 1000), source: "statusline", window: "weekly", percent: 10, resetsAt: $later, account: "solo"},
+             {provider: "agy", ts: $now, source: "statusline", window: "agy.gemini.weekly", percent: 5, resetsAt: $later, account: "x y"}]}')"
+code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$sandbox/key")" \
+  -H 'Content-Type: application/json' --data "$batch" "$url/v1/ingest")"
+expect "the push" "$code" 200
+
+# keyed ARGS: over http, with the key in a file.
+keyed() { vm ALLOT_HUB_URL="$url/" ALLOT_TOKEN_FILE="$sandbox/key" "$@"; }
+
+expect "the hub answers" "$(keyed hub status --json | jq -c '[.configured, .url, .reachable]')" "[true,\"$url\",true]"
+keyed hub status | grep -q "Connected to $url" || fail "hub status doesn't say which hub"
+if keyed hub status --json | grep -q alk_; then fail "hub status shows the key"; fi
+expect "the pools" "$(keyed hub pools --json | jq -c '[.pools[].id] | sort')" '["agy-x y","claude-solo","claude-team"]'
+keyed hub pools | grep -qE '^[* ] claude-team +60\.0% left \(weekly\)' || fail "the pools as text: $(keyed hub pools)"
+
+accounts="$(keyed accounts --fleet --json)"
+expect "the provider's accounts" "$(jq -c '[.accounts[].id]' <<<"$accounts")" '["solo","team"]'
+expect "fresh accounts" "$(jq -c '[.fleet, .stale, .active]' <<<"$accounts")" '[true,false,"solo"]'
+
+expect "ALLOT_ACCOUNT marks the active one" \
+  "$(vm ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/key" ALLOT_ACCOUNT=team accounts --json | jq -r .active)" team
+keyed accounts | grep -q '^Fleet: ' || fail "the accounts' text doesn't say it's the fleet's"
+expect "another provider's" "$(keyed accounts --provider agy --json | jq -c '[.accounts[].id]')" '["x y"]'
+
+status="$(keyed status --fleet --account team --json)"
+expect "the hub's status" "$(jq -c '[.account.id, .weekly.percent, (.projects[] | select(.path == "shop") | .weekly.tokens.output)]' <<<"$status")" '["team",40,20]'
+expect "fresh status" "$(jq -c '[.fleet, .stale, has("staleReason")]' <<<"$status")" '[true,false,false]'
+[[ $(jq -r .fetchedAt <<<"$status") == *Z ]] || fail "fetchedAt isn't UTC ISO 8601: $status"
+expect "the first account when none is named" "$(keyed status --json | jq -r .account.id)" solo
+expect "or the one the VM names" "$(vm ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/key" ALLOT_ACCOUNT=team status --json | jq -r .account.id)" team
+expect "an account named with a space" "$(keyed status --provider agy --account 'x y' --json | jq -c '[.account.id, .["agy.gemini.weekly"].percent]')" '["x y",5]'
+text="$(keyed status --account team --all)"
+grep -q '^Fleet: .*, account team$' <<<"$text" || fail "no banner: $text"
+grep -q '%' <<<"$text" || fail "no windows: $text"
+grep -q '^  shop ' <<<"$text" || fail "--all doesn't list the projects: $text"
+rc=0; keyed status --account nobody --json >"$sandbox/out" 2>/dev/null || rc=$?
+expect "an account the hub doesn't have" "$rc" 1
+expect "says so in JSON" "$(jq -c .ok "$sandbox/out")" false
+rc=0; keyed status --provider none --json >/dev/null 2>"$sandbox/err" || rc=$?
+expect "a provider the hub doesn't have" "$rc" 1
+grep -q 'no account of none' "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+
+# A key the hub doesn't know.
+echo alk_wrong >"$sandbox/wrong"
+rc=0; vm ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/wrong" hub pools 2>"$sandbox/err" || rc=$?
+expect "a refused read fails" "$rc" 1
+grep -q 'answered 401' "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+if grep -q alk_wrong "$sandbox/err"; then fail "printed the key"; fi
+
+# --- client certificates, by allot's own names and Adjutant's ---
+certified() {
+  vm ALLOT_HUB_URL="$mtls" ALLOT_CLIENT_CERT="$tls/reader.crt" ALLOT_CLIENT_KEY="$tls/reader.key" \
+    ALLOT_CA_CERT="$tls/ca.crt" "$@"
+}
+adjutant() {
+  vm ALLOT_HUB_URL="$mtls" ADJUTANT_TLS_CERT="$tls/reader.crt" ADJUTANT_TLS_KEY="$tls/reader.key" \
+    ADJUTANT_TLS_CA="$tls/ca.crt" "$@"
+}
+expect "mTLS: the hub answers" "$(certified hub status --json | jq -c .reachable)" true
+expect "mTLS: the pools" "$(certified hub pools --json | jq '.pools | length')" 3
+expect "mTLS: the status" "$(certified status --account team --json | jq -c '[.account.id, .weekly.percent]')" '["team",40]'
+expect "mTLS by Adjutant's names" "$(adjutant accounts --json | jq -c '[.accounts[].id]')" '["solo","team"]'
+expect "Adjutant's names: the status" "$(adjutant status --json | jq -r .account.id)" solo
+rc=0; adjutant ADJUTANT_TLS_CA="$tls/stranger-ca.crt" hub status >/dev/null 2>"$sandbox/err" || rc=$?
+expect "a hub it can't trust doesn't answer" "$rc" 1
+grep -q "Can't reach the hub" "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+
+# --- the hub goes away: nothing kept, so nothing to show ---
+kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true
+rc=0; keyed hub status --json >"$sandbox/out" 2>/dev/null || rc=$?
+expect "a stopped hub doesn't answer" "$rc" 1
+expect "and says so" "$(jq -c '[.reachable, (.error | test("reach"))]' "$sandbox/out")" '[false,true]'
+rc=0; keyed status --account team >/dev/null 2>"$sandbox/err" || rc=$?
+expect "no status from a stopped hub" "$rc" 1
+grep -q "Can't reach the hub" "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+if [[ -n $(find "$sandbox/vm" -mindepth 1 -print -quit) ]]; then fail "the headless allot kept something: $(find "$sandbox/vm")"; fi

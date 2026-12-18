@@ -85,6 +85,11 @@
 #include "infra/plain/pushstate.h"
 #include "app/relayservice.h"
 #include "push/config.h"
+#include "headless/cli.h"
+#include "headless/config.h"
+#include "headless/text.h"
+#include "infra/curl/transfer.h"
+#include "runtime.headless.h"
 #include "runtime.push.h"
 #include "infra/claude/setup.h"
 #include "infra/config/budgetfile.h"
@@ -4770,6 +4775,208 @@ class AllotTests : public QObject {
         set["CLAUDE_CONFIG_DIR"] = "/state/claude";
         set["ADJUTANT_GEMINI_DIR"] = "/state/gemini";
         QCOMPARE(pushSources(env).size(), std::size_t{2});
+    }
+
+    void headlessAllotIsSetUpByItsEnvironment() {
+        std::map<std::string, std::string> set;
+        const Environment env = [&set](const std::string &name) {
+            const auto found = set.find(name);
+            return found == set.end() ? std::string() : found->second;
+        };
+        QVERIFY(headlessConfig(env).error.find("ALLOT_HUB_URL") != std::string::npos);
+        set["ALLOT_HUB_URL"] = "http://allot.example";
+        QVERIFY(headlessConfig(env).error.find("https://") != std::string::npos);
+        set["ALLOT_HUB_URL"] = "https://allot.example//";
+        QVERIFY(headlessConfig(env).error.find("ALLOT_CLIENT_CERT") != std::string::npos);
+        // Adjutant's names stand in for allot's own, which win.
+        set["ADJUTANT_TLS_CERT"] = "/tls/cert";
+        set["ADJUTANT_TLS_KEY"] = "/tls/key";
+        set["ADJUTANT_TLS_CA"] = "/tls/ca";
+        HeadlessConfig config = headlessConfig(env);
+        QCOMPARE(config.error, std::string());
+        QCOMPARE(config.hub.url, std::string("https://allot.example"));
+        QCOMPARE(config.hub.certFile, std::string("/tls/cert"));
+        QCOMPARE(config.hub.caFile, std::string("/tls/ca"));
+        set["ALLOT_CLIENT_CERT"] = "/own/cert";
+        set["ALLOT_CA_CERT"] = "/own/ca";
+        config = headlessConfig(env);
+        QCOMPARE(config.hub.certFile, std::string("/own/cert"));
+        QCOMPARE(config.hub.keyFile, std::string("/tls/key"));
+        QCOMPARE(config.hub.caFile, std::string("/own/ca"));
+        QVERIFY(config.provider.empty() && config.account.empty());
+        // A key is used alone; a provider and an account may be named.
+        set["ALLOT_TOKEN_FILE"] = "/run/key";
+        set["ALLOT_PROVIDER"] = "p";
+        set["ALLOT_ACCOUNT"] = "a";
+        config = headlessConfig(env);
+        QCOMPARE(config.error, std::string());
+        QCOMPARE(config.hub.tokenFile, std::string("/run/key"));
+        QVERIFY(config.hub.certFile.empty() && config.hub.keyFile.empty());
+        QCOMPARE(config.provider, std::string("p"));
+        QCOMPARE(config.account, std::string("a"));
+        set["ALLOT_HUB_URL"] = "http://127.0.0.1:17300/";
+        QCOMPARE(headlessConfig(env).error, std::string());
+        QCOMPARE(headlessConfig(env).hub.url, std::string("http://127.0.0.1:17300"));
+    }
+
+    void headlessAllotReadsItsCommandLine() {
+        using Headless::parseArgs;
+        Headless::Args args = parseArgs({"status", "--fleet", "--json", "--provider", "p", "--all", "--account", "a"});
+        QCOMPARE(args.words, std::vector<std::string>{"status"});
+        QVERIFY(args.json && args.all && !args.help && !args.version);
+        QCOMPARE(args.provider, std::string("p"));
+        QCOMPARE(args.account, std::string("a"));
+        QVERIFY(args.error.empty());
+        args = parseArgs({"--json", "hub", "pools"});
+        QCOMPARE(args.words, (std::vector<std::string>{"hub", "pools"}));
+        QVERIFY(args.json);
+        QVERIFY(parseArgs({"-h"}).help && parseArgs({"--help"}).help && parseArgs({"--version"}).version);
+        // Only the first mistake is told, and a value is never taken for a command.
+        args = parseArgs({"status", "--bogus", "--account"});
+        QCOMPARE(args.error, std::string("Unknown option --bogus"));
+        QCOMPARE(parseArgs({"status", "--account"}).error, std::string("--account needs a value"));
+        QCOMPARE(parseArgs({"--provider", "status"}).words, std::vector<std::string>());
+    }
+
+    void headlessAllotShowsWhatTheHubSays() {
+        const std::string status =
+            R"({"windows": [{"id": "fake.week", "label": "Week", "primary": true},)"
+            R"({"id": "fake.day", "label": "Day"}], "fake.week": {"percent": 42.25}, "fake.day": {},)"
+            R"("projects": [{"path": "shop", "fake.week": {"percent": 7}}, {"path": "blog"}]})";
+        QCOMPARE(Headless::statusText(status, false), std::string("  Week          42.2%\n  Day           –\n"));
+        QCOMPARE(Headless::statusText(status, true), std::string("  Week          42.2%\n  Day           –\n\n"
+                                                                 "  shop                          7.0%\n"
+                                                                 "  blog                          –\n"));
+        const std::string pools = R"({"recommended": "p-b", "pools": [)"
+                                  R"({"id": "p-a", "headroom": 10, "tightest": "fake.day", "fresh": false},)"
+                                  R"({"id": "p-b", "headroom": 55.55, "tightest": "fake.week", "fresh": true}]})";
+        QCOMPARE(Headless::poolsText(pools), std::string("  p-a                 10.0% left (fake.day)  stale\n"
+                                                         "* p-b                 55.5% left (fake.week)\n"));
+        QVERIFY(Headless::poolsText(R"({"pools": []})").find("No pools yet") == 0);
+        QCOMPARE(Headless::isoTime(1766064722125), std::string("2025-12-18T13:32:02Z"));
+        QCOMPARE(Headless::isoTime(0), std::string("1970-01-01T00:00:00Z"));
+
+        // Freshness goes last, so it counts over a member of the same name.
+        QCOMPARE(Headless::withFreshness("{}", false, 0, {}),
+                 std::string(R"({"fleet":true,"stale":false,"fetchedAt":"1970-01-01T00:00:00Z"})"));
+        const std::string stale = Headless::withFreshness(" {\"fleet\": false} \n", true, 0, "down \"now\"");
+        const QJsonObject read = QJsonDocument::fromJson(QByteArray::fromStdString(stale)).object();
+        QCOMPARE(read.value("fleet").toBool(), true);
+        QCOMPARE(read.value("staleReason").toString(), QString("down \"now\""));
+        QCOMPARE(Headless::withFreshness("not json", false, 0, {}), std::string("not json"));
+        const QJsonObject accounts =
+            QJsonDocument::fromJson(QByteArray::fromStdString(Headless::accountsJson({"a", "b\"c"}, "b\"c"))).object();
+        QCOMPARE(accounts.value("active").toString(), QString("b\"c"));
+        QCOMPARE(accounts.value("accounts").toArray().at(1).toObject().value("active").toBool(), true);
+        QCOMPARE(accounts.value("accounts").toArray().at(0).toObject().value("name").toString(), QString("a"));
+        QCOMPARE(Headless::errorJson("no \"hub\""), std::string("{\"ok\":false,\"error\":\"no \\\"hub\\\"\"}"));
+    }
+
+    void headlessAllotReadsTheHubsAnswers() {
+        QCOMPARE(fleetFetchOf(200, " {\"pools\": []}", {}).kind, FleetFetch::Kind::Ok);
+        QCOMPARE(fleetFetchOf(200, "[]", {}).kind, FleetFetch::Kind::Unreachable);
+        const FleetFetch refused = fleetFetchOf(404, R"({"error": "No such account"})", {});
+        QCOMPARE(refused.kind, FleetFetch::Kind::Refused);
+        QCOMPARE(refused.error, std::string("The hub answered 404: No such account"));
+        QCOMPARE(fleetFetchOf(503, "busy", {}).kind, FleetFetch::Kind::Unreachable);
+        QCOMPARE(fleetFetchOf(503, "busy", {}).error, std::string("The hub answered 503"));
+        const FleetFetch none = fleetFetchOf(0, {}, "Can't reach the hub at x: refused");
+        QCOMPARE(none.kind, FleetFetch::Kind::Unreachable);
+        QCOMPARE(none.error, std::string("Can't reach the hub at x: refused"));
+        const std::vector<FleetPoolRef> refs =
+            poolRefsIn(R"({"pools": [{"id": "p-a", "provider": "p", "account": "a"}, {"id": "q-b"}]})");
+        QCOMPARE(refs.size(), std::size_t{2});
+        QCOMPARE(refs.front().account, std::string("a"));
+        QCOMPARE(refs.back().provider, std::string());
+        QVERIFY(poolRefsIn("not json").empty());
+        QCOMPARE(percentEncoded("a b&c=d/é~._-Z9"), std::string("a%20b%26c%3Dd%2F%C3%A9~._-Z9"));
+    }
+
+    void headlessAllotRunsItsCommands() {
+        FakeHubReader hub;
+        hub.fleet.poolsPayload = R"({"pools": [{"id": "fake-solo", "provider": "fake", "account": "solo"},)"
+                                 R"({"id": "fake-team", "provider": "fake", "account": "team"}]})";
+        hub.fleet.poolRefs = {{"fake-solo", "fake", "solo"}, {"fake-team", "fake", "team"}};
+        hub.fleet.statuses[{"fake", "team"}] = R"({"account": {"id": "team"}, "windows": []})";
+        hub.fleet.statuses[{"fake", "solo"}] = R"({"account": {"id": "solo"}, "windows": []})";
+        HeadlessConfig config;
+        config.hub.url = "https://hub.example";
+        config.hub.tokenFile = "/run/key";
+        FakeClock clock(1000);
+        std::ostringstream output;
+        std::ostringstream errors;
+        const auto runWords = [&](const std::vector<std::string> &words) {
+            output.str({});
+            errors.str({});
+            Headless::Context context(config, hub, clock, output, errors);
+            context.version = "9.9.9";
+            return Headless::run(Headless::parseArgs(words), context);
+        };
+        const auto run = [&](auto... words) { return runWords({std::string(words)...}); };
+
+        QCOMPARE(run("--version"), Headless::Done);
+        QCOMPARE(output.str(), std::string("allot 9.9.9\n"));
+        QCOMPARE(run("--help"), Headless::Done);
+        QVERIFY(output.str().find("hub pools") != std::string::npos);
+        QCOMPARE(run(), Headless::NotSetUp);
+        QVERIFY(errors.str().find("usage:") == 0);
+        // What only the desktop allot does, told before any option is.
+        for (const std::vector<std::string> &local :
+             {std::vector<std::string>{"daemon", "--bogus"}, {"hub", "serve"}, {"hub"}, {"budgets"}, {"status", "x"}}) {
+            QCOMPARE(runWords(local), Headless::NotSetUp);
+            QVERIFY(errors.str().find("headless allot") != std::string::npos);
+        }
+        QCOMPARE(run("mcp", "--json"), Headless::NotSetUp);
+        QVERIFY(output.str().find("{\"ok\":false") == 0);
+        QCOMPARE(run("status", "--bogus"), Headless::NotSetUp);
+        QVERIFY(errors.str().find("Unknown option --bogus") != std::string::npos);
+        QCOMPARE(hub.fleet.asked, 0);
+
+        // The provider's first account when none is named, else the one named.
+        config.provider = "fake";
+        QCOMPARE(run("status"), Headless::Done);
+        QCOMPARE(output.str(), std::string("Fleet: fake, account solo\n"));
+        QCOMPARE(run("status", "--json", "--account", "team"), Headless::Done);
+        const QJsonObject status = QJsonDocument::fromJson(QByteArray::fromStdString(output.str())).object();
+        QCOMPARE(status.value("account").toObject().value("id").toString(), QString("team"));
+        QCOMPARE(status.value("fleet").toBool(), true);
+        QCOMPARE(status.value("fetchedAt").toString(), QString("1970-01-01T00:00:01Z"));
+        config.account = "team";
+        QCOMPARE(run("accounts"), Headless::Done);
+        QCOMPARE(output.str(), std::string("Fleet: fake\n  solo\n* team\n"));
+        QCOMPARE(run("status", "--account", "none"), Headless::Failed);
+        QCOMPARE(errors.str(), std::string("allot: no such account\n"));
+        config.account.clear();
+        // With no provider named: the default when the hub has none of it, the hub's first.
+        config.provider.clear();
+        QVERIFY(headlessDefaultProvider() != "fake");
+        QCOMPARE(run("status", "--json"), Headless::Done);
+        QVERIFY(output.str().find("\"solo\"") != std::string::npos);
+        QCOMPARE(run("accounts", "--provider", "other"), Headless::Done);
+        QCOMPARE(output.str(), std::string("Fleet: other\n"));
+        QCOMPARE(run("status", "--provider", "other"), Headless::Failed);
+        QCOMPARE(errors.str(), std::string("allot: The hub has no account of other yet\n"));
+
+        QCOMPARE(run("hub", "status"), Headless::Done);
+        QCOMPARE(output.str(), std::string("Connected to https://hub.example\nThe hub answers\n"));
+        QCOMPARE(run("hub", "pools", "--json"), Headless::Done);
+        QCOMPARE(output.str(), hub.fleet.poolsPayload + "\n");
+        hub.healthKind = FleetFetch::Kind::Unreachable;
+        hub.fleet.kind = FleetFetch::Kind::Unreachable;
+        QCOMPARE(run("hub", "status", "--json"), Headless::Failed);
+        QCOMPARE(output.str(),
+                 std::string(
+                     "{\"configured\":true,\"url\":\"https://hub.example\",\"reachable\":false,\"error\":\"down\"}\n"));
+        QCOMPARE(run("hub", "pools"), Headless::Failed);
+        QCOMPARE(errors.str(), std::string("allot: down\n"));
+        // Nothing kept: no older answer stands in.
+        QCOMPARE(run("status", "--account", "team"), Headless::Failed);
+        QCOMPARE(run("accounts", "--json"), Headless::Failed);
+        QCOMPARE(output.str(), std::string(R"({"ok":false,"error":"down"})") + "\n");
+        config.error = "set ALLOT_HUB_URL to the hub's address";
+        QCOMPARE(run("hub", "status"), Headless::NotSetUp);
+        QCOMPARE(errors.str(), "allot: " + config.error + "\n");
+        QCOMPARE(run("--version"), Headless::Done);
     }
 
     // A push goes out in batches, names each response's account and fills in

@@ -7,7 +7,8 @@ database: only libcurl and a folder that lasts.
 
 Run it after each of the agent's turns, and once more before the machine goes
 away. It finishes within 12 seconds. `mise run build` makes
-`build/push/allot-push`.
+`build/push/allot-push`; each GitHub release carries it, statically linked, as
+`allot-push-linux-amd64.xz` (see [the headless allot](headless.md)).
 
 ## Set it up
 
