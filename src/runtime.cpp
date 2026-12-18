@@ -2,10 +2,13 @@
 #include "infra/agy/paths.h"
 #include "app/attribution.h"
 #include "infra/http/hubclient.h"
+#include "infra/paths.h"
+#include "infra/plain/filelock.h"
 #include "qtstd.h"
 #include <QDir>
 #include <QSysInfo>
 #include <algorithm>
+#include <chrono>
 
 namespace {
 Runtime::Providers builtIn() {
@@ -131,8 +134,10 @@ std::optional<PushService::Report> Runtime::pushToHub(QString *problem) {
     const Attribution attribution(chosen.info(), *m_store, chosen.plan(), chosen.accounts());
     // ALLOT_MACHINE names this machine to the hub (a VM's agent name); else its host name.
     const QString named = qEnvironmentVariable("ALLOT_MACHINE").trimmed();
+    // The daemon and a push by hand take turns: a short wait, then give up.
+    Plain::PushLockFiles lock(toStd(Paths::stateDir()), std::chrono::seconds{5});
     PushService push(
-        {chosen.info().id, toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)}, *m_store, hub,
+        {chosen.info().id, toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)}, lock, *m_store, hub,
         [&attribution](const std::string &session, std::int64_t ts) { return attribution.account(session, ts); });
     return push.push();
 }

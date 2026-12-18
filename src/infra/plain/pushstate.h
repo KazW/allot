@@ -2,7 +2,6 @@
 
 #include "domain/cursor_store.h"
 
-#include <chrono>
 #include <string>
 #include <utility>
 
@@ -23,26 +22,4 @@ class CursorFiles : public CursorStore {
 
     std::string m_folder;
 };
-
-// Held by one process at a time, so two pushes of the same records don't
-// overlap. Let go when it is destroyed or the process ends, however it ends.
-class FileLock {
-  public:
-    // Waits at most this long for another holder.
-    FileLock(const std::string &path, std::chrono::milliseconds wait);
-    ~FileLock();
-    FileLock(const FileLock &) = delete;
-    FileLock &operator=(const FileLock &) = delete;
-    FileLock(FileLock &&) = delete;
-    FileLock &operator=(FileLock &&) = delete;
-
-    [[nodiscard]] bool held() const { return m_held; }
-
-  private:
-    int m_file = -1;
-    bool m_held = false;
-};
-
-// Makes a folder only this user can read; true when it is there.
-[[nodiscard]] bool makePrivateFolder(const std::string &path);
 }

@@ -5,6 +5,30 @@
 #include <string>
 #include <utility>
 
+namespace {
+// A provider's push lock, let go of however the push ends.
+class Holding {
+  public:
+    Holding(PushLock &lock, const std::string &provider)
+        : m_lock(lock), m_provider(provider), m_taken(lock.lock(provider)) {}
+    ~Holding() {
+        if (m_taken)
+            m_lock.unlock(m_provider);
+    }
+    Holding(const Holding &) = delete;
+    Holding &operator=(const Holding &) = delete;
+    Holding(Holding &&) = delete;
+    Holding &operator=(Holding &&) = delete;
+
+    [[nodiscard]] bool taken() const { return m_taken; }
+
+  private:
+    PushLock &m_lock;
+    std::string m_provider;
+    bool m_taken;
+};
+}  // namespace
+
 IngestBatch PushService::batchOf(const Outgoing &rows) const {
     IngestBatch batch;
     batch.machine = m_setup.machine;
@@ -29,6 +53,12 @@ IngestBatch PushService::batchOf(const Outgoing &rows) const {
 
 PushService::Report PushService::push() {
     Report report;
+    // Held until this returns, past the last move of the cursor.
+    const Holding held(m_lock, m_setup.provider);
+    if (!held.taken()) {
+        report.error = "Another push is already running, or its lock can't be opened";
+        return report;
+    }
     PushCursor cursor = m_outbox.pushCursor(m_setup.provider);
     // loop bound: m_setup.maxBatches batches, each of at most batchSize rows of each kind
     while (report.batches < m_setup.maxBatches) {

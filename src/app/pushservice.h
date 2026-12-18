@@ -10,6 +10,7 @@
 // until it has caught up or the hub doesn't take one. A batch is only marked
 // pushed once the hub acknowledges it, so a push that fails (the hub is down,
 // the machine is offline) is sent again next time; the hub takes a resend once.
+// A push holds its provider's lock from reading the cursor to its last move.
 class PushService {
   public:
     // The account a session ran as at a moment, as this machine knows it.
@@ -22,8 +23,8 @@ class PushService {
         int maxBatches = 50;  // per push, so one push can't run on for ever
     };
 
-    PushService(Setup setup, PushOutbox &outbox, HubClient &hub, AccountOf accountOf)
-        : m_setup(std::move(setup)), m_outbox(outbox), m_hub(hub), m_accountOf(std::move(accountOf)) {}
+    PushService(Setup setup, PushLock &lock, PushOutbox &outbox, HubClient &hub, AccountOf accountOf)
+        : m_setup(std::move(setup)), m_lock(lock), m_outbox(outbox), m_hub(hub), m_accountOf(std::move(accountOf)) {}
 
     struct Report {
         int messages = 0;
@@ -37,6 +38,7 @@ class PushService {
     [[nodiscard]] IngestBatch batchOf(const Outgoing &rows) const;
 
     Setup m_setup;
+    PushLock &m_lock;
     PushOutbox &m_outbox;
     HubClient &m_hub;
     AccountOf m_accountOf;

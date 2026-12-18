@@ -25,7 +25,7 @@ DEPENDPATH += $$OUT_PWD/..
 
 CONFIG += object_parallel_to_source
 
-HEADERS += $$PUSH_ONLY_HEADERS
+HEADERS += $$PUSH_ONLY_HEADERS $$PWD/../src/infra/plain/filelock.h
 
 SOURCES += \
     $$PWD/../src/push/main.cpp \
@@ -33,6 +33,7 @@ SOURCES += \
     $$PWD/../src/infra/agy/scanner.cpp \
     $$PWD/../src/infra/claude/models.cpp \
     $$PWD/../src/infra/claude/scanner.cpp \
+    $$PWD/../src/infra/plain/filelock.cpp \
     $$PWD/../src/infra/plain/files.cpp \
     $$PWD/../src/infra/plain/hubwire.cpp \
     $$PWD/../src/infra/plain/isotime.cpp \
