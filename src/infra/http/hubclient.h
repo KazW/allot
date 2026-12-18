@@ -1,6 +1,9 @@
 #pragma once
 
+#include "domain/fleet.h"
 #include "domain/push_outbox.h"
+
+#include <QByteArray>
 
 #include <QString>
 #include <optional>
@@ -32,3 +35,21 @@ class HttpHubClient : public HubClient {
     HubConnection m_connection;
     int m_timeoutMs;
 };
+
+// Reads the fleet from the hub (GET /v1/pools, /v1/status), waiting at most
+// `timeoutMs` for each answer.
+class HttpFleetSource : public FleetSource {
+  public:
+    explicit HttpFleetSource(HubConnection connection, int timeoutMs = 5000)
+        : m_connection(std::move(connection)), m_timeoutMs(timeoutMs) {}
+    FleetFetch pools() override;
+    FleetFetch status(const std::string &provider, const std::string &account) override;
+
+  private:
+    FleetFetch get(const QString &pathAndQuery);
+    HubConnection m_connection;
+    int m_timeoutMs;
+};
+
+// The pools a /v1/pools payload lists.
+[[nodiscard]] std::vector<FleetPoolRef> fleetPoolRefs(const QByteArray &payload);

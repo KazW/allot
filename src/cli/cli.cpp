@@ -1,4 +1,5 @@
 #include "cli/cli.h"
+#include "cli/fleet.h"
 #include "cli/hub.h"
 
 #include "app/budgetrules.h"
@@ -209,11 +210,11 @@ void usage() {
         "allot – each project's share of your " + toQt(info.planName)
         + "\n\n"
           "Usage:\n"
-        + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
-        + "Usage and budget for a project (default: here)\n"
+        + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID] [--fleet]") + pad
+        + "Usage and budget for a project (default: here; --fleet: the hub's, stale offline)\n"
         + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
         + "DATE the week holding it (weeks follow the account's resets)\n"
-        + line("accounts [--json]", "The accounts and their plans")
+        + line("accounts [--fleet] [--json]", "The accounts and their plans (--fleet: the hub's)")
         + line("budget set DIR" + flags + " [--window ID=N]") + pad
         + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n" + pad + "A window left unset follows the "
         + toQt(info.primary().label) + " share; `--ID clear` goes back to that\n"
@@ -424,6 +425,8 @@ int statusFolder(Context &c, const StatusArgs &a, const Report &r) {
 }
 
 int status(const QString &providerId, const QStringList &args) {
+    if (args.contains("--fleet"))
+        return fleetStatus(providerId, args);
     const StatusArgs a = parseStatusArgs(args);
     if (a.badWeek)
         return fail("--week takes 0 for this week, -1 for last week, -2 for the one before, or a date like "
@@ -846,6 +849,8 @@ int calibrationCheck(const ProviderInfo &provider, const ReportService &reports,
 }
 
 int accounts(const QString &providerId, const QStringList &args) {
+    if (args.contains("--fleet"))
+        return fleetAccounts(providerId, args);
     Runtime runtime(providerId);
     const Accounts a = runtime.provider().accounts().accounts();
     if (args.contains("--json")) {

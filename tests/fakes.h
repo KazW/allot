@@ -32,6 +32,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include "domain/fleet.h"
 #include "domain/hub_store.h"
 #include "domain/push_outbox.h"
 #include <stdexcept>
@@ -677,5 +678,53 @@ class FakeHubClient : public HubClient {
             return Outcome::failure("down");
         sent.push_back(batch);
         return {};
+    }
+};
+
+// A hub to read the fleet from: answers with what the test set, or as `kind`.
+class FakeFleetSource : public FleetSource {
+  public:
+    FleetFetch::Kind kind = FleetFetch::Kind::Ok;
+    std::string error = "down";
+    std::string poolsPayload = "{}";
+    std::vector<FleetPoolRef> poolRefs;
+    std::map<std::pair<std::string, std::string>, std::string> statuses;
+    int asked = 0;
+    FleetFetch pools() override {
+        ++asked;
+        if (kind != FleetFetch::Kind::Ok)
+            return {kind, {}, {}, error};
+        return {kind, poolsPayload, poolRefs, {}};
+    }
+    FleetFetch status(const std::string &provider, const std::string &account) override {
+        ++asked;
+        const auto found = statuses.find({provider, account});
+        if (kind != FleetFetch::Kind::Ok)
+            return {kind, {}, {}, error};
+        if (found == statuses.end())
+            return {FleetFetch::Kind::Refused, {}, {}, "no such account"};
+        return {kind, found->second, {}, {}};
+    }
+};
+
+// The fleet's last answers, in memory.
+class FakeFleetCache : public FleetCache {
+  public:
+    std::optional<FleetCached> pools;
+    std::map<std::pair<std::string, std::string>, FleetCached> statuses;
+    [[nodiscard]] std::optional<FleetCached> loadPools() const override { return pools; }
+    [[nodiscard]] bool savePools(const FleetCached &read) override {
+        pools = read;
+        return true;
+    }
+    [[nodiscard]] std::optional<FleetCached> loadStatus(const std::string &provider,
+                                                        const std::string &account) const override {
+        const auto found = statuses.find({provider, account});
+        return found == statuses.end() ? std::nullopt : std::optional<FleetCached>(found->second);
+    }
+    [[nodiscard]] bool saveStatus(const std::string &provider, const std::string &account,
+                                  const FleetCached &read) override {
+        statuses[{provider, account}] = read;
+        return true;
     }
 };

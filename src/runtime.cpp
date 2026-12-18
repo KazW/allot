@@ -1,6 +1,7 @@
 #include "runtime.h"
 #include "infra/agy/paths.h"
 #include "app/attribution.h"
+#include "infra/http/fleetcache.h"
 #include "infra/http/hubclient.h"
 #include "infra/paths.h"
 #include "infra/plain/filelock.h"
@@ -140,4 +141,16 @@ std::optional<PushService::Report> Runtime::pushToHub(QString *problem) {
         {chosen.info().id, toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)}, lock, *m_store, hub,
         [&attribution](const std::string &session, std::int64_t ts) { return attribution.account(session, ts); });
     return push.push();
+}
+
+FleetViewService *Runtime::fleet(QString *problem) {
+    if (m_fleet)
+        return m_fleet.get();
+    const std::optional<HubConnection> connection = loadHubConnection(problem);
+    if (!connection)
+        return nullptr;
+    m_fleetSource = std::make_unique<HttpFleetSource>(*connection);
+    m_fleetCache = std::make_unique<FleetCacheFiles>(QDir(Paths::stateDir()).filePath("fleet-cache"));
+    m_fleet = std::make_unique<FleetViewService>(*m_fleetSource, *m_fleetCache, m_clock);
+    return m_fleet.get();
 }

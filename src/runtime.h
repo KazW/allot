@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/budgetservice.h"
+#include "app/fleetviewservice.h"
 #include "app/notificationservice.h"
 #include "app/projectkeys.h"
 #include "app/projectnames.h"
@@ -97,6 +98,11 @@ class Runtime {
     // (allot hub connect). None when there is no hub, or (with the reason in
     // problem) when the connection can't be read. Needs open().
     [[nodiscard]] std::optional<PushService::Report> pushToHub(QString *problem);
+    // The fleet as the hub this machine is connected to sees it, with its last
+    // answers kept for when it can't be reached. Null when there is no hub, or
+    // (with the reason in problem) when the connection can't be read. Needs no
+    // database.
+    [[nodiscard]] FleetViewService *fleet(QString *problem);
 
   private:
     SystemClock m_clock;
@@ -118,4 +124,7 @@ class Runtime {
     std::unique_ptr<SeatService> m_seats;
     std::unique_ptr<NotificationService> m_alerts;
     std::unique_ptr<SessionService> m_sessions;
+    std::unique_ptr<FleetSource> m_fleetSource;
+    std::unique_ptr<FleetCache> m_fleetCache;
+    std::unique_ptr<FleetViewService> m_fleet;
 };
