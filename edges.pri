@@ -12,7 +12,8 @@ include($$PWD/hardening.pri)
 # from app/app.pro and tests/allot_tests.pro, so $$OUT_PWD/../core is the
 # library's build directory next to theirs.
 LIBS += -L$$OUT_PWD/../core -lallot-core
-# OpenSSL's own, for what Qt's TLS has no call for: whether a key is a certificate's.
+# OpenSSL's own, for what Qt's TLS has no call for: whether a key is a certificate's,
+# and verifying OIDC tokens with an issuer's keys.
 LIBS += -lcrypto
 PRE_TARGETDEPS += $$OUT_PWD/../core/liballot-core.a
 
@@ -70,6 +71,7 @@ HEADERS += \
     $$PWD/src/infra/http/hubpolicy.h \
     $$PWD/src/infra/http/hubmetrics.h \
     $$PWD/src/infra/http/hubserver.h \
+    $$PWD/src/infra/http/oidcverifier.h \
     $$PWD/src/infra/sqlite/hubstore.h \
     $$PWD/src/qtstd.h \
     $$PWD/src/qtjson.h \
@@ -134,6 +136,7 @@ SOURCES += \
     $$PWD/src/infra/http/hubpolicy.cpp \
     $$PWD/src/infra/http/hubmetrics.cpp \
     $$PWD/src/infra/http/hubserver.cpp \
+    $$PWD/src/infra/http/oidcverifier.cpp \
     $$PWD/src/infra/sqlite/hubstore.cpp \
     $$PWD/src/infra/claude/readings.cpp \
     $$PWD/src/infra/claude/setup.cpp \

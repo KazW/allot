@@ -299,7 +299,7 @@ server mode, keeping its own database (`ALLOT_HUB_DB`, or `--db PATH`).
 ```sh
 allot hub key add laptop          # prints an alk_ key once; the hub keeps its hash
 allot hub alias main personal     # this machine's account "main" is the fleet's "personal"
-allot hub serve --listen 0.0.0.0:17300 [--tls-cert FILE --tls-key FILE] [--no-metrics]
+allot hub serve --listen 0.0.0.0:17300 [--tls-cert FILE --tls-key FILE] [--no-metrics] [--oidc-issuer URL --oidc-audience AUD]
 allot hub pools                   # each pool's headroom; * marks the one to route to
 allot hub backup FILE             # a consistent copy of the database, while the hub runs
 ```
@@ -339,6 +339,39 @@ knew is left out), `GET /v1/budget?provider=P&account=A[&project=X][&priority=â€
 work on, below). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_â€¦`.
+
+Each window in `/v1/pools` has, beside `window`, `percent`, `resetsAt` and
+`at`, how its provider declares it and how its use compares with the time gone
+in it: `label` and `shortLabel` (the window's id when the hub doesn't know
+it), `primary`, `remaining` (percent left), `lengthSeconds`, `active` (it
+hasn't reset), and for a running window of a known length `startedAt` (ms),
+`pacePercent` (the share of the window gone) and `paceDelta` (`percent` minus
+`pacePercent`; these are `null` otherwise). `paceStatus` is `idle` (not
+running, or no length), `under` (more than 5 points behind), `on` (within 5),
+`over` (more than 5 ahead) or `critical` (more than 15 ahead, or used up).
+
+`GET /v1/pools`, and nothing else, also takes an OIDC token on the key
+listener (`Authorization: Bearer <JWT>`), so an app that signs its users in
+reads the pools without a hub key of its own. The token must be signed with
+RS256 or ES256 by a key of the issuer's, have its `iss`, an `aud` (a string or
+a list) that names one of the audiences, and an `exp` not past (`nbf`, when
+it has one, not ahead), with a minute's leeway. A token that isn't taken is
+answered 401, never 403, so the client fetches a new one and retries. Other
+routes, the listener for client certificates and `/metrics` (which shows such
+a caller only the totals) don't take tokens. Options, or the environment:
+
+| Option | Environment | |
+|---|---|---|
+| `--oidc-issuer URL` | `ALLOT_HUB_OIDC_ISSUER` | the `iss` tokens have; discovery is at `URL/.well-known/openid-configuration` |
+| `--oidc-audience AUD` (again, or `A,B`), `--oidc-audiences A,B` | `ALLOT_HUB_OIDC_AUDIENCES` | the audiences taken; needed with an issuer |
+| `--oidc-ca-cert FILE` | `ALLOT_HUB_OIDC_CA_CERT` | more authorities (PEM) for the issuer's HTTPS, such as an internal CA |
+| `--oidc-jwks-url URL` | `ALLOT_HUB_OIDC_JWKS_URL` | the keys' URL, instead of discovering it |
+| `--oidc-jwks-cache FILE` | `ALLOT_HUB_OIDC_JWKS_CACHE` | keeps the keys last fetched, read at start when the issuer is away |
+
+The hub fetches the keys at start and every 15 minutes, and again (at most
+every 30 seconds) when a token names a key it doesn't have. It doesn't start
+when an issuer has no audience, another `--oidc-*` option has no issuer, or
+the authorities can't be read.
 
 The hub holds the fleet's projects, by their keys, to budgets of its own, kept
 in its database and used from the next request:

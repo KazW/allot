@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The hub's side of the fleet: takes in what machines push, and answers how
@@ -16,7 +17,9 @@ class HubService {
     // the hub's database sets another (HubStore::freshFor).
     static constexpr std::int64_t FreshFor = 6LL * 60 * 60 * 1000;
 
-    HubService(HubStore &store, const Clock &clock) : m_store(store), m_clock(clock) {}
+    // `providers` declare the windows the pools are paced by.
+    HubService(HubStore &store, const Clock &clock, std::vector<ProviderInfo> providers = {})
+        : m_store(store), m_clock(clock), m_providers(std::move(providers)) {}
 
     // Keeps what is well-formed of a push and counts the rest as refused: a
     // response needs a provider, an id and a project; a reading a provider, a
@@ -39,4 +42,5 @@ class HubService {
   private:
     HubStore &m_store;
     const Clock &m_clock;
+    std::vector<ProviderInfo> m_providers;
 };

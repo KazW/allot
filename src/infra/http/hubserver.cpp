@@ -243,7 +243,17 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
 }
 
 QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
-    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
+    HubCaller caller;
+    std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}, &caller);
+    if (refused && caller.verdict == HubCaller::Verdict::Unknown && m_poolReaders) {
+        const HubCaller reader = m_poolReaders->access(request, {HubAction::Read});
+        if (reader.verdict != HubCaller::Verdict::Allowed)
+            return failure(reader.reason.isEmpty() ? m_poolReaders->needed()
+                                                   : m_poolReaders->needed() + " (" + reader.reason + ")",
+                           Status::Unauthorized);
+        refused.reset();
+    }
+    if (refused)
         return std::move(*refused);
     return {poolsJson(m_hub.pools())};
 }

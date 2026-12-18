@@ -24,6 +24,8 @@ struct HubCaller {
     QString machine;
     // What of the actions asked about it may not do, when it is Forbidden.
     std::vector<HubAction> refused;
+    // Why it can't be believed, when it is Unknown and that can be said.
+    QString reason;
 };
 
 // Who a request to the hub comes from, and whether it may do what it asks.

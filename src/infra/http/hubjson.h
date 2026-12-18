@@ -22,10 +22,15 @@
 [[nodiscard]] bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error);
 
 [[nodiscard]] QJsonObject countJson(IngestCount count);
+// One window of a pool: {"window", "percent", "resetsAt", "at", "label",
+//  "shortLabel", "primary", "remaining", "lengthSeconds" (null: not declared),
+//  "active", "startedAt", "pacePercent", "paceDelta" (ms and points; null when
+//  it isn't running or has no length), "paceStatus": "idle"|"under"|"on"|"over"|"critical"}.
+[[nodiscard]] QJsonObject poolWindowJson(const PoolWindow &w);
 // {"at": ms, "freshForSeconds": N, "recommended": "p-work" or null (no pool
 //  is fresh: route as if the hub weren't there), "pools": [{"id", "provider",
 //  "account", "headroom", "tightest", "updatedAt", "ageSeconds", "fresh",
-//  "stale", "windows": [{"window", "percent", "resetsAt", "at"}]}]}
+//  "stale", "windows": [poolWindowJson]}]}
 [[nodiscard]] QJsonObject poolsJson(const HubService::PoolsAnswer &answer);
 // What `allot status --json` prints (see reportjson.h), over every machine's
 // usage, and "machines": [{"name", "lastPush"}]. The answer has a report.

@@ -8,6 +8,7 @@
 #include <QJsonValue>
 #include <QStringList>
 #include <algorithm>
+#include <cstdint>
 #include <iterator>
 #include <optional>
 #include <utility>
@@ -78,15 +79,37 @@ QJsonObject countJson(IngestCount count) {
     return {{"messages", count.messages}, {"readings", count.readings}, {"refused", count.refused}};
 }
 
+namespace {
+QJsonValue orNull(std::optional<std::int64_t> value) {
+    return value ? QJsonValue(static_cast<qint64>(*value)) : QJsonValue(QJsonValue::Null);
+}
+
+QJsonValue orNull(std::optional<double> value) { return value ? QJsonValue(*value) : QJsonValue(QJsonValue::Null); }
+}  // namespace
+
+QJsonObject poolWindowJson(const PoolWindow &w) {
+    return {{"window", toQt(w.window)},
+            {"percent", w.percent},
+            {"resetsAt", static_cast<qint64>(w.resetsAt)},
+            {"at", static_cast<qint64>(w.at)},
+            {"label", toQt(w.label)},
+            {"shortLabel", toQt(w.shortLabel)},
+            {"primary", w.primary},
+            {"remaining", w.remaining},
+            {"lengthSeconds", orNull(w.lengthSeconds)},
+            {"active", w.active},
+            {"startedAt", orNull(w.startedAt)},
+            {"pacePercent", orNull(w.pacePercent)},
+            {"paceDelta", orNull(w.paceDelta)},
+            {"paceStatus", toQt(paceStatusName(w.paceStatus))}};
+}
+
 QJsonObject poolsJson(const HubService::PoolsAnswer &answer) {
     QJsonArray pools;
     for (const Pool &pool : answer.pools) {
         QJsonArray windows;
         for (const PoolWindow &w : pool.windows)
-            windows.append(QJsonObject{{"window", toQt(w.window)},
-                                       {"percent", w.percent},
-                                       {"resetsAt", static_cast<qint64>(w.resetsAt)},
-                                       {"at", static_cast<qint64>(w.at)}});
+            windows.append(poolWindowJson(w));
         pools.append(QJsonObject{{"id", toQt(pool.id)},
                                  {"provider", toQt(pool.provider)},
                                  {"account", toQt(pool.account)},

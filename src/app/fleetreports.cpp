@@ -200,7 +200,7 @@ std::vector<Pool> FleetReports::currentPools() const {
     const std::int64_t freshFor = configured > 0 ? configured : HubService::FreshFor;
     // Fresh for some time, as HubService::pools has it.
     ALLOT_EXPECT(freshFor > 0);
-    return poolsOf(m_stores.hub.latestReadings(), m_stores.hub.accountAliases(), m_clock.now(), freshFor);
+    return poolsOf(m_stores.hub.latestReadings(), m_stores.hub.accountAliases(), m_clock.now(), freshFor, m_providers);
 }
 
 namespace {
