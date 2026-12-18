@@ -59,6 +59,7 @@
 #include "infra/http/hubmetrics.h"
 #include "app/fleetreports.h"
 #include "app/hubservice.h"
+#include "domain/select.h"
 #include "app/fleetviewservice.h"
 #include "app/pushservice.h"
 #include "domain/pools.h"
@@ -562,12 +563,18 @@ struct FakeHub {
     FleetReports reports{{}, {store, usage, cache, budgets}, names, clock};
 };
 
-// The status line and JSON body of a GET of `path` from a hub's plain HTTP
-// listener on this machine.
-std::pair<QByteArray, QJsonObject> hubGet(quint16 port, const QByteArray &path) {
+// The status line and JSON body of a request (a GET, or a POST of `body`)
+// of `path` to a hub's plain HTTP listener on this machine.
+std::pair<QByteArray, QJsonObject> hubRequest(quint16 port, const QByteArray &path, const QByteArray *body) {
     QTcpSocket socket;
     socket.connectToHost(QHostAddress::LocalHost, port);
-    socket.write("GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    if (body)
+        socket.write("POST " + path
+                     + " HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                       "Content-Length: "
+                     + QByteArray::number(body->size()) + "\r\n\r\n" + *body);
+    else
+        socket.write("GET " + path + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
     QByteArray answer;
     const auto complete = [&answer] {
         const qsizetype end = answer.indexOf("\r\n\r\n");
@@ -585,6 +592,14 @@ std::pair<QByteArray, QJsonObject> hubGet(quint16 port, const QByteArray &path) 
         QDeadlineTimer(10000)));
     const qsizetype end = answer.indexOf("\r\n\r\n");
     return {answer.left(answer.indexOf("\r\n")), QJsonDocument::fromJson(answer.mid(end + 4)).object()};
+}
+
+std::pair<QByteArray, QJsonObject> hubGet(quint16 port, const QByteArray &path) {
+    return hubRequest(port, path, nullptr);
+}
+
+std::pair<QByteArray, QJsonObject> hubPost(quint16 port, const QByteArray &path, const QByteArray &body) {
+    return hubRequest(port, path, &body);
 }
 
 // Lets everybody do everything: for what a hub answers a caller it lets in.
@@ -660,6 +675,42 @@ Report dispatchReport(std::int64_t now) {
     }
     report.windows[1].spec.modelFilter = "big";
     return report;
+}
+
+// A window of a candidate, as read: running unless it starts on use and nothing was sent.
+SelectWindow selectWindow(const char *id, double percent, std::int64_t resetsAt, std::int64_t length,
+                          bool onUse = false) {
+    SelectWindow w;
+    w.window = id;
+    w.percent = percent;
+    w.resetsAt = resetsAt;
+    w.length = length;
+    w.onUse = onUse;
+    w.read = percent > 0 || resetsAt > 0;
+    w.active = !onUse || resetsAt > 0 || percent > 0;
+    return w;
+}
+
+// Within budget, on fresh readings.
+DispatchDecision freshOk() {
+    DispatchDecision d;
+    d.fresh = true;
+    return d;
+}
+
+// A subscription the hub has a report of, within its budgets on fresh readings unless decided otherwise.
+CandidateState selectKnown(const char *id, std::size_t order, std::vector<SelectWindow> windows,
+                           const DispatchDecision &decision = freshOk()) {
+    return knownCandidate({id, "fake", id, "", CandidateTier::Subscription}, order, decision, std::move(windows));
+}
+
+// The ids of ranked candidates, in order.
+std::vector<std::string> rankedIds(const std::vector<CandidateState> &ranked) {
+    std::vector<std::string> ids;
+    ids.reserve(ranked.size());
+    for (const CandidateState &s : ranked)
+        ids.push_back(s.candidate.id);
+    return ids;
 }
 
 class AllotTests : public QObject {
@@ -3477,6 +3528,327 @@ class AllotTests : public QObject {
                                  R"(allot_hub_requests_total{route="/v1/budget",status="404"} 2)",
                                  R"(allot_hub_requests_total{route="/v1/budget",status="503"} 1)",
                                  R"(allot_hub_requests_total{route="/v1/budget",status="401"} 1)"})
+            QVERIFY2(lines.contains(line), line);
+    }
+
+    // The three strategies order fresh accounts that may start: the soonest
+    // reset of the longest window (more left first on a tie), the most
+    // left, or the dispatcher's own order.
+    void selectionStrategiesOrderFreshAccounts() {
+        const std::int64_t now = 1'800'000'000'000;
+        const std::int64_t week = 7 * Day;
+        const std::int64_t five = 5 * Hour;
+        const std::vector<CandidateState> candidates{
+            selectKnown("b", 0, {selectWindow("w", 20, now + (3 * Day), week), selectWindow("s", 0, 0, five, true)}),
+            selectKnown("a", 1,
+                        {selectWindow("w", 70, now + Day, week), selectWindow("s", 10, now + Hour, five, true)}),
+            selectKnown("c", 2, {selectWindow("w", 50, now + (2 * Day), week)}),
+            selectKnown("d", 3, {selectWindow("w", 40, now + (2 * Day), week)}),
+        };
+        QCOMPARE(candidates[1].headroom.value_or(-1), 30.0);
+        QCOMPARE(candidates[1].resetsAt, now + Day);
+        QCOMPARE(candidates[1].longest, std::string("w"));
+        QVERIFY(!candidates[1].coldStart && !candidates[1].spillover);
+        using S = SelectStrategy;
+        QVERIFY((rankedIds(rankCandidates(candidates, {S::DrainSoonestReset, true}))
+                 == std::vector<std::string>{"a", "d", "c", "b"}));
+        QVERIFY((rankedIds(rankCandidates(candidates, {S::Balance, false}))
+                 == std::vector<std::string>{"b", "d", "c", "a"}));
+        QVERIFY((rankedIds(rankCandidates(candidates, {S::Sequential, false}))
+                 == std::vector<std::string>{"b", "a", "c", "d"}));
+        const Selection chosen = summarizeSelection(rankCandidates(candidates, {S::DrainSoonestReset, true}));
+        QVERIFY(chosen.allow && chosen.fresh);
+        QVERIFY(chosen.verdict == BudgetVerdict::Ok);
+        QCOMPARE(chosen.resetsAt, std::int64_t{0});
+
+        for (const S strategy : {S::DrainSoonestReset, S::Sequential, S::Balance})
+            QVERIFY(strategyNamed(strategyName(strategy)) == strategy);
+        QVERIFY(!strategyNamed("drain"));
+        QVERIFY(tierNamed("api") == CandidateTier::Overflow);
+        QVERIFY(tierNamed("overflow") == CandidateTier::Overflow);
+        QVERIFY(tierNamed("subscription") == CandidateTier::Subscription);
+        QCOMPARE(std::string(tierName(CandidateTier::Overflow)), std::string("overflow"));
+        QVERIFY(!tierNamed("API"));
+    }
+
+    // An account whose start-on-use window hasn't started goes after the
+    // running ones when cold starts are avoided; a burst window (6 hours or
+    // less) at 80% or holding it yields to an account with room in its own.
+    void selectionAvoidsColdStartsAndSpentBurstWindows() {
+        const std::int64_t now = 1'800'000'000'000;
+        const std::int64_t week = 7 * Day;
+        const std::int64_t five = 5 * Hour;
+        const std::vector<CandidateState> cold{
+            selectKnown("idle", 0, {selectWindow("w", 0, 0, week, true), selectWindow("s", 0, 0, five, true)}),
+            selectKnown("busy", 1, {selectWindow("w", 60, now + (3 * Day), week, true)}),
+        };
+        QVERIFY(cold[0].coldStart);
+        QCOMPARE(cold[0].headroom.value_or(-1), 100.0);
+        QCOMPARE(cold[0].resetsAt, std::int64_t{0});
+        QVERIFY(!cold[0].windows[0].active);
+        using S = SelectStrategy;
+        QVERIFY((rankedIds(rankCandidates(cold, {S::Balance, true})) == std::vector<std::string>{"busy", "idle"}));
+        QVERIFY((rankedIds(rankCandidates(cold, {S::Balance, false})) == std::vector<std::string>{"idle", "busy"}));
+        QVERIFY((rankedIds(rankCandidates(cold, {S::Sequential, true})) == std::vector<std::string>{"busy", "idle"}));
+
+        DispatchDecision nearInBurst;
+        nearInBurst.verdict = BudgetVerdict::Near;
+        nearInBurst.fresh = true;
+        nearInBurst.windows = {"s"};
+        const std::vector<CandidateState> bursts{
+            selectKnown("spent", 0, {selectWindow("w", 10, now + Day, week), selectWindow("s", 85, now + Hour, five)}),
+            selectKnown("held", 1, {selectWindow("w", 10, now + Day, week), selectWindow("s", 50, now + Hour, five)},
+                        nearInBurst),
+            selectKnown("room", 2,
+                        {selectWindow("w", 60, now + (4 * Day), week), selectWindow("s", 10, now + Hour, five)}),
+            selectKnown("long", 3, {selectWindow("w", 85, now + (5 * Day), week)}),
+        };
+        QVERIFY(bursts[0].spillover && bursts[1].spillover);
+        QVERIFY(!bursts[2].spillover && !bursts[3].spillover);
+        QVERIFY((rankedIds(rankCandidates(bursts, {S::DrainSoonestReset, true}))
+                 == std::vector<std::string>{"room", "long", "held", "spent"}));
+    }
+
+    // Subscriptions that may start go first: fresh ones, then stale or
+    // unknown in the dispatcher's order; overflow next, only when no
+    // subscription may start; the held ones last, the first to free up first.
+    void selectionTiersStaleAndHeldCandidates() {
+        const std::int64_t now = 1'800'000'000'000;
+        const std::int64_t week = 7 * Day;
+        const auto held = [](BudgetVerdict verdict, std::int64_t resetsAt) {
+            DispatchDecision d;
+            d.verdict = verdict;
+            d.fresh = true;
+            d.allow = false;
+            d.resetsAt = resetsAt;
+            d.windows = {"w"};
+            return d;
+        };
+        DispatchDecision stale;
+        stale.verdict = BudgetVerdict::Over;
+        const CandidateState api =
+            overflowCandidate({"api", "metered", "default", "", CandidateTier::Overflow}, 0, Priority::Normal);
+        const CandidateState unknown =
+            unknownCandidate({"unseen", "fake", "nobody", "", CandidateTier::Subscription}, 1, Priority::Normal);
+        const CandidateState old = selectKnown("old", 2, {selectWindow("w", 90, now + Day, week)}, stale);
+        const CandidateState later = selectKnown("later", 3, {selectWindow("w", 90, now + Day, week)},
+                                                 held(BudgetVerdict::Over, now + (2 * Day)));
+        const CandidateState never =
+            selectKnown("never", 4, {selectWindow("w", 90, 0, week)}, held(BudgetVerdict::Reserve, 0));
+        const CandidateState soon =
+            selectKnown("soon", 5, {selectWindow("w", 90, now + Day, week)}, held(BudgetVerdict::Near, now + Day));
+        const CandidateState fresh = selectKnown("fresh", 6, {selectWindow("w", 95, now + (6 * Day), week)});
+
+        QVERIFY(api.decision.allow && api.fresh() && !api.headroom);
+        QVERIFY(unknown.decision.allow && !unknown.fresh() && !unknown.known && !unknown.headroom);
+        QVERIFY(old.decision.allow && !old.fresh());
+        QCOMPARE(old.headroom.value_or(-1), 10.0);
+        QCOMPARE(later.resetsAt, now + (2 * Day));
+        const SelectOptions options;
+        const std::vector<CandidateState> all{api, unknown, old, later, never, soon, fresh};
+        QVERIFY((rankedIds(rankCandidates(all, options))
+                 == std::vector<std::string>{"fresh", "unseen", "old", "api", "soon", "later", "never"}));
+        QVERIFY(summarizeSelection(rankCandidates(all, options)).fresh);
+
+        // Stale before overflow: a stale subscription may start.
+        Selection chosen = summarizeSelection(rankCandidates({api, old, later}, options));
+        QVERIFY(chosen.allow && !chosen.fresh);
+        // Overflow only when every subscription is held.
+        const std::vector<CandidateState> overflow = rankCandidates({later, api, soon}, options);
+        QCOMPARE(overflow.front().candidate.id, std::string("api"));
+        chosen = summarizeSelection(overflow);
+        QVERIFY(chosen.allow && chosen.fresh);
+        QCOMPARE(chosen.resetsAt, std::int64_t{0});
+
+        // None may start: the worst verdict, and the earliest reset that lets one.
+        chosen = summarizeSelection(rankCandidates({later, never, soon}, options));
+        QVERIFY(!chosen.allow && chosen.fresh);
+        QVERIFY(chosen.verdict == BudgetVerdict::Reserve);
+        QCOMPARE(chosen.resetsAt, now + Day);
+        chosen = summarizeSelection(rankCandidates({never}, options));
+        QCOMPARE(chosen.resetsAt, std::int64_t{0});
+    }
+
+    // A candidate's windows are the ones its group counts, as its pool read
+    // them; a start-on-use window with no reading in a fresh pool is one
+    // nothing was sent in yet, and a reset passed counts as none.
+    void selectionReadsTheWindowsOfTheGroup() {
+        const std::int64_t now = 1'800'000'000'000;
+        Report report = dispatchReport(now);
+        report.windows[0].spec.reset = WindowSpec::Reset::OnUse;
+        Pool pool;
+        pool.provider = "fake";
+        pool.account = "personal";
+        pool.fresh = true;
+        pool.windows = {{"fake.day", 40, now + Hour, now - Minute}};
+        std::vector<SelectWindow> windows = candidateWindows(report, "big", &pool);
+        QCOMPARE(windows.size(), std::size_t{2});
+        QCOMPARE(windows[0].window, std::string("fake.week"));
+        QVERIFY(!windows[0].read && !windows[0].active && windows[0].onUse);
+        QCOMPARE(windows[0].percent, 0.0);
+        QVERIFY(windows[1].read && windows[1].active && !windows[1].onUse);
+        QCOMPARE(windows[1].percent, 40.0);
+        QCOMPARE(windows[1].resetsAt, now + Hour);
+        QCOMPARE(windows[1].length, Day);
+        DispatchDecision ok;
+        ok.fresh = true;
+        const CandidateState state =
+            knownCandidate({"x", "fake", "personal", "big", CandidateTier::Subscription}, 0, ok, windows);
+        QVERIFY(state.coldStart && state.fresh());
+        QCOMPARE(state.longest, std::string("fake.week"));
+        QCOMPARE(state.headroom.value_or(-1), 60.0);
+        QVERIFY(!state.spillover);
+
+        // Without a group, only the windows of every model.
+        windows = candidateWindows(report, "", &pool);
+        QCOMPARE(windows.size(), std::size_t{1});
+        QCOMPARE(windows[0].window, std::string("fake.week"));
+        // A reset passed: nothing running; no pool: nothing read.
+        pool.windows = {{"fake.day", 0, now - Hour, now - Day}};
+        QCOMPARE(candidateWindows(report, "big", &pool)[1].resetsAt, std::int64_t{0});
+        windows = candidateWindows(report, "big", nullptr);
+        QVERIFY(std::none_of(windows.cbegin(), windows.cend(), [](const SelectWindow &w) { return w.read; }));
+        ok.fresh = false;
+        QVERIFY(
+            !knownCandidate({"x", "fake", "personal", "big", CandidateTier::Subscription}, 0, ok, windows).headroom);
+    }
+
+    // The hub ranks each candidate by its own check over every machine's
+    // usage: an account it has no report of may start (stale), overflow
+    // after the subscriptions, and budgets it can't read answer nothing.
+    void theFleetSelectsAnAccount() {
+        DispatchFleet f;
+        FleetReports::SelectQuestion question;
+        question.project = "shop";
+        question.candidates = {{"unseen", "fake", "main", "", CandidateTier::Subscription},
+                               {"api", "metered", "default", "", CandidateTier::Overflow},
+                               {"personal", "fake", "personal", "", CandidateTier::Subscription},
+                               {"nope", "nope", "x", "", CandidateTier::Subscription}};
+        FleetReports::SelectAnswer answer = f.fleet.select(question);
+        QVERIFY(answer.problem == FleetReports::Problem::None);
+        QVERIFY((rankedIds(answer.ranked) == std::vector<std::string>{"personal", "unseen", "nope", "api"}));
+        QVERIFY(answer.selection.allow && answer.selection.fresh);
+        QVERIFY(answer.selection.verdict == BudgetVerdict::Near);
+        const CandidateState &personal = answer.ranked.front();
+        QVERIFY(personal.known);
+        QCOMPARE(personal.headroom.value_or(-1), 40.0);
+        QCOMPARE(personal.resetsAt, DispatchFleet::Now + Day);
+        QCOMPARE(personal.windows.size(), std::size_t{2});
+        QVERIFY(personal.windows[1].active && !personal.windows[1].read);
+
+        // blog is over its budget there: the unknown accounts fail open first.
+        question.project = "blog";
+        answer = f.fleet.select(question);
+        QVERIFY((rankedIds(answer.ranked) == std::vector<std::string>{"unseen", "nope", "api", "personal"}));
+        QVERIFY(answer.selection.allow && !answer.selection.fresh);
+        question.candidates = {question.candidates[2]};
+        answer = f.fleet.select(question);
+        QVERIFY(!answer.selection.allow);
+        QVERIFY(answer.selection.verdict == BudgetVerdict::Over);
+        QCOMPARE(answer.selection.resetsAt, DispatchFleet::Now + Day);
+        question.priority = Priority::High;
+        QVERIFY(f.fleet.select(question).selection.allow);
+
+        f.budgets.failure = "broken";
+        answer = f.fleet.select(question);
+        QVERIFY(answer.problem == FleetReports::Problem::NoBudgets);
+        QVERIFY(answer.ranked.empty());
+    }
+
+    // POST /v1/select takes Hive's candidates (under "allot", other fields
+    // ignored) or a dispatcher's own (at the top level), refuses a request
+    // that isn't one, and counts every answer.
+    void theHubAnswersTheSelection() {
+        DispatchFleet f;
+        HubService service(f.hub, f.clock);
+        HubMetrics metrics;
+        const Anyone anyone;
+        HubServer server(service, f.fleet, anyone, &metrics);
+        HubListen where;
+        where.port = 0;
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        const auto post = [&server](const QByteArray &body) { return hubPost(server.port(), "/v1/select", body); };
+
+        auto [status, body] = post(R"({"project": "shop", "candidates": [
+            {"id": "api:m", "tier": "api", "allot": {"provider": "metered", "account": "default"}},
+            {"id": "unseen:m", "profile": "x", "credential_source": "vault",
+             "allot": {"provider": "fake", "account": "main", "group": "", "extra": 1}},
+            {"id": "personal:m", "provider": "fake", "account": "personal"}]})");
+        QCOMPARE(status, QByteArray("HTTP/1.1 200 OK"));
+        QCOMPARE(body.value("allow").toBool(), true);
+        const QJsonObject selected = body.value("selected").toObject();
+        QCOMPARE(selected.value("id").toString(), QString("personal:m"));
+        QCOMPARE(selected.value("provider").toString(), QString("fake"));
+        QCOMPARE(selected.value("account").toString(), QString("personal"));
+        QCOMPARE(selected.value("group").toString(), QString(""));
+        QCOMPARE(selected.value("tier").toString(), QString("subscription"));
+        QCOMPARE(body.value("verdict").toString(), QString("near"));
+        QCOMPARE(body.value("fresh").toBool(), true);
+        QCOMPARE(body.value("stale").toBool(), false);
+        QVERIFY(body.value("resetsAt").isNull());
+        QVERIFY2(body.value("reason").toString().startsWith("drain_soonest_reset: fake.week resets soonest (40% left)"),
+                 qPrintable(body.value("reason").toString()));
+        const QJsonArray ranked = body.value("ranked").toArray();
+        QCOMPARE(ranked.size(), 3);
+        const QJsonObject first = ranked.at(0).toObject();
+        QCOMPARE(first.value("headroom").toDouble(), 40.0);
+        QCOMPARE(first.value("resetsAt").toInteger(), DispatchFleet::Now + Day);
+        QCOMPARE(first.value("windows").toArray().at(0).toObject().value("window").toString(), QString("fake.week"));
+        QCOMPARE(first.value("windows").toArray().at(0).toObject().value("percent").toDouble(), 60.0);
+        QCOMPARE(first.value("windows").toArray().at(0).toObject().value("active").toBool(), true);
+        const QJsonObject unseen = ranked.at(1).toObject();
+        QCOMPARE(unseen.value("id").toString(), QString("unseen:m"));
+        QCOMPARE(unseen.value("allow").toBool(), true);
+        QCOMPARE(unseen.value("verdict").toString(), QString("ok"));
+        QCOMPARE(unseen.value("stale").toBool(), true);
+        QVERIFY(unseen.value("headroom").isNull());
+        QVERIFY(unseen.value("windows").toArray().isEmpty());
+        const QJsonObject api = ranked.at(2).toObject();
+        QCOMPARE(api.value("tier").toString(), QString("overflow"));
+        QCOMPARE(api.value("fresh").toBool(), true);
+        QVERIFY(api.value("headroom").isNull());
+
+        // None may start: no selection, and when one may.
+        std::tie(status, body) = post(R"({"project": "blog", "priority": "low", "strategy": "balance",
+            "candidates": [{"id": "p", "allot": {"provider": "fake", "account": "personal"}}]})");
+        QCOMPARE(status, QByteArray("HTTP/1.1 200 OK"));
+        QCOMPARE(body.value("allow").toBool(), false);
+        QVERIFY(body.value("selected").isNull());
+        QCOMPARE(body.value("verdict").toString(), QString("over"));
+        QCOMPARE(body.value("resetsAt").toInteger(), DispatchFleet::Now + Day);
+        QVERIFY2(body.value("reason").toString().startsWith("no candidate may start"),
+                 qPrintable(body.value("reason").toString()));
+
+        const QByteArray one = R"("candidates": [{"id": "p", "provider": "fake", "account": "personal"}])";
+        for (const QByteArray &bad :
+             {QByteArray("nope"), QByteArray("[]"), QByteArray("{}"), QByteArray(R"({"candidates": []})"),
+              QByteArray(R"({"candidates": {}})"), R"({"priority": "urgent", )" + one + "}",
+              R"({"strategy": "drain", )" + one + "}", R"({"avoid_cold_start": "yes", )" + one + "}",
+              R"({"project": 5, )" + one + "}",
+              QByteArray(R"({"candidates": [{"provider": "fake", "account": "personal"}]})"),
+              QByteArray(R"({"candidates": [{"id": "p", "allot": {"provider": "fake"}}]})"),
+              QByteArray(R"({"candidates": [{"id": "p", "provider": "fake", "account": 3}]})"),
+              QByteArray(R"({"candidates": [{"id": "p", "tier": "free", "provider": "fake", "account": "a"}]})"),
+              QByteArray(R"({"candidates": ["p"]})")})
+            QVERIFY2(post(bad).first == QByteArray("HTTP/1.1 400 Bad Request"), bad.constData());
+        QCOMPARE(post(R"({"avoid_cold_start": false, "strategy": "sequential", )" + one + "}").first,
+                 QByteArray("HTTP/1.1 200 OK"));
+
+        f.budgets.failure = "broken";
+        QCOMPARE(post("{" + one + "}").first, QByteArray("HTTP/1.1 503 Service Unavailable"));
+
+        // Nobody it doesn't know may ask.
+        const Nobody nobody;
+        HubServer closed(service, f.fleet, nobody, &metrics);
+        QVERIFY2(closed.listen(where, &error), qPrintable(error));
+        QCOMPARE(hubPost(closed.port(), "/v1/select", "{" + one + "}").first, QByteArray("HTTP/1.1 401 Unauthorized"));
+
+        const QByteArrayList lines = metrics.text(service.pools(), true, false).split('\n');
+        for (const char *line : {R"(allot_hub_requests_total{route="/v1/select",status="200"} 3)",
+                                 R"(allot_hub_requests_total{route="/v1/select",status="400"} 14)",
+                                 R"(allot_hub_requests_total{route="/v1/select",status="503"} 1)",
+                                 R"(allot_hub_requests_total{route="/v1/select",status="401"} 1)"})
             QVERIFY2(lines.contains(line), line);
     }
 

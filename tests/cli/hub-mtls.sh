@@ -128,3 +128,9 @@ expect "the check" "$(as reader "$url/v1/budget?provider=claude&account=work&pro
 # The only reading is ancient: stale, so the check fails open.
 expect "stale readings let work start" "$(jq -c '[.project, .priority, .allow, .fresh, .stale]' "$sandbox/body")" '["shop","low",true,false,true]'
 expect "a priority it knows" "$(as reader "$url/v1/budget?provider=claude&account=work&priority=urgent")" 400
+
+# --- the selection, for the same reader ---
+choice='{"project": "shop", "candidates": [{"id": "claude-work", "allot": {"provider": "claude", "account": "work"}}]}'
+expect "the selection needs leave to read" "$(as agent-1 --data "$choice" "$url/v1/select")" 403
+expect "the selection" "$(as reader --data "$choice" "$url/v1/select")" 200
+expect "a stale account may start" "$(jq -c '[.allow, .selected.id, .stale, .ranked[0].stale]' "$sandbox/body")" '[true,"claude-work",true,true]'

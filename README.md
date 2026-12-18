@@ -332,8 +332,9 @@ fresh pool with the most left, or `null` when none is fresh), and `GET
 /v1/status?provider=P&account=A` (the account's report over every machine, in
 the shape of `allot status --json`, with `machines` and when each last pushed;
 the account goes by its name in the fleet, and usage whose account no machine
-knew is left out), and `GET /v1/budget?provider=P&account=A[&project=X][&priority=…][&group=G]`
-(a dispatcher's check, below). A pool is fresh
+knew is left out), `GET /v1/budget?provider=P&account=A[&project=X][&priority=…][&group=G]`
+(a dispatcher's check, below) and `POST /v1/select` (which account to start
+work on, below). A pool is fresh
 for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
 while the hub runs. Each needs `Authorization: Bearer alk_…`.
 
@@ -360,6 +361,35 @@ windows behind the verdict reset, and `reason` says why in a few words. When
 the account's readings are `stale` (or there are none), everything is allowed:
 the check fails open. It and `/v1/status` answer 503 when the hub can't read
 its budgets.
+
+`POST /v1/select` picks the account to start work on among the ones a
+dispatcher could use. The body names the `project`, `priority`, a `strategy`
+and `candidates`, each an opaque `id`, a `tier` (`subscription`, the default,
+or `overflow` (`api`): unmetered, for when no subscription may start) and
+`{provider, account, group}`, under `allot` or at its top level:
+
+```json
+{"project": "flow", "priority": "normal", "strategy": "drain_soonest_reset",
+ "candidates": [{"id": "work", "allot": {"provider": "p", "account": "work", "group": ""}},
+                {"id": "api", "tier": "overflow", "allot": {"provider": "q", "account": "default"}}]}
+```
+
+Each subscription gets `/v1/budget`'s check over the windows its `group`
+counts. The ones that may start come first, subscriptions before overflow,
+and those with fresh readings before stale ones and accounts the hub has no
+report of (which may start: fail-open). Among the fresh, an account whose
+short window (6 hours or less) is 80% used or holds it yields to one with
+room in its own; with `avoid_cold_start` (the default for
+`drain_soonest_reset`) an account already running goes before one whose
+start-on-use window hasn't started; then `drain_soonest_reset` takes the one
+whose longest window resets first (so what is left of it isn't lost),
+`balance` the one with the most headroom, and `sequential` keeps the
+dispatcher's order. Held accounts go by the earliest reset. The answer has
+`allow`, the `selected` candidate (`null` when none may start; `resetsAt` is
+then the first reset that lets one), its `verdict`, `fresh`, `stale` and
+`reason`, and `ranked`: every candidate in order, each with its own `allow`,
+`verdict`, `headroom`, `resetsAt` and `windows` (`percent`, `resetsAt`,
+`active`).
 
 `GET /metrics`, on the key listener, is in Prometheus' text format. With no
 key it has the totals: requests by route and status

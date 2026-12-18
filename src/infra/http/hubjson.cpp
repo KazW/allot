@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 namespace {
 std::string text(const QJsonObject &o, const char *key) { return toStd(o.value(key).toString()); }
@@ -158,4 +159,188 @@ QJsonObject budgetJson(const FleetReports::BudgetAnswer &answer) {
             {"stale", !decision.fresh},
             {"resetsAt", known ? QJsonValue(static_cast<qint64>(decision.resetsAt)) : QJsonValue(QJsonValue::Null)},
             {"reason", dispatchReason(decision)}};
+}
+
+namespace {
+// A string that may be left out (or null): false when it is there and isn't one.
+bool optionalString(const QJsonObject &o, const char *key, QString *value) {
+    const QJsonValue v = o.value(key);
+    if (v.isUndefined() || v.isNull())
+        return true;
+    *value = v.toString();
+    return v.isString();
+}
+
+bool readCandidate(const QJsonValue &value, SelectCandidate *candidate, QString *error) {
+    const QJsonObject o = value.toObject();
+    const QString id = o.value("id").toString();
+    if (!value.isObject() || id.isEmpty()) {
+        *error = QStringLiteral("Each candidate is an object with an \"id\"");
+        return false;
+    }
+    // Hive's resolved candidates carry the account under "allot"; a dispatcher's own may not.
+    const QJsonObject where = o.value("allot").isObject() ? o.value("allot").toObject() : o;
+    QString provider;
+    QString account;
+    QString group;
+    if (!optionalString(where, "provider", &provider) || !optionalString(where, "account", &account)
+        || !optionalString(where, "group", &group) || provider.isEmpty() || account.isEmpty()) {
+        *error = QStringLiteral("The candidate %1 names its provider and account (strings)").arg(id);
+        return false;
+    }
+    QString tier = QStringLiteral("subscription");
+    const std::optional<CandidateTier> known = optionalString(o, "tier", &tier) ? tierNamed(toStd(tier)) : std::nullopt;
+    if (!known) {
+        *error = QStringLiteral("The candidate %1's tier is one of subscription, overflow, api").arg(id);
+        return false;
+    }
+    *candidate = {toStd(id), toStd(provider), toStd(account), toStd(group), *known};
+    return true;
+}
+
+// The request's fields other than its candidates.
+bool readSelectOptions(const QJsonObject &json, FleetReports::SelectQuestion *question, QString *error) {
+    QString project;
+    QString priority = QStringLiteral("normal");
+    QString strategy = QStringLiteral("drain_soonest_reset");
+    if (!optionalString(json, "project", &project)) {
+        *error = QStringLiteral("project is a string");
+        return false;
+    }
+    const std::optional<Priority> wanted =
+        optionalString(json, "priority", &priority) ? priorityNamed(toStd(priority)) : std::nullopt;
+    const std::optional<SelectStrategy> how =
+        optionalString(json, "strategy", &strategy) ? strategyNamed(toStd(strategy)) : std::nullopt;
+    const QJsonValue avoid = json.value("avoid_cold_start");
+    const bool avoidGiven = !avoid.isUndefined() && !avoid.isNull();
+    if (!wanted || !how || (avoidGiven && !avoid.isBool())) {
+        *error = QStringLiteral("priority is one of low, normal, high, critical; strategy one of "
+                                "drain_soonest_reset, sequential, balance; avoid_cold_start true or false");
+        return false;
+    }
+    question->project = toStd(project);
+    question->priority = *wanted;
+    question->options.strategy = *how;
+    question->options.avoidColdStart = avoidGiven ? avoid.toBool() : *how == SelectStrategy::DrainSoonestReset;
+    return true;
+}
+
+QJsonValue resetJson(std::int64_t resetsAt) {
+    return resetsAt > 0 ? QJsonValue(static_cast<qint64>(resetsAt)) : QJsonValue(QJsonValue::Null);
+}
+
+QString percent(double value) { return QString::number(value, 'g', 4); }
+
+QJsonObject candidateJson(const SelectCandidate &c) {
+    return {{"id", toQt(c.id)},
+            {"provider", toQt(c.provider)},
+            {"account", toQt(c.account)},
+            {"group", toQt(c.group)},
+            {"tier", toQt(std::string(tierName(c.tier)))}};
+}
+
+// Why a candidate stands where it does, in a few words.
+QString candidateReason(const CandidateState &s) {
+    if (s.candidate.tier == CandidateTier::Overflow)
+        return QStringLiteral("overflow: unmetered, for when no subscription may start");
+    if (!s.known)
+        return QStringLiteral("the hub has no report of this account; it may start (fail-open)");
+    QString reason = dispatchReason(s.decision);
+    if (s.spillover)
+        reason += QStringLiteral("; a short window is nearly spent");
+    if (s.coldStart)
+        reason += QStringLiteral("; its %1 window hasn't started").arg(toQt(s.longest));
+    return reason;
+}
+
+QJsonObject rankedJson(const CandidateState &s) {
+    QJsonObject o = candidateJson(s.candidate);
+    QJsonArray windows;
+    for (const SelectWindow &w : s.windows)
+        windows.append(QJsonObject{{"window", toQt(w.window)},
+                                   {"percent", w.percent},
+                                   {"resetsAt", resetJson(w.resetsAt)},
+                                   {"active", w.active}});
+    o.insert("allow", s.decision.allow);
+    o.insert("verdict", toQt(std::string(verdictName(s.decision.verdict))));
+    o.insert("fresh", s.fresh());
+    o.insert("stale", !s.fresh());
+    o.insert("headroom", s.headroom ? QJsonValue(*s.headroom) : QJsonValue(QJsonValue::Null));
+    o.insert("resetsAt", resetJson(s.resetsAt));
+    o.insert("windows", windows);
+    o.insert("reason", candidateReason(s));
+    return o;
+}
+
+// Why the strategy chose a fresh subscription.
+QString strategyReason(const CandidateState &s, SelectStrategy strategy) {
+    QString why;
+    switch (strategy) {
+    case SelectStrategy::DrainSoonestReset:
+        why = s.resetsAt > 0 ? QStringLiteral("%1 resets soonest").arg(toQt(s.longest))
+                             : QStringLiteral("none that may start has a reset known");
+        break;
+    case SelectStrategy::Sequential:
+        why = QStringLiteral("the first in order that may start");
+        break;
+    case SelectStrategy::Balance:
+        why = QStringLiteral("the most headroom");
+        break;
+    }
+    if (s.headroom)
+        why += QStringLiteral(" (%1% left)").arg(percent(*s.headroom));
+    if (s.coldStart)
+        why += QStringLiteral("; its %1 window starts with this work").arg(toQt(s.longest));
+    if (s.spillover)
+        why += QStringLiteral("; every fresh candidate's short window is nearly spent");
+    return toQt(std::string(strategyName(strategy))) + QStringLiteral(": ") + why;
+}
+
+QString selectionReason(const FleetReports::SelectQuestion &question, const FleetReports::SelectAnswer &answer) {
+    const CandidateState &first = answer.ranked.front();
+    if (!answer.selection.allow)
+        return QStringLiteral("no candidate may start; the first to: %1: %2")
+            .arg(toQt(first.candidate.id), candidateReason(first));
+    if (first.candidate.tier == CandidateTier::Overflow)
+        return QStringLiteral("no subscription may start; overflow takes the work");
+    if (!first.known || !first.fresh())
+        return QStringLiteral("no candidate with fresh readings may start; %1").arg(candidateReason(first));
+    return strategyReason(first, question.options.strategy);
+}
+}  // namespace
+
+bool readSelect(const QJsonObject &json, FleetReports::SelectQuestion *question, QString *error) {
+    if (!readSelectOptions(json, question, error))
+        return false;
+    const QJsonArray candidates = json.value("candidates").toArray();
+    if (candidates.isEmpty()) {
+        *error = QStringLiteral("\"candidates\" is an array of at least one");
+        return false;
+    }
+    question->candidates.clear();
+    question->candidates.reserve(static_cast<std::size_t>(candidates.size()));
+    for (const auto &value : candidates) {
+        SelectCandidate candidate;
+        if (!readCandidate(value, &candidate, error))
+            return false;
+        question->candidates.push_back(std::move(candidate));
+    }
+    return true;
+}
+
+QJsonObject selectJson(const FleetReports::SelectQuestion &question, const FleetReports::SelectAnswer &answer) {
+    const Selection &selection = answer.selection;
+    QJsonArray ranked;
+    for (const CandidateState &s : answer.ranked)
+        ranked.append(rankedJson(s));
+    const QJsonValue selected =
+        selection.allow ? QJsonValue(candidateJson(answer.ranked.front().candidate)) : QJsonValue(QJsonValue::Null);
+    return {{"allow", selection.allow},
+            {"selected", selected},
+            {"verdict", toQt(std::string(verdictName(selection.verdict)))},
+            {"fresh", selection.fresh},
+            {"stale", !selection.fresh},
+            {"resetsAt", resetJson(selection.resetsAt)},
+            {"reason", selectionReason(question, answer)},
+            {"ranked", ranked}};
 }

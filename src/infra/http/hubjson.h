@@ -36,3 +36,19 @@
 [[nodiscard]] QJsonObject budgetJson(const FleetReports::BudgetAnswer &answer);
 // Why the decision is what it is, in a few words, for a dispatcher's log.
 [[nodiscard]] QString dispatchReason(const DispatchDecision &decision);
+// A selection request (POST /v1/select):
+// {"project": "x", "priority": "normal", "strategy": "drain_soonest_reset",
+//  "avoid_cold_start": true, "candidates": [{"id": "opaque", "tier": "subscription"|"overflow"|"api",
+//  "allot": {"provider": "p", "account": "a", "group": ""}}]}
+// A candidate's provider, account and group may be at its top level instead
+// of under "allot"; other fields are ignored. False, with the reason, when
+// it isn't one.
+[[nodiscard]] bool readSelect(const QJsonObject &json, FleetReports::SelectQuestion *question, QString *error);
+// The answer: {"allow", "selected": {"id", "provider", "account", "group",
+//  "tier"} or null, "verdict", "fresh", "stale", "resetsAt": ms or null,
+//  "reason", "ranked": [{"id", "provider", "account", "group", "tier",
+//  "allow", "verdict", "fresh", "stale", "headroom": percent or null,
+//  "resetsAt", "windows": [{"window", "percent", "resetsAt", "active"}],
+//  "reason"}]}. The answer has no problem.
+[[nodiscard]] QJsonObject selectJson(const FleetReports::SelectQuestion &question,
+                                     const FleetReports::SelectAnswer &answer);

@@ -107,6 +107,8 @@ void HubServer::route() {
                    [this](const QHttpServerRequest &request) { return status(request); });
     m_server.route("/v1/budget", QHttpServerRequest::Method::Get,
                    [this](const QHttpServerRequest &request) { return budget(request); });
+    m_server.route("/v1/select", QHttpServerRequest::Method::Post,
+                   [this](const QHttpServerRequest &request) { return select(request); });
     m_server.setMissingHandler(&m_server, [this](const QHttpServerRequest &request, QHttpServerResponder &responder) {
         if (m_metrics)
             m_metrics->answered(request.url().path(), static_cast<int>(Status::NotFound));
@@ -307,4 +309,24 @@ QHttpServerResponse HubServer::budget(const QHttpServerRequest &request) const {
         return problemResponse(missing, toQt(question.provider));
     }
     return {budgetJson(answer)};
+}
+
+QHttpServerResponse HubServer::select(const QHttpServerRequest &request) const {
+    if (std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}))
+        return std::move(*refused);
+    const QByteArray body = request.body();
+    if (body.size() > MaxSelectBody)
+        return failure(QStringLiteral("A selection is at most %1 bytes").arg(MaxSelectBody), Status::PayloadTooLarge);
+    QJsonParseError parse;
+    const QJsonDocument doc = QJsonDocument::fromJson(body, &parse);
+    if (parse.error != QJsonParseError::NoError || !doc.isObject())
+        return failure("The body isn't a JSON object", Status::BadRequest);
+    FleetReports::SelectQuestion question;
+    QString problem;
+    if (!readSelect(doc.object(), &question, &problem))
+        return failure(problem, Status::BadRequest);
+    const FleetReports::SelectAnswer answer = m_reports.select(question);
+    if (answer.problem != FleetReports::Problem::None)
+        return failure(QStringLiteral("The hub can't read its budgets"), Status::ServiceUnavailable);
+    return {selectJson(question, answer)};
 }
