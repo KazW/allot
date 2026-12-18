@@ -12,6 +12,7 @@
 #include "infra/http/hubmetrics.h"
 #include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
+#include "infra/http/oidcverifier.h"
 #include "infra/paths.h"
 #include "qtstd.h"
 
@@ -25,6 +26,7 @@
 #include <QTextStream>
 #include <algorithm>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <utility>
@@ -53,6 +55,17 @@ QString takeOption(QStringList &args, const QString &name) {
     const QString value = args.at(at + 1);
     args.remove(at, 2);
     return value;
+}
+
+// Takes every `--NAME VALUE` out of args, an empty VALUE too; none when
+// the option isn't given.
+std::optional<QStringList> takeOptions(QStringList &args, const QString &name) {
+    std::optional<QStringList> values;
+    for (qsizetype at = args.indexOf(name); at >= 0 && at + 1 < args.size(); at = args.indexOf(name)) {
+        values = values.value_or(QStringList()) << args.at(at + 1);
+        args.remove(at, 2);
+    }
+    return values;
 }
 
 QString when(std::int64_t ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toString(Qt::ISODate) : "-"; }
@@ -109,6 +122,88 @@ bool takeMtls(QStringList &args, std::optional<HubListen> *mtls, QString *suffix
     return true;
 }
 
+// `--NAME VALUE`, or the environment's VARIABLE when it isn't given.
+QString optionOrEnv(QStringList &args, const QString &name, const char *variable) {
+    const QString given = takeOption(args, name);
+    return given.isEmpty() ? qEnvironmentVariable(variable).trimmed() : given;
+}
+
+// Every `--audience A[,B]` and `--audiences A,B` given, or the environment's
+// when none is (one given empty is still given).
+QStringList takeAudiences(QStringList &args) {
+    QStringList given;
+    bool supplied = false;
+    for (const QString &name : {QStringLiteral("--oidc-audience"), QStringLiteral("--oidc-audiences")})
+        if (const std::optional<QStringList> values = takeOptions(args, name)) {
+            supplied = true;
+            for (const QString &value : *values)
+                given += value.split(',', Qt::SkipEmptyParts);
+        }
+    if (!supplied)
+        given = qEnvironmentVariable("ALLOT_HUB_OIDC_AUDIENCES").split(',', Qt::SkipEmptyParts);
+    QStringList audiences;
+    for (const QString &audience : std::as_const(given))
+        if (!audience.trimmed().isEmpty())
+            audiences += audience.trimmed();
+    return audiences;
+}
+
+// Where OIDC tokens that may read the pools come from, when `--oidc-issuer`
+// (or ALLOT_HUB_OIDC_ISSUER) says; false, with the reason, when it isn't all
+// there, the key cache would be the hub's database, or the authorities can't
+// be read.
+bool takeOidc(QStringList &args, const SqliteHub &hub, std::optional<OidcConfig> *oidc,
+              QList<QSslCertificate> *authorities, QString *error) {
+    OidcConfig config;
+    config.issuer = optionOrEnv(args, "--oidc-issuer", "ALLOT_HUB_OIDC_ISSUER");
+    config.audiences = takeAudiences(args);
+    config.caCertFile = optionOrEnv(args, "--oidc-ca-cert", "ALLOT_HUB_OIDC_CA_CERT");
+    config.jwksUrl = optionOrEnv(args, "--oidc-jwks-url", "ALLOT_HUB_OIDC_JWKS_URL");
+    config.jwksCacheFile = optionOrEnv(args, "--oidc-jwks-cache", "ALLOT_HUB_OIDC_JWKS_CACHE");
+    const bool rest = !config.audiences.isEmpty() || !config.caCertFile.isEmpty() || !config.jwksUrl.isEmpty()
+                      || !config.jwksCacheFile.isEmpty();
+    if (config.issuer.isEmpty()) {
+        if (rest)
+            *error = QStringLiteral("The --oidc-* options need --oidc-issuer (or ALLOT_HUB_OIDC_ISSUER)");
+        return !rest;
+    }
+    if (config.audiences.isEmpty()) {
+        *error = QStringLiteral("--oidc-issuer needs --oidc-audience (or ALLOT_HUB_OIDC_AUDIENCES)");
+        return false;
+    }
+    // The keys decide who reads the pools: they come over HTTPS only.
+    if (!oidcFetchable(QUrl(config.issuer, QUrl::StrictMode))) {
+        *error = QStringLiteral("--oidc-issuer takes an https:// URL with a host");
+        return false;
+    }
+    if (!config.jwksUrl.isEmpty() && !oidcFetchable(QUrl(config.jwksUrl, QUrl::StrictMode))) {
+        *error = QStringLiteral("--oidc-jwks-url takes an https:// URL with a host");
+        return false;
+    }
+    if (!config.jwksCacheFile.isEmpty() && hub.isDatabase(config.jwksCacheFile)) {
+        *error = config.jwksCacheFile
+                 + " is the hub's database (or a file SQLite keeps beside it); keep the OIDC keys in another file";
+        return false;
+    }
+    if (!config.caCertFile.isEmpty() && !loadAuthorities(config.caCertFile, authorities, error))
+        return false;
+    *oidc = std::move(config);
+    return true;
+}
+
+// Fetches the issuer's keys to start with, and from then on every so often.
+void startOidc(OidcVerifier &verifier, const OidcConfig &config) {
+    if (verifier.loadCache())
+        out() << "allot hub: " << verifier.keyCount() << " OIDC keys from " << config.jwksCacheFile << Qt::endl;
+    QString problem;
+    if (!verifier.refresh(&problem))
+        QTextStream(stderr) << "allot: can't fetch the OIDC keys yet: " << problem << Qt::endl;
+    else if (!problem.isEmpty())
+        QTextStream(stderr) << "allot: the OIDC keys are in, but: " << problem << Qt::endl;
+    verifier.refreshPeriodically();
+    out() << "allot hub: GET /v1/pools takes OIDC tokens from " << config.issuer << Qt::endl;
+}
+
 int serve(HubRuntime &runtime, QStringList args) {
     HubListen where;
     if (!parseListen(takeOption(args, "--listen"), &where))
@@ -124,6 +219,10 @@ int serve(HubRuntime &runtime, QStringList args) {
     QString problem;
     if (!takeMtls(args, &mtls, &suffix, &problem))
         return fail(problem, false);
+    std::optional<OidcConfig> oidc;
+    QList<QSslCertificate> authorities;
+    if (!takeOidc(args, runtime.store(), &oidc, &authorities, &problem))
+        return fail(problem, false);
     // Left out, a mistyped option would start a hub that isn't what was asked for.
     if (!args.isEmpty())
         return fail("serve doesn't take " + args.first(), false);
@@ -132,10 +231,21 @@ int serve(HubRuntime &runtime, QStringList args) {
     HubServer server(runtime.service(), runtime.reports(), keys, &counts);
     if (metrics)
         server.serveMetrics();
+    // OIDC tokens read the pools on the key listener, and nothing else anywhere.
+    NetworkFetcher fetcher(authorities);
+    std::unique_ptr<OidcVerifier> verifier;
+    std::unique_ptr<OidcAuthorizer> readers;
+    if (oidc) {
+        verifier = std::make_unique<OidcVerifier>(*oidc, fetcher, runtime.clock());
+        readers = std::make_unique<OidcAuthorizer>(*verifier);
+        server.acceptPoolReaders(*readers);
+    }
     const CertificateAuthorizer certificates(runtime.store(), suffix);
     HubServer agents(runtime.service(), runtime.reports(), certificates, &counts);
     if (!start(server, where, {}) || (mtls && !start(agents, *mtls, " for client certificates")))
         return 1;
+    if (oidc && verifier)
+        startOidc(*verifier, *oidc);
     if (mtls && runtime.store().policy().isEmpty())
         QTextStream(stderr) << "allot: no policy yet, so no certificate may do anything: "
                                "allot hub policy import FILE"
@@ -481,6 +591,8 @@ int hub(const QStringList &arguments) {
         return budgetCommand(runtime, args.mid(1), json);
     return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push | status"
                 " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] [--no-metrics]"
+                " [--oidc-issuer URL --oidc-audience AUD ... [--oidc-ca-cert FILE] [--oidc-jwks-url URL]"
+                " [--oidc-jwks-cache FILE]]"
                 " [--mtls-listen HOST:PORT --mtls-cert FILE --mtls-key FILE --mtls-client-ca FILE"
                 " --mtls-san-suffix DOMAIN] | key add|list|revoke | policy import|check|show"
                 " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json] | backup FILE"

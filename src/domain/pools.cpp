@@ -32,6 +32,52 @@ latestOf(const std::vector<Reading> &readings, const std::map<std::string, std::
     return latest;
 }
 
+// How the providers declare a window; null when none does.
+[[nodiscard]] const WindowSpec *specOf(const std::vector<ProviderInfo> &providers, const std::string &provider,
+                                       const std::string &window) {
+    const auto found = std::find_if(providers.cbegin(), providers.cend(),
+                                    [&provider](const ProviderInfo &p) { return p.id == provider; });
+    return found == providers.cend() ? nullptr : found->window(window);
+}
+
+// Fills in how far into a running window its use is, against the time gone.
+void pace(PoolWindow &w, const WindowSpec *spec, std::int64_t now) {
+    if (spec == nullptr || spec->length <= 0)
+        return;
+    w.lengthSeconds = spec->length / 1000;
+    if (!w.active)
+        return;
+    w.startedAt = w.resetsAt - spec->length;
+    w.pacePercent =
+        std::clamp(static_cast<double>(now - *w.startedAt) / static_cast<double>(spec->length) * 100.0, 0.0, 100.0);
+    w.paceDelta = w.percent - *w.pacePercent;
+    w.paceStatus = paceStatusOf(w.percent, *w.paceDelta);
+    // A running window started one length before it resets, and is part way through.
+    ALLOT_EXPECT(*w.startedAt + spec->length == w.resetsAt);
+    ALLOT_EXPECT(*w.pacePercent >= 0.0 && *w.pacePercent <= 100.0);
+}
+
+// A window as a reading has it, labelled and paced by its declaration.
+[[nodiscard]] PoolWindow windowOf(const std::string &window, const Reading &r, const WindowSpec *spec,
+                                  std::int64_t now) {
+    PoolWindow w;
+    w.window = window;
+    w.active = r.resetsAt > now;
+    const bool reset = r.resetsAt > 0 && r.resetsAt <= now;
+    w.percent = reset ? 0.0 : std::clamp(r.percent, 0.0, 100.0);
+    w.resetsAt = r.resetsAt;
+    w.at = r.ts;
+    w.remaining = std::clamp(100.0 - w.percent, 0.0, 100.0);
+    w.label = spec != nullptr && !spec->label.empty() ? spec->label : window;
+    w.shortLabel = spec != nullptr && !spec->shortLabel.empty() ? spec->shortLabel : window;
+    w.primary = spec != nullptr && spec->primary;
+    pace(w, spec, now);
+    // Only a running window has a pace, and only one with a start.
+    ALLOT_EXPECT(w.active || (!w.startedAt && !w.pacePercent && !w.paceDelta && w.paceStatus == PaceStatus::Idle));
+    ALLOT_EXPECT(w.pacePercent.has_value() == w.paceDelta.has_value());
+    return w;
+}
+
 // Fills in the tightest window, the headroom and freshness of a pool.
 void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
     const auto tightest =
@@ -47,13 +93,44 @@ void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
 }
 }  // namespace
 
+std::string_view paceStatusName(PaceStatus status) {
+    ALLOT_EXPECT(status <= PaceStatus::Critical);
+    switch (status) {
+    case PaceStatus::Idle:
+        return "idle";
+    case PaceStatus::Under:
+        return "under";
+    case PaceStatus::On:
+        return "on";
+    case PaceStatus::Over:
+        return "over";
+    case PaceStatus::Critical:
+        return "critical";
+    }
+    return "idle";
+}
+
+PaceStatus paceStatusOf(double percent, double delta) {
+    PaceStatus status = PaceStatus::Under;
+    if (percent >= 100.0 || delta > 15.0)
+        status = PaceStatus::Critical;
+    else if (delta > 5.0)
+        status = PaceStatus::Over;
+    else if (delta >= -5.0)
+        status = PaceStatus::On;
+    // A window used up is critical whatever its pace; on pace is within 5 points.
+    ALLOT_EXPECT(percent < 100.0 || status == PaceStatus::Critical);
+    ALLOT_EXPECT(status != PaceStatus::On || (delta >= -5.0 && delta <= 5.0));
+    return status;
+}
+
 std::string fleetAccount(const std::map<std::string, std::string> &aliases, const std::string &account) {
     const auto found = aliases.find(account);
     return found == aliases.end() || found->second.empty() ? account : found->second;
 }
 
 std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<std::string, std::string> &aliases,
-                          std::int64_t now, std::int64_t freshFor) {
+                          std::int64_t now, std::int64_t freshFor, const std::vector<ProviderInfo> &providers) {
     std::map<std::string, Pool> byId;
     for (const auto &[key, r] : latestOf(readings, aliases)) {
         const auto &[provider, account, window] = key;
@@ -64,8 +141,7 @@ std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<s
         pool.id = id;
         pool.provider = provider;
         pool.account = account;
-        const bool reset = r.resetsAt > 0 && r.resetsAt <= now;
-        pool.windows.push_back({window, reset ? 0.0 : std::clamp(r.percent, 0.0, 100.0), r.resetsAt, r.ts});
+        pool.windows.push_back(windowOf(window, r, specOf(providers, provider, window), now));
         pool.updatedAt = std::max(pool.updatedAt, r.ts);
     }
     std::vector<Pool> pools;

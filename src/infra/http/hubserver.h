@@ -32,7 +32,8 @@ struct HubListen {
 // The hub's HTTP API:
 //   GET  /v1/health  {"ok": true}, with no key; 503 when the database doesn't answer
 //   POST /v1/ingest  a machine's push (see hubjson.h); answers what was taken
-//   GET  /v1/pools   each pool's headroom, and the one to route work to
+//   GET  /v1/pools   each pool's headroom and pace, and the one to route work to;
+//                    on a listener told to, an OIDC token may read it too
 //   GET  /v1/status?provider=P&account=A  the account's report over every machine
 //   GET  /v1/budget?provider=P&account=A[&project=X][&priority=low|normal|high|critical][&group=G]
 //                    whether a dispatcher may start work of that priority there
@@ -57,6 +58,11 @@ class HubServer {
     // Answers GET /metrics too, from the metrics it was given; the pools' own
     // series only to a caller this listener's authorizer lets read them.
     void serveMetrics();
+
+    // Lets a caller whom `readers` allows read GET /v1/pools as well, and
+    // nothing else: an OIDC token on the key listener. One it doesn't is
+    // answered 401, never 403, so a client fetches a new token and retries.
+    void acceptPoolReaders(const HubAuthorizer &readers) { m_poolReaders = &readers; }
 
     // Starts listening; false, with the reason, when it can't.
     [[nodiscard]] bool listen(const HubListen &where, QString *error);
@@ -91,6 +97,7 @@ class HubServer {
     const FleetReports &m_reports;
     const HubAuthorizer &m_auth;
     HubMetrics *m_metrics;
+    const HubAuthorizer *m_poolReaders = nullptr;
     HubListen m_where;
     QSslServer *m_tls = nullptr;  // m_server's, when it speaks TLS
     QTimer m_reload;

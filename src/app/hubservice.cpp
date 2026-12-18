@@ -54,7 +54,7 @@ HubService::PoolsAnswer HubService::pools() const {
     // Read once: the setting can change between two reads.
     const std::int64_t configured = m_store.freshFor();
     answer.freshFor = configured > 0 ? configured : FreshFor;
-    answer.pools = poolsOf(m_store.latestReadings(), m_store.accountAliases(), answer.at, answer.freshFor);
+    answer.pools = poolsOf(m_store.latestReadings(), m_store.accountAliases(), answer.at, answer.freshFor, m_providers);
     answer.recommended = recommendedPool(answer.pools);
     ALLOT_EXPECT(answer.freshFor > 0);
     // The recommendation is one of the pools, and a fresh one.

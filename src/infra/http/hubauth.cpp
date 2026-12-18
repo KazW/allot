@@ -21,7 +21,7 @@ HubCaller KeyAuthorizer::access(const QHttpServerRequest &request, const std::ve
     if (!key.startsWith("alk_"))
         return {};
     const std::optional<QString> name = m_keys.keyNamed(hubKeyHash(key));
-    return name ? HubCaller{HubCaller::Verdict::Allowed, *name, {}, {}} : HubCaller{};
+    return name ? HubCaller{HubCaller::Verdict::Allowed, *name, {}, {}, {}} : HubCaller{};
 }
 
 QString KeyAuthorizer::needed() const { return QStringLiteral("A valid key is needed: Authorization: Bearer alk_…"); }
@@ -47,7 +47,7 @@ HubCaller CertificateAuthorizer::access(const QHttpServerRequest &request,
     // for all the actions. One that can't be read lets nobody in.
     QString problem;
     const std::optional<HubPolicy> policy = parseHubPolicy(m_policies.policy().toUtf8(), &problem);
-    HubCaller caller{HubCaller::Verdict::Allowed, agent, agent, {}};
+    HubCaller caller{HubCaller::Verdict::Allowed, agent, agent, {}, {}};
     std::copy_if(actions.cbegin(), actions.cend(), std::back_inserter(caller.refused),
                  [&policy, &agent](HubAction action) { return !policy || !policy->allows(toStd(agent), action); });
     if (!policy || !caller.refused.empty())
