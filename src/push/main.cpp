@@ -4,6 +4,7 @@
 
 #include "app/relayservice.h"
 #include "infra/curl/hubclient.h"
+#include "infra/plain/filelock.h"
 #include "infra/plain/files.h"
 #include "infra/plain/pushstate.h"
 #include "push/config.h"

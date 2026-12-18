@@ -70,6 +70,7 @@
 #include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
 #include "infra/claude/scanner.h"
+#include "infra/plain/filelock.h"
 #include "infra/plain/files.h"
 #include "infra/plain/isotime.h"
 #include "infra/plain/gitorigin.h"
@@ -3988,7 +3989,8 @@ class AllotTests : public QObject {
         const auto accountOf = [](const std::string &session, std::int64_t ts) {
             return session != "s1" ? "" : ts == 101 ? "main" : "work";
         };
-        PushService push({"p", "laptop", 2, 50}, outbox, hub, accountOf);
+        FakePushLock lock;
+        PushService push({"p", "laptop", 2, 50}, lock, outbox, hub, accountOf);
 
         hub.down = true;
         PushService::Report report = push.push();
@@ -4014,6 +4016,85 @@ class AllotTests : public QObject {
         outbox.cursorFails = true;
         QVERIFY(!push.push().error.empty());
         QCOMPARE(outbox.cursor.messages, std::int64_t{5});
+    }
+
+    // A push holds its provider's lock from before it reads the cursor until
+    // after its last move, whether it catches up or stops on a failure, and
+    // touches nothing while another push holds it.
+    void aPushHoldsItsProvidersLockThroughout() {
+        std::vector<std::string> calls;
+        FakeOutbox outbox;
+        FakeHubClient hub;
+        FakePushLock lock;
+        outbox.calls = &calls;
+        lock.calls = &calls;
+        for (int i = 0; i < 5; ++i)
+            outbox.messages.push_back(Message{"msg_" + std::to_string(i), 100 + i, "allot", {}, {}, {}, {}});
+        const auto accountOf = [](const std::string & /*session*/, std::int64_t /*ts*/) { return std::string(); };
+        PushService push({"p", "laptop", 2, 50}, lock, outbox, hub, accountOf);
+
+        QCOMPARE(push.push().batches, 3);
+        QVERIFY((calls
+                 == std::vector<std::string>{"lock", "cursor", "pending", "set", "pending", "set", "pending", "set",
+                                             "pending", "unlock"}));
+        QVERIFY(lock.held.empty());
+
+        outbox.messages.push_back(Message{"msg_8", 200, "allot", {}, {}, {}, {}});
+        outbox.messages.push_back(Message{"msg_9", 201, "allot", {}, {}, {}, {}});
+        hub.down = true;
+        calls.clear();
+        QCOMPARE(push.push().error, std::string("down"));
+        QVERIFY((calls == std::vector<std::string>{"lock", "cursor", "pending", "unlock"}));
+
+        hub.down = false;
+        outbox.cursorFails = true;
+        calls.clear();
+        QVERIFY(!push.push().error.empty());
+        QVERIFY((calls == std::vector<std::string>{"lock", "cursor", "pending", "set", "unlock"}));
+        outbox.cursorFails = false;
+
+        // Another push holds it: nothing is read, sent or moved.
+        const std::size_t sent = hub.sent.size();
+        lock.held.insert("p");
+        calls.clear();
+        const PushService::Report report = push.push();
+        QVERIFY(!report.error.empty());
+        QCOMPARE(report.batches, 0);
+        QVERIFY(calls.empty());
+        QCOMPARE(hub.sent.size(), sent);
+        lock.held.clear();
+        lock.refused = true;
+        QVERIFY(!push.push().error.empty());
+        QVERIFY(calls.empty());
+        QCOMPARE(outbox.cursor.messages, std::int64_t{5});
+    }
+
+    // The lock files: one per provider, in a private folder made if needed;
+    // one push holds a provider's while another (another process) waits.
+    void pushLockFilesKeepOnePushPerProvider() {
+        const QTemporaryDir dir;
+        const std::string folder = toStd(dir.filePath("state/allot"));
+        Plain::PushLockFiles second(folder, std::chrono::milliseconds{0});
+        {
+            Plain::PushLockFiles first(folder, std::chrono::milliseconds{0});
+            QVERIFY(first.lock("p"));
+            QVERIFY(!second.lock("p"));
+            QVERIFY(!first.lock("p"));
+            // Another provider's push goes ahead.
+            QVERIFY(second.lock("q"));
+        }
+        QVERIFY(second.lock("p"));
+        QVERIFY(QFileInfo::exists(dir.filePath("state/allot/push-p.lock")));
+        Plain::PushLockFiles third(folder, std::chrono::milliseconds{0});
+        QVERIFY(!third.lock("p"));
+        second.unlock("p");
+        QVERIFY(third.lock("p"));
+
+        // No folder can be made where a file is.
+        QFile file(dir.filePath("file"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        QVERIFY(!Plain::PushLockFiles(toStd(dir.filePath("file/x")), std::chrono::milliseconds{0}).lock("p"));
     }
 
     // This machine's outbox numbers rows as stored, names projects by their

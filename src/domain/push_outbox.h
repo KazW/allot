@@ -58,3 +58,20 @@ class HubClient {
     // Sends a push; a failure (the hub didn't take it) says why.
     virtual Outcome send(const IngestBatch &batch) = 0;
 };
+
+// Held while one push of a provider runs, so two processes (the daemon and a
+// push by hand) never push its rows at once: an older push that reached the
+// hub after a newer one would put back what the newer one put right.
+class PushLock {
+  public:
+    PushLock() = default;
+    PushLock(const PushLock &) = delete;
+    PushLock &operator=(const PushLock &) = delete;
+    PushLock(PushLock &&) = delete;
+    PushLock &operator=(PushLock &&) = delete;
+    virtual ~PushLock() = default;
+    // False when another push holds it, or it can't be taken.
+    [[nodiscard]] virtual bool lock(const std::string &provider) = 0;
+    // Lets go of one this took.
+    virtual void unlock(const std::string &provider) = 0;
+};

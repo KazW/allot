@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <iterator>
 #include <map>
+#include <set>
 #include "domain/hub_store.h"
 #include "domain/push_outbox.h"
 #include <stdexcept>
@@ -560,9 +561,11 @@ class FakeOutbox : public PushOutbox {
     std::vector<Reading> readings;
     PushCursor cursor;
     bool cursorFails = false;
+    std::vector<std::string> *calls = nullptr;  // each call, in order, when set
 
     [[nodiscard]] Outgoing pending(const std::string & /*provider*/, const PushCursor &after,
                                    int limit) const override {
+        note("pending");
         Outgoing rows;
         for (auto i = static_cast<std::size_t>(after.messages);
              i < messages.size() && rows.messages.size() < static_cast<std::size_t>(limit); ++i)
@@ -572,12 +575,44 @@ class FakeOutbox : public PushOutbox {
             rows.readings.emplace_back(static_cast<std::int64_t>(i + 1), readings[i]);
         return rows;
     }
-    [[nodiscard]] PushCursor pushCursor(const std::string & /*provider*/) const override { return cursor; }
+    [[nodiscard]] PushCursor pushCursor(const std::string & /*provider*/) const override {
+        note("cursor");
+        return cursor;
+    }
     [[nodiscard]] bool setPushCursor(const std::string & /*provider*/, const PushCursor &next) override {
+        note("set");
         if (cursorFails)
             return false;
         cursor = next;
         return true;
+    }
+
+  private:
+    void note(const char *call) const {
+        if (calls)
+            calls->emplace_back(call);
+    }
+};
+
+// A lock per provider within this process; `refused` makes it never let one
+// be taken. Taking and letting go go into `calls` when it is set.
+class FakePushLock : public PushLock {
+  public:
+    bool refused = false;
+    std::set<std::string> held;
+    std::vector<std::string> *calls = nullptr;
+
+    [[nodiscard]] bool lock(const std::string &provider) override {
+        if (refused || !held.insert(provider).second)
+            return false;
+        if (calls)
+            calls->emplace_back("lock");
+        return true;
+    }
+    void unlock(const std::string &provider) override {
+        held.erase(provider);
+        if (calls)
+            calls->emplace_back("unlock");
     }
 };
 
