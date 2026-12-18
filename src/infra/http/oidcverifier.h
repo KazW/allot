@@ -3,6 +3,7 @@
 #include "infra/http/hubauth.h"
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QList>
 #include <QSslCertificate>
 #include <QSslConfiguration>
@@ -23,8 +24,8 @@ struct OidcConfig {
     QString issuer;         // the "iss" a token must have; discovery is under it
     QStringList audiences;  // a token's "aud" names one of these
     QString caCertFile;     // more authorities for the issuer's HTTPS, PEM
-    QString jwksUrl;        // the keys' URL; empty: what discovery says
-    QString jwksCacheFile;  // the keys last fetched, kept across restarts
+    QString jwksUrl;        // the keys' URL (https); empty: what discovery says
+    QString jwksCacheFile;  // the keys last fetched, kept across restarts for this issuer
 };
 
 // Gets a URL's body, for discovery and the keys.
@@ -40,7 +41,8 @@ class OidcFetcher {
     [[nodiscard]] virtual std::optional<QByteArray> get(const QUrl &url, QString *error) = 0;
 };
 
-// Over HTTP(S), waiting at most `timeoutMs` for an answer, trusting the
+// Over HTTPS (or whatever the URL says: the verifier only asks for https),
+// with no body larger than OidcVerifier::MaxDocument, waiting at most `timeoutMs` for an answer, trusting the
 // system's authorities and `extraAuthorities`.
 class NetworkFetcher : public OidcFetcher {
   public:
@@ -59,6 +61,9 @@ class NetworkFetcher : public OidcFetcher {
 // One key of a JWKS, ready to verify with.
 struct OidcKey;
 
+// Whether a URL is one the verifier fetches from: https, with a host.
+[[nodiscard]] bool oidcFetchable(const QUrl &url);
+
 // Checks OIDC bearer tokens (JWTs): signed with RS256 or ES256 by a key of the
 // issuer's JWKS, from the issuer, for one of the audiences, and current. The
 // keys are fetched at start, every 15 minutes, and again (at most every 30
@@ -76,13 +81,19 @@ class OidcVerifier {
         bool valid = false;
         QString subject;  // "sub", when valid
         QString error;    // why not, when not
+        // Not valid only because its key may be among those being fetched
+        // right now: worth asking again in a moment.
+        bool retryable = false;
     };
     [[nodiscard]] Result verify(const QByteArray &text);
 
-    // Reads the keys kept in the cache file; false when there are none.
+    // Reads the keys kept in the cache file for this issuer (and keys' URL);
+    // false when there are none, or they were kept for another.
     bool loadCache();
     // Fetches the keys now (discovering where they are first, unless the
-    // config says); false, with the reason, when it can't: the ones it has stay.
+    // config says); false, with the reason, when it can't: the ones it has
+    // stay. True with `error` set when the keys are in but something is
+    // still worth saying (none usable, or the cache not written).
     bool refresh(QString *error);
     // Refreshes every RefreshEvery from now on.
     void refreshPeriodically();
@@ -91,6 +102,8 @@ class OidcVerifier {
 
     // The longest token looked at, in bytes.
     static constexpr qsizetype MaxToken = 16LL * 1024;
+    // The largest discovery document or key set read, in bytes.
+    static constexpr qint64 MaxDocument = 1024LL * 1024;
     // How far a token's times may be off the hub's clock, in seconds.
     static constexpr std::int64_t Leeway = 60;
     // The least time between two refreshes asked for by unknown keys, in ms.
@@ -98,7 +111,16 @@ class OidcVerifier {
     static constexpr int RefreshEvery = 15 * 60 * 1000;
 
   private:
-    [[nodiscard]] bool installKeys(const QByteArray &jwks, QString *error);
+    // Puts in the keys of a JWKS (none, when it lists none usable); false
+    // when it isn't one.
+    [[nodiscard]] bool installKeys(const QJsonObject &set, QString *error);
+    // Asks the issuer's discovery document where its keys are.
+    [[nodiscard]] bool discover(QString *error);
+    // The key set, from where it is (found again once, when a discovered
+    // URL stops answering).
+    [[nodiscard]] std::optional<QByteArray> fetchKeys(QString *error);
+    // Keeps the key set for the next start, bound to this issuer.
+    void writeCache(const QJsonObject &set, QString *error) const;
     [[nodiscard]] std::vector<const OidcKey *> keysFor(const QString &alg, const std::optional<QString> &kid) const;
     // Refreshes when the last refresh is longer than the cooldown ago and none is running.
     bool refreshIfDue();

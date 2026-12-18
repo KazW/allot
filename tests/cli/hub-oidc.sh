@@ -5,6 +5,9 @@
 # else does.
 # shellcheck source=tests/cli/lib.bash
 source "$(dirname "$0")/lib.bash"
+# Only what each check gives counts, never the environment it ran in.
+unset ALLOT_HUB_OIDC_ISSUER ALLOT_HUB_OIDC_AUDIENCES ALLOT_HUB_OIDC_CA_CERT ALLOT_HUB_OIDC_JWKS_URL \
+  ALLOT_HUB_OIDC_JWKS_CACHE
 
 db="$sandbox/hub.db"
 # Bounded: a check that let one through would start a hub that never stops.
@@ -25,14 +28,29 @@ refused "Can't read" --oidc-issuer https://issuer.example --oidc-audience a --oi
 echo "not a certificate" >"$sandbox/empty.pem"
 refused "no PEM certificates" --oidc-issuer https://issuer.example --oidc-audiences a,b \
   --oidc-ca-cert "$sandbox/empty.pem"
-refused "http(s) URL" --oidc-issuer https://issuer.example --oidc-audience a --oidc-jwks-url "ftp://keys"
+refused "https:// URL" --oidc-issuer https://issuer.example --oidc-audience a --oidc-jwks-url "ftp://keys"
+refused "https:// URL" --oidc-issuer https://issuer.example --oidc-audience a --oidc-jwks-url "http://keys.example/k"
+refused "https:// URL" --oidc-issuer https://issuer.example --oidc-audience a --oidc-jwks-url "https:///k"
+refused "--oidc-issuer takes an https:// URL" --oidc-issuer http://issuer.example --oidc-audience a
+refused "--oidc-issuer takes an https:// URL" --oidc-issuer issuer.example --oidc-audience a
+# An audience given, even empty, is the one meant: the environment's isn't taken instead.
+ALLOT_HUB_OIDC_AUDIENCES=allot-hub refused "needs --oidc-audience" --oidc-issuer https://issuer.example \
+  --oidc-audience ,
+ALLOT_HUB_OIDC_AUDIENCES=allot-hub refused "needs --oidc-audience" --oidc-issuer https://issuer.example \
+  --oidc-audience ""
+ALLOT_HUB_OIDC_AUDIENCES=allot-hub refused "needs --oidc-audience" --oidc-issuer https://issuer.example \
+  --oidc-audiences ""
+# The key cache can't be the hub's database or a file SQLite keeps beside it.
+refused "is the hub's database" --oidc-issuer https://issuer.example --oidc-audience a --oidc-jwks-cache "$db"
+refused "is the hub's database" --oidc-issuer https://issuer.example --oidc-audience a --oidc-jwks-cache "$db-wal"
 
 # --- an issuer's key and a token it signed ---
 b64url() { basenc --base64url -w0 | tr -d '='; }
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$sandbox/issuer.key" 2>/dev/null
 n="$(openssl rsa -in "$sandbox/issuer.key" -noout -modulus | cut -d= -f2 | basenc --base16 -d | b64url)"
-printf '{"keys": [{"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256", "n": "%s", "e": "AQAB"}]}' "$n" \
-  >"$sandbox/jwks.json"
+# Kept for this issuer and keys' URL, as the hub keeps them.
+printf '{"issuer": "https://issuer.example", "jwksUrl": "https://127.0.0.1:9/keys", "jwks": {"keys": [{"kty": "RSA",
+ "kid": "k1", "use": "sig", "alg": "RS256", "n": "%s", "e": "AQAB"}]}}' "$n" >"$sandbox/jwks.json"
 cp "$sandbox/jwks.json" "$sandbox/jwks.before"
 token() {
   local input
@@ -48,7 +66,7 @@ stranger="$(token "{\"iss\":\"https://issuer.example\",\"aud\":\"elsewhere\",\"e
 key="$(allot hub key add laptop --db "$db")"
 # Nothing listens on port 9: the keys can't be fetched, and the cached ones serve.
 ALLOT_HUB_OIDC_ISSUER=https://issuer.example "$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" \
-  --oidc-audience allot-hub --oidc-jwks-url http://127.0.0.1:9/keys --oidc-jwks-cache "$sandbox/jwks.json" \
+  --oidc-audience allot-hub --oidc-jwks-url https://127.0.0.1:9/keys --oidc-jwks-cache "$sandbox/jwks.json" \
   >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT

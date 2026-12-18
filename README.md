@@ -355,23 +355,30 @@ listener (`Authorization: Bearer <JWT>`), so an app that signs its users in
 reads the pools without a hub key of its own. The token must be signed with
 RS256 or ES256 by a key of the issuer's, have its `iss`, an `aud` (a string or
 a list) that names one of the audiences, and an `exp` not past (`nbf`, when
-it has one, not ahead), with a minute's leeway. A token that isn't taken is
-answered 401, never 403, so the client fetches a new one and retries. Other
+it has one, not ahead), with a minute's leeway, and no `crit` header. A token
+that isn't taken is answered 401, never 403, so the client fetches a new one
+and retries; one whose key isn't known while the keys are being fetched is
+answered 503 with `Retry-After: 1`. Other
 routes, the listener for client certificates and `/metrics` (which shows such
 a caller only the totals) don't take tokens. Options, or the environment:
 
 | Option | Environment | |
 |---|---|---|
-| `--oidc-issuer URL` | `ALLOT_HUB_OIDC_ISSUER` | the `iss` tokens have; discovery is at `URL/.well-known/openid-configuration` |
+| `--oidc-issuer URL` | `ALLOT_HUB_OIDC_ISSUER` | the `iss` tokens have (an `https://` URL); discovery is at `URL/.well-known/openid-configuration`, and its `issuer` must be exactly `URL` |
 | `--oidc-audience AUD` (again, or `A,B`), `--oidc-audiences A,B` | `ALLOT_HUB_OIDC_AUDIENCES` | the audiences taken; needed with an issuer |
 | `--oidc-ca-cert FILE` | `ALLOT_HUB_OIDC_CA_CERT` | more authorities (PEM) for the issuer's HTTPS, such as an internal CA |
-| `--oidc-jwks-url URL` | `ALLOT_HUB_OIDC_JWKS_URL` | the keys' URL, instead of discovering it |
-| `--oidc-jwks-cache FILE` | `ALLOT_HUB_OIDC_JWKS_CACHE` | keeps the keys last fetched, read at start when the issuer is away |
+| `--oidc-jwks-url URL` | `ALLOT_HUB_OIDC_JWKS_URL` | the keys' URL (`https://`), instead of discovering it |
+| `--oidc-jwks-cache FILE` | `ALLOT_HUB_OIDC_JWKS_CACHE` | keeps the keys last fetched for this issuer, read at start when the issuer is away; not the hub's database |
 
 The hub fetches the keys at start and every 15 minutes, and again (at most
-every 30 seconds) when a token names a key it doesn't have. It doesn't start
-when an issuer has no audience, another `--oidc-*` option has no issuer, or
-the authorities can't be read.
+every 30 seconds) when a token names a key it doesn't have, over HTTPS only
+(a discovered keys' URL that stops answering is discovered again). A key set
+that lists no usable key withdraws the keys; one that can't be fetched or
+read leaves them as they were. It doesn't start when an issuer has no
+audience (an audience option given empty doesn't fall back to the
+environment), another `--oidc-*` option has no issuer, a URL isn't
+`https://`, the key cache is the hub's database or a file beside it, or the
+authorities can't be read.
 
 The hub holds the fleet's projects, by their keys, to budgets of its own, kept
 in its database and used from the next request:

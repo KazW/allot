@@ -41,8 +41,7 @@ using Pkey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 
 // The smallest RSA key taken, in bits.
 constexpr int MinRsaBits = 2048;
-// The largest discovery document or key set read, in bytes.
-constexpr qint64 MaxDocument = 1024LL * 1024;
+constexpr qint64 MaxDocument = OidcVerifier::MaxDocument;
 
 // base64url without padding, as JOSE writes it; none when it isn't.
 std::optional<QByteArray> base64url(const QByteArray &text) {
@@ -189,8 +188,12 @@ std::optional<QJsonObject> jsonObject(const QByteArray &part) {
 }
 
 std::optional<Token> tokenOf(const QByteArray &text, QString *error) {
+    if (text.size() > OidcVerifier::MaxToken) {
+        *error = QStringLiteral("The token isn't a JWT");
+        return std::nullopt;
+    }
     const QList<QByteArray> parts = text.split('.');
-    if (text.size() > OidcVerifier::MaxToken || parts.size() != 3) {
+    if (parts.size() != 3) {
         *error = QStringLiteral("The token isn't a JWT");
         return std::nullopt;
     }
@@ -241,8 +244,16 @@ QUrl discoveryUrl(QString issuer) {
     return {issuer + "/.well-known/openid-configuration"};
 }
 
-bool fetchable(const QUrl &url) { return url.isValid() && (url.scheme() == "https" || url.scheme() == "http"); }
+// A JSON object read from a body; none when it isn't one.
+std::optional<QJsonObject> objectOf(const QByteArray &body) {
+    QJsonParseError parse;
+    const QJsonDocument doc = QJsonDocument::fromJson(body, &parse);
+    return parse.error == QJsonParseError::NoError && doc.isObject() ? std::optional<QJsonObject>(doc.object())
+                                                                     : std::nullopt;
+}
 }  // namespace
+
+bool oidcFetchable(const QUrl &url) { return url.isValid() && url.scheme() == "https" && !url.host().isEmpty(); }
 
 NetworkFetcher::NetworkFetcher(const QList<QSslCertificate> &extraAuthorities, int timeoutMs)
     : m_tls(QSslConfiguration::defaultConfiguration()), m_timeoutMs(timeoutMs) {
@@ -269,11 +280,17 @@ std::optional<QByteArray> NetworkFetcher::get(const QUrl &url, QString *error) {
     QObject::connect(reply.get(), &QNetworkReply::finished, &loop, &QEventLoop::quit);
     if (!reply->isFinished())
         loop.exec();
-    if (reply->error() != QNetworkReply::NoError) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() != QNetworkReply::NoError || status < 200 || status > 299) {
         *error = QStringLiteral("%1: %2").arg(url.toString(), reply->errorString());
         return std::nullopt;
     }
-    return reply->readAll();
+    QByteArray body = reply->read(MaxDocument + 1);
+    if (body.size() > MaxDocument) {
+        *error = QStringLiteral("%1: more than %2 bytes").arg(url.toString()).arg(MaxDocument);
+        return std::nullopt;
+    }
+    return body;
 }
 
 bool loadAuthorities(const QString &path, QList<QSslCertificate> *certificates, QString *error) {
@@ -315,6 +332,9 @@ OidcVerifier::Result OidcVerifier::verify(const QByteArray &text) {
     const QJsonValue alg = token->header.value("alg");
     if (alg != QJsonValue("RS256") && alg != QJsonValue("ES256"))
         return {false, {}, QStringLiteral("The token isn't signed with RS256 or ES256")};
+    // RFC 7515 4.1.11: no extension is understood here, so none may be critical.
+    if (token->header.contains("crit"))
+        return {false, {}, QStringLiteral("The token has critical header extensions")};
     const QJsonValue kidValue = token->header.value("kid");
     if (!kidValue.isUndefined() && !kidValue.isString())
         return {false, {}, QStringLiteral("The token isn't a JWT")};
@@ -326,6 +346,9 @@ OidcVerifier::Result OidcVerifier::verify(const QByteArray &text) {
     const bool signedByIssuer = std::any_of(keys.cbegin(), keys.cend(), [&token, &alg](const OidcKey *key) {
         return signatureFits(*key, alg.toString(), token->signingInput, token->signature);
     });
+    // Its key may be in the keys being fetched (a token checked meanwhile).
+    if (!signedByIssuer && keys.empty() && m_refreshing)
+        return {false, {}, QStringLiteral("The keys of %1 are being fetched; ask again").arg(m_config.issuer), true};
     if (!signedByIssuer)
         return {false, {}, QStringLiteral("The token isn't signed by a key of %1").arg(m_config.issuer)};
     problem = claimsProblem(token->claims, m_config, m_clock.now());
@@ -334,8 +357,7 @@ OidcVerifier::Result OidcVerifier::verify(const QByteArray &text) {
     return {true, token->claims.value("sub").toString(), {}};
 }
 
-bool OidcVerifier::installKeys(const QByteArray &jwks, QString *error) {
-    const QJsonObject set = QJsonDocument::fromJson(jwks).object();
+bool OidcVerifier::installKeys(const QJsonObject &set, QString *error) {
     if (!set.value("keys").isArray()) {
         *error = QStringLiteral("The key set isn't a JWKS");
         return false;
@@ -346,19 +368,73 @@ bool OidcVerifier::installKeys(const QByteArray &jwks, QString *error) {
     for (const auto &jwk : list)
         if (std::unique_ptr<OidcKey> key = keyOf(jwk.toObject()))
             keys.push_back(std::move(key));
-    if (keys.empty()) {
+    // None usable is still the issuer's word: the keys it had are withdrawn.
+    if (keys.empty() && !list.isEmpty())
         *error = QStringLiteral("The key set has no RS256 or ES256 keys");
-        return false;
-    }
     m_keys = std::move(keys);
     return true;
 }
 
 bool OidcVerifier::loadCache() {
     QFile file(m_config.jwksCacheFile);
+    if (m_config.jwksCacheFile.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return false;
+    const std::optional<QJsonObject> kept = objectOf(file.read(MaxDocument + 1));
+    // Only what was fetched for this issuer, from the same keys' URL.
+    if (!kept || !kept->value("issuer").isString() || kept->value("issuer").toString() != m_config.issuer
+        || !kept->value("jwksUrl").isString() || kept->value("jwksUrl").toString() != m_config.jwksUrl
+        || !kept->value("jwks").isObject())
+        return false;
     QString problem;
-    return !m_config.jwksCacheFile.isEmpty() && file.open(QIODevice::ReadOnly)
-           && installKeys(file.read(MaxDocument), &problem);
+    return installKeys(kept->value("jwks").toObject(), &problem);
+}
+
+bool OidcVerifier::discover(QString *error) {
+    const std::optional<QByteArray> body = m_fetcher.get(discoveryUrl(m_config.issuer), error);
+    if (!body)
+        return false;
+    const std::optional<QJsonObject> doc = body->size() > MaxDocument ? std::nullopt : objectOf(*body);
+    if (!doc) {
+        *error = QStringLiteral("%1's discovery document isn't JSON").arg(m_config.issuer);
+        return false;
+    }
+    // OpenID Connect Discovery 1.0, 4.3: the document is the issuer's own.
+    if (doc->value("issuer").toString() != m_config.issuer) {
+        *error = QStringLiteral("%1's discovery document names another issuer").arg(m_config.issuer);
+        return false;
+    }
+    const QUrl url(doc->value("jwks_uri").toString());
+    if (!oidcFetchable(url)) {
+        *error = QStringLiteral("%1's discovery document has no https jwks_uri").arg(m_config.issuer);
+        return false;
+    }
+    m_jwksUrl = url;
+    return true;
+}
+
+std::optional<QByteArray> OidcVerifier::fetchKeys(QString *error) {
+    const bool fresh = m_jwksUrl.isEmpty();
+    if (fresh && !discover(error))
+        return std::nullopt;
+    std::optional<QByteArray> jwks = m_fetcher.get(m_jwksUrl, error);
+    if (jwks || fresh || !m_config.jwksUrl.isEmpty())
+        return jwks;
+    // A discovered URL that no longer answers: the issuer may have moved its keys.
+    m_jwksUrl.clear();
+    if (!discover(error))
+        return std::nullopt;
+    return m_fetcher.get(m_jwksUrl, error);
+}
+
+void OidcVerifier::writeCache(const QJsonObject &set, QString *error) const {
+    if (m_config.jwksCacheFile.isEmpty())
+        return;
+    const QByteArray kept =
+        QJsonDocument(QJsonObject{{"issuer", m_config.issuer}, {"jwksUrl", m_config.jwksUrl}, {"jwks", set}})
+            .toJson(QJsonDocument::Compact);
+    QSaveFile cache(m_config.jwksCacheFile);
+    if (!cache.open(QIODevice::WriteOnly) || cache.write(kept) != kept.size() || !cache.commit())
+        *error = QStringLiteral("Can't write the key cache %1").arg(m_config.jwksCacheFile);
 }
 
 bool OidcVerifier::refresh(QString *error) {
@@ -369,25 +445,18 @@ bool OidcVerifier::refresh(QString *error) {
     m_refreshing = true;
     m_lastRefresh = m_clock.now();
     const std::shared_ptr<void> done(nullptr, [this](void *) { m_refreshing = false; });
-    if (m_jwksUrl.isEmpty()) {
-        const std::optional<QByteArray> discovery = m_fetcher.get(discoveryUrl(m_config.issuer), error);
-        if (!discovery)
-            return false;
-        const QUrl url(QJsonDocument::fromJson(*discovery).object().value("jwks_uri").toString());
-        if (!fetchable(url)) {
-            *error = QStringLiteral("%1's discovery document has no jwks_uri").arg(m_config.issuer);
-            return false;
-        }
-        m_jwksUrl = url;
-    }
-    const std::optional<QByteArray> jwks = m_fetcher.get(m_jwksUrl, error);
-    if (!jwks || jwks->size() > MaxDocument || !installKeys(*jwks, error))
+    const std::optional<QByteArray> jwks = fetchKeys(error);
+    if (!jwks)
         return false;
-    if (m_config.jwksCacheFile.isEmpty())
-        return true;
-    QSaveFile cache(m_config.jwksCacheFile);
-    if (!cache.open(QIODevice::WriteOnly) || cache.write(*jwks) != jwks->size() || !cache.commit())
-        *error = QStringLiteral("Can't write the key cache %1").arg(m_config.jwksCacheFile);
+    const std::optional<QJsonObject> set = jwks->size() > MaxDocument ? std::nullopt : objectOf(*jwks);
+    if (!set) {
+        *error = QStringLiteral("The key set isn't a JWKS");
+        return false;
+    }
+    error->clear();
+    if (!installKeys(*set, error))
+        return false;
+    writeCache(*set, error);
     return true;
 }
 
@@ -403,6 +472,8 @@ void OidcVerifier::refreshPeriodically() {
         QString problem;
         if (!refresh(&problem))
             QTextStream(stderr) << "allot hub: can't fetch the OIDC keys: " << problem << Qt::endl;
+        else if (!problem.isEmpty())
+            QTextStream(stderr) << "allot hub: the OIDC keys are in, but: " << problem << Qt::endl;
     });
     m_timer.start(RefreshEvery);
 }
@@ -419,6 +490,7 @@ HubCaller OidcAuthorizer::access(const QHttpServerRequest &request, const std::v
     if (!result.valid) {
         HubCaller unknown;
         unknown.reason = result.error;
+        unknown.retryable = result.retryable;
         return unknown;
     }
     return {HubCaller::Verdict::Allowed, "oidc:" + result.subject, {}, {}, {}};

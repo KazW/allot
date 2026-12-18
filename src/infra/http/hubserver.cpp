@@ -8,6 +8,7 @@
 #include "qtstd.h"
 
 #include <QFile>
+#include <QHttpHeaders>
 #include <QHttpServerRequest>
 #include <QHttpServerResponder>
 #include <QHttpServerResponse>
@@ -247,6 +248,13 @@ QHttpServerResponse HubServer::pools(const QHttpServerRequest &request) const {
     std::optional<QHttpServerResponse> refused = refusal(request, {HubAction::Read}, &caller);
     if (refused && caller.verdict == HubCaller::Verdict::Unknown && m_poolReaders) {
         const HubCaller reader = m_poolReaders->access(request, {HubAction::Read});
+        if (reader.verdict != HubCaller::Verdict::Allowed && reader.retryable) {
+            QHttpServerResponse busy = failure(reader.reason, Status::ServiceUnavailable);
+            QHttpHeaders headers = busy.headers();
+            headers.append(QHttpHeaders::WellKnownHeader::RetryAfter, "1");
+            busy.setHeaders(std::move(headers));
+            return busy;
+        }
         if (reader.verdict != HubCaller::Verdict::Allowed)
             return failure(reader.reason.isEmpty() ? m_poolReaders->needed()
                                                    : m_poolReaders->needed() + " (" + reader.reason + ")",

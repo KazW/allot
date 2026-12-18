@@ -57,6 +57,17 @@ QString takeOption(QStringList &args, const QString &name) {
     return value;
 }
 
+// Takes every `--NAME VALUE` out of args, an empty VALUE too; none when
+// the option isn't given.
+std::optional<QStringList> takeOptions(QStringList &args, const QString &name) {
+    std::optional<QStringList> values;
+    for (qsizetype at = args.indexOf(name); at >= 0 && at + 1 < args.size(); at = args.indexOf(name)) {
+        values = values.value_or(QStringList()) << args.at(at + 1);
+        args.remove(at, 2);
+    }
+    return values;
+}
+
 QString when(std::int64_t ms) { return ms > 0 ? QDateTime::fromMSecsSinceEpoch(ms).toString(Qt::ISODate) : "-"; }
 
 // `--listen HOST:PORT` (default 127.0.0.1:17300); false when it isn't one.
@@ -117,13 +128,18 @@ QString optionOrEnv(QStringList &args, const QString &name, const char *variable
     return given.isEmpty() ? qEnvironmentVariable(variable).trimmed() : given;
 }
 
-// Every `--audience A[,B]` and `--audiences A,B` given, or the environment's.
+// Every `--audience A[,B]` and `--audiences A,B` given, or the environment's
+// when none is (one given empty is still given).
 QStringList takeAudiences(QStringList &args) {
     QStringList given;
+    bool supplied = false;
     for (const QString &name : {QStringLiteral("--oidc-audience"), QStringLiteral("--oidc-audiences")})
-        for (QString value = takeOption(args, name); !value.isEmpty(); value = takeOption(args, name))
-            given += value.split(',', Qt::SkipEmptyParts);
-    if (given.isEmpty())
+        if (const std::optional<QStringList> values = takeOptions(args, name)) {
+            supplied = true;
+            for (const QString &value : *values)
+                given += value.split(',', Qt::SkipEmptyParts);
+        }
+    if (!supplied)
         given = qEnvironmentVariable("ALLOT_HUB_OIDC_AUDIENCES").split(',', Qt::SkipEmptyParts);
     QStringList audiences;
     for (const QString &audience : std::as_const(given))
@@ -134,8 +150,10 @@ QStringList takeAudiences(QStringList &args) {
 
 // Where OIDC tokens that may read the pools come from, when `--oidc-issuer`
 // (or ALLOT_HUB_OIDC_ISSUER) says; false, with the reason, when it isn't all
-// there or the authorities can't be read.
-bool takeOidc(QStringList &args, std::optional<OidcConfig> *oidc, QList<QSslCertificate> *authorities, QString *error) {
+// there, the key cache would be the hub's database, or the authorities can't
+// be read.
+bool takeOidc(QStringList &args, const SqliteHub &hub, std::optional<OidcConfig> *oidc,
+              QList<QSslCertificate> *authorities, QString *error) {
     OidcConfig config;
     config.issuer = optionOrEnv(args, "--oidc-issuer", "ALLOT_HUB_OIDC_ISSUER");
     config.audiences = takeAudiences(args);
@@ -153,9 +171,18 @@ bool takeOidc(QStringList &args, std::optional<OidcConfig> *oidc, QList<QSslCert
         *error = QStringLiteral("--oidc-issuer needs --oidc-audience (or ALLOT_HUB_OIDC_AUDIENCES)");
         return false;
     }
-    const QUrl jwks(config.jwksUrl);
-    if (!config.jwksUrl.isEmpty() && (!jwks.isValid() || (jwks.scheme() != "https" && jwks.scheme() != "http"))) {
-        *error = QStringLiteral("--oidc-jwks-url takes an http(s) URL");
+    // The keys decide who reads the pools: they come over HTTPS only.
+    if (!oidcFetchable(QUrl(config.issuer, QUrl::StrictMode))) {
+        *error = QStringLiteral("--oidc-issuer takes an https:// URL with a host");
+        return false;
+    }
+    if (!config.jwksUrl.isEmpty() && !oidcFetchable(QUrl(config.jwksUrl, QUrl::StrictMode))) {
+        *error = QStringLiteral("--oidc-jwks-url takes an https:// URL with a host");
+        return false;
+    }
+    if (!config.jwksCacheFile.isEmpty() && hub.isDatabase(config.jwksCacheFile)) {
+        *error = config.jwksCacheFile
+                 + " is the hub's database (or a file SQLite keeps beside it); keep the OIDC keys in another file";
         return false;
     }
     if (!config.caCertFile.isEmpty() && !loadAuthorities(config.caCertFile, authorities, error))
@@ -171,6 +198,8 @@ void startOidc(OidcVerifier &verifier, const OidcConfig &config) {
     QString problem;
     if (!verifier.refresh(&problem))
         QTextStream(stderr) << "allot: can't fetch the OIDC keys yet: " << problem << Qt::endl;
+    else if (!problem.isEmpty())
+        QTextStream(stderr) << "allot: the OIDC keys are in, but: " << problem << Qt::endl;
     verifier.refreshPeriodically();
     out() << "allot hub: GET /v1/pools takes OIDC tokens from " << config.issuer << Qt::endl;
 }
@@ -192,7 +221,7 @@ int serve(HubRuntime &runtime, QStringList args) {
         return fail(problem, false);
     std::optional<OidcConfig> oidc;
     QList<QSslCertificate> authorities;
-    if (!takeOidc(args, &oidc, &authorities, &problem))
+    if (!takeOidc(args, runtime.store(), &oidc, &authorities, &problem))
         return fail(problem, false);
     // Left out, a mistyped option would start a hub that isn't what was asked for.
     if (!args.isEmpty())

@@ -60,6 +60,8 @@ class SqliteHub : public HubStore, public UsageReader {
     // and one that is made replaces `file` whole. It refuses to write over the
     // database itself or its -wal, -shm or -journal file.
     [[nodiscard]] Outcome backup(const QString &file) const;
+    // Whether `file` is the database or one of the files SQLite keeps beside it.
+    [[nodiscard]] bool isDatabase(const QString &file) const;
 
     struct Key {
         QString name;
@@ -77,8 +79,6 @@ class SqliteHub : public HubStore, public UsageReader {
     // A file as the system knows it: its device and inode.
     using FileId = std::pair<std::uint64_t, std::uint64_t>;
     [[nodiscard]] static std::optional<FileId> fileId(const QString &path);
-    // Whether `file` is the database or one of the files SQLite keeps beside it.
-    [[nodiscard]] bool isDatabase(const QString &file) const;
 
     SqliteStore &m_store;
     QString m_path;                // the database file, absolute

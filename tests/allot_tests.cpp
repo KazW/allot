@@ -633,8 +633,9 @@ struct Anyone : HubAuthorizer {
 // A request to a hub's plain HTTP listener on this machine, with an
 // Authorization header when `authorization` isn't empty: its status line and
 // its body as it came.
-std::pair<QByteArray, QByteArray> hubCall(quint16 port, const QByteArray &method, const QByteArray &path,
-                                          const QByteArray &authorization, const QByteArray &body = {}) {
+// The whole answer: its head and body as they came.
+QByteArray hubAnswer(quint16 port, const QByteArray &method, const QByteArray &path, const QByteArray &authorization,
+                     const QByteArray &body = {}) {
     QTcpSocket socket;
     socket.connectToHost(QHostAddress::LocalHost, port);
     QByteArray request = method + " " + path + " HTTP/1.1\r\nHost: localhost\r\n";
@@ -658,6 +659,12 @@ std::pair<QByteArray, QByteArray> hubCall(quint16 port, const QByteArray &method
             return complete() || socket.state() == QAbstractSocket::UnconnectedState;
         },
         QDeadlineTimer(10000)));
+    return answer;
+}
+
+std::pair<QByteArray, QByteArray> hubCall(quint16 port, const QByteArray &method, const QByteArray &path,
+                                          const QByteArray &authorization, const QByteArray &body = {}) {
+    const QByteArray answer = hubAnswer(port, method, path, authorization, body);
     return {answer.left(answer.indexOf("\r\n")), answer.mid(answer.indexOf("\r\n\r\n") + 4)};
 }
 
@@ -3273,13 +3280,7 @@ class AllotTests : public QObject {
         // Discovery is asked once; the keys' URL is kept.
         QCOMPARE(issuer.fetcher.asked["https://issuer.example/.well-known/openid-configuration"], 1);
 
-        // A key set that isn't one leaves the keys as they were.
-        issuer.fetcher.bodies["https://issuer.example/jwks"] = R"({"keys": [{"kty": "oct", "k": "c2VjcmV0"}]})";
         QString error;
-        QVERIFY(!verifier.refresh(&error));
-        QVERIFY2(error.contains("no RS256 or ES256"), qPrintable(error));
-        QVERIFY(verifier.verify(rotated.token(TestIssuer::claims())).valid);
-
         // The next start, with the issuer away, has the last keys fetched.
         FakeFetcher away;
         OidcVerifier restarted(config, away, issuer.clock);
@@ -3288,6 +3289,23 @@ class AllotTests : public QObject {
         QVERIFY(restarted.verify(rotated.token(TestIssuer::claims())).valid);
         QVERIFY(!restarted.refresh(&error));
         QVERIFY2(error.contains("no answer"), qPrintable(error));
+        // Kept for another issuer, or by an older hub with no issuer: not taken.
+        OidcConfig elsewhere = config;
+        elsewhere.issuer = "https://other.example/";
+        OidcVerifier stranger(elsewhere, away, issuer.clock);
+        QVERIFY(!stranger.loadCache());
+        QCOMPARE(stranger.keyCount(), std::size_t{0});
+        OidcConfig pinned = config;
+        pinned.jwksUrl = "https://issuer.example/jwks";
+        OidcVerifier repinned(pinned, away, issuer.clock);
+        QVERIFY(!repinned.loadCache());
+        QFile legacy(dir.filePath("legacy.json"));
+        QVERIFY(legacy.open(QIODevice::WriteOnly) && legacy.write(jwksOf({&issuer.rsa})) > 0);
+        legacy.close();
+        OidcConfig old = config;
+        old.jwksCacheFile = legacy.fileName();
+        OidcVerifier unbound(old, away, issuer.clock);
+        QVERIFY(!unbound.loadCache());
 
         // A URL given skips discovery.
         TestIssuer direct;
@@ -3315,6 +3333,131 @@ class AllotTests : public QObject {
         QVERIFY(!nested);
     }
 
+    // A key set is the issuer's word: one that lists no key (or none usable)
+    // withdraws the keys, also from the cache; one that can't be had or
+    // read leaves them as they were.
+    void oidcKeySetsWithdrawKeys() {
+        TestIssuer issuer;
+        const QTemporaryDir dir;
+        OidcConfig config = TestIssuer::config();
+        config.jwksCacheFile = dir.filePath("jwks.json");
+        OidcVerifier verifier(config, issuer.fetcher, issuer.clock);
+        QString error;
+        QVERIFY2(verifier.refresh(&error), qPrintable(error));
+        const QByteArray token = issuer.rsa.token(TestIssuer::claims());
+        QVERIFY(verifier.verify(token).valid);
+
+        issuer.fetcher.bodies["https://issuer.example/jwks"] = "not json";
+        QVERIFY(!verifier.refresh(&error));
+        QVERIFY(verifier.verify(token).valid);
+        issuer.fetcher.bodies["https://issuer.example/jwks"] = R"({"no": "keys"})";
+        QVERIFY(!verifier.refresh(&error));
+        QVERIFY(verifier.verify(token).valid);
+        issuer.fetcher.bodies.erase("https://issuer.example/jwks");
+        issuer.fetcher.bodies.erase("https://issuer.example/.well-known/openid-configuration");
+        QVERIFY(!verifier.refresh(&error));
+        QCOMPARE(verifier.keyCount(), std::size_t{2});
+
+        TestIssuer withdrawn;
+        withdrawn.fetcher.bodies["https://issuer.example/jwks"] = R"({"keys": []})";
+        OidcVerifier emptied(config, withdrawn.fetcher, withdrawn.clock);
+        QVERIFY(emptied.loadCache());
+        QCOMPARE(emptied.keyCount(), std::size_t{2});
+        error.clear();
+        QVERIFY2(emptied.refresh(&error), qPrintable(error));
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(emptied.keyCount(), std::size_t{0});
+        QVERIFY(!emptied.verify(token).valid);
+        // The next start doesn't bring them back.
+        OidcVerifier restarted(config, withdrawn.fetcher, withdrawn.clock);
+        QVERIFY(restarted.loadCache());
+        QCOMPARE(restarted.keyCount(), std::size_t{0});
+
+        // Only keys of a kind allot doesn't verify with: withdrawn too, and said.
+        TestIssuer odd;
+        OidcVerifier unusable(TestIssuer::config(), odd.fetcher, odd.clock);
+        QVERIFY2(unusable.refresh(&error), qPrintable(error));
+        odd.fetcher.bodies["https://issuer.example/jwks"] = R"({"keys": [{"kty": "oct", "k": "c2VjcmV0"}]})";
+        QVERIFY(unusable.refresh(&error));
+        QVERIFY2(error.contains("no RS256 or ES256"), qPrintable(error));
+        QCOMPARE(unusable.keyCount(), std::size_t{0});
+    }
+
+    // Discovery is the issuer's own document, naming it exactly and keys
+    // over https; a discovered keys' URL that stops answering is looked up
+    // again, one given isn't.
+    void oidcDiscoveryIsTheIssuers() {
+        QString error;
+        TestIssuer impostor;
+        impostor.fetcher.bodies["https://issuer.example/.well-known/openid-configuration"] =
+            R"({"issuer": "https://issuer.example", "jwks_uri": "https://issuer.example/jwks"})";
+        OidcVerifier fooled(TestIssuer::config(), impostor.fetcher, impostor.clock);
+        QVERIFY(!fooled.refresh(&error));
+        QVERIFY2(error.contains("another issuer"), qPrintable(error));
+        QCOMPARE(impostor.fetcher.asked.count("https://issuer.example/jwks"), std::size_t{0});
+
+        TestIssuer plain;
+        plain.fetcher.bodies["https://issuer.example/.well-known/openid-configuration"] =
+            R"({"issuer": "https://issuer.example/", "jwks_uri": "http://issuer.example/jwks"})";
+        plain.fetcher.bodies["http://issuer.example/jwks"] = jwksOf({&plain.rsa});
+        OidcVerifier cleartext(TestIssuer::config(), plain.fetcher, plain.clock);
+        QVERIFY(!cleartext.refresh(&error));
+        QVERIFY2(error.contains("https jwks_uri"), qPrintable(error));
+        QCOMPARE(plain.fetcher.asked.count("http://issuer.example/jwks"), std::size_t{0});
+
+        TestIssuer moving;
+        OidcVerifier follower(TestIssuer::config(), moving.fetcher, moving.clock);
+        QVERIFY2(follower.refresh(&error), qPrintable(error));
+        moving.fetcher.bodies.erase("https://issuer.example/jwks");
+        moving.fetcher.bodies["https://issuer.example/.well-known/openid-configuration"] =
+            R"({"issuer": "https://issuer.example/", "jwks_uri": "https://issuer.example/jwks2"})";
+        moving.fetcher.bodies["https://issuer.example/jwks2"] = jwksOf({&moving.ec});
+        QVERIFY2(follower.refresh(&error), qPrintable(error));
+        QCOMPARE(follower.keyCount(), std::size_t{1});
+        QCOMPARE(moving.fetcher.asked["https://issuer.example/.well-known/openid-configuration"], 2);
+        QVERIFY(follower.verify(moving.ec.token(TestIssuer::claims())).valid);
+
+        TestIssuer fixed;
+        OidcConfig given = TestIssuer::config();
+        given.jwksUrl = "https://issuer.example/jwks";
+        OidcVerifier pinned(given, fixed.fetcher, fixed.clock);
+        QVERIFY2(pinned.refresh(&error), qPrintable(error));
+        fixed.fetcher.bodies.erase("https://issuer.example/jwks");
+        QVERIFY(!pinned.refresh(&error));
+        QCOMPARE(fixed.fetcher.asked.count("https://issuer.example/.well-known/openid-configuration"), std::size_t{0});
+        QCOMPARE(pinned.keyCount(), std::size_t{2});
+    }
+
+    // A token with a critical header extension isn't taken (none is known);
+    // one whose key may be among the keys being fetched right now is worth
+    // asking again, and nothing else is.
+    void oidcTokensMayBeRetried() {
+        TestIssuer issuer;
+        OidcVerifier verifier(TestIssuer::config(), issuer.fetcher, issuer.clock);
+        QString error;
+        QVERIFY2(verifier.refresh(&error), qPrintable(error));
+        const OidcVerifier::Result critical =
+            verifier.verify(issuer.rsa.token(TestIssuer::claims(), {{"crit", QJsonArray{"exp"}}}));
+        QVERIFY(!critical.valid);
+        QVERIFY2(critical.error.contains("critical"), qPrintable(critical.error));
+        QVERIFY(!critical.retryable);
+
+        const TestSigner rotated("rsa-2", "RS256");
+        const OidcVerifier::Result unknown = verifier.verify(rotated.token(TestIssuer::claims()));
+        QVERIFY(!unknown.valid && !unknown.retryable);
+        OidcVerifier::Result meanwhile;
+        OidcVerifier::Result forged;
+        issuer.clock.set(TestIssuer::Now + OidcVerifier::Cooldown);
+        issuer.fetcher.during = [&] {
+            meanwhile = verifier.verify(rotated.token(TestIssuer::claims()));
+            forged = verifier.verify(rotated.token(TestIssuer::claims(), {{"kid", "rsa-1"}}));
+        };
+        QVERIFY2(verifier.refresh(&error), qPrintable(error));
+        QVERIFY(!meanwhile.valid && meanwhile.retryable);
+        // A key it has, and a signature that doesn't fit: no use asking again.
+        QVERIFY(!forged.valid && !forged.retryable);
+    }
+
     // The keys over the network: discovery and the key set from an issuer
     // on this machine, over HTTPS with an authority of its own that is
     // trusted only when given; an answer that isn't 2xx is no key set.
@@ -3326,7 +3469,7 @@ class AllotTests : public QObject {
         QHttpServer http;
         QString base;
         http.route("/.well-known/openid-configuration", [&base] {
-            return QHttpServerResponse(QJsonObject{{"issuer", base}, {"jwks_uri", base + "/keys"}});
+            return QHttpServerResponse(QJsonObject{{"issuer", base + "/"}, {"jwks_uri", base + "/keys"}});
         });
         const QByteArray jwks = jwksOf({&rsa});
         http.route("/keys", [&jwks] { return QHttpServerResponse("application/json", jwks); });
@@ -3418,8 +3561,23 @@ class AllotTests : public QObject {
                  QByteArray("HTTP/1.1 401 Unauthorized"));
         QCOMPARE(hubCall(port, "POST", "/v1/ingest", jwt, R"({"machine": "vm"})").first,
                  QByteArray("HTTP/1.1 401 Unauthorized"));
-        QVERIFY(!hubCall(port, "GET", "/metrics", jwt).second.contains("allot_hub_pool_headroom_percent{"));
+        std::tie(status, body) = hubCall(port, "GET", "/metrics", jwt);
+        QCOMPARE(status, QByteArray("HTTP/1.1 200 OK"));
+        QVERIFY2(body.contains("\nallot_hub_pools "), body.constData());
+        QVERIFY(!body.contains("allot_hub_pool_headroom_percent{"));
         QVERIFY(hubCall(port, "GET", "/metrics", alk).second.contains("allot_hub_pool_headroom_percent{"));
+
+        // A token whose key may be among those being fetched: 503, ask again in a second.
+        const TestSigner rotated("rsa-2", "RS256");
+        const QByteArray fresh = "Bearer " + rotated.token(TestIssuer::claims());
+        QCOMPARE(hubCall(port, "GET", "/v1/pools", fresh).first, QByteArray("HTTP/1.1 401 Unauthorized"));
+        QByteArray busy;
+        issuer.fetcher.during = [&] { busy = hubAnswer(port, "GET", "/v1/pools", fresh); };
+        issuer.clock.set(TestIssuer::Now + OidcVerifier::Cooldown);
+        QVERIFY2(verifier.refresh(&error), qPrintable(error));
+        issuer.fetcher.during = nullptr;
+        QVERIFY2(busy.startsWith("HTTP/1.1 503 Service Unavailable"), busy.constData());
+        QVERIFY2(busy.toLower().contains("\r\nretry-after: 1\r\n"), busy.constData());
 
         // A listener not told to take tokens (the one for client certificates) doesn't.
         const Nobody nobody;
@@ -4744,6 +4902,13 @@ class AllotTests : public QObject {
         policy.rules = {{{"alice"}, {HubAction::Read, unknown}}};
         expectAbort(runForDeath([&] { static_cast<void>(policy.allows("alice", HubAction::Read)); }),
                     "rule.actions.end(), known");
+    }
+
+    // A pace status that isn't one is the program's own mistake.
+    void aPaceStatusIsOneOfItsValues() {
+        const auto raw = static_cast<std::uint8_t>(std::strtoul("9", nullptr, 10));
+        const auto unknown = static_cast<PaceStatus>(raw);
+        expectAbort(runForDeath([&] { static_cast<void>(paceStatusName(unknown)); }), "status <= PaceStatus::Critical");
     }
 
     void refusesAPolicyWithAMistake() {
