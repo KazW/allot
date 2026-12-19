@@ -15,9 +15,10 @@ struct HubRequest {
 };
 
 struct HubAnswer {
-    long status = 0;    // the HTTP status; 0 when there was no answer
-    std::string body;   // what the hub sent
-    std::string error;  // why there was no answer, when status is 0
+    long status = 0;        // the HTTP status; 0 when there was no answer
+    std::string body;       // what the hub sent
+    std::string error;      // why there was no answer, when status is 0
+    bool timedOut = false;  // there was none because the request ran out of time
 };
 
 [[nodiscard]] HubAnswer hubRequest(const HubAccess &access, const HubRequest &request);

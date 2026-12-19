@@ -40,6 +40,11 @@ bool RelayService::send(const ScanBatch &found, UsageCursor &sent, Report &repor
     ALLOT_EXPECT(found.ends.empty() || found.ends.size() == found.messages.size());
     const std::vector<std::size_t> rows = lastCopies(found.messages);
     for (std::size_t from = 0; from < rows.size(); from += m_setup.batchSize) {
+        // What was sent before is kept: the rest goes with the next push.
+        if (from > 0 && m_setup.outOfTime && m_setup.outOfTime()) {
+            report.problem = Problem::OutOfTime;
+            return false;
+        }
         const std::size_t to = std::min(rows.size(), from + m_setup.batchSize);
         IngestBatch batch;
         batch.machine = m_setup.machine;

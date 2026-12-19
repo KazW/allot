@@ -18,6 +18,7 @@
 #include <QSslKey>
 #include <QSslServer>
 #include <QSslSocket>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
@@ -102,6 +103,7 @@
 #include "headless/cli.h"
 #include "headless/config.h"
 #include "headless/text.h"
+#include "infra/curl/hubclient.h"
 #include "infra/curl/transfer.h"
 #include "runtime.headless.h"
 #include "runtime.push.h"
@@ -4966,6 +4968,49 @@ class AllotTests : public QObject {
         setup.outOfTime = {};
         QCOMPARE(RelayService(setup, scanner, cursors, hub).relay().messages, 1);
         QVERIFY(hub.sent[0].messages[0].message.id != hub.sent[1].messages[0].message.id);
+    }
+
+    // Out of time between the requests of one long transcript: what got
+    // through is kept, and the next push goes on from there.
+    void relayingStopsBetweenRequestsWhenTimeIsUp() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects/-work-app/s1.jsonl"), assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1)
+                                                               + assistantLine("msg_b", "2026-11-27T10:01:00.000Z", 1)
+                                                               + assistantLine("msg_c", "2026-11-27T10:02:00.000Z", 1));
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService::Setup setup{"p", "agent-1", "work", "shop", 1};
+        setup.outOfTime = [&hub] { return hub.sent.size() == 1; };
+        const RelayService::Report cut = RelayService(setup, scanner, cursors, hub).relay();
+        QVERIFY(cut.problem == RelayService::Problem::OutOfTime);
+        QCOMPARE(cut.messages, 1);
+        QCOMPARE(hub.sent.size(), std::size_t{1});
+        QCOMPARE(cursors.cursors.at("p").positions.size(), std::size_t{1});
+
+        setup.outOfTime = {};
+        const RelayService::Report rest = RelayService(setup, scanner, cursors, hub).relay();
+        QVERIFY(rest.problem == RelayService::Problem::None);
+        QCOMPARE(rest.messages, 2);
+        QCOMPARE(hub.sent[1].messages[0].message.id, std::string("msg_b"));
+        QCOMPARE(hub.sent[2].messages[0].message.id, std::string("msg_c"));
+    }
+
+    // Too little time left for a request: none is made, and it is out of time,
+    // not a hub that can't be reached.
+    void pushingWithTooLittleTimeLeftSendsNothing() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        HubAccess access;
+        access.url = "http://127.0.0.1:" + std::to_string(server.serverPort());
+        CurlHubClient hub(access, std::chrono::steady_clock::now() + std::chrono::milliseconds(15));
+        IngestBatch batch;
+        batch.machine = "agent-1";
+        batch.messages.push_back({"p", Message{}, "work"});
+        const Outcome outcome = hub.send(batch);
+        QVERIFY(!outcome.ok());
+        QCOMPARE(outcome.error, std::string("Out of time; the rest goes with the next push"));
+        QVERIFY(!server.waitForNewConnection(100));
     }
 
     // With a certificate the machine may be left out: the hub names it.
