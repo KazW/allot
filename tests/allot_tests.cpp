@@ -4968,6 +4968,20 @@ class AllotTests : public QObject {
         QVERIFY(hub.sent[0].messages[0].message.id != hub.sent[1].messages[0].message.id);
     }
 
+    // With a certificate the machine may be left out: the hub names it.
+    void relayingMayLeaveTheMachineOut() {
+        const QTemporaryDir dir;
+        write(dir.filePath("projects/-work-app/s1.jsonl"), assistantLine("msg_a", "2026-11-27T10:00:00.000Z", 1));
+        Scanner scanner(toStd(dir.filePath("projects")));
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        const RelayService::Report report = RelayService({"p", "", "work", "shop"}, scanner, cursors, hub).relay();
+        QVERIFY(report.problem == RelayService::Problem::None);
+        QCOMPARE(report.messages, 1);
+        QCOMPARE(hub.sent.size(), std::size_t{1});
+        QVERIFY(hub.sent[0].machine.empty());
+    }
+
     void relayingNeedsAWholeSetup() {
         MismatchedSource source;
         FakeCursorStore cursors;
@@ -4976,7 +4990,6 @@ class AllotTests : public QObject {
             return runForDeath([&] { static_cast<void>(RelayService(setup, source, cursors, hub).relay()); });
         };
         expectAbort(relay({"", "agent-1", "work", "shop"}), "!m_setup.provider.empty()");
-        expectAbort(relay({"p", "", "work", "shop"}), "!m_setup.machine.empty()");
         expectAbort(relay({"p", "agent-1", "work", ""}), "!m_setup.project.empty()");
         expectAbort(relay({"p", "agent-1", "work", "shop", 0}), "m_setup.batchSize > 0");
         expectAbort(relay({"p", "agent-1", "", "shop"}), "found.ends.size() == found.messages.size()");
@@ -5574,6 +5587,15 @@ class AllotTests : public QObject {
         QCOMPARE(error.error, QJsonParseError::NoError);
         QCOMPARE(mended.object().value("machine").toString(),
                  QString::fromUtf8("a\uFFFDb\uFFFDc\uFFFD\uFFFD\uFFFD \U0001F600"));
+        // No machine: none is sent, and the hub reads it as none.
+        batch.machine.clear();
+        const QJsonDocument unnamed =
+            QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(batch)), &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QVERIFY(!unnamed.object().contains("machine"));
+        QVERIFY(readBatch(unnamed.object(), &read, &problem));
+        QVERIFY(read.machine.empty());
+        QCOMPARE(read.messages.size(), std::size_t{2});
 
         QVERIFY(Plain::pushOutcome(200, R"({"ok":true,"messages":2})").ok());
         QVERIFY(!Plain::pushOutcome(200, "<html>").ok());
@@ -5640,16 +5662,22 @@ class AllotTests : public QObject {
         set["ADJUTANT_TLS_CERT"] = "/tls/cert";
         set["ADJUTANT_TLS_KEY"] = "/tls/key";
         set["ADJUTANT_TLS_CA"] = "/tls/ca";
-        QVERIFY(pushConfig(env).error.find("ALLOT_MACHINE") != std::string::npos);
-        set["ADJUTANT_AGENT_NAME"] = "agent-1";
         set["ADJUTANT_WORKSPACE"] = toStd(dir.filePath("workspace"));
         QVERIFY(pushConfig(env).error.find("ALLOT_STATE_DIR") != std::string::npos);
         set["ADJUTANT_STATE_DIR"] = "/state";
+        // With a certificate the hub names the machine: Adjutant's name for the
+        // agent, which may be a display name, isn't sent for it.
+        set["ADJUTANT_AGENT_NAME"] = "Display Name";
         PushConfig config = pushConfig(env);
         QCOMPARE(config.error, std::string());
         QCOMPARE(config.hub.url, std::string("https://allot.example"));
         QCOMPARE(config.hub.certFile, std::string("/tls/cert"));
         QCOMPARE(config.hub.caFile, std::string("/tls/ca"));
+        QVERIFY(config.machine.empty());
+        QCOMPARE(config.stateFolder, std::string("/state/allot"));
+        set["ALLOT_MACHINE"] = "agent-1";
+        config = pushConfig(env);
+        QCOMPARE(config.error, std::string());
         QCOMPARE(config.machine, std::string("agent-1"));
         QCOMPARE(config.stateFolder, std::string("/state/allot"));
         QVERIFY(config.account.empty());
@@ -5684,12 +5712,18 @@ class AllotTests : public QObject {
             QCOMPARE(pushConfig(env).project, std::string("shop two"));
         }
         set["ALLOT_PROJECT"] = "told";
-        // A key is used alone.
+        // A key is used alone, and needs a machine: allot's, else Adjutant's.
         set["ALLOT_TOKEN_FILE"] = "/run/key";
         config = pushConfig(env);
+        QCOMPARE(config.error, std::string());
         QCOMPARE(config.project, std::string("told"));
         QCOMPARE(config.hub.tokenFile, std::string("/run/key"));
         QVERIFY(config.hub.certFile.empty());
+        QCOMPARE(config.machine, std::string("agent-1"));
+        set.erase("ALLOT_MACHINE");
+        QCOMPARE(pushConfig(env).machine, std::string("Display Name"));
+        set.erase("ADJUTANT_AGENT_NAME");
+        QVERIFY(pushConfig(env).error.find("ALLOT_MACHINE") != std::string::npos);
         for (const char *url : {"git@h:me/shop.git", "https://h/me/shop", "ssh://h/shop.git/", "shop"})
             QCOMPARE(toQt(Plain::nameInUrl(url)), GitWorkspace::nameInUrl(url));
 

@@ -69,7 +69,7 @@ bool RelayService::send(const ScanBatch &found, UsageCursor &sent, Report &repor
 }
 
 RelayService::Report RelayService::relay() {
-    ALLOT_EXPECT(!m_setup.provider.empty() && !m_setup.machine.empty() && !m_setup.project.empty());
+    ALLOT_EXPECT(!m_setup.provider.empty() && !m_setup.project.empty());
     Report report;
     UsageCursor sent = m_cursors.cursor(m_setup.provider);
     UsageCursor scanned = sent;

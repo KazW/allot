@@ -126,9 +126,10 @@ template <typename T, typename Write> std::string listText(const std::vector<T> 
 
 std::string pushText(const IngestBatch &batch) {
     ObjectText o;
-    o.put("machine", std::string_view(batch.machine))
-        .raw("messages", listText(batch.messages, messageText))
-        .raw("readings", listText(batch.readings, readingText));
+    // Without a name, the hub takes the machine's from its certificate.
+    if (!batch.machine.empty())
+        o.put("machine", std::string_view(batch.machine));
+    o.raw("messages", listText(batch.messages, messageText)).raw("readings", listText(batch.readings, readingText));
     return o.text();
 }
 

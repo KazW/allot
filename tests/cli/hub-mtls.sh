@@ -86,6 +86,12 @@ expect "nothing, without a policy" "$(as agent-1 --data "$push" "$url/v1/ingest"
 hub policy import "$sandbox/policy.hujson" >/dev/null
 expect "a push, from the next request on" "$(as agent-1 --data "$push" "$url/v1/ingest")" 200
 expect "but not as another machine" "$(as agent-1 --data '{"machine": "agent-2", "messages": []}' "$url/v1/ingest")" 403
+# A push that leaves its machine out is the certificate's; one with a key can't.
+expect "the machine left out" "$(as agent-1 --data '{"messages": []}' "$url/v1/ingest")" 200
+expect "the machine left empty" "$(as agent-1 --data '{"machine": "", "messages": []}' "$url/v1/ingest")" 200
+for body in '{"messages": []}' '{"machine": "", "messages": []}'; do
+  expect "a key names its machine: $body" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" --data "$body" "$plain/v1/ingest")" 400
+done
 expect "nor the plan's readings" "$(as agent-1 --data "$readings" "$url/v1/ingest")" 403
 grep -q 'plan readings' "$sandbox/body" || fail "no reason for refusing readings: $(cat "$sandbox/body")"
 expect "nor to read" "$(as agent-1 "$url/v1/pools")" 403
@@ -100,11 +106,16 @@ workspace="$sandbox/vm/shop"
 transcript "$workspace" s1 msg_1 30 4000 >/dev/null
 agent_push() {
   env -i PATH="$PATH" HOME="$sandbox/vm" ADJUTANT_STATE_DIR="$sandbox/vm/state" ADJUTANT_WORKSPACE="$workspace" \
-    ADJUTANT_AGENT_NAME=agent-1 CLAUDE_CONFIG_DIR="$ALLOT_CLAUDE_DIR" ALLOT_ACCOUNT=work ALLOT_HUB_URL="$url" \
+    ADJUTANT_AGENT_NAME="Display Name" CLAUDE_CONFIG_DIR="$ALLOT_CLAUDE_DIR" ALLOT_ACCOUNT=work ALLOT_HUB_URL="$url" \
     ADJUTANT_TLS_CERT="$tls/agent-1.crt" ADJUTANT_TLS_KEY="$tls/agent-1.key" ADJUTANT_TLS_CA="$tls/ca.crt" "$@" "$push_bin"
 }
 if agent_push ADJUTANT_TLS_CA="$tls/stranger-ca.crt" >/dev/null 2>&1; then fail "pushed to a hub it can't trust"; fi
+if agent_push ALLOT_MACHINE=agent-2 >/dev/null 2>"$sandbox/err"; then fail "pushed as another machine"; fi
+grep -q '403' "$sandbox/err" || fail "no reason for pushing as another machine: $(cat "$sandbox/err")"
+# Adjutant's display name isn't the machine: the certificate's DNS name is.
 expect "allot-push gets through" "$(agent_push)" "claude: 1 sent"
+expect "its usage is the certificate's machine's" \
+  "$(curl -s -H "Authorization: Bearer $key" "$plain/v1/status?provider=claude&account=work" | jq -c '[.machines[].name]')" '["agent-1"]'
 
 # --- the plan's readings, once the policy trusts the agent with them ---
 sed 's/"usage:push"/"usage:push", "readings:push"/' "$sandbox/policy.hujson" >"$sandbox/readings.hujson"

@@ -12,13 +12,16 @@
 //                     without it ADJUTANT_ACCOUNT
 //   ALLOT_PROJECT     the project; without it the name of the workspace's
 //                     origin remote, then of the workspace folder
-//   ALLOT_MACHINE     this machine's name; without it ADJUTANT_AGENT_NAME
+//   ALLOT_MACHINE     this machine's name. With a certificate it may be left
+//                     out: the hub reads it in the certificate (and refuses
+//                     another). With ALLOT_TOKEN_FILE it is required, and
+//                     without it ADJUTANT_AGENT_NAME
 //   ADJUTANT_WORKSPACE  the checkout the agent works in (else the current folder)
 //   ALLOT_STATE_DIR   where to keep how far it got; without it "allot" in
 //                     ADJUTANT_STATE_DIR
 struct PushConfig {
     HubAccess hub;
-    std::string machine;
+    std::string machine;  // empty: the hub takes the certificate's
     std::string account;
     std::string project;
     std::string stateFolder;

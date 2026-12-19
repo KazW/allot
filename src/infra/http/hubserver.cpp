@@ -217,9 +217,13 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
     QString problem;
     if (!readBatch(doc.object(), &batch, &problem))
         return failure(problem, Status::BadRequest);
-    if (batch.machine.empty())
+    // A certificate names its machine, so a push made with one may leave it
+    // out; one made with a key has nothing else to go by.
+    if (batch.machine.empty() && caller.machine.isEmpty())
         return failure("A push names its machine", Status::BadRequest);
-    if (!caller.machine.isEmpty() && toStd(caller.machine) != batch.machine)
+    if (batch.machine.empty())
+        batch.machine = toStd(caller.machine);
+    else if (!caller.machine.isEmpty() && toStd(caller.machine) != batch.machine)
         return failure(QStringLiteral("%1 pushes as the machine %1, not %2").arg(caller.machine, toQt(batch.machine)),
                        Status::Forbidden);
     // The plan's readings set every pool's headroom, so a caller may push
