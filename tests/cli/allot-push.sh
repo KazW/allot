@@ -67,3 +67,9 @@ if grep -qa "$sandbox/vm" "$db"*; then fail "a path from the machine reached the
 status="$(curl -s -H "Authorization: Bearer $(cat "$sandbox/key")" "$url/v1/status?provider=claude&account=work")"
 expect "counted under its project" "$(jq -c '[.projects[].path]' <<<"$status")" '["shop"]'
 expect "from its machine" "$(jq -c '[.machines[].name]' <<<"$status")" '["agent-1"]'
+
+# Without ALLOT_ACCOUNT, the account Adjutant names this turn.
+transcript "$workspace" s1 msg_4 10 1000 >/dev/null
+expect "pushed under Adjutant's account" "$(agent_push ALLOT_ACCOUNT= ADJUTANT_ACCOUNT=side)" "claude: 1 sent"
+status="$(curl -s -H "Authorization: Bearer $(cat "$sandbox/key")" "$url/v1/status?provider=claude&account=side")"
+expect "counted under Adjutant's account" "$(jq -c '[.projects[].path]' <<<"$status")" '["shop"]'

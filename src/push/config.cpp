@@ -31,7 +31,7 @@ PushConfig pushConfig(const Environment &env) {
     PushConfig config;
     config.hub = hubAccessOf(env);
     config.machine = env("ALLOT_MACHINE").empty() ? env("ADJUTANT_AGENT_NAME") : env("ALLOT_MACHINE");
-    config.account = env("ALLOT_ACCOUNT");
+    config.account = env("ALLOT_ACCOUNT").empty() ? env("ADJUTANT_ACCOUNT") : env("ALLOT_ACCOUNT");
     config.project = projectOf(env);
     config.stateFolder = env("ALLOT_STATE_DIR");
     if (config.stateFolder.empty() && !env("ADJUTANT_STATE_DIR").empty())

@@ -23,7 +23,7 @@ certificates are files, named by their paths.
 | `ALLOT_TOKEN_FILE` | A file holding an `alk_` key, used instead of a certificate |
 | `CLAUDE_CONFIG_DIR` | Claude Code's folder |
 | `ADJUTANT_GEMINI_DIR` | Antigravity's folder |
-| `ALLOT_ACCOUNT` | The account the agent is signed in to. Without it the hub stores the usage but can't count it towards a plan |
+| `ALLOT_ACCOUNT` | The account the agent is signed in to. Default: `ADJUTANT_ACCOUNT`. Without either the hub stores the usage but can't count it towards a plan |
 | `ALLOT_PROJECT` | The project. Default: the name of the `origin` remote, then of the folder, of `ADJUTANT_WORKSPACE` (or the current folder) |
 | `ALLOT_MACHINE` | This machine's name. With a certificate it must be the name the hub reads in it (see below). Default: `ADJUTANT_AGENT_NAME` |
 | `ALLOT_STATE_DIR` | Where it keeps how far it got, readable by its own user alone. Default: `allot` in `ADJUTANT_STATE_DIR` |

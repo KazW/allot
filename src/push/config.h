@@ -8,7 +8,8 @@
 // variable holds a secret.
 //   the hub's address and proof of who is asking, as infra/curl/hubaccess.h
 //                     lists them
-//   ALLOT_ACCOUNT     whose plan the agent uses, as the fleet calls it
+//   ALLOT_ACCOUNT     whose plan the agent uses, as the fleet calls it;
+//                     without it ADJUTANT_ACCOUNT
 //   ALLOT_PROJECT     the project; without it the name of the workspace's
 //                     origin remote, then of the workspace folder
 //   ALLOT_MACHINE     this machine's name; without it ADJUTANT_AGENT_NAME
