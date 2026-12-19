@@ -469,13 +469,14 @@ struct AgyStub {
 };
 
 // What `agy usage --json` answers (made-up numbers): Gemini 10% and 25% used with
-// windows running, the third-party group never used (the epoch). The resets
-// are relative to now, so the fixture does not expire.
+// windows running, the third-party group never used (its weekly bucket at the
+// epoch, its 5-hour one with no reset at all, as agy answers for a group that
+// starts on first use). The resets are relative to now, so the fixture does not expire.
 struct AgyUsage {
     QString weeklyReset = QDateTime::currentDateTimeUtc().addDays(3).toString(Qt::ISODate);
     QString fiveHourReset = QDateTime::currentDateTimeUtc().addSecs(2LL * 3600).toString(Qt::ISODate);
     [[nodiscard]] QByteArray answer() const {
-        const auto bucket = [](const char *id, double remaining, const QString &reset) {
+        const auto bucket = [](const char *id, double remaining, const QJsonValue &reset) {
             return QJsonObject{{"id", id}, {"remaining_fraction", remaining}, {"reset_time", reset}};
         };
         const QString epoch = "1970-01-01T00:00:00Z";
@@ -483,7 +484,7 @@ struct AgyUsage {
                                  {"buckets", QJsonArray{bucket("gemini-weekly", 0.9, weeklyReset),
                                                         bucket("gemini-5h", 0.75, fiveHourReset)}}};
         const QJsonObject others{{"name", "Claude and GPT models"},
-                                 {"buckets", QJsonArray{bucket("3p-weekly", 1, epoch), bucket("3p-5h", 1, epoch),
+                                 {"buckets", QJsonArray{bucket("3p-weekly", 1, epoch), bucket("3p-5h", 1, QJsonValue()),
                                                         bucket("mystery-weekly", 0.5, weeklyReset)}}};
         const QJsonObject root{
             {"status", "SUCCESS"},
@@ -3181,7 +3182,7 @@ class AllotTests : public QObject {
         const QJsonObject odd = windows.at(1).toObject();
         QCOMPARE(odd.value("label").toString(), QString("odd"));
         QCOMPARE(odd.value("active").toBool(true), false);
-        for (const char *field : {"lengthSeconds", "startedAt", "pacePercent", "paceDelta"})
+        for (const char *field : {"resetsAt", "lengthSeconds", "startedAt", "pacePercent", "paceDelta"})
             QVERIFY2(odd.value(field).isNull(), field);
         QCOMPARE(odd.value("paceStatus").toString(), QString("idle"));
         QCOMPARE(json.value("freshForSeconds").toInteger(), qint64{3600});
@@ -5854,6 +5855,19 @@ class AllotTests : public QObject {
         QCOMPARE(Headless::poolsText(pools), std::string("  p-a                 10.0% left (fake.day)  stale\n"
                                                          "* p-b                 55.5% left (fake.week)\n"));
         QVERIFY(Headless::poolsText(R"({"pools": []})").find("No pools yet") == 0);
+        // A pool of more than one window lists each, so an untouched one shows
+        // beside the tightest; a pool of one window stays one line.
+        const std::string agy =
+            R"({"recommended": "agy-main", "pools": [{"id": "agy-main", "headroom": 27.4,)"
+            R"("tightest": "agy.gemini.weekly", "fresh": true, "windows": [)"
+            R"({"window": "agy.gemini.weekly", "remaining": 27.4, "active": true, "resetsAt": 5},)"
+            R"({"window": "agy.other.weekly", "remaining": 100, "active": false, "resetsAt": null}]},)"
+            R"({"id": "p-one", "headroom": 50, "tightest": "fake.week", "fresh": true,)"
+            R"("windows": [{"window": "fake.week", "remaining": 50, "active": true}]}]})";
+        QCOMPARE(Headless::poolsText(agy), std::string("* agy-main            27.4% left (agy.gemini.weekly)\n"
+                                                       "    agy.gemini.weekly 27.4% left\n"
+                                                       "    agy.other.weekly  100.0% left  idle\n"
+                                                       "  p-one               50.0% left (fake.week)\n"));
         QCOMPARE(Headless::isoTime(1766064722125), std::string("2025-12-18T13:32:02Z"));
         QCOMPARE(Headless::isoTime(0), std::string("1970-01-01T00:00:00Z"));
 
@@ -6936,8 +6950,9 @@ class AllotTests : public QObject {
         plan.refresh();
         QCOMPARE(stub.calls(), 1);
         const std::vector<Reading> readings = plan.readings("main");
-        // The unused group (epoch reset) and the unknown bucket make no reading.
-        QCOMPARE(readings.size(), std::size_t(2));
+        // The unknown bucket makes no reading; the unused group (no reset) reads
+        // as nothing used and no window running, so the fleet still sees it.
+        QCOMPARE(readings.size(), std::size_t(4));
         const auto find = [&](const char *window) {
             return *std::find_if(readings.cbegin(), readings.cend(),
                                  [window](const Reading &r) { return r.window == window; });
@@ -6947,6 +6962,11 @@ class AllotTests : public QObject {
         QCOMPARE(find("agy.gemini.weekly").resetsAt, usage.weeklyResetMs());
         QCOMPARE(find("agy.gemini.weekly").source, std::string("agy-usage"));
         QCOMPARE(find("agy.gemini.weekly").account, std::string("main"));
+        for (const char *idle : {"agy.other.weekly", "agy.other.5h"}) {
+            QCOMPARE(find(idle).resetsAt, std::int64_t(0));
+            QCOMPARE(find(idle).percent, 0.0);
+            QVERIFY(find(idle).plausible());
+        }
         QVERIFY(plan.changedAt() > 0);
         QCOMPARE(plan.scheduleResets().at("main"), find("agy.gemini.weekly").resetsAt);
         // Not due again yet: no second call.
@@ -6983,12 +7003,12 @@ class AllotTests : public QObject {
         write(cache, QJsonDocument(state).toJson(QJsonDocument::Compact));
         plan.refresh();
         QCOMPARE(stub.calls(), 2);
-        QCOMPARE(plan.readings("main").size(), std::size_t(2));
+        QCOMPARE(plan.readings("main").size(), std::size_t(4));
         ageAgyCache(cache);
         stub.fail(true);
         plan.refresh();
         QCOMPARE(stub.calls(), 3);
-        QCOMPARE(plan.readings("main").size(), std::size_t(2));
+        QCOMPARE(plan.readings("main").size(), std::size_t(4));
         // Answers that are not a success are failures too.
         for (const char *answer : {"", "[]", R"({"status":"ERROR"})", R"({"status":"SUCCESS"})",
                                    R"({"status":"SUCCESS","command":{"data":{"groups":[]}}})", "garbage"}) {
@@ -7006,8 +7026,9 @@ class AllotTests : public QObject {
         QVERIFY(!QFileInfo::exists(cache));
     }
 
-    // A window that ends reads as the epoch again: no reading, but the primary
-    // window's last reset stays known, and the report tolerates it being past.
+    // A window that ends reads as the epoch again: a reading of no window
+    // running, while the primary window's last reset stays known, and the
+    // report tolerates it being past.
     void agyKeepsTheLastResetWhenAWindowEnds() {
         const AgyWorld world;
         EnvGuard env;
@@ -7023,7 +7044,11 @@ class AllotTests : public QObject {
         ageAgyCache(cache);
         plan.refresh();
         QCOMPARE(stub.calls(), 2);
-        QVERIFY(plan.readings("main").empty());
+        const std::vector<Reading> idle = plan.readings("main");
+        QCOMPARE(idle.size(), std::size_t(1));
+        QCOMPARE(idle.front().window, std::string("agy.gemini.weekly"));
+        QCOMPARE(idle.front().resetsAt, std::int64_t(0));
+        QCOMPARE(idle.front().percent, 0.0);
         QCOMPARE(plan.scheduleResets().at("main"), reset);
     }
 

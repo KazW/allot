@@ -35,6 +35,19 @@ std::string percentText(Plain::JsonValue percent) {
 }
 
 const char *boolText(bool value) { return value ? "true" : "false"; }
+
+// A pool of more than one window lists each under it, its percent in the
+// pool's column, so an untouched window beside a tight one shows too.
+std::string poolWindowsText(Plain::JsonValue windows) {
+    std::string text;
+    int count = 0;
+    for (Plain::JsonValue w = windows.first(); w.exists(); w = w.next()) {
+        text += "    " + padded(w["window"].text(), 18) + percentText(w["remaining"]) + " left";
+        text += w["active"].isTrue() ? "\n" : "  idle\n";
+        ++count;
+    }
+    return count > 1 ? text : std::string();
+}
 }  // namespace
 
 namespace Headless {
@@ -77,6 +90,7 @@ std::string poolsText(std::string_view payload) {
         text += padded(id, 20) + percentText(pool["headroom"]);
         text += " left (" + pool["tightest"].text() + ")";
         text += pool["fresh"].isTrue() ? "\n" : "  stale\n";
+        text += poolWindowsText(pool["windows"]);
     }
     if (text.empty())
         text = "No pools yet: nothing has pushed a reading that names its account.\n";

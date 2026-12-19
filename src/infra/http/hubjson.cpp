@@ -93,7 +93,7 @@ QJsonValue orNull(std::optional<double> value) { return value ? QJsonValue(*valu
 QJsonObject poolWindowJson(const PoolWindow &w) {
     return {{"window", toQt(w.window)},
             {"percent", w.percent},
-            {"resetsAt", static_cast<qint64>(w.resetsAt)},
+            {"resetsAt", w.resetsAt > 0 ? QJsonValue(static_cast<qint64>(w.resetsAt)) : QJsonValue(QJsonValue::Null)},
             {"at", static_cast<qint64>(w.at)},
             {"label", toQt(w.label)},
             {"shortLabel", toQt(w.shortLabel)},

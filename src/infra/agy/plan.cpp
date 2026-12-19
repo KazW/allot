@@ -165,9 +165,11 @@ std::vector<Reading> AgyPlan::readings(const std::string & /*primary*/) const {
     for (auto it = buckets.constBegin(); it != buckets.constEnd(); ++it) {
         const QString window = windowOf(it.key());
         const QJsonObject bucket = it.value().toObject();
-        const std::int64_t reset = number(bucket, "reset");
-        if (window.isEmpty() || reset <= 0)
-            continue;  // a window that isn't running says nothing
+        if (window.isEmpty())
+            continue;
+        // A window that isn't running (no reset, or the epoch) is still read:
+        // its group is untouched, all of it left, so the fleet sees it.
+        const std::int64_t reset = std::max<std::int64_t>(0, number(bucket, "reset"));
         const double used = std::clamp((1.0 - bucket.value("remaining").toDouble(1.0)) * 100.0, 0.0, 100.0);
         readings.push_back({fetched, toStd(window), used, reset, "agy-usage", {}, AgyAccounts::Id, {}});
     }

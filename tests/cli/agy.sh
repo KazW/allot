@@ -42,7 +42,9 @@ expect "the windows" "$(jq -r '[.windows[].id] | join(",")' <<<"$status")" \
   "agy.gemini.weekly,agy.gemini.5h,agy.other.weekly,agy.other.5h"
 expect "the weekly reading" "$(jq -r '.["agy.gemini.weekly"].lastReading * 100 | round' <<<"$status")" 1000
 expect "the 5-hour reading" "$(jq -r '.["agy.gemini.5h"].lastReading * 100 | round' <<<"$status")" 2000
-expect "the third-party window has no reading" "$(jq -r '.["agy.other.weekly"].known' <<<"$status")" false
+# The untouched third-party group reads as nothing used and no window running.
+expect "the third-party window is read untouched" \
+  "$(jq -c '.["agy.other.weekly"] | [.known, .lastReading, .resetsAt]' <<<"$status")" '[true,0,""]'
 expect "tokens counted" "$(jq -r '.projects[0]["agy.gemini.weekly"].tokens.output' <<<"$status")" 100
 
 # Claude is untouched: its report is its own, with no agy window in it.

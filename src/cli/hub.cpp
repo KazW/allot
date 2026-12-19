@@ -471,16 +471,28 @@ int freshCommand(HubRuntime &runtime, const QStringList &args, bool json) {
     return 0;
 }
 
+// A pool of more than one window lists each under it, its percent in the
+// pool's column, so an untouched window beside a tight one shows too.
+void printPoolWindows(const Pool &pool) {
+    if (pool.windows.size() < 2)
+        return;
+    for (const PoolWindow &w : pool.windows)
+        out() << "    " << toQt(w.window).leftJustified(18) << QString::number(w.remaining, 'f', 1) << "% left"
+              << (w.active ? "" : "  idle") << "\n";
+}
+
 int poolsCommand(HubRuntime &runtime, bool json) {
     const HubService::PoolsAnswer answer = runtime.service().pools();
     if (json) {
         printJson(poolsJson(answer));
         return 0;
     }
-    for (const Pool &pool : answer.pools)
+    for (const Pool &pool : answer.pools) {
         out() << (pool.id == answer.recommended ? "* " : "  ") << toQt(pool.id).leftJustified(20)
               << QString::number(pool.headroom, 'f', 1) << "% left (" << toQt(pool.tightest) << ")"
               << (pool.fresh ? "" : "  stale") << "\n";
+        printPoolWindows(pool);
+    }
     if (answer.pools.empty())
         out() << "No pools yet: nothing has pushed a reading that names its account.\n";
     out() << Qt::flush;
