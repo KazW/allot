@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -37,13 +38,20 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
     // Only what is well-formed goes to the store.
     ALLOT_EXPECT(
         std::all_of(kept.readings.begin(), kept.readings.end(), [](const Reading &r) { return wellFormed(r); }));
-    if (!m_store.ingest(kept, m_clock.now()))
-        return IngestCount{0, 0, count.refused};
+    const std::optional<IngestWritten> written = m_store.ingest(kept, m_clock.now());
+    if (!written)
+        return IngestCount{0, 0, 0, count.refused};
     *stored = true;
-    count.messages = static_cast<int>(kept.messages.size());
-    count.readings = static_cast<int>(kept.readings.size());
-    // Every item is either taken or refused.
-    ALLOT_EXPECT(count.messages + count.readings + count.refused
+    // A store writes no more rows than it was given.
+    ALLOT_EXPECT(written->messages >= 0 && written->readings >= 0
+                 && written->messages <= static_cast<int>(kept.messages.size())
+                 && written->readings <= static_cast<int>(kept.readings.size()));
+    count.messages = written->messages;
+    count.readings = written->readings;
+    count.duplicates =
+        static_cast<int>(kept.messages.size() + kept.readings.size()) - written->messages - written->readings;
+    // Every item is either stored, already there, or refused.
+    ALLOT_EXPECT(count.messages + count.readings + count.duplicates + count.refused
                  == static_cast<int>(batch.messages.size() + batch.readings.size()));
     return count;
 }

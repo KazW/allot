@@ -55,6 +55,7 @@ void HubMetrics::answered(const QString &path, int status) { ++m_requests[{route
 void HubMetrics::ingested(IngestCount count) {
     m_messages += static_cast<std::uint64_t>(count.messages);
     m_readings += static_cast<std::uint64_t>(count.readings);
+    m_duplicates += static_cast<std::uint64_t>(count.duplicates);
     m_refused += static_cast<std::uint64_t>(count.refused);
 }
 
@@ -63,10 +64,13 @@ QByteArray HubMetrics::text(const HubService::PoolsAnswer &pools, bool healthy, 
     for (const auto &[key, count] : m_requests)
         text += "allot_hub_requests_total{route=" + label(key.first) + ",status=\"" + QByteArray::number(key.second)
                 + "\"} " + number(count) + '\n';
-    text += header("allot_hub_ingested_messages_total", "counter", "Responses taken from pushes.")
+    text += header("allot_hub_ingested_messages_total", "counter", "Responses pushes stored anew.")
             + "allot_hub_ingested_messages_total " + number(m_messages) + '\n';
-    text += header("allot_hub_ingested_readings_total", "counter", "Plan readings taken from pushes.")
+    text += header("allot_hub_ingested_readings_total", "counter", "Plan readings pushes stored anew.")
             + "allot_hub_ingested_readings_total " + number(m_readings) + '\n';
+    text +=
+        header("allot_hub_duplicate_items_total", "counter", "Responses and readings pushed that the hub already had.")
+        + "allot_hub_duplicate_items_total " + number(m_duplicates) + '\n';
     text += header("allot_hub_refused_items_total", "counter", "Responses and readings refused as malformed.")
             + "allot_hub_refused_items_total " + number(m_refused) + '\n';
     text += header("allot_hub_database_up", "gauge", "Whether the hub's database answers.") + "allot_hub_database_up "

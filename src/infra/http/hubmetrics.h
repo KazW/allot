@@ -36,5 +36,6 @@ class HubMetrics {
     std::map<std::pair<QString, int>, std::uint64_t> m_requests;
     std::uint64_t m_messages = 0;
     std::uint64_t m_readings = 0;
+    std::uint64_t m_duplicates = 0;
     std::uint64_t m_refused = 0;
 };
