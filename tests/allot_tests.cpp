@@ -5652,6 +5652,12 @@ class AllotTests : public QObject {
         QCOMPARE(config.hub.caFile, std::string("/tls/ca"));
         QCOMPARE(config.machine, std::string("agent-1"));
         QCOMPARE(config.stateFolder, std::string("/state/allot"));
+        QVERIFY(config.account.empty());
+        // The account: Adjutant's, unless allot's own is set.
+        set["ADJUTANT_ACCOUNT"] = "adjutant";
+        QCOMPARE(pushConfig(env).account, std::string("adjutant"));
+        set["ALLOT_ACCOUNT"] = "told";
+        QCOMPARE(pushConfig(env).account, std::string("told"));
         // The project: the folder, its origin, or what it is told.
         QCOMPARE(config.project, std::string("workspace"));
         write(dir.filePath("workspace/.git/config"),
