@@ -112,6 +112,7 @@ HubAnswer hubRequest(const HubAccess &access, const HubRequest &request) {
 
     const CURLcode code = curl_easy_perform(curl);
     if (code != CURLE_OK) {
+        result.timedOut = code == CURLE_OPERATION_TIMEDOUT;
         result.error = "Can't reach the hub at " + access.url + ": "
                        + (problem.front() != '\0' ? problem.data() : curl_easy_strerror(code));
         return result;
