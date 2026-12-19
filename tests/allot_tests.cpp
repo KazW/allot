@@ -3605,6 +3605,13 @@ class AllotTests : public QObject {
         QCOMPARE(count.refused, 2);
         QCOMPARE(store.batches.size(), std::size_t{1});
         QCOMPARE(store.batches[0].readings.size(), std::size_t{1});
+        // Sent again, what is well-formed is already there: no new rows.
+        count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.messages, 0);
+        QCOMPARE(count.readings, 0);
+        QCOMPARE(count.duplicates, 2);
+        QCOMPARE(count.refused, 2);
 
         batch.machine.clear();
         count = hub.ingest(batch, &stored);
@@ -3628,8 +3635,10 @@ class AllotTests : public QObject {
         batch.messages = {{"p", Message{"msg_1", 10, "allot", std::string("s1"), {}, {}, {}}, "main"}};
         batch.readings = {poolReading("main", "week", 40, 10), poolReading("main", "week", 50, 20),
                           poolReading("work", "week", 60, 21)};
-        QVERIFY(hub.ingest(batch, 100));
-        QVERIFY(hub.ingest(batch, 200));
+        const std::optional<IngestWritten> first = hub.ingest(batch, 100);
+        QVERIFY(first && first->messages == 1 && first->readings == 3);
+        const std::optional<IngestWritten> again = hub.ingest(batch, 200);
+        QVERIFY(again && again->messages == 0 && again->readings == 0);
         QCOMPARE(db.messages("p", 0).size(), std::size_t{1});
         QCOMPARE(hub.sessionAccounts("p").size(), std::size_t{1});
         QCOMPARE(hub.machines().at("vm-1"), std::int64_t{200});
@@ -3732,6 +3741,118 @@ class AllotTests : public QObject {
         filled.emplace_back("b", 50);
         QVERIFY(spans(inParts) == filled);
         QCOMPARE(two.messages("p", 0).size(), std::size_t{5});
+    }
+
+    // Two accounts one machine read in the same millisecond each keep their
+    // reading, and both are in the pools; a resend of either is a duplicate,
+    // neither stored again nor refused.
+    void aMachinesTwoAccountsReadAtOnceEachKeepTheirs() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub store(db);
+        const FakeClock clock(1'000);
+        HubService hub(store, clock);
+        IngestBatch batch;
+        batch.machine = "laptop";
+        batch.messages = {{"p", Message{"msg_1", 10, "allot", std::string("s1"), {}, {}, {}}, "personal"}};
+        batch.readings = {poolReading("personal", "week", 40, 10), poolReading("work", "week", 70, 10)};
+        bool stored = false;
+        IngestCount count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.messages, 1);
+        QCOMPARE(count.readings, 2);
+        QCOMPARE(count.duplicates, 0);
+        QCOMPARE(count.refused, 0);
+        std::vector<Reading> latest = store.latestReadings();
+        std::sort(latest.begin(), latest.end(),
+                  [](const Reading &a, const Reading &b) { return a.account < b.account; });
+        QCOMPARE(latest.size(), std::size_t{2});
+        QCOMPARE(latest[0].account, std::string("personal"));
+        QCOMPARE(latest[0].percent, 40.0);
+        QCOMPARE(latest[1].account, std::string("work"));
+        QCOMPARE(latest[1].percent, 70.0);
+
+        count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.messages, 0);
+        QCOMPARE(count.readings, 0);
+        QCOMPARE(count.duplicates, 3);
+        QCOMPARE(count.refused, 0);
+    }
+
+    // A reading that doesn't name its account is still taken once, however
+    // often it is sent, and stays out of the pools.
+    void anAccountlessReadingIsTakenOnceAndPoolsNothing() {
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub store(db);
+        const FakeClock clock(1'000);
+        HubService hub(store, clock);
+        IngestBatch batch;
+        batch.machine = "laptop";
+        batch.readings = {poolReading("", "week", 40, 10)};
+        bool stored = false;
+        IngestCount count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.readings, 1);
+        count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.readings, 0);
+        QCOMPARE(count.duplicates, 1);
+        QVERIFY(store.latestReadings().empty());
+        QSqlQuery q(db.db());
+        QVERIFY(q.exec("SELECT COUNT(*), MIN(account IS NOT NULL) FROM readings") && q.next());
+        QCOMPARE(q.value(0).toInt(), 1);
+        QCOMPARE(q.value(1).toInt(), 1);
+    }
+
+    // Version 14 keys readings by their account too: the rows keep their
+    // numbers, an unknown account becomes '', and two accounts read in the
+    // same millisecond by one machine can both be stored.
+    void theReadingsGainTheirAccountInTheirKey() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("v13.db");
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            for (const char *sql :
+                 {"DROP TABLE readings",
+                  "CREATE TABLE readings(provider TEXT NOT NULL, machine TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,"
+                  " source TEXT NOT NULL, window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER,"
+                  " session TEXT, account TEXT, PRIMARY KEY(provider, machine, ts, source, window))",
+                  "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+                  "INSERT INTO readings(rowid, provider, machine, ts, source, window, percent, account) VALUES"
+                  " (5, 'p', 'laptop', 10, 'test', 'week', 40, 'personal'),"
+                  " (9, 'p', 'laptop', 20, 'test', 'week', 50, NULL)",
+                  "PRAGMA user_version=13"})
+                QVERIFY2(q.exec(sql), sql);
+        }
+        SqliteStore db(path);
+        QVERIFY2(db.ok(), qPrintable(db.error()));
+        QSqlQuery q(db.db());
+        QVERIFY(q.exec("PRAGMA user_version") && q.next());
+        QCOMPARE(q.value(0).toInt(), 14);
+        QVERIFY(q.exec("SELECT rowid, account FROM readings ORDER BY rowid"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toLongLong(), qlonglong{5});
+        QCOMPARE(q.value(1).toString(), QStringLiteral("personal"));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toLongLong(), qlonglong{9});
+        QVERIFY(!q.value(1).isNull());
+        QCOMPARE(q.value(1).toString(), QString());
+        QVERIFY(!q.next());
+
+        // The work account's reading at the personal one's millisecond is new.
+        SqliteHub hub(db);
+        IngestBatch batch;
+        batch.machine = "laptop";
+        batch.readings = {poolReading("work", "week", 70, 10)};
+        const std::optional<IngestWritten> written = hub.ingest(batch, 100);
+        QVERIFY(written && written->readings == 1);
+        QCOMPARE(hub.latestReadings().size(), std::size_t{2});
+        // A machine's own store keeps both too.
+        QVERIFY(db.insertReading(poolReading("other", "week", 30, 10)));
+        QVERIFY(!db.insertReading(poolReading("other", "week", 30, 10)));
     }
 
     // What a hub took before responses named their account gets the one its
@@ -3972,7 +4093,7 @@ class AllotTests : public QObject {
                 const bool open = db.open();
                 QSqlQuery q(db);
                 upgraded = open && q.exec("BEGIN IMMEDIATE") && q.exec("ALTER TABLE messages ADD COLUMN machine TEXT")
-                           && q.exec("PRAGMA user_version=13");
+                           && q.exec("PRAGMA user_version=14");
                 locked.release();
                 QThread::msleep(500);
                 upgraded = q.exec(upgraded ? "COMMIT" : "ROLLBACK") && upgraded;
@@ -5148,8 +5269,8 @@ class AllotTests : public QObject {
         metrics.answered("/v1/pools", 401);
         metrics.answered("/wp-admin", 404);
         metrics.answered("/.env", 404);
-        metrics.ingested({3, 1, 2});
-        metrics.ingested({1, 0, 0});
+        metrics.ingested({3, 1, 4, 2});
+        metrics.ingested({1, 0, 1, 0});
         HubService::PoolsAnswer pools;
         pools.at = 100'000;
         Pool pool;
@@ -5170,11 +5291,12 @@ class AllotTests : public QObject {
         QVERIFY2(!bare.contains("allot_hub_pool_") && !bare.contains("p-a"), bare.constData());
         const QByteArray text = metrics.text(pools, true, true);
         const QByteArrayList lines = text.split('\n');
-        for (const char *line : {R"(allot_hub_requests_total{route="/v1/pools",status="200"} 2)",
-                                 R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
-                                 R"(allot_hub_requests_total{route="other",status="404"} 2)",
-                                 "allot_hub_ingested_messages_total 4", "allot_hub_ingested_readings_total 1",
-                                 "allot_hub_refused_items_total 2", "allot_hub_database_up 1", "allot_hub_pools 1"})
+        for (const char *line :
+             {R"(allot_hub_requests_total{route="/v1/pools",status="200"} 2)",
+              R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
+              R"(allot_hub_requests_total{route="other",status="404"} 2)", "allot_hub_ingested_messages_total 4",
+              "allot_hub_ingested_readings_total 1", "allot_hub_duplicate_items_total 5",
+              "allot_hub_refused_items_total 2", "allot_hub_database_up 1", "allot_hub_pools 1"})
             QVERIFY2(lines.contains(line), line);
         const QByteArray id = "{pool=\"p-" + escaped + '"';
         // No window label: a series stays one series when its tightest window changes.
@@ -8969,7 +9091,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 13);
+        QCOMPARE(q.value(0).toInt(), 14);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -9026,7 +9148,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 13);
+        QCOMPARE(q.value(0).toInt(), 14);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -9081,7 +9203,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 13);
+        QCOMPARE(q.value(0).toInt(), 14);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -9136,7 +9258,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 13);
+        QCOMPARE(q.value(0).toInt(), 14);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

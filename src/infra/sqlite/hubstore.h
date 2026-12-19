@@ -26,7 +26,7 @@ class SqliteHub : public HubStore, public UsageReader {
     // Notes which file the store's database is, for usable() to see it is still there.
     explicit SqliteHub(SqliteStore &store);
 
-    [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t at) override;
+    [[nodiscard]] std::optional<IngestWritten> ingest(const IngestBatch &batch, std::int64_t at) override;
     [[nodiscard]] std::vector<Reading> latestReadings() const override;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
 

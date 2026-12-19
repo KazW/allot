@@ -48,6 +48,12 @@ send() { call -H "Authorization: Bearer $key" -H 'Content-Type: application/json
 expect "push taken" "$(send "$push")" 200
 expect "counts" "$(jq -c '[.messages, .readings, .refused]' "$sandbox/body")" "[1,3,1]"
 expect "a resend is taken again" "$(send "$push")" 200
+expect "a resend stores nothing new" "$(jq -c '[.messages, .readings, .duplicates, .refused, .ok]' "$sandbox/body")" "[0,0,4,1,true]"
+# The same machine reads its second account in the same millisecond: both are kept.
+other="$(jq -nc --argjson now "$now" --argjson later "$later" '{machine: "laptop",
+  readings: [{provider: "p", ts: $now, source: "statusline", window: "weekly", percent: 95, resetsAt: $later, account: "work"}]}')"
+expect "the other account's reading at once" "$(send "$other")" 200
+expect "it is stored" "$(jq -c '[.readings, .duplicates]' "$sandbox/body")" "[1,0]"
 expect "a push without a machine is refused" "$(send '{"messages": []}')" 400
 expect "a body that isn't JSON is refused" "$(send 'nope')" 400
 
@@ -55,6 +61,7 @@ expect "a body that isn't JSON is refused" "$(send 'nope')" 400
 expect "pools" "$(call -H "Authorization: Bearer $key" "$url/v1/pools")" 200
 expect "pool ids" "$(jq -c '[.pools[].id]' "$sandbox/body")" '["p-main","p-work"]'
 expect "headroom is the tightest window's" "$(jq -r '.pools[] | select(.id == "p-main") | "\(.headroom) \(.tightest)"' "$sandbox/body")" "30 session"
+expect "both accounts read at once are pooled" "$(jq -c '[.pools[] | [.id, .headroom]]' "$sandbox/body")" '[["p-main",30],["p-work",5]]'
 expect "the most headroom is recommended" "$(jq -r .recommended "$sandbox/body")" p-main
 expect "age and staleness" "$(jq -c '[.pools[0] | (.ageSeconds < 60), .stale, .fresh]' "$sandbox/body")" "[true,false,true]"
 expect "the default freshness" "$(jq -r .freshForSeconds "$sandbox/body")" 21600
@@ -161,7 +168,7 @@ grep -qi '^content-type: text/plain; version=0.0.4' "$sandbox/headers" || fail "
 call "$url/nothing/here" >/dev/null || true
 call "$url/metrics" >/dev/null
 metric() { grep -Fx "$1" "$sandbox/body" >/dev/null || fail "no '$1' in: $(cat "$sandbox/body")"; }
-metric 'allot_hub_requests_total{route="/v1/ingest",status="200"} 5'
+metric 'allot_hub_requests_total{route="/v1/ingest",status="200"} 6'
 metric 'allot_hub_requests_total{route="/v1/ingest",status="400"} 2'
 metric 'allot_hub_requests_total{route="/v1/pools",status="401"} 3'
 metric 'allot_hub_requests_total{route="other",status="404"} 1'
@@ -169,7 +176,9 @@ metric 'allot_hub_requests_total{route="/v1/budget",status="200"} 5'
 metric 'allot_hub_requests_total{route="/v1/budget",status="400"} 2'
 metric 'allot_hub_requests_total{route="/v1/select",status="200"} 3'
 metric 'allot_hub_requests_total{route="/v1/select",status="400"} 2'
-metric 'allot_hub_ingested_messages_total 7'
+# The resend's response was already there: it isn't counted again.
+metric 'allot_hub_ingested_messages_total 6'
+metric 'allot_hub_duplicate_items_total 4'
 metric 'allot_hub_database_up 1'
 metric 'allot_hub_pools 4'
 # Each pool's series name its account: only for a caller who may read /v1/pools.

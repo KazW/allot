@@ -76,7 +76,10 @@ bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
 }
 
 QJsonObject countJson(IngestCount count) {
-    return {{"messages", count.messages}, {"readings", count.readings}, {"refused", count.refused}};
+    return {{"messages", count.messages},
+            {"readings", count.readings},
+            {"duplicates", count.duplicates},
+            {"refused", count.refused}};
 }
 
 namespace {

@@ -55,6 +55,8 @@ bool writeMessage(QSqlQuery &q, const std::string &machine, const PushedMessage 
     return q.exec();
 }
 
+// A reading's account is '' when the machine didn't know it, never NULL: it is
+// part of the key, and NULLs never conflict.
 bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     q.addBindValue(toQt(r.provider));
     q.addBindValue(toQt(machine));
@@ -64,7 +66,7 @@ bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     q.addBindValue(r.percent);
     q.addBindValue(sqlInt(r.resetsAt));
     q.addBindValue(textOrNull(r.session));
-    q.addBindValue(textOrNull(r.account));
+    q.addBindValue(toQt(r.account));
     return q.exec();
 }
 
@@ -98,8 +100,22 @@ bool correctResent(SqliteStore &store, const IngestBatch &batch) {
                        [&store](const std::string &provider) { return store.dropShares(toQt(provider)); });
 }
 
-// Writes every row of a batch; false at the first that fails.
-bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at) {
+// Runs `write` on each row with `q`, counting into *written the rows it
+// stored anew (an existing one is left as it was); false at the first that fails.
+template <typename Row, typename Write>
+bool writeRows(QSqlQuery &q, const std::vector<Row> &rows, int *written, Write write) {
+    return std::all_of(rows.begin(), rows.end(), [&q, written, &write](const Row &row) {
+        if (!write(q, row))
+            return false;
+        if (q.numRowsAffected() > 0)
+            ++*written;
+        return true;
+    });
+}
+
+// Writes every row of a batch, counting into *written the rows that were new;
+// false at the first that fails.
+bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at, IngestWritten *written) {
     const QSqlDatabase &db = store.db();
     // A response is taken once, from the machine that pushed it first; sent
     // again by that machine, all it can change is its project and an account
@@ -108,17 +124,18 @@ bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at) {
     static_cast<void>(messages.prepare(
         "INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr,"
         " account, machine) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, id) DO NOTHING"));
-    if (!std::all_of(batch.messages.begin(), batch.messages.end(),
-                     [&messages, &batch](const PushedMessage &m) { return writeMessage(messages, batch.machine, m); })
+    if (!writeRows(messages, batch.messages, &written->messages,
+                   [&batch](QSqlQuery &q, const PushedMessage &m) { return writeMessage(q, batch.machine, m); })
         || !correctResent(store, batch))
         return false;
+    // Two accounts a machine read in the same millisecond each keep theirs.
     QSqlQuery readings(db);
     static_cast<void>(
         readings.prepare("INSERT INTO readings(provider, machine, ts, source, window, percent, resets_at, session,"
                          " account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                         " ON CONFLICT(provider, machine, ts, source, window) DO NOTHING"));
-    if (!std::all_of(batch.readings.begin(), batch.readings.end(),
-                     [&readings, &batch](const Reading &r) { return writeReading(readings, batch.machine, r); }))
+                         " ON CONFLICT(provider, machine, account, ts, source, window) DO NOTHING"));
+    if (!writeRows(readings, batch.readings, &written->readings,
+                   [&batch](QSqlQuery &q, const Reading &r) { return writeReading(q, batch.machine, r); }))
         return false;
     QSqlQuery machine(db);
     static_cast<void>(machine.prepare("INSERT INTO machines(machine, last_push) VALUES(?, ?)"
@@ -129,15 +146,18 @@ bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at) {
 }
 }  // namespace
 
-bool SqliteHub::ingest(const IngestBatch &batch, std::int64_t at) {
+std::optional<IngestWritten> SqliteHub::ingest(const IngestBatch &batch, std::int64_t at) {
     QSqlQuery tx(m_store.db());
     if (!tx.exec("BEGIN IMMEDIATE"))
-        return false;
-    if (!writeBatch(m_store, batch, at)) {
+        return std::nullopt;
+    IngestWritten written;
+    if (!writeBatch(m_store, batch, at, &written)) {
         static_cast<void>(tx.exec("ROLLBACK"));
-        return false;
+        return std::nullopt;
     }
-    return tx.exec("COMMIT");
+    if (!tx.exec("COMMIT"))
+        return std::nullopt;
+    return written;
 }
 
 std::vector<Reading> SqliteHub::latestReadings() const {
@@ -145,7 +165,7 @@ std::vector<Reading> SqliteHub::latestReadings() const {
     QSqlQuery q(m_store.db());
     static_cast<void>(q.prepare(
         "SELECT r.provider, r.ts, r.source, r.window, r.percent, r.resets_at, r.session, r.account FROM readings r"
-        " JOIN (SELECT provider, account, window, MAX(ts) AS ts FROM readings WHERE account IS NOT NULL"
+        " JOIN (SELECT provider, account, window, MAX(ts) AS ts FROM readings WHERE account <> ''"
         " GROUP BY provider, account, window) l"
         " ON r.provider = l.provider AND r.account = l.account AND r.window = l.window AND r.ts = l.ts"));
     if (!q.exec())

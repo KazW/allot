@@ -261,6 +261,23 @@ constexpr std::array kMessageMachines{
     "PRAGMA user_version=13",
 };
 
+// Version 14: a reading's account is part of its key, so two accounts that one
+// machine read in the same millisecond each keep theirs (a hub took only the
+// first). An unknown account is '' rather than NULL, which never conflicts.
+// The rows keep their numbers: how far they were pushed is remembered by them.
+constexpr std::array kReadingAccounts{
+    "CREATE TABLE readings_v14(provider TEXT NOT NULL, machine TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,"
+    " source TEXT NOT NULL, window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT,"
+    " account TEXT NOT NULL DEFAULT '', PRIMARY KEY(provider, machine, account, ts, source, window))",
+    "INSERT INTO readings_v14(rowid, provider, machine, ts, source, window, percent, resets_at, session, account)"
+    " SELECT rowid, provider, machine, ts, source, window, percent, resets_at, session, IFNULL(account, '')"
+    " FROM readings",
+    "DROP TABLE readings",
+    "ALTER TABLE readings_v14 RENAME TO readings",
+    "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+    "PRAGMA user_version=14",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -281,7 +298,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 13)
+    if (version >= 14)
         return true;
     return upgrade(q);
 }
@@ -302,7 +319,8 @@ bool SqliteStore::upgrade(QSqlQuery &q) {
     };
     const bool done = step(1, kSchema) && step(2, kAccounts) && step(3, kProviders) && step(11, kDerivedDropped)
                       && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
-                      && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines);
+                      && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines)
+                      && step(14, kReadingAccounts);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -443,7 +461,7 @@ std::vector<Reading> SqliteStore::readings(const ReadingQuery &query, Sessions s
     if (!query.source.empty())
         sql += " AND source = ?";
     if (query.withAccount)
-        sql += " AND account IS NOT NULL";
+        sql += " AND account <> ''";
     if (query.withReset)
         sql += " AND resets_at > 0";
     if (query.atLeast >= 0)
@@ -479,9 +497,9 @@ std::optional<Reading> SqliteStore::latestReading(const Reading &series, Session
     q.addBindValue(toQt(series.provider));
     q.addBindValue(toQt(series.window));
     q.addBindValue(toQt(series.source));
-    // A reading without an account or session is stored as NULL; the query
-    // compares IFNULL(..., '') with '', so it binds '' (toQt is never null)
-    // where the reading has none.
+    // A reading without a session is stored as NULL (and, before version 14,
+    // one without an account was too); the query compares IFNULL(..., '')
+    // with '', so it binds '' (toQt is never null) where the reading has none.
     q.addBindValue(toQt(series.account));
     q.addBindValue(toQt(series.session));
     if (!q.exec() || !q.next())
@@ -549,8 +567,9 @@ bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
         return false;
     }
     QSqlQuery q(m_db);
-    prepare(q, "INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
-               " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, machine, ts, source, window) DO NOTHING");
+    prepare(q,
+            "INSERT INTO readings(provider, ts, source, window, percent, resets_at, session, account)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, machine, account, ts, source, window) DO NOTHING");
     q.addBindValue(toQt(reading.provider));
     q.addBindValue(sqlInt(reading.ts));
     q.addBindValue(toQt(reading.source));
@@ -558,7 +577,8 @@ bool SqliteStore::writeReading(const Reading &reading, bool *failed) {
     q.addBindValue(reading.percent);
     q.addBindValue(sqlInt(reading.resetsAt));
     q.addBindValue(reading.session.empty() ? QVariant() : QVariant(toQt(reading.session)));
-    q.addBindValue(reading.account.empty() ? QVariant() : QVariant(toQt(reading.account)));
+    // Never NULL: the account is part of the key, and NULLs never conflict.
+    q.addBindValue(toQt(reading.account));
     const bool ran = q.exec();
     if (failed != nullptr)
         *failed = !ran;

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,11 +27,20 @@ struct IngestBatch {
     std::vector<Reading> readings;
 };
 
-// How much of a push was taken (new or already there) and how much refused.
+// How much of a push was taken: the rows stored anew, the well-formed rows
+// that were already there (a resend, or the same row twice in one push), and
+// the malformed rows refused.
 struct IngestCount {
     int messages = 0;
     int readings = 0;
+    int duplicates = 0;
     int refused = 0;
+};
+
+// The rows a store actually wrote of a batch; the rest were already there.
+struct IngestWritten {
+    int messages = 0;
+    int readings = 0;
 };
 
 // Where the hub keeps every machine's usage. A push can arrive twice (a
@@ -43,8 +53,9 @@ class HubStore {
     HubStore(HubStore &&) = delete;
     HubStore &operator=(HubStore &&) = delete;
     virtual ~HubStore() = default;
-    // Stores a batch whole, or none of it (false).
-    [[nodiscard]] virtual bool ingest(const IngestBatch &batch, std::int64_t at) = 0;
+    // Stores a batch whole, with how many of its rows were new, or none of it
+    // (nullopt).
+    [[nodiscard]] virtual std::optional<IngestWritten> ingest(const IngestBatch &batch, std::int64_t at) = 0;
     // The latest reading of every (provider, account, window) that names its account.
     [[nodiscard]] virtual std::vector<Reading> latestReadings() const = 0;
     // The account each session ran as, from each response where it changed, as

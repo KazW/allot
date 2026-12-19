@@ -38,6 +38,7 @@
 #include "domain/push_outbox.h"
 #include <stdexcept>
 #include <streambuf>
+#include <tuple>
 #include <string>
 #include <vector>
 #include <utility>
@@ -525,7 +526,9 @@ class FakeProvider : public Provider {
     [[nodiscard]] const ProjectResolver &projects() const override { return resolver; }
 };
 
-// A hub store in memory; `failing` makes every ingest fail.
+// A hub store in memory; `failing` makes every ingest fail. Like the real
+// one, it keeps a response once per (provider, id) and a reading once per
+// (provider, machine, account, ts, source, window), and says how many were new.
 class FakeHubStore : public HubStore {
   public:
     bool failing = false;
@@ -534,11 +537,18 @@ class FakeHubStore : public HubStore {
     std::map<std::string, std::string> aliases;
     std::vector<SessionAccount> sessions;
 
-    [[nodiscard]] bool ingest(const IngestBatch &batch, std::int64_t /*at*/) override {
+    [[nodiscard]] std::optional<IngestWritten> ingest(const IngestBatch &batch, std::int64_t /*at*/) override {
         if (failing)
-            return false;
+            return std::nullopt;
         batches.push_back(batch);
-        return true;
+        IngestWritten written;
+        for (const PushedMessage &m : batch.messages)
+            if (messageKeys.emplace(m.provider, m.message.id).second)
+                ++written.messages;
+        for (const Reading &r : batch.readings)
+            if (readingKeys.emplace(r.provider, batch.machine, r.account, r.ts, r.source, r.window).second)
+                ++written.readings;
+        return written;
     }
     [[nodiscard]] std::vector<Reading> latestReadings() const override { return latest; }
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
@@ -554,6 +564,9 @@ class FakeHubStore : public HubStore {
     bool unusable = false;
     std::int64_t fresh = 0;
     std::map<std::string, std::int64_t> pushed;
+    // The keys of what is stored, as the real store keys its rows.
+    std::set<std::pair<std::string, std::string>> messageKeys;
+    std::set<std::tuple<std::string, std::string, std::string, std::int64_t, std::string, std::string>> readingKeys;
 };
 
 // Rows waiting to be pushed, numbered from 1, and the cursor over them.
