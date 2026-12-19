@@ -23,6 +23,9 @@
 namespace {
 // Whoever runs it after a turn stops it at 15 seconds; done by itself before that.
 constexpr std::chrono::seconds MostTime{12};
+// No new batch starts once this little is left, so the last request has the
+// time to finish instead of being cut off by the deadline.
+constexpr std::chrono::seconds SendReserve{3};
 
 // Exit codes.
 constexpr int Sent = 0;
@@ -71,7 +74,7 @@ int push(const PushConfig &config, const std::vector<PushSource> &sources) {
             continue;
         }
         RelayService::Setup setup{source.provider, config.machine, config.account, config.project};
-        setup.outOfTime = [deadline] { return std::chrono::steady_clock::now() >= deadline; };
+        setup.outOfTime = [deadline] { return std::chrono::steady_clock::now() >= deadline - SendReserve; };
         RelayService relay(std::move(setup), *source.usage, cursors, hub);
         const RelayService::Report report = relay.relay();
         std::cout << source.provider << ": " << report.messages << " sent\n";

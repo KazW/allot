@@ -22,7 +22,7 @@ class RelayService {
         std::string account;  // whose plan the agent uses; empty when not known
         std::string project;  // the key everything here is counted under
         std::size_t batchSize = 2000;
-        // Asked before each batch; once true, the rest is left for the next
+        // Asked before each batch, and between the requests of a long one; once true, the rest is left for the next
         // push. Without it there is no limit.
         std::function<bool()> outOfTime = nullptr;
     };
