@@ -18,8 +18,8 @@ key="$(allot hub key add laptop --db "$db")"
 # The binary itself, not the allot function, so $! is the hub and stopping it stops it.
 "$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
 pid=$!
-for _ in $(seq 50); do grep -q listening "$sandbox/hub.out" && break; sleep 0.1; done
-url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")" || fail "the hub didn't start: $(cat "$sandbox/hub.err")"
+wait_for_hub "$pid" "$sandbox/hub.out" "$sandbox/hub.err"
+url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")" || fail "no hub address: $(cat "$sandbox/hub.out")"
 
 now=$(($(date +%s) * 1000))
 later=$((now + 86400000))

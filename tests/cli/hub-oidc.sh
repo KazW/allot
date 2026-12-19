@@ -70,8 +70,8 @@ ALLOT_HUB_OIDC_ISSUER=https://issuer.example "$ALLOT_BIN" hub serve --listen 127
   >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
-for _ in $(seq 50); do grep -q 'takes OIDC tokens' "$sandbox/out" && break; sleep 0.1; done
-url="$(grep -o 'http://[^ ]*' "$sandbox/out")" || fail "the hub didn't start: $(cat "$sandbox/err")"
+wait_for_hub "$pid" "$sandbox/out" "$sandbox/err" 'takes OIDC tokens'
+url="$(grep -o 'http://[^ ]*' "$sandbox/out")" || fail "no hub address: $(cat "$sandbox/out")"
 grep -q "1 OIDC keys from" "$sandbox/out" || fail "the cache wasn't read: $(cat "$sandbox/out")"
 grep -q "can't fetch the OIDC keys" "$sandbox/err" || fail "no word of the issuer away: $(cat "$sandbox/err")"
 

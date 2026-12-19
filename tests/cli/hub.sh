@@ -22,8 +22,8 @@ expect "revoked" "$(hub key list --json | jq -r '.keys[] | select(.name == "spar
 "$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
-for _ in $(seq 50); do grep -q listening "$sandbox/out" && break; sleep 0.1; done
-url="$(grep -o 'http://[^ ]*' "$sandbox/out")" || fail "the hub didn't start: $(cat "$sandbox/err")"
+wait_for_hub "$pid" "$sandbox/out" "$sandbox/err"
+url="$(grep -o 'http://[^ ]*' "$sandbox/out")" || fail "no hub address: $(cat "$sandbox/out")"
 
 call() { curl -sS -o "$sandbox/body" -w '%{http_code}' "$@"; }
 # Without --tls-cert it speaks plain HTTP, for a proxy in front to terminate TLS.
@@ -195,8 +195,8 @@ grep -q '^allot_hub_pool_age_seconds{pool="p-main"} [0-9.]*$' "$sandbox/body" ||
 "$ALLOT_BIN" hub serve --listen 0.0.0.0:0 --no-metrics --db "$db" >"$sandbox/quiet" 2>&1 &
 quiet=$!
 trap 'kill -TERM "$pid" "$quiet" 2>/dev/null; wait 2>/dev/null || true; rm -rf "$sandbox"' EXIT
-for _ in $(seq 50); do grep -q listening "$sandbox/quiet" && break; sleep 0.1; done
-port="$(grep -o 'http://[^ ]*' "$sandbox/quiet" | sed 's/.*://')" || fail "the second hub didn't start: $(cat "$sandbox/quiet")"
+wait_for_hub "$quiet" "$sandbox/quiet" "$sandbox/quiet" listening "the second hub"
+port="$(grep -o 'http://[^ ]*' "$sandbox/quiet" | sed 's/.*://')" || fail "no hub address: $(cat "$sandbox/quiet")"
 expect "listening on every address" "$(call "http://127.0.0.1:$port/v1/health")" 200
 expect "no metrics when turned off" "$(call "http://127.0.0.1:$port/metrics")" 404
 kill -TERM "$quiet" && wait "$quiet" 2>/dev/null || true

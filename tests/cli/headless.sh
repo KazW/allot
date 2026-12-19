@@ -71,8 +71,8 @@ allot hub policy import "$sandbox/policy.hujson" --db "$db" >/dev/null
   --mtls-key "$tls/server.key" --mtls-client-ca "$tls/ca.crt" --mtls-san-suffix agents.example \
   >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
 pid=$!
-for _ in $(seq 50); do grep -q 'client certificates' "$sandbox/hub.out" && break; sleep 0.1; done
-url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")" || fail "the hub didn't start: $(cat "$sandbox/hub.err")"
+wait_for_hub "$pid" "$sandbox/hub.out" "$sandbox/hub.err" 'client certificates'
+url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")" || fail "no hub address: $(cat "$sandbox/hub.out")"
 mtls="$(grep -o 'https://[^ ]*' "$sandbox/hub.out")" || fail "no mTLS listener: $(cat "$sandbox/hub.out")"
 
 now=$(($(date +%s) * 1000))

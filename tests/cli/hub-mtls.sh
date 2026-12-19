@@ -59,8 +59,8 @@ key="$(hub key add laptop)"
   >"$sandbox/out" 2>"$sandbox/err" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
-for _ in $(seq 50); do grep -q 'client certificates' "$sandbox/out" && break; sleep 0.1; done
-url="$(grep -o 'https://[^ ]*' "$sandbox/out")" || fail "the hub didn't start: $(cat "$sandbox/err")"
+wait_for_hub "$pid" "$sandbox/out" "$sandbox/err" 'client certificates'
+url="$(grep -o 'https://[^ ]*' "$sandbox/out")" || fail "no hub address: $(cat "$sandbox/out")"
 plain="$(grep -o 'http://[^ ]*' "$sandbox/out")"
 
 # as WHO CURL-ARGS: the status, 000 when the connection itself is refused
