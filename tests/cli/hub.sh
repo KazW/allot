@@ -68,6 +68,9 @@ expect "the default freshness" "$(jq -r .freshForSeconds "$sandbox/body")" 21600
 hub alias main personal >/dev/null
 expect "renamed" "$(hub pools --json | jq -c '[.pools[].id]')" '["p-personal","p-work"]'
 hub pools | grep -q '^\* p-personal' || fail "the text list doesn't mark the recommended pool: $(hub pools)"
+# A pool of two windows lists each under it, the untightest too.
+hub pools | grep -qE '^    weekly +60\.0% left$' || fail "the text list doesn't show each window: $(hub pools)"
+hub pools | grep -qE '^    session +30\.0% left$' || fail "the text list doesn't show the tightest window: $(hub pools)"
 hub alias main --clear >/dev/null
 # Freshness lives in the database and changes while the hub runs: with none
 # fresh, nothing is recommended (null, so a dispatcher can tell).

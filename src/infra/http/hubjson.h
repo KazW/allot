@@ -22,7 +22,8 @@
 [[nodiscard]] bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error);
 
 [[nodiscard]] QJsonObject countJson(IngestCount count);
-// One window of a pool: {"window", "percent", "resetsAt", "at", "label",
+// One window of a pool: {"window", "percent", "resetsAt" (ms; null when not
+//  running or not known), "at", "label",
 //  "shortLabel", "primary", "remaining", "lengthSeconds" (null: not declared),
 //  "active", "startedAt", "pacePercent", "paceDelta" (ms and points; null when
 //  it isn't running or has no length), "paceStatus": "idle"|"under"|"on"|"over"|"critical"}.
