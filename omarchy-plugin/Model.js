@@ -267,3 +267,33 @@ function closest(entries) {
   })
   return best ? best.id : ""
 }
+
+// Whether `allot hub status --json` says this machine is connected to a hub.
+function hubConfigured(raw) {
+  try {
+    var parsed = JSON.parse(String(raw || ""))
+    return parsed !== null && typeof parsed === "object" && parsed.configured === true
+  } catch (e) {
+    return false
+  }
+}
+
+// The command that reads a provider's report: this machine's, or the fleet's
+// (the hub's) when `fleet` is set. An empty provider or account is left out.
+function statusCommand(provider, account, fleet) {
+  var command = ["allot", "status", "--all", "--json"]
+  if (fleet) command.push("--fleet")
+  if (provider) command.push("--provider", provider)
+  if (account) command.push("--account", account)
+  return command
+}
+
+// The command that lists the accounts, this machine's or the fleet's.
+function accountsCommand(fleet) {
+  return fleet ? ["allot", "accounts", "--fleet", "--json"] : ["allot", "accounts", "--json"]
+}
+
+// Whether a fleet report is the hub's last answer rather than its answer now.
+function isStale(report) {
+  return report !== null && typeof report === "object" && report.fleet === true && report.stale === true
+}

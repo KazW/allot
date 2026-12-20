@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# The window's fleet scope: without a hub a saved "fleet" scope shows this
+# machine; with one it shows the hub's report, and, once the hub can't be
+# reached, its last answer. Switching to a fleet that can't be read leaves none
+# of this machine's usage on show. None of it crashes or warns.
+# shellcheck source=tests/cli/lib.bash
+source "$(dirname "$0")/lib.bash"
+
+db="$sandbox/hub.db"
+pid=
+stop_hub() { kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; }
+trap 'stop_hub; rm -rf "$sandbox"' EXIT
+
+# The window, offscreen, until its screenshot; fails on a crash or a warning.
+open_window() {
+  local name=$1 status=0
+  QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 QT_MESSAGE_PATTERN='QTMSG[%{type}] %{message}' \
+    ALLOT_SCREENSHOT="$sandbox/shot-$name.png" timeout -k 2 30 "$ALLOT_BIN" open 2>"$sandbox/stderr" || status=$?
+  ((status == 0)) || fail "the window ($name) exited $status: $(head -c 400 "$sandbox/stderr")"
+  [[ -s $sandbox/shot-$name.png ]] || fail "the window ($name) saved no screenshot"
+  problems="$(sandbox_qt_problems <"$sandbox/stderr")"
+  [[ -z $problems ]] || fail "the window ($name) warned: $problems"
+}
+
+# This machine's own usage, which must never show as the fleet's.
+project="$sandbox/work/app"
+file="$(transcript "$project" s1 msg_1 30 4000)"
+statusline_input "$project" "$file" 20 10 | allot statusline >/dev/null
+
+mkdir -p "$XDG_CONFIG_HOME/allot"
+printf '[General]\nscope=fleet\n' >"$XDG_CONFIG_HOME/allot/window.conf"
+open_window no-hub
+grep -q 'scope=fleet' "$XDG_CONFIG_HOME/allot/window.conf" || fail "the window rewrote the scope without a hub"
+
+key="$(allot hub key add laptop --db "$db")"
+"$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
+pid=$!
+wait_for_hub "$pid" "$sandbox/hub.out" "$sandbox/hub.err"
+url="$(grep -o 'http://[^ ]*' "$sandbox/hub.out")"
+now=$(($(date +%s) * 1000))
+batch="$(jq -nc --argjson now "$now" --argjson later "$((now + 86400000))" '{machine: "vm-1",
+  messages: [{provider: "claude", id: "c1", ts: $now, project: "shop", session: "v1", account: "team", input: 10, output: 20}],
+  readings: [{provider: "claude", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "team"}]}')"
+code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+  --data "$batch" "$url/v1/ingest")"
+expect "the push" "$code" 200
+echo "$key" | allot hub connect "$url" >/dev/null
+
+open_window fleet
+[[ -n $(ls "$ALLOT_STATE_DIR/fleet-cache" 2>/dev/null) ]] || fail "the window didn't read the fleet"
+
+stop_hub
+open_window stale
+
+# No hub and no last answer: after a switch from this machine, the window is
+# the same as one opened on the fleet, which never read this machine's usage.
+rm -r "$ALLOT_STATE_DIR/fleet-cache"
+printf '[General]\nscope=local\n' >"$XDG_CONFIG_HOME/allot/window.conf"
+open_window local
+ALLOT_SCREENSHOT_SCOPE=fleet open_window switched
+grep -q 'scope=fleet' "$XDG_CONFIG_HOME/allot/window.conf" || fail "the window didn't save the scope"
+open_window offline
+cmp -s "$sandbox/shot-switched.png" "$sandbox/shot-offline.png" || fail "this machine's usage stayed on show as the fleet's"
+! cmp -s "$sandbox/shot-local.png" "$sandbox/shot-offline.png" || fail "the local window shows no usage to tell apart"

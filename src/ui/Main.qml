@@ -69,6 +69,9 @@ ApplicationWindow {
     // read nothing in it, the projects show their share of the week's tokens.
     // Also true while a past report is still on show after stepping forward, until the current one arrives.
     readonly property bool past: backend.week !== 0 || Object.keys(backend.weekInfo).length > 0
+    // The fleet is the hub's: nothing of it is edited here.
+    readonly property bool fleet: backend.scope === "fleet"
+    readonly property bool readOnly: past || fleet
     readonly property bool byTokens: past && backend.weekInfo.known === false
     readonly property var donut: {
         const shown = Model.slices(planReport, windowKey)
@@ -238,19 +241,19 @@ ApplicationWindow {
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.editing; onActivated: Qt.quit() }
     Shortcut { sequence: "Esc"; context: Qt.ApplicationShortcut; enabled: win.helpVisible; onActivated: win.helpVisible = false }
-    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: editor.open(win.current) }
+    Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly && win.current !== null; onActivated: editor.open(win.current) }
     Shortcut { sequences: ["Space", "Return", "Enter"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.onOthersRow; onActivated: win.othersOpen = !win.othersOpen }
-    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: nameEditor.open(win.current) }
-    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past; onActivated: adder.open() }
-    Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past; onActivated: limits.open() }
-    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.toggleReserveUse() }
-    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.pickMergeTarget() }
-    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: win.pickSplit() }
+    Shortcut { sequence: "N"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly && win.current !== null; onActivated: nameEditor.open(win.current) }
+    Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly; onActivated: adder.open() }
+    Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly; onActivated: limits.open() }
+    Shortcut { sequence: "E"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly && win.current !== null; onActivated: win.toggleReserveUse() }
+    Shortcut { sequence: "M"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly && win.current !== null; onActivated: win.pickMergeTarget() }
+    Shortcut { sequence: "U"; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly && win.current !== null; onActivated: win.pickSplit() }
     Shortcut { sequences: ["Up", "K"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(-1) }
     Shortcut { sequences: ["Down", "J"]; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.move(1) }
-    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.past && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
-    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.past; onActivated: backend.redo() }
+    Shortcut { sequences: ["Delete", "Backspace"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && !win.readOnly && win.current !== null; onActivated: backend.clearBudget(win.current.path) }
+    Shortcut { sequences: [StandardKey.Undo]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.readOnly; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; context: Qt.ApplicationShortcut; enabled: !win.editing && !win.readOnly; onActivated: backend.redo() }
     Shortcut { sequence: "Tab"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.nextAccount() }
     Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.stepProvider(1) }
     Shortcut { sequence: "Shift+P"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: win.stepProvider(-1) }
@@ -259,6 +262,7 @@ ApplicationWindow {
                onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.legendSelected = 0 } }
     Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
                onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.legendSelected = 0 } }
+    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; enabled: !win.overlay && backend.hubConfigured; onActivated: { backend.toggleScope(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.earlierWeek(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.laterWeek(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
@@ -296,6 +300,32 @@ ApplicationWindow {
                     color: theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 12
+                }
+                // This machine's usage or the fleet's (the hub's); F moves between them. Only with a hub.
+                Row {
+                    visible: backend.hubConfigured
+                    spacing: 0
+                    Repeater {
+                        model: [{ id: "local", label: qsTr("This machine") }, { id: "fleet", label: qsTr("Fleet") }]
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool current: modelData.id === backend.scope
+                            implicitWidth: scopeLabel.implicitWidth + 16
+                            implicitHeight: scopeLabel.implicitHeight + 8
+                            radius: Math.min(4, theme.radius)
+                            color: current ? theme.selection : "transparent"
+                            border.color: current ? theme.accent : theme.muted
+                            Text {
+                                id: scopeLabel
+                                anchors.centerIn: parent
+                                text: parent.modelData.label
+                                color: parent.current ? theme.foreground : theme.dim
+                                font.family: theme.fontFamily
+                                font.pixelSize: 11
+                            }
+                            TapHandler { onTapped: backend.scope = parent.modelData.id }
+                        }
+                    }
                 }
                 // Each provider has its own plan, windows and budgets; P moves between them.
                 Repeater {
@@ -353,6 +383,30 @@ ApplicationWindow {
                     color: theme.dim
                     font.family: theme.fontFamily
                     font.pixelSize: 12
+                }
+            }
+
+            // ── The fleet ────────────────────────────────────────────
+            // How many machines, or, when the hub can't be reached, how old its last answer is.
+            Rectangle {
+                Layout.fillWidth: true
+                visible: win.fleet && backend.loaded
+                implicitHeight: fleetNote.implicitHeight + 12
+                color: theme.surface
+                border.color: backend.fleetStale ? theme.warning : theme.muted
+                radius: Math.min(4, theme.radius)
+                Text {
+                    id: fleetNote
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    anchors.leftMargin: 12
+                    wrapMode: Text.WordWrap
+                    color: backend.fleetStale ? theme.warning : theme.soft
+                    font.family: theme.fontFamily
+                    font.pixelSize: 12
+                    text: backend.fleetStale
+                          ? qsTr("Stale · %1 · as it was %2").arg(backend.fleetProblem).arg(win.when(backend.fleetFetchedAt))
+                          : qsTr("Fleet · %n machines · read-only, budgets are edited on this machine", "", backend.fleetMachines.length)
                 }
             }
 
@@ -677,7 +731,7 @@ ApplicationWindow {
                                 win.legendSelected = legendItem.index
                                 if (legendItem.entry.kind === "other") win.othersOpen = !win.othersOpen
                             }
-                            onDoubleClicked: { win.legendSelected = legendItem.index; if (win.current && !win.past) editor.open(win.current) }
+                            onDoubleClicked: { win.legendSelected = legendItem.index; if (win.current && !win.readOnly) editor.open(win.current) }
                         }
                     }
                 }
@@ -740,7 +794,7 @@ ApplicationWindow {
                             scales: win.scales
                             primaryId: win.primaryWindow.id || ""
                             onClicked: win.selected = index
-                            onActivated: { win.selected = index; if (!win.past) editor.open(modelData) }
+                            onActivated: { win.selected = index; if (!win.readOnly) editor.open(modelData) }
                         }
                     }
                     Text {
@@ -839,7 +893,7 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     Text {
-                        visible: !win.past
+                        visible: !win.readOnly
                         text: qsTr("space budget · n name · m merge · u split · e reserve use")
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -917,9 +971,11 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: win.toast !== "" ? win.toast
                         : win.view === "donut"
-                          ? (win.past ? qsTr("↑↓ segment   ←→ window   [ ] week   v bars   ? help   q quit")
+                          ? (win.fleet ? qsTr("↑↓ segment   ←→ window   f this machine   v bars   ? help   q quit")
+                                     : win.past ? qsTr("↑↓ segment   ←→ window   [ ] week   v bars   ? help   q quit")
                                      : qsTr("↑↓ segment   ←→ window   [ ] week   space budget   a add   d defaults   n name   m merge   v bars   ? help   q quit"))
-                          : (win.past ? qsTr("↑↓ select   [ ] week   v donut   r refresh   ? help   q quit")
+                          : (win.fleet ? qsTr("↑↓ select   f this machine   v donut   r refresh   ? help   q quit")
+                                      : win.past ? qsTr("↑↓ select   [ ] week   v donut   r refresh   ? help   q quit")
                                       : qsTr("↑↓ select   [ ] week   space budget   a add   d defaults   n name   m merge   v donut   r refresh   ? help   q quit"))
                     color: win.toast !== "" ? theme.accent : theme.dim
                     font.family: theme.fontFamily

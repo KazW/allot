@@ -57,12 +57,16 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend, c
     const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
     // ALLOT_SCREENSHOT_PROVIDER=ID shows that provider first (what P does), before any week steps.
     const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
-    const int first = provider.isEmpty() ? 1 : 2;
+    // ALLOT_SCREENSHOT_SCOPE=fleet or local switches to that scope first (what F does).
+    const QString scope = qEnvironmentVariable("ALLOT_SCREENSHOT_SCOPE");
+    const int first = provider.isEmpty() && scope.isEmpty() ? 1 : 2;
     for (int step = 0; step < weeksBack; ++step)
         QTimer::singleShot(1500 * (first + step), &backend, [&backend] { backend.earlierWeek(); });
     if (!provider.isEmpty())
         QTimer::singleShot(1500, &backend, [&backend, provider] { backend.selectProvider(provider); });
-    QTimer::singleShot(3000 + (1500 * weeksBack) + (provider.isEmpty() ? 0 : 1500), context, [window] {
+    if (!scope.isEmpty())
+        QTimer::singleShot(1500, &backend, [&backend, scope] { backend.setScope(scope); });
+    QTimer::singleShot(1500 * (first + 1 + weeksBack), context, [window] {
         QSaveFile file(qEnvironmentVariable("ALLOT_SCREENSHOT"));
         bool saved = window != nullptr && file.open(QIODevice::WriteOnly);
         saved = saved && window->grabWindow().save(&file, "PNG");

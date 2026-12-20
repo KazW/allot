@@ -12,6 +12,7 @@ Rectangle {
         ["↑ ↓  J K", qsTr("Select a project, or a segment of the ring")],
         ["← →  H L", qsTr("Donut of another window")],
         ["P  Shift+P", qsTr("Next provider, previous provider (each has its own windows and budgets)")],
+        ["F", qsTr("This machine or the fleet (with a hub; the fleet is read-only)")],
         ["[ ]", qsTr("A week back, a week forward (past weeks show usage only)")],
         ["V", qsTr("Switch between the donut and the bars")],
         ["Space  Enter", qsTr("Set the selected project's budget")],
@@ -30,7 +31,7 @@ Rectangle {
         ["C", qsTr("Connect %1 (%2)").arg(backend.provider.name).arg(backend.setupParts)],
         ["?", qsTr("Show or hide this help")],
         ["Q", qsTr("Quit")]
-    ]
+    ].filter(k => k[0] !== "F" || backend.hubConfigured)
 
     MouseArea { anchors.fill: parent; onClicked: help.dismissed() }
 

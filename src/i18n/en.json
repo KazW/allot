@@ -1,1 +1,6 @@
-{}
+{
+  "Fleet · %n machines · read-only, budgets are edited on this machine": {
+    "one": "Fleet · %n machine · read-only, budgets are edited on this machine",
+    "other": "Fleet · %n machines · read-only, budgets are edited on this machine"
+  }
+}
