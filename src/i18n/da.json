@@ -127,6 +127,7 @@
   "Next": "Næste",
   "Pick the project's folder": "Vælg projektets mappe",
   "%1 isn't a folder.": "%1 er ikke en mappe.",
+  "The fleet is read-only: budgets are edited on this machine.": "Flåden er skrivebeskyttet: budgetter redigeres på denne maskine.",
   "Add…": "Tilføj…",
   "Add": "Tilføj",
   "Add a reserve user": "Tilføj en reservebruger",
@@ -142,5 +143,16 @@
   "share of tokens": "andel af tokens",
   "TOKENS THAT WEEK": "TOKENS DEN UGE",
   "No %1 usage in that week.": "Intet %1-forbrug i den uge.",
-  "A week back, a week forward (past weeks show usage only)": "En uge tilbage, en uge frem (tidligere uger viser kun forbrug)"
+  "A week back, a week forward (past weeks show usage only)": "En uge tilbage, en uge frem (tidligere uger viser kun forbrug)",
+  "This machine": "Denne maskine",
+  "Fleet": "Flåde",
+  "Stale · %1 · as it was %2": "Forældet · %1 · som den var %2",
+  "Fleet · %n machines · read-only, budgets are edited on this machine": {
+    "one": "Flåde · %n maskine · skrivebeskyttet, budgetter redigeres på denne maskine",
+    "other": "Flåde · %n maskiner · skrivebeskyttet, budgetter redigeres på denne maskine"
+  },
+  "↑↓ segment   ←→ window   f this machine   v bars   ? help   q quit": "↑↓ segment   ←→ vindue   f denne maskine   v søjler   ? hjælp   q afslut",
+  "↑↓ select   f this machine   v donut   r refresh   ? help   q quit": "↑↓ vælg   f denne maskine   v ring   r opdater   ? hjælp   q afslut",
+  "This machine or the fleet (with a hub; the fleet is read-only)": "Denne maskine eller flåden (med en hub; flåden er skrivebeskyttet)",
+  "The hub has no account of %1 yet": "Hubben har endnu ingen konto hos %1"
 }

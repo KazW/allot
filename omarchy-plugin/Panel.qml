@@ -54,8 +54,31 @@ Panel {
   // Every Claude account Omarchy knows, one tab each; the panel opens on
   // the one Omarchy's switcher has active.
   property var accounts: []
-  property string accountId: ""
+  // The account chosen with A or a tab; empty follows the active one.
+  property string chosenAccount: ""
+  readonly property string accountId: Model.accountShown(accounts, chosenAccount)
+  // Counts choices of account: a report asked for before the latest is another account's.
+  property int accountChoice: 0
+  property int statusChoice: 0
   property bool refreshAgain: false
+  // With a hub (allot hub status), the panel shows this machine or the fleet; F switches.
+  property bool hubConfigured: false
+  property string scope: "local"
+  readonly property bool fleet: hubConfigured && scope === "fleet"
+  // Which scope the status and accounts commands running were asked for.
+  property bool statusFleet: false
+  property bool accountsFleet: false
+  // What was read for one scope never shows as the other's, whether F or a lost hub changed it.
+  onFleetChanged: {
+    queue = []
+    reports = ({})
+    problems = ({})
+    accounts = []
+    chosenAccount = ""
+    accountChoice += 1
+    focusSlice = -1
+    refresh()
+  }
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
@@ -105,26 +128,50 @@ Panel {
     copy[id] = text
     problems = copy
   }
+  // Whether the report being read is still the one to show.
+  function statusWanted() { return statusFleet === fleet && statusChoice === accountChoice }
+  // No report was read. A fleet without one, not even the hub's last answer, shows none: the hub
+  // refuses, or it is another hub now.
+  function statusFailed(why) {
+    if (fleet && reports[loading]) {
+      const copy = Object.assign({}, reports)
+      delete copy[loading]
+      reports = copy
+    }
+    setProblem(loading, strings.t("missing").arg(why))
+  }
   function refresh() {
     if (statusProc.running || providersProc.running) { refreshAgain = true; return }
     // The providers are asked for each time: one may have been installed since.
     providersProc.running = true
+    if (!hubProc.running) hubProc.running = true
   }
   function readProviders() {
     queue = providers.map(function(p) { return p.id })
     nextProvider()
-    if (!accountsProc.running) accountsProc.running = true
+    readAccounts()
+  }
+  function readAccounts() {
+    if (accountsProc.running) return
+    accountsFleet = fleet
+    accountsProc.command = Model.accountsCommand(fleet)
+    accountsProc.running = true
   }
   // Reads the next provider's report; the accounts are the default provider's.
   function nextProvider() {
     if (queue.length === 0) return
     loading = queue[0]
     queue = queue.slice(1)
-    var command = ["allot", "status", "--all", "--json"]
-    if (loading !== "") command.push("--provider", loading)
-    if (accountId !== "" && providers.length > 0 && loading === providers[0].id) command.push("--account", accountId)
-    statusProc.command = command
+    var account = providers.length > 0 && loading === providers[0].id ? chosenAccount : ""
+    statusFleet = fleet
+    statusChoice = accountChoice
+    statusProc.command = Model.statusCommand(loading, account, fleet)
     statusProc.running = true
+  }
+  // F: this machine or the fleet.
+  function toggleScope() {
+    if (!hubConfigured) return
+    scope = scope === "fleet" ? "local" : "fleet"
   }
   function stepProvider(step) {
     if (providers.length < 2) return
@@ -143,11 +190,12 @@ Panel {
       var w = primary ? r[primary.id] : null
       var label = primary ? (primary.id === "weekly" ? strings.t("weekly") : String(primary.label || primary.id).slice(0, 40)) : ""
       return (list.length > 1 ? p.name + " " : "") + label + " " + pct(w ? w.percent : null)
-    }).join(" · ")
+    }).join(" · ") + (fleet ? " · " + strings.t(Model.isStale(report) ? "fleetStale" : "fleet") : "")
   }
   function selectAccount(id) {
     if (id === accountId) return
-    accountId = id
+    chosenAccount = id
+    accountChoice += 1
     focusSlice = -1
     refresh()
   }
@@ -190,8 +238,7 @@ Panel {
     chosen = ""
     windowIndex = 0
     focusSlice = -1
-    var active = accounts.filter(function(a) { return a.active })[0]
-    if (active) accountId = active.id
+    if (chosenAccount !== "") { chosenAccount = ""; accountChoice += 1 }
     refresh()
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
@@ -212,16 +259,17 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (!root.statusWanted()) return
         var raw = String(text || "")
         // A report is a few kilobytes; anything far larger isn't one.
         if (raw.length === 0 || raw.length > 4 * 1024 * 1024) {
-          root.setProblem(root.loading, strings.t("missing").arg("no output"))
+          root.statusFailed("no output")
           return
         }
         try {
           const parsed = JSON.parse(raw)
           if (!root.validReport(parsed)) {
-            root.setProblem(root.loading, strings.t("missing").arg("unexpected output"))
+            root.statusFailed("unexpected output")
             return
           }
           const copy = Object.assign({}, root.reports)
@@ -229,12 +277,12 @@ Panel {
           root.reports = copy
           root.setProblem(root.loading, "")
         } catch (e) {
-          root.setProblem(root.loading, strings.t("missing").arg("unreadable output"))
+          root.statusFailed("unreadable output")
         }
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.setProblem(root.loading, strings.t("missing").arg("exit " + exitCode))
+      if (exitCode !== 0 && root.statusWanted()) root.statusFailed("exit " + exitCode)
       if (root.queue.length > 0) { Qt.callLater(root.nextProvider); return }
       if (root.refreshAgain) { root.refreshAgain = false; Qt.callLater(root.refresh) }
     }
@@ -270,12 +318,26 @@ Panel {
     onExited: Qt.callLater(root.readProviders)
   }
 
+  // Whether this machine is connected to a hub; without one, there is no fleet to show.
+  Process {
+    id: hubProc
+    command: ["allot", "hub", "status", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "")
+        root.hubConfigured = raw.length <= 64 * 1024 && Model.hubConfigured(raw)
+      }
+    }
+  }
+
   Process {
     id: accountsProc
     command: ["allot", "accounts", "--json"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
+        if (root.accountsFleet !== root.fleet) return
         var raw = String(text || "")
         if (raw.length === 0 || raw.length > 256 * 1024) return
         try {
@@ -283,9 +345,16 @@ Panel {
           const list = Array.isArray(parsed.accounts) ? parsed.accounts : []
           root.accounts = list.filter(function(a) { return a && typeof a.id === "string" }).slice(0, 8)
             .map(function(a) { return { id: a.id, label: String(a.label || a.id).slice(0, 40), plan: String(a.plan || "").slice(0, 40), active: a.active === true } })
+          // A chosen account that is gone (another hub, say) gives way to the active one.
+          if (root.chosenAccount !== "" && root.accountId !== root.chosenAccount) {
+            root.chosenAccount = ""
+            root.accountChoice += 1
+            root.refresh()
+          }
         } catch (e) {}
       }
     }
+    onExited: if (root.accountsFleet !== root.fleet) Qt.callLater(root.readAccounts)
   }
 
   Timer {
@@ -348,6 +417,7 @@ Panel {
         else if (t === "a" || t === "A") root.nextAccount()
         else if (t === "p") root.stepProvider(1)
         else if (t === "P") root.stepProvider(-1)
+        else if (t === "f" || t === "F") root.toggleScope()
         else if (t === "v" || t === "V") root.view = root.view === "Donut" ? "Bars" : "Donut"
       }
 
@@ -383,6 +453,46 @@ Panel {
                 font.pixelSize: Style.font.display
               }
             }
+          }
+
+          // This machine or the fleet, shown only with a hub.
+          Row {
+            visible: root.hubConfigured
+            spacing: Style.space(6)
+            Repeater {
+              model: [{ id: "local", key: "thisMachine" }, { id: "fleet", key: "fleet" }]
+              delegate: Rectangle {
+                id: scopeTab
+                required property var modelData
+                readonly property bool selected: modelData.id === (root.fleet ? "fleet" : "local")
+                width: scopeLabel.implicitWidth + Style.space(20)
+                height: scopeLabel.implicitHeight + Style.space(10)
+                radius: Style.space(4)
+                color: selected ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12) : "transparent"
+                border.width: 1
+                border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, selected ? 0.5 : 0.15)
+                PlainLabel {
+                  id: scopeLabel
+                  anchors.centerIn: parent
+                  text: strings.t(scopeTab.modelData.key)
+                  color: scopeTab.selected ? root.foreground : root.dim
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: if (!scopeTab.selected) root.toggleScope()
+                }
+              }
+            }
+          }
+
+          // The hub couldn't be reached: the fleet shown is its last answer.
+          PlainLabel {
+            visible: root.fleet && Model.isStale(root.report)
+            width: parent.width
+            text: root.report ? strings.t("staleSince").arg(new Date(root.report.fetchedAt).toLocaleString(Qt.locale(Commons.I18n.formatLocale), "ddd HH:mm")).arg(String(root.report.staleReason || "").slice(0, 120)) : ""
+            color: root.dim
+            wrapMode: Text.WordWrap
           }
 
           // One tab per provider, shown once there's more than one.

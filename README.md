@@ -257,6 +257,7 @@ over its budget.
 | ↑/↓ | Step through the segments |
 | A | Next account (or click its tab) |
 | P / Shift+P | Next / previous provider (or click its tab), when more than one is available |
+| F | This machine or the fleet (or click its tab), when connected to a hub; a stale fleet says so |
 | V | Switch between the donut and per-project bars |
 | Enter | Open allot |
 | R | Refresh |
@@ -275,6 +276,7 @@ it off.
 | --- | --- |
 | ↑ ↓ / J K | Select a project |
 | P / Shift+P | Next / previous provider, when more than one is available: each has its own donut, windows and budgets |
+| F | This machine or the fleet, when connected to a hub: the fleet is the hub's report, read-only, and its last answer (marked stale) when the hub can't be reached |
 | [ ] | A week back / forward: past weeks show usage only |
 | Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |

@@ -210,8 +210,9 @@ void usage() {
         "allot – each project's share of your " + toQt(info.planName)
         + "\n\n"
           "Usage:\n"
-        + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID] [--fleet]") + pad
-        + "Usage and budget for a project (default: here; --fleet: the hub's, stale offline)\n"
+        + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
+        + "Usage and budget for a project (default: here)\n" + line("status --fleet [--all] [--json] [--account ID]")
+        + pad + "The hub's plan usage for an account, stale offline (--all: its projects too)\n"
         + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
         + "DATE the week holding it (weeks follow the account's resets)\n"
         + line("accounts [--fleet] [--json]", "The accounts and their plans (--fleet: the hub's)")

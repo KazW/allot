@@ -49,7 +49,8 @@ fetched="$(jq -r .fetchedAt <<<"$status")"
 expect "the first account when none is named" "$(allot status --fleet --json | jq -r .account.id)" solo
 allot status --fleet --account team --all | grep -q "^Fleet:" || fail "the text doesn't say it's the fleet's"
 expect "the cache folder is private" "$(stat -c %a "$ALLOT_STATE_DIR/fleet-cache")" 700
-for f in "$ALLOT_STATE_DIR"/fleet-cache/*.json; do expect "$f is private" "$(stat -c %a "$f")" 600; done
+for f in "$ALLOT_STATE_DIR"/fleet-cache/*/; do expect "$f is private" "$(stat -c %a "$f")" 700; done
+for f in "$ALLOT_STATE_DIR"/fleet-cache/*/*.json; do expect "$f is private" "$(stat -c %a "$f")" 600; done
 if allot status --fleet --account nobody --json >/dev/null 2>&1; then fail "a status of an account the hub doesn't have"; fi
 
 # The hub goes away: the last answers stand in, marked stale.
@@ -62,6 +63,15 @@ expect "when it was read" "$(jq -r .fetchedAt <<<"$offline")" "$fetched"
 allot status --fleet --account team | grep -q "^Stale:" || fail "no stale banner offline"
 expect "the last accounts" "$(allot accounts --fleet --json | jq -c '[.stale, [.accounts[].id]]')" '[true,["solo","team"]]'
 if allot status --fleet --account never --json >/dev/null 2>&1; then fail "a status offline with nothing kept"; fi
+
+# What one hub answered never stands in for another's, nor for another key's.
+echo "$key" | allot hub connect http://127.0.0.1:1 >/dev/null
+if allot status --fleet --account team --json >/dev/null 2>&1; then fail "another hub's status"; fi
+if allot accounts --fleet --json >/dev/null 2>&1; then fail "another hub's accounts"; fi
+echo "${key}x" | allot hub connect "$url" >/dev/null
+if allot status --fleet --account team --json >/dev/null 2>&1; then fail "a status read with another key"; fi
+echo "$key" | allot hub connect "$url" >/dev/null
+expect "the first hub's last status again" "$(allot status --fleet --account team --json | jq -c '[.account.id, .stale]')" '["team",true]'
 
 # Without --fleet, nothing changes.
 expect "the local accounts" "$(allot accounts --json | jq 'has("fleet")')" false

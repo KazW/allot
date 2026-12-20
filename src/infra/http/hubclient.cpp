@@ -4,6 +4,7 @@
 #include "infra/plain/hubwire.h"
 #include "qtstd.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -64,6 +65,11 @@ bool forgetHubConnection() {
     return !QFile::exists(path) || QFile::remove(path);
 }
 
+QString hubConnectionId(const HubConnection &connection) {
+    const QByteArray text = (connection.url + '\n' + connection.key).toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex().first(16));
+}
+
 namespace {
 QNetworkRequest hubRequest(const HubConnection &connection, const QString &pathAndQuery, int timeoutMs) {
     QNetworkRequest request(QUrl(connection.url + pathAndQuery));
@@ -104,15 +110,25 @@ Outcome HttpHubClient::send(const IngestBatch &batch) {
 FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     QNetworkAccessManager network;
     QNetworkReply *reply = network.get(hubRequest(m_connection, pathAndQuery, m_timeoutMs));
+    // The request's own timeout counts only silence: a hub that trickles its answer would never meet it.
+    bool late = false;
+    QTimer::singleShot(m_timeoutMs, reply, [reply, &late] {
+        late = true;
+        reply->abort();
+    });
     waitFor(reply);
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray body = reply->readAll();
-    const QString networkError = reply->errorString();
+    const QString networkError = late ? QStringLiteral("it took too long to answer") : reply->errorString();
+    // Below the content errors (an HTTP status) are the connection's own: the answer was cut off.
+    const bool cutOff = reply->error() != QNetworkReply::NoError && reply->error() < QNetworkReply::ContentAccessDenied;
     reply->deleteLater();
     const QJsonDocument doc = QJsonDocument::fromJson(body);
-    if (code == 200 && doc.isObject())
+    if (code == 200 && !cutOff && doc.isObject())
         return {FleetFetch::Kind::Ok, body.toStdString(), {}, {}};
-    if (code == 0)
+    // A 4xx is the hub refusing, even when the rest of its answer never came.
+    const bool refused = code >= 400 && code < 500;
+    if (code == 0 || (cutOff && !refused))
         return {FleetFetch::Kind::Unreachable,
                 {},
                 {},
@@ -120,7 +136,6 @@ FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     const QString said = doc.object().value("error").toString();
     const QString why = QStringLiteral("The hub answered %1%2").arg(code).arg(said.isEmpty() ? "" : ": " + said);
     // A 5xx (or a 200 that isn't JSON) is the hub failing, not refusing.
-    const bool refused = code >= 400 && code < 500;
     return {refused ? FleetFetch::Kind::Refused : FleetFetch::Kind::Unreachable, {}, {}, toStd(why)};
 }
 

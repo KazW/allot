@@ -22,5 +22,9 @@
   "projectCount": {
     "one": "%1 projekt",
     "other": "%1 projekter"
-  }
+  },
+  "thisMachine": "Denne maskine",
+  "fleet": "Flåde",
+  "fleetStale": "Flåde (forældet)",
+  "staleSince": "Forældet: hubbens svar fra %1 (%2)"
 }

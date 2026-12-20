@@ -37,6 +37,12 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap weekInfo READ weekInfo NOTIFY reportChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(bool hubConfigured READ hubConfigured CONSTANT)
+    Q_PROPERTY(QString scope READ scope WRITE setScope NOTIFY scopeChanged)
+    Q_PROPERTY(bool fleetStale READ fleetStale NOTIFY fleetChanged)
+    Q_PROPERTY(QString fleetFetchedAt READ fleetFetchedAt NOTIFY fleetChanged)
+    Q_PROPERTY(QString fleetProblem READ fleetProblem NOTIFY fleetChanged)
+    Q_PROPERTY(QVariantList fleetMachines READ fleetMachines NOTIFY fleetChanged)
 
   public:
     // providerId names the provider the window shows; empty is the default one.
@@ -73,6 +79,17 @@ class Backend : public QObject {
     // before the first recorded usage).
     Q_INVOKABLE void earlierWeek();
     Q_INVOKABLE void laterWeek();
+    // Whether this machine is connected to a hub (allot hub connect).
+    bool hubConfigured() const { return m_hubConfigured; }
+    // "local" (this machine's usage) or "fleet" (the hub's); always "local" without a hub.
+    QString scope() const { return m_fleet ? QStringLiteral("fleet") : QStringLiteral("local"); }
+    void setScope(const QString &wanted);
+    // Whether the fleet shown is the hub's last answer rather than its answer now, when it was read, and why.
+    bool fleetStale() const { return m_fleetStale; }
+    const QString &fleetFetchedAt() const { return m_fleetFetchedAt; }
+    const QString &fleetProblem() const { return m_fleetProblem; }
+    // The machines that pushed to the hub: name and last push.
+    QVariantList fleetMachines() const { return m_fleetMachines; }
     bool canUndo() const { return m_history->canUndo(); }
     bool canRedo() const { return m_history->canRedo(); }
 
@@ -116,10 +133,21 @@ class Backend : public QObject {
     void accountChanged();
     void providerChanged();
     void weekChanged();
+    void scopeChanged();
+    void fleetChanged();
     void message(const QString &text);
 
   private:
     void apply(const QJsonObject &report);
+    // Drops what is shown, on the way to another provider or scope.
+    void clearReport();
+    // Takes the fleet's freshness, machines and accounts from a fleet report.
+    void applyFleet(const QJsonObject &meta);
+    // The fleet has no answer to show, not even a last one (the hub refuses, or it is another hub now):
+    // what it said before goes. `listed` are the accounts it still lists.
+    void dropFleet(const QJsonArray &listed);
+    // Whether the fleet is shown, whose projects' budgets aren't this machine's to edit; says so.
+    bool readOnly();
     // A past week, in the shape of the current report: one window (the
     // week's, with no reset to come) and the projects with their usage in it,
     // so the pie and bars draw it unchanged.
@@ -146,9 +174,16 @@ class Backend : public QObject {
     double m_progress = 0;
     QString m_problem;
     QString m_account;
-    int m_selection = 0;  // counts provider switches
+    int m_selection = 0;  // counts switches of provider, scope and account
     int m_requested = 0;  // the switch count the report in flight was asked under
     QStringList m_providers;
+    bool m_hubConfigured = false;
+    bool m_fleet = false;  // the fleet is shown, not this machine
+    bool m_fleetStale = false;
+    QString m_fleetFetchedAt;
+    QString m_fleetProblem;
+    QVariantList m_fleetMachines;
+    QStringList m_fleetAccounts;
     std::unique_ptr<Runtime>
         m_runtime;  // the provider shown, and the budgets file; the report is built on a runtime of its own
     std::unique_ptr<BudgetHistory> m_history;  // starts over with each provider

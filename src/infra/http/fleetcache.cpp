@@ -32,7 +32,8 @@ std::optional<FleetCached> FleetCacheFiles::load(const QString &file) const {
 }
 
 bool FleetCacheFiles::save(const QString &file, const FleetCached &read) const {
-    if (!Plain::makePrivateFolder(toStd(m_folder)))
+    // The root first: made on the way to the other, it would be open to others.
+    if (!Plain::makePrivateFolder(toStd(m_root)) || !Plain::makePrivateFolder(toStd(m_folder)))
         return false;
     const QJsonObject payload = QJsonDocument::fromJson(QByteArray::fromStdString(read.payload)).object();
     const QJsonObject json{{"fetchedAt", static_cast<qint64>(read.fetchedAt)}, {"payload", payload}};

@@ -147,6 +147,26 @@ Item {
     check("a provider that was read beats one that wasn't",
           Model.closest([{ id: "a", report: reportOf("a", null) }, { id: "b", report: reportOf("b", 0) }]) === "b")
     check("no providers show none", Model.closest([]) === "" && Model.primaryPercent(null) === -1)
+
+    check("a hub is configured only when hub status says so",
+          Model.hubConfigured('{"configured":true,"url":"https://hub.example"}')
+          && !Model.hubConfigured('{"configured":false}') && !Model.hubConfigured("") && !Model.hubConfigured("not json")
+          && !Model.hubConfigured("null"))
+    check("this machine's status command is today's",
+          Model.statusCommand("", "", false).join(" ") === "allot status --all --json"
+          && Model.statusCommand("p", "a1", false).join(" ") === "allot status --all --json --provider p --account a1")
+    check("the fleet's status command asks the hub",
+          Model.statusCommand("p", "", true).join(" ") === "allot status --all --json --fleet --provider p")
+    check("the accounts command follows the scope",
+          Model.accountsCommand(false).join(" ") === "allot accounts --json"
+          && Model.accountsCommand(true).join(" ") === "allot accounts --fleet --json")
+    var two = [{ id: "a", active: false }, { id: "b", active: true }]
+    check("the account follows the active one until one is chosen",
+          Model.accountShown(two, "") === "b" && Model.accountShown(two, "a") === "a"
+          && Model.accountShown(two, "gone") === "b" && Model.accountShown([], "a") === "")
+    check("only a stale fleet report is stale",
+          Model.isStale({ fleet: true, stale: true }) && !Model.isStale({ fleet: true, stale: false })
+          && !Model.isStale({ stale: true }) && !Model.isStale(null))
     Qt.quit()
   }
 }
