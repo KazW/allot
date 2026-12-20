@@ -42,7 +42,8 @@ expect "without a hub it isn't set up" "$rc" 2
 rc=0; agent_push CLAUDE_CONFIG_DIR="$sandbox/none" >/dev/null 2>"$sandbox/err" || rc=$?
 expect "a missing agent folder isn't success" "$rc" 1
 
-expect "a first push" "$(agent_push)" "claude: 1 sent"
+# A proxy in the environment never gets a local hub's requests, or the key in them.
+expect "a first push" "$(agent_push http_proxy=http://127.0.0.1:1)" "claude: 1 sent"
 expect "a second sends nothing" "$(agent_push)" "claude: 0 sent"
 
 # The hub goes down: the turn's usage waits for the next push.
