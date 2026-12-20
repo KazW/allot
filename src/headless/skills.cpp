@@ -11,8 +11,8 @@
 #include <vector>
 
 namespace {
-// A field of the front matter between the text's first line, "---", and the
-// next one; empty when it has none.
+// Returns a field of the front matter, which is between the text's first line,
+// "---", and the next one. It is empty when there is no such field.
 std::string frontMatter(std::string_view markdown, const std::string &field) {
     if (!Plain::startsWith(markdown, "---\n"))
         return {};
@@ -25,7 +25,7 @@ std::string frontMatter(std::string_view markdown, const std::string &field) {
     return std::string(value.substr(0, value.find('\n')));
 }
 
-// The members every JSON of a skill has.
+// Writes the members that the list and a single skill share in JSON.
 std::string nameAndDescription(const Headless::Skill &skill) {
     return R"("name":)" + Plain::jsonString(skill.name) + R"(,"description":)" + Plain::jsonString(skill.description);
 }

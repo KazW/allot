@@ -85,7 +85,7 @@ bool setFlag(Args &args, const std::string &arg) {
 // Whether the words name a command the headless allot has.
 bool isHeadless(const std::vector<std::string> &words) {
     if (words.front() == "skills")
-        return true;  // skillsCommand says what is wrong with the rest
+        return true;  // The rest is checked by skillsCommand, which points to the list.
     if (words.size() == 1)
         return words.front() == "status" || words.front() == "accounts";
     return words.size() == 2 && words.front() == "hub" && (words.back() == "status" || words.back() == "pools");

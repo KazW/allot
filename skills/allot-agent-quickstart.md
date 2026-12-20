@@ -94,13 +94,20 @@ This is for a dispatcher. The headless `allot` has no command for it; ask the
 hub's HTTP API. Both requests only read, and need a key or, with a client
 certificate, `usage:read`.
 
-This function sends the key from its file, so that it is on no command line:
+This function sends the key from its file, so that it is on no command line. Like
+`allot`, it refuses plain `http` to any other machine, where the key could be
+read on the way. `-q` keeps a `.curlrc` from turning off the certificate check or
+logging the key:
 
 ```bash
 ask_hub() {  # ask_hub PATH [curl options]
   local url="${ALLOT_HUB_URL%/}$1" ca="${ALLOT_CA_CERT:-${ADJUTANT_TLS_CA:-}}"
-  local options=(-sS --fail-with-body --max-time 10)
+  local options=(-q -sS --fail-with-body --max-time 10 --noproxy 127.0.0.1)
   shift
+  if [[ ! $url =~ ^(https://|http://127\.0\.0\.1:[0-9]+/) ]]; then
+    echo "ALLOT_HUB_URL must start with https://" >&2
+    return 2
+  fi
   if [[ -n $ca ]]; then options+=(--cacert "$ca"); fi
   if [[ -n ${ALLOT_TOKEN_FILE:-} ]]; then
     curl "${options[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$(<"$ALLOT_TOKEN_FILE")") "$@" "$url"
@@ -113,9 +120,11 @@ ask_hub() {  # ask_hub PATH [curl options]
 
 `GET /v1/budget` says whether work for a project may start on one account.
 `project`, `priority` (`low`, `normal`, `high` or `critical`; default `normal`)
-and `group` (a model family, to count only its windows) may be left out:
+and `group` (a model family, to count only its windows) may be left out. The
+provider and account are a pool's, from `allot hub pools --json`:
 
 ```bash
+provider="${ALLOT_PROVIDER:?name a provider}" account="${ALLOT_ACCOUNT:?name an account}"
 ask_hub /v1/budget --get --data-urlencode "provider=$provider" --data-urlencode "account=$account" \
   --data-urlencode "project=shop" --data-urlencode "priority=normal"
 ```
@@ -130,13 +139,15 @@ or `reserve`, and `resetsAt` (milliseconds, or `null`) is when a verdict other t
 ask_hub /v1/select -H 'Content-Type: application/json' --data @- <<JSON
 {"project": "shop", "priority": "normal", "strategy": "balance",
  "candidates": [{"id": "first", "provider": "$provider", "account": "$account"},
-                {"id": "spare", "tier": "overflow", "provider": "$provider", "account": "spare"}]}
+                {"id": "unmetered", "tier": "overflow", "provider": "$provider", "account": "paid-api"}]}
 JSON
 ```
 
 `strategy` is `drain_soonest_reset` (the default), `balance` (the most headroom)
 or `sequential` (your order). An `overflow` candidate is taken only when no
-`subscription` (the default `tier`) may start. The answer has `allow`, the
+`subscription` (the default `tier`) may start, and **its own budget isn't
+checked**: use it only for an account that is meant to be unmetered, such as a
+paid API. A spare account with a plan is a `subscription` too. The answer has `allow`, the
 `selected` candidate (`null` when none may start; `resetsAt` is then the first
 reset that lets one, when known), `reason`, and every candidate in `ranked`.
 

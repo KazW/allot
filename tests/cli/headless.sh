@@ -180,12 +180,23 @@ vm skills show "$skill" | awk '/^```bash$/ { on = 1; block = ""; next }
   /^```$/ { if (on && block ~ /ask_hub/) printf "%s", block; on = 0; next }
   on { block = block $0 "\n" }' >"$sandbox/examples.sh"
 examples() {
-  env -i PATH="$PATH" HOME="$sandbox/vm" provider=claude account=team "$@" \
+  env -i PATH="$PATH" HOME="$sandbox/vm" ALLOT_PROVIDER=claude ALLOT_ACCOUNT=team "$@" \
     bash -euo pipefail "$sandbox/examples.sh" | jq -sc '[length, .[0].verdict, .[0].allow, .[1].selected.id]'
 }
 expect "the examples, with a key" "$(examples ALLOT_HUB_URL="$url/" ALLOT_TOKEN_FILE="$sandbox/key")" '[2,"ok",true,"first"]'
 expect "the examples, with a certificate" "$(examples ALLOT_HUB_URL="$mtls" ADJUTANT_TLS_CERT="$tls/reader.crt" \
   ADJUTANT_TLS_KEY="$tls/reader.key" ADJUTANT_TLS_CA="$tls/ca.crt")" '[2,"ok",true,"first"]'
+
+# A .curlrc can't log the key, and the key never goes to another machine in the clear.
+mkdir -p "$sandbox/vm"
+printf 'trace-ascii = "%s"\n' "$sandbox/trace" >"$sandbox/vm/.curlrc"
+expect "the examples, with a .curlrc" "$(examples ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/key")" '[2,"ok",true,"first"]'
+[[ ! -e $sandbox/trace ]] || fail "the examples read .curlrc"
+rm "$sandbox/vm/.curlrc"
+for unsafe in http://hub.invalid http://127.0.0.1:1@hub.invalid http://127.0.0.1.hub.invalid:1; do
+  if examples ALLOT_HUB_URL="$unsafe" ALLOT_TOKEN_FILE="$sandbox/key" >/dev/null 2>"$sandbox/err"; then fail "the examples asked $unsafe"; fi
+  grep -q 'must start with https://' "$sandbox/err" || fail "no reason to refuse $unsafe: $(cat "$sandbox/err")"
+done
 
 # --- the hub goes away: nothing kept, so nothing to show ---
 kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true
