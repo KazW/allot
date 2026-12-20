@@ -51,3 +51,21 @@ statusline_input() {
     '{session_id:"s1", transcript_path:$t, cwd:$p, workspace:{current_dir:$p, project_dir:$p},
       rate_limits:{five_hour:{used_percentage:$s, resets_at:$soon}, seven_day:{used_percentage:$w, resets_at:$later}}}'
 }
+
+# wait_for_hub <pid> <out file> <err file> [line to wait for] [what]
+# Waits up to 20s for a `hub serve` started in the background to print the
+# line (default "listening"), and fails at once, with its stderr, if it exits
+# first. A sanitizer build on a busy runner can take more than a few seconds.
+wait_for_hub() {
+  local pid="$1" out="$2" err="$3" line="${4:-listening}" what="${5:-the hub}"
+  for _ in $(seq 200); do
+    grep -q "$line" "$out" 2>/dev/null && return 0
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  grep -q "$line" "$out" 2>/dev/null && return 0
+  if kill -0 "$pid" 2>/dev/null; then
+    fail "$what didn't start in 20s: $(cat "$err")"
+  fi
+  fail "$what exited before it started: $(cat "$err")"
+}
