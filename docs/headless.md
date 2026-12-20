@@ -43,13 +43,15 @@ allot status [--json] [--all] [--provider ID] [--account ID]   # a plan's window
 allot accounts [--json] [--provider ID]                       # the accounts the hub has pools for
 allot hub status [--json]                                     # the hub's address, and whether it answers
 allot hub pools [--json]                                      # every pool and its headroom
+allot skills list [--json]                                    # the skills it carries: how to use it, for an agent
+allot skills show NAME [--json]                               # a skill's whole Markdown
 allot --version
 allot --help
 ```
 
-They print what the desktop allot's `status --fleet`, `accounts --fleet` and
-`hub pools` print, and take `--fleet` too. What `--json` prints differs by
-command:
+Except for `skills`, they print what the desktop allot's `status --fleet`,
+`accounts --fleet` and `hub pools` print, and take `--fleet` too. What `--json`
+prints differs by command:
 
 | Command | `--json` prints |
 |---|---|
@@ -57,11 +59,19 @@ command:
 | `hub pools` | The hub's `/v1/pools` JSON, as it is |
 | `accounts` | An object made from the pools the hub lists for the provider: `{"accounts": [{"id", "label", "name", "plan": "", "primary": false, "active"}...], "active": ID, "fleet": true, "stale": false, "fetchedAt": TIME}` |
 | `hub status` | An object of its own: `{"configured": true, "url": URL, "reachable": BOOL}`, with `"error"` when the hub doesn't answer |
+| `skills list` | `[{"name", "description"}...]` |
+| `skills show` | `{"name", "description", "content"}`, with the Markdown in `content` |
 
 There is no older answer to fall back on: when the hub can't be reached, the
 command fails. Any other command (`daemon`, `hub serve`, `budgets`, setup...) belongs
 to the desktop allot and is refused, with `{"ok": false, "error": ...}` under
 `--json`.
+
+The skills are part of the program, so an agent can read them with no hub set
+up, no network and no files beside it: `allot skills show
+allot-agent-quickstart` is the place to start. Only the headless `allot` has the
+command. Their text is in `skills/*.md`; after changing it, run
+`mise run embed-skills`, which writes it into `src/headless/skilltexts.cpp`.
 
 ## Exit codes
 
@@ -69,4 +79,4 @@ to the desktop allot and is refused, with `{"ok": false, "error": ...}` under
 |---|---|
 | 0 | Done |
 | 1 | The hub can't be reached, refused, or has no such account |
-| 2 | Not set up, or a command or option it doesn't have |
+| 2 | Not set up, or a command, option or skill it doesn't have |

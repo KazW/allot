@@ -74,7 +74,8 @@ data. Never run `mise run run`: it opens the window on the user's real data.
     through `infra/curl`. `push/push.pro` builds it with no Qt include path.
   - `headless/` and `runtime.headless.*`: the headless `allot`
     (docs/headless.md), the fleet commands for machines without a desktop,
-    reading a hub through `infra/curl` (`headless/headless.pro`, no Qt). The
+    reading a hub through `infra/curl` (`headless/headless.pro`, no Qt). Its
+    `allot skills` prints `skills/*.md`, embedded by `mise run embed-skills`. The
     release workflow ships it and allot-push statically linked
     (`mise run build-portable`).
   - `cli/`, `mcp/`, `ui/`: driving adapters (commands and the daemon, the MCP

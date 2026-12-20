@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#MISE description="Write src/headless/skilltexts.cpp, the skills/*.md that the headless allot carries"
+set -euo pipefail
+
+# The C++ is checked in, so that no build (qmake's, build-portable's, the
+# packages') needs a step for it; tests/cli/headless.sh compares what the
+# binary prints with the Markdown.
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
+out=src/headless/skilltexts.cpp
+files=(skills/*.md)
+if grep -nF ')SKILL"' "${files[@]}"; then
+  echo "embed-skills: a skill can't contain what ends its raw string" >&2
+  exit 1
+fi
+{
+  cat <<'CPP'
+// Written by `mise run embed-skills` from skills/*.md: edit those, not this.
+#include "headless/skills.h"
+
+#include <array>
+#include <string_view>
+#include <vector>
+
+namespace {
+CPP
+  echo "constexpr std::array<std::string_view, ${#files[@]}> Texts{"
+  for file in "${files[@]}"; do
+    printf 'R"SKILL('
+    cat "$file"
+    echo ')SKILL",'
+  done
+  cat <<'CPP'
+};
+}  // namespace
+
+namespace Headless {
+std::vector<std::string_view> skillTexts() { return {Texts.begin(), Texts.end()}; }
+}
+CPP
+} | clang-format --assume-filename="$out" >"$out.new"
+mv "$out.new" "$out"
+echo "embed-skills: ${#files[@]} in $out"
