@@ -193,6 +193,7 @@ printf 'trace-ascii = "%s"\n' "$sandbox/trace" >"$sandbox/vm/.curlrc"
 expect "the examples, with a .curlrc" "$(examples ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/key")" '[2,"ok",true,"first"]'
 [[ ! -e $sandbox/trace ]] || fail "the examples read .curlrc"
 rm "$sandbox/vm/.curlrc"
+expect "the examples, with a proxy set" "$(examples http_proxy=http://127.0.0.1:1 ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/key")" '[2,"ok",true,"first"]'
 for unsafe in http://hub.invalid http://127.0.0.1:1@hub.invalid http://127.0.0.1.hub.invalid:1; do
   if examples ALLOT_HUB_URL="$unsafe" ALLOT_TOKEN_FILE="$sandbox/key" >/dev/null 2>"$sandbox/err"; then fail "the examples asked $unsafe"; fi
   grep -q 'must start with https://' "$sandbox/err" || fail "no reason to refuse $unsafe: $(cat "$sandbox/err")"

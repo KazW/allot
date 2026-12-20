@@ -111,12 +111,13 @@ logging the key:
 ```bash
 ask_hub() {  # ask_hub PATH [curl options]
   local url="${ALLOT_HUB_URL%/}$1" ca="${ALLOT_CA_CERT:-${ADJUTANT_TLS_CA:-}}"
-  local options=(-q -sS --fail-with-body --max-time 10 --noproxy 127.0.0.1)
+  local options=(-q -sS --fail-with-body --max-time 10)
   shift
   if [[ ! $url =~ ^(https://|http://127\.0\.0\.1:[0-9]+/) ]]; then
     echo "ALLOT_HUB_URL must start with https://" >&2
     return 2
   fi
+  if [[ $url == http:* ]]; then options+=(--noproxy 127.0.0.1); fi
   if [[ -n $ca ]]; then options+=(--cacert "$ca"); fi
   if [[ -n ${ALLOT_TOKEN_FILE:-} ]]; then
     curl "${options[@]}" -H @<(printf 'Authorization: Bearer %s\n' "$(<"$ALLOT_TOKEN_FILE")") "$@" "$url"
