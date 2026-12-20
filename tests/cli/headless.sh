@@ -27,6 +27,34 @@ expect "the version" "$(vm --version | cut -d' ' -f1)" allot
 [[ -n $(vm --version | cut -d' ' -f2) ]] || fail "no version number"
 vm --help | grep -q 'hub pools' || fail "the help doesn't list hub pools"
 vm -h | grep -q ALLOT_HUB_URL || fail "the help doesn't list the environment"
+
+# --- the skills, which need no hub either ---
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+skill=allot-agent-quickstart
+vm --help | grep -q 'skills show' || fail "the help doesn't list the skills"
+expect "the skills are the Markdown files" "$(vm skills list | cut -f1)" "$(basename -a -s .md "$root"/skills/*.md)"
+while IFS=$'\t' read -r name description; do
+  [[ -n $description ]] || fail "$name has no description"
+  vm skills show "$name" >"$sandbox/skill.md"
+  cmp "$sandbox/skill.md" "$root/skills/$name.md" || fail "$name isn't as skills/$name.md: mise run embed-skills"
+  vm skills show "$name" --json | jq -j .content | cmp - "$root/skills/$name.md" || fail "$name differs in JSON"
+done < <(vm skills list)
+expect "the list in JSON" "$(vm skills list --json | jq -r '.[] | [.name, .description] | @tsv')" "$(vm skills list)"
+expect "its fields" "$(vm skills list --json | jq -c '.[0] | keys')" '["description","name"]'
+expect "a skill's fields" "$(vm skills show "$skill" --json | jq -c '[keys, .name]')" \
+  "[[\"content\",\"description\",\"name\"],\"$skill\"]"
+vm skills | grep -q 'skills COMMAND' || fail "allot skills doesn't say how to use it"
+for wrong in "show nosuch" show "show $skill more" nosuch "list more" "list --bogus"; do
+  rc=0
+  # shellcheck disable=SC2086 # the words of the command
+  vm skills $wrong >"$sandbox/out" 2>"$sandbox/err" || rc=$?
+  expect "'skills $wrong' is a usage error" "$rc" 2
+  [[ ! -s $sandbox/out ]] || fail "'skills $wrong' printed: $(cat "$sandbox/out")"
+done
+rc=0; vm skills show nosuch --json >"$sandbox/out" 2>"$sandbox/err" || rc=$?
+expect "an unknown skill, in JSON" "$rc $(jq -c '[.ok, (.error | test("nosuch.*allot skills list"))]' "$sandbox/out")" '2 [false,true]'
+grep -q "'nosuch'.*allot skills list" "$sandbox/err" || fail "no pointer to the list: $(cat "$sandbox/err")"
+
 rc=0; vm >/dev/null 2>&1 || rc=$?
 expect "no command is a usage error" "$rc" 2
 rc=0; vm status 2>"$sandbox/err" || rc=$?
@@ -146,6 +174,18 @@ expect "Adjutant's names: the status" "$(adjutant status --json | jq -r .account
 rc=0; adjutant ADJUTANT_TLS_CA="$tls/stranger-ca.crt" hub status >/dev/null 2>"$sandbox/err" || rc=$?
 expect "a hub it can't trust doesn't answer" "$rc" 1
 grep -q "Can't reach the hub" "$sandbox/err" || fail "no reason: $(cat "$sandbox/err")"
+
+# --- the skill's own examples of the hub's API, as it gives them ---
+vm skills show "$skill" | awk '/^```bash$/ { on = 1; block = ""; next }
+  /^```$/ { if (on && block ~ /ask_hub/) printf "%s", block; on = 0; next }
+  on { block = block $0 "\n" }' >"$sandbox/examples.sh"
+examples() {
+  env -i PATH="$PATH" HOME="$sandbox/vm" provider=claude account=team "$@" \
+    bash -euo pipefail "$sandbox/examples.sh" | jq -sc '[length, .[0].verdict, .[0].allow, .[1].selected.id]'
+}
+expect "the examples, with a key" "$(examples ALLOT_HUB_URL="$url/" ALLOT_TOKEN_FILE="$sandbox/key")" '[2,"ok",true,"first"]'
+expect "the examples, with a certificate" "$(examples ALLOT_HUB_URL="$mtls" ADJUTANT_TLS_CERT="$tls/reader.crt" \
+  ADJUTANT_TLS_KEY="$tls/reader.key" ADJUTANT_TLS_CA="$tls/ca.crt")" '[2,"ok",true,"first"]'
 
 # --- the hub goes away: nothing kept, so nothing to show ---
 kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true

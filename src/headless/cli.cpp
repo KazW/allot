@@ -1,6 +1,7 @@
 #include "headless/cli.h"
 
 #include "app/fleetviewservice.h"
+#include "headless/skills.h"
 #include "headless/text.h"
 #include "infra/plain/json.h"
 #include "runtime.headless.h"
@@ -83,6 +84,8 @@ bool setFlag(Args &args, const std::string &arg) {
 
 // Whether the words name a command the headless allot has.
 bool isHeadless(const std::vector<std::string> &words) {
+    if (words.front() == "skills")
+        return true;  // skillsCommand says what is wrong with the rest
     if (words.size() == 1)
         return words.front() == "status" || words.front() == "accounts";
     return words.size() == 2 && words.front() == "hub" && (words.back() == "status" || words.back() == "pools");
@@ -194,6 +197,40 @@ int hubPoolsCommand(const Args &args, const Context &context) {
     context.out << (args.json ? pools.payload + "\n" : Headless::poolsText(pools.payload));
     return Headless::Done;
 }
+
+constexpr const char *SkillsUsage = "usage: allot skills COMMAND [--json]\n"
+                                    "How to use allot, as Markdown for an agent to read. It needs no hub.\n"
+                                    "\n"
+                                    "Commands:\n"
+                                    "  list                each skill's name and what it is for\n"
+                                    "  show NAME           the skill's whole text\n";
+
+// Asks nothing of the hub or the environment: the skill says how to set them up.
+int skillsCommand(const Args &args, const Context &context) {
+    const auto mistake = [&](const std::string &what) {
+        return fail(context, what + " (allot skills list names the skills)", args.json, Headless::NotSetUp);
+    };
+    const std::vector<std::string> &words = args.words;
+    if (words.size() == 1) {
+        context.out << SkillsUsage;
+        return Headless::Done;
+    }
+    const std::vector<Headless::Skill> skills = Headless::skills();
+    if (words[1] == "list" && words.size() == 2) {
+        context.out << (args.json ? Headless::skillsJson(skills) + "\n" : Headless::skillsText(skills));
+        return Headless::Done;
+    }
+    if (words[1] != "show")
+        return mistake("No such command: '" + joined(words) + "'");
+    if (words.size() != 3)
+        return mistake("allot skills show takes one skill's name");
+    const auto found = std::find_if(skills.cbegin(), skills.cend(),
+                                    [&words](const Headless::Skill &skill) { return skill.name == words[2]; });
+    if (found == skills.cend())
+        return mistake("No skill is named '" + words[2] + "'");
+    context.out << (args.json ? Headless::skillJson(*found) + "\n" : found->content);
+    return Headless::Done;
+}
 }  // namespace
 
 namespace Headless {
@@ -242,6 +279,8 @@ int run(const Args &args, const Context &context) {
                     args.json, NotSetUp);
     if (!args.error.empty())
         return fail(context, args.error + " (allot --help lists the options)", args.json, NotSetUp);
+    if (command == "skills")
+        return skillsCommand(args, context);
     if (!context.config.error.empty())
         return fail(context, context.config.error, args.json, NotSetUp);
     if (command == "status")
@@ -263,6 +302,8 @@ std::string usage() {
            "                      the provider's accounts the hub has pools for\n"
            "  hub status [--json] the hub's address, and whether it answers\n"
            "  hub pools [--json]  every pool and its headroom\n"
+           "  skills list [--json], skills show NAME [--json]\n"
+           "                      how to use allot, for an agent to read; needs no hub\n"
            "  --version, --help\n"
            "\n"
            "Environment:\n"

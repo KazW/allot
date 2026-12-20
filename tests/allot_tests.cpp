@@ -102,6 +102,7 @@
 #include "push/config.h"
 #include "headless/cli.h"
 #include "headless/config.h"
+#include "headless/skills.h"
 #include "headless/text.h"
 #include "infra/curl/hubclient.h"
 #include "infra/curl/transfer.h"
@@ -6016,6 +6017,62 @@ class AllotTests : public QObject {
         QCOMPARE(run("hub", "status"), Headless::NotSetUp);
         QCOMPARE(errors.str(), "allot: " + config.error + "\n");
         QCOMPARE(run("--version"), Headless::Done);
+    }
+
+    void headlessAllotCarriesItsSkills() {
+        const Headless::Skill read = Headless::skillIn("---\nname: a\ndescription: b: \"c\"\n---\n\nname: d\n");
+        QCOMPARE(read.name, std::string("a"));
+        QCOMPARE(read.description, std::string("b: \"c\""));
+        QCOMPARE(Headless::skillIn("---\nname: a\n---\n\ndescription: d\n").description, std::string());
+        QCOMPARE(Headless::skillIn("text\nname: a\n").name, std::string());
+        QCOMPARE(Headless::skillsText({read, read}), std::string("a\tb: \"c\"\na\tb: \"c\"\n"));
+        QCOMPARE(QJsonDocument::fromJson(QByteArray::fromStdString(Headless::skillsJson({read, read}))).array().size(),
+                 qsizetype{2});
+        QCOMPARE(Headless::skillsJson({}), std::string("[]"));
+
+        // With no hub set up, and without asking one.
+        FakeHubReader hub;
+        HeadlessConfig config;
+        config.error = "set ALLOT_HUB_URL to the hub's address";
+        const FakeClock clock(1000);
+        std::ostringstream output;
+        std::ostringstream errors;
+        const auto run = [&](const std::vector<std::string> &words) {
+            output.str({});
+            errors.str({});
+            return Headless::run(Headless::parseArgs(words), Headless::Context(config, hub, clock, output, errors));
+        };
+        QCOMPARE(run({"skills"}), Headless::Done);
+        QVERIFY(output.str().find("usage: allot skills") == 0);
+        const std::vector<Headless::Skill> skills = Headless::skills();
+        QVERIFY(!skills.empty());
+        QCOMPARE(run({"skills", "list"}), Headless::Done);
+        QCOMPARE(output.str(), Headless::skillsText(skills));
+        QCOMPARE(run({"skills", "list", "--json"}), Headless::Done);
+        QCOMPARE(output.str(), Headless::skillsJson(skills) + "\n");
+        for (const Headless::Skill &skill : skills) {
+            QVERIFY(!skill.name.empty() && !skill.description.empty());
+            QCOMPARE(run({"skills", "show", skill.name}), Headless::Done);
+            QCOMPARE(output.str(), skill.content);
+            QCOMPARE(run({"skills", "show", skill.name, "--json"}), Headless::Done);
+            const QJsonObject json = QJsonDocument::fromJson(QByteArray::fromStdString(output.str())).object();
+            QCOMPARE(json.value("name").toString().toStdString(), skill.name);
+            QCOMPARE(json.value("description").toString().toStdString(), skill.description);
+            QCOMPARE(json.value("content").toString().toStdString(), skill.content);
+        }
+        for (const std::vector<std::string> &wrong : {std::vector<std::string>{"skills", "show", "nosuch"},
+                                                      {"skills", "show"},
+                                                      {"skills", "show", "a", "b"},
+                                                      {"skills", "nosuch"},
+                                                      {"skills", "list", "more"}}) {
+            QCOMPARE(run(wrong), Headless::NotSetUp);
+            QCOMPARE(output.str(), std::string());
+            QVERIFY(errors.str().find("allot skills list") != std::string::npos);
+        }
+        QCOMPARE(run({"skills", "show", "nosuch", "--json"}), Headless::NotSetUp);
+        QVERIFY(output.str().find("{\"ok\":false,\"error\":\"No skill is named 'nosuch'") == 0);
+        QCOMPARE(run({"skills", "list", "--bogus"}), Headless::NotSetUp);
+        QCOMPARE(hub.fleet.asked, 0);
     }
 
     // A push goes out in batches, names each response's account and fills in
