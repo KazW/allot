@@ -130,7 +130,8 @@ void Backend::setScope(const QString &wanted) {
 }
 
 QVariantList Backend::accounts() const {
-    if (m_fleet && !m_fleetAccounts.isEmpty()) {
+    // This machine's accounts are never the fleet's, even while the fleet lists none.
+    if (m_fleet) {
         QVariantList list;
         list.reserve(m_fleetAccounts.size());
         for (const QString &id : m_fleetAccounts)

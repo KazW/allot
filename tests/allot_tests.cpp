@@ -5037,6 +5037,19 @@ class AllotTests : public QObject {
         QVERIFY(waited.elapsed() < 5000);
     }
 
+    // A refusal whose text never arrives is still a refusal: no last answer may stand in for it.
+    void aRefusalThatIsCutOffIsStillARefusal() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&server] {
+            server.nextPendingConnection()->write("HTTP/1.1 403 Forbidden\r\nContent-Length: 100\r\n\r\n{");
+        });
+        HttpFleetSource source({QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()), "alk_x", {}}, 400);
+        const FleetFetch fetched = source.pools();
+        QVERIFY(fetched.kind == FleetFetch::Kind::Refused);
+        QVERIFY(fetched.error.find("403") != std::string::npos);
+    }
+
     // With a certificate the machine may be left out: the hub names it.
     void relayingMayLeaveTheMachineOut() {
         const QTemporaryDir dir;

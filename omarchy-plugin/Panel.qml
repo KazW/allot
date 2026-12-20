@@ -75,6 +75,7 @@ Panel {
     problems = ({})
     accounts = []
     chosenAccount = ""
+    accountChoice += 1
     focusSlice = -1
     refresh()
   }

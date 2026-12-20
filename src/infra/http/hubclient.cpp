@@ -126,7 +126,9 @@ FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     const QJsonDocument doc = QJsonDocument::fromJson(body);
     if (code == 200 && !cutOff && doc.isObject())
         return {FleetFetch::Kind::Ok, body.toStdString(), {}, {}};
-    if (code == 0 || cutOff)
+    // A 4xx is the hub refusing, even when the rest of its answer never came.
+    const bool refused = code >= 400 && code < 500;
+    if (code == 0 || (cutOff && !refused))
         return {FleetFetch::Kind::Unreachable,
                 {},
                 {},
@@ -134,7 +136,6 @@ FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     const QString said = doc.object().value("error").toString();
     const QString why = QStringLiteral("The hub answered %1%2").arg(code).arg(said.isEmpty() ? "" : ": " + said);
     // A 5xx (or a 200 that isn't JSON) is the hub failing, not refusing.
-    const bool refused = code >= 400 && code < 500;
     return {refused ? FleetFetch::Kind::Refused : FleetFetch::Kind::Unreachable, {}, {}, toStd(why)};
 }
 
