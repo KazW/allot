@@ -118,6 +118,8 @@ expect "the push" "$code" 200
 keyed() { vm ALLOT_HUB_URL="$url/" ALLOT_TOKEN_FILE="$sandbox/key" "$@"; }
 
 expect "the hub answers" "$(keyed hub status --json | jq -c '[.configured, .url, .reachable]')" "[true,\"$url\",true]"
+# A proxy in the environment never gets a local hub's requests, or the key in them.
+expect "a proxy isn't used for a local hub" "$(keyed http_proxy=http://127.0.0.1:1 hub status --json | jq -c .reachable)" true
 keyed hub status | grep -q "Connected to $url" || fail "hub status doesn't say which hub"
 if keyed hub status --json | grep -q alk_; then fail "hub status shows the key"; fi
 expect "the pools" "$(keyed hub pools --json | jq -c '[.pools[].id] | sort')" '["agy-x y","claude-solo","claude-team"]'

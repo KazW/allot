@@ -36,7 +36,8 @@ if allot hub push 2>"$sandbox/err"; then fail "pushed with a key others can read
 grep -q 'chmod 600' "$sandbox/err" || fail "no reason for refusing the file: $(cat "$sandbox/err")"
 chmod 600 "$ALLOT_CONFIG_DIR/hub"
 
-allot hub push --json >"$sandbox/out" || fail "push failed: $(cat "$sandbox/out")"
+# A proxy in the environment never gets a local hub's requests, or the key in them.
+http_proxy=http://127.0.0.1:1 allot hub push --json >"$sandbox/out" || fail "push failed: $(cat "$sandbox/out")"
 expect "pushed a message" "$(jq '[.pushed[].messages] | add' "$sandbox/out")" 1
 [[ $(jq '[.pushed[].readings] | add' "$sandbox/out") -ge 1 ]] || fail "pushed no readings: $(cat "$sandbox/out")"
 pools="$(allot hub pools --json --db "$db")"

@@ -1,6 +1,7 @@
 #include "infra/curl/transfer.h"
 
 #include "infra/plain/files.h"
+#include "infra/plain/text.h"
 
 #include <array>
 #include <cstddef>
@@ -97,6 +98,10 @@ HubAnswer hubRequest(const HubAccess &access, const HubRequest &request) {
     const auto set = [curl](CURLoption option, auto value) { curl_easy_setopt(curl, option, value); };
     set(CURLOPT_URL, url.c_str());
     set(CURLOPT_PROTOCOLS_STR, "http,https");
+    // Plain http is only for a hub on this machine (hubAccessProblem). A proxy from the
+    // environment would be another one, and would get the key in the clear.
+    if (Plain::startsWith(access.url, "http://"))
+        set(CURLOPT_NOPROXY, "*");
     set(CURLOPT_HTTPHEADER, headers.get());
     if (request.body) {
         set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body->size()));
