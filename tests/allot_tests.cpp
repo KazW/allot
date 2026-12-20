@@ -5033,7 +5033,7 @@ class AllotTests : public QObject {
         waited.start();
         const FleetFetch fetched = source.pools();
         QVERIFY(fetched.kind == FleetFetch::Kind::Unreachable);
-        QVERIFY(!fetched.error.empty());
+        QVERIFY(fetched.error.find("it took too long to answer") != std::string::npos);
         QVERIFY(waited.elapsed() < 5000);
     }
 

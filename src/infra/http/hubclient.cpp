@@ -111,16 +111,22 @@ FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     QNetworkAccessManager network;
     QNetworkReply *reply = network.get(hubRequest(m_connection, pathAndQuery, m_timeoutMs));
     // The request's own timeout counts only silence: a hub that trickles its answer would never meet it.
-    QTimer::singleShot(m_timeoutMs, reply, &QNetworkReply::abort);
+    bool late = false;
+    QTimer::singleShot(m_timeoutMs, reply, [reply, &late] {
+        late = true;
+        reply->abort();
+    });
     waitFor(reply);
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray body = reply->readAll();
-    const QString networkError = reply->errorString();
+    const QString networkError = late ? QStringLiteral("it took too long to answer") : reply->errorString();
+    // Below the content errors (an HTTP status) are the connection's own: the answer was cut off.
+    const bool cutOff = reply->error() != QNetworkReply::NoError && reply->error() < QNetworkReply::ContentAccessDenied;
     reply->deleteLater();
     const QJsonDocument doc = QJsonDocument::fromJson(body);
-    if (code == 200 && doc.isObject())
+    if (code == 200 && !cutOff && doc.isObject())
         return {FleetFetch::Kind::Ok, body.toStdString(), {}, {}};
-    if (code == 0)
+    if (code == 0 || cutOff)
         return {FleetFetch::Kind::Unreachable,
                 {},
                 {},

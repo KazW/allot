@@ -49,6 +49,30 @@ echo "$key" | allot hub connect "$url" >/dev/null
 open_window fleet
 [[ -n $(ls "$ALLOT_STATE_DIR/fleet-cache" 2>/dev/null) ]] || fail "the window didn't read the fleet"
 
+# Another hub while the window is open, which can't be reached and said nothing
+# before: the first hub's usage goes, as in a window opened on the second.
+rm -r "$ALLOT_STATE_DIR/fleet-cache"
+cp "$XDG_CONFIG_HOME/allot/hub" "$sandbox/hub-a"
+sed "s|$url|http://127.0.0.1:1|" "$sandbox/hub-a" >"$sandbox/hub-b"
+! cmp -s "$sandbox/hub-a" "$sandbox/hub-b" || fail "the second hub's connection is the first's"
+(
+  for _ in {1..200}; do
+    if compgen -G "$ALLOT_STATE_DIR/fleet-cache/*/status*" >/dev/null; then
+      cp "$sandbox/hub-b" "$XDG_CONFIG_HOME/allot/hub"
+      exit 0
+    fi
+    sleep 0.05
+  done
+  exit 1
+) &
+change=$!
+ALLOT_SCREENSHOT_SCOPE=fleet open_window changed-hub
+wait "$change" || fail "the window didn't read the first hub"
+open_window second-hub
+cmp -s "$sandbox/shot-changed-hub.png" "$sandbox/shot-second-hub.png" || fail "the first hub's usage stayed on show as the second's"
+cp "$sandbox/hub-a" "$XDG_CONFIG_HOME/allot/hub"
+open_window first-hub
+
 stop_hub
 open_window stale
 

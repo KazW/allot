@@ -293,6 +293,13 @@ function accountsCommand(fleet) {
   return fleet ? ["allot", "accounts", "--fleet", "--json"] : ["allot", "accounts", "--json"]
 }
 
+// The account the panel shows: the one chosen there while it is still listed, else the active one.
+function accountShown(accounts, chosen) {
+  if (chosen !== "" && accounts.some(function(a) { return a.id === chosen })) return chosen
+  var active = accounts.filter(function(a) { return a.active })[0]
+  return active ? active.id : ""
+}
+
 // Whether a fleet report is the hub's last answer rather than its answer now.
 function isStale(report) {
   return report !== null && typeof report === "object" && report.fleet === true && report.stale === true

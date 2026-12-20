@@ -160,6 +160,10 @@ Item {
     check("the accounts command follows the scope",
           Model.accountsCommand(false).join(" ") === "allot accounts --json"
           && Model.accountsCommand(true).join(" ") === "allot accounts --fleet --json")
+    var two = [{ id: "a", active: false }, { id: "b", active: true }]
+    check("the account follows the active one until one is chosen",
+          Model.accountShown(two, "") === "b" && Model.accountShown(two, "a") === "a"
+          && Model.accountShown(two, "gone") === "b" && Model.accountShown([], "a") === "")
     check("only a stale fleet report is stale",
           Model.isStale({ fleet: true, stale: true }) && !Model.isStale({ fleet: true, stale: false })
           && !Model.isStale({ stale: true }) && !Model.isStale(null))

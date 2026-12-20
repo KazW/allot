@@ -34,7 +34,7 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
     connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
         m_busy = false;
         Q_EMIT busyChanged();
-        // A report built for the provider shown before a switch is stale.
+        // A report asked for before a switch of provider, scope or account is stale.
         if (m_requested == m_selection)
             apply(m_watcher.result());
         else
@@ -151,6 +151,7 @@ void Backend::setAccount(const QString &id) {
     if (id == m_account)
         return;
     m_account = id;
+    ++m_selection;  // a report in flight is another account's
     Q_EMIT accountChanged();
     refresh();
 }
@@ -202,21 +203,20 @@ QJsonObject loadFleetReport(const QString &providerId, const QString &selected) 
     std::string account = toStd(selected);
     if (std::find(accounts.accounts.begin(), accounts.accounts.end(), account) == accounts.accounts.end())
         account = FleetViewService::pick(accounts.accounts, account);
+    QJsonArray list;
+    for (const std::string &id : accounts.accounts)
+        list.append(toQt(id));
     if (account.empty())
         return {{"error", accounts.ok ? QCoreApplication::translate("Backend", "The hub has no account of %1 yet")
                                             .arg(toQt(runtime.info().name))
                                       : toQt(accounts.error)}};
     const FleetViewService::View view = fleet->status(provider, account);
     if (!view.ok)
-        return {{"error", toQt(view.error)}};
+        return {{"error", toQt(view.error)}, {"accounts", list}};
     QJsonObject report = QJsonDocument::fromJson(QByteArray::fromStdString(view.payload)).object();
-    QJsonArray list;
-    for (const std::string &id : accounts.accounts)
-        list.append(toQt(id));
     report.insert("fleet", QJsonObject{{"stale", view.stale},
                                        {"fetchedAt", iso(view.fetchedAt)},
                                        {"error", view.stale ? toQt(view.error) : QString()},
-                                       {"asked", selected},
                                        {"account", toQt(account)},
                                        {"accounts", list},
                                        {"machines", report.value("machines")}});
@@ -335,6 +335,8 @@ QVariantList windowRecords(const QJsonObject &report) {
 
 void Backend::apply(const QJsonObject &report) {
     if (report.contains("error")) {
+        if (m_fleet)
+            dropFleet(report.value("accounts").toArray());
         setProblem(report.value("error").toString());
         return;
     }
@@ -355,21 +357,36 @@ void Backend::apply(const QJsonObject &report) {
     Q_EMIT reportChanged();
 }
 
+namespace {
+QStringList idList(const QJsonArray &ids) {
+    QStringList list;
+    list.reserve(ids.size());
+    for (const auto &id : ids)
+        list << id.toString();
+    return list;
+}
+}  // namespace
+
+void Backend::dropFleet(const QJsonArray &listed) {
+    const QStringList list = idList(listed);
+    const bool accountsChanged = list != m_fleetAccounts;
+    if (m_loaded)
+        clearReport();
+    m_fleetAccounts = list;
+    if (accountsChanged)
+        Q_EMIT accountChanged();
+}
+
 void Backend::applyFleet(const QJsonObject &meta) {
     m_fleetStale = meta.value("stale").toBool();
     m_fleetFetchedAt = meta.value("fetchedAt").toString();
     m_fleetProblem = meta.value("error").toString();
     m_fleetMachines = meta.value("machines").toArray().toVariantList();
-    const QJsonArray ids = meta.value("accounts").toArray();
-    QStringList list;
-    list.reserve(ids.size());
-    for (const auto &id : ids)
-        list << id.toString();
-    // An account picked while this report was read stays picked: its own report is next.
-    const QString kept = meta.value("asked").toString() == m_account ? meta.value("account").toString() : m_account;
-    const bool accountsChanged = list != m_fleetAccounts || kept != m_account;
+    const QStringList list = idList(meta.value("accounts").toArray());
+    const QString shown = meta.value("account").toString();
+    const bool accountsChanged = list != m_fleetAccounts || shown != m_account;
     m_fleetAccounts = list;
-    m_account = kept;
+    m_account = shown;
     Q_EMIT fleetChanged();
     if (accountsChanged)
         Q_EMIT accountChanged();
@@ -445,6 +462,12 @@ void Backend::refreshIntegration() {
     }
 }
 
+bool Backend::readOnly() {
+    if (m_fleet)
+        Q_EMIT message(tr("The fleet is read-only: budgets are edited on this machine."));
+    return m_fleet;
+}
+
 bool Backend::finish(const BudgetEdit &edit) {
     if (!edit.ok()) {
         setProblem(budgetErrorText(edit.error));
@@ -460,6 +483,8 @@ bool Backend::finish(const BudgetEdit &edit) {
 }
 
 bool Backend::setBudget(const QString &project, const QVariantMap &shares) {
+    if (readOnly())
+        return false;
     // The editor shows the windows it changes; the project's shares in any
     // other window (another provider's) are left as they are.
     ShareChanges changed;
@@ -494,6 +519,8 @@ void Backend::loadLimits() {
 }
 
 bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &reserveShares) {
+    if (readOnly())
+        return false;
     const auto changes = [](const QVariantMap &shares) {
         ShareChanges changed;
         for (auto it = shares.begin(); it != shares.end(); ++it) {
@@ -506,7 +533,7 @@ bool Backend::setLimits(const QVariantMap &defaultShares, const QVariantMap &res
 }
 
 bool Backend::setReserveUser(const QString &project, bool allowed) {
-    return finish(m_runtime->budgets().setReserveUser(toStd(project), allowed));
+    return !readOnly() && finish(m_runtime->budgets().setReserveUser(toStd(project), allowed));
 }
 
 QString Backend::projectFolder(const QString &text) {
@@ -525,13 +552,17 @@ QString Backend::projectFolder(const QString &text) {
     return toQt(m_runtime->projectOf(toStd(info.absoluteFilePath())));
 }
 
-bool Backend::clearBudget(const QString &project) { return finish(m_runtime->budgets().clearBudget(toStd(project))); }
+bool Backend::clearBudget(const QString &project) {
+    return !readOnly() && finish(m_runtime->budgets().clearBudget(toStd(project)));
+}
 
 bool Backend::rename(const QString &project, const QString &name) {
-    return finish(m_runtime->budgets().rename(toStd(project), toStd(name.trimmed())));
+    return !readOnly() && finish(m_runtime->budgets().rename(toStd(project), toStd(name.trimmed())));
 }
 
 bool Backend::merge(const QString &from, const QString &into) {
+    if (readOnly())
+        return false;
     const MergeEdit merged = m_runtime->budgets().merge(toStd(from), toStd(into));
     const bool ok = finish(merged.edit);
     if (ok && merged.bothBudgeted)
@@ -540,10 +571,10 @@ bool Backend::merge(const QString &from, const QString &into) {
     return ok;
 }
 
-bool Backend::unmerge(const QString &from) { return finish(m_runtime->budgets().unmerge(toStd(from))); }
+bool Backend::unmerge(const QString &from) { return !readOnly() && finish(m_runtime->budgets().unmerge(toStd(from))); }
 
 void Backend::undo() {
-    if (!m_history->canUndo())
+    if (!m_history->canUndo() || readOnly())
         return;
     const BudgetEdit edit = m_history->undo();
     if (!edit.ok())
@@ -554,7 +585,7 @@ void Backend::undo() {
 }
 
 void Backend::redo() {
-    if (!m_history->canRedo())
+    if (!m_history->canRedo() || readOnly())
         return;
     const BudgetEdit edit = m_history->redo();
     if (!edit.ok())

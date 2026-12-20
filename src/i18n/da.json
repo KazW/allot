@@ -127,6 +127,7 @@
   "Next": "Næste",
   "Pick the project's folder": "Vælg projektets mappe",
   "%1 isn't a folder.": "%1 er ikke en mappe.",
+  "The fleet is read-only: budgets are edited on this machine.": "Flåden er skrivebeskyttet: budgetter redigeres på denne maskine.",
   "Add…": "Tilføj…",
   "Add": "Tilføj",
   "Add a reserve user": "Tilføj en reservebruger",

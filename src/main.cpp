@@ -48,6 +48,28 @@ std::optional<int> runCli(int argc, char **argv, const QStringList &args) {
     return std::nullopt;
 }
 
+// Saves the picture and quits once no report is being read, or fails after 15 seconds of reading.
+void captureWhenRead(const Backend &backend, QQuickWindow *window, int polls = 0) {
+    constexpr int PollMs = 250;
+    constexpr int MaxPolls = 60;
+    if (backend.busy()) {
+        if (polls >= MaxPolls)
+            QCoreApplication::exit(1);
+        else
+            QTimer::singleShot(PollMs, &backend,
+                               [&backend, window, polls] { captureWhenRead(backend, window, polls + 1); });
+        return;
+    }
+    // A moment more, for the window to draw what was just read.
+    QTimer::singleShot(polls > 0 ? 2 * PollMs : 0, &backend, [window] {
+        QSaveFile file(qEnvironmentVariable("ALLOT_SCREENSHOT"));
+        bool saved = window != nullptr && file.open(QIODevice::WriteOnly);
+        saved = saved && window->grabWindow().save(&file, "PNG");
+        saved = saved && file.commit();
+        QCoreApplication::exit(saved ? 0 : 1);
+    });
+}
+
 // `mise run sandbox:window` sets ALLOT_SCREENSHOT=<file>: once the window
 // has settled, save a picture of it and quit. Normal runs never set it.
 void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend, const QObject *context) {
@@ -57,7 +79,7 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend, c
     const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
     // ALLOT_SCREENSHOT_PROVIDER=ID shows that provider first (what P does), before any week steps.
     const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
-    // ALLOT_SCREENSHOT_SCOPE=fleet or local switches to that scope first (what F does).
+    // ALLOT_SCREENSHOT_SCOPE=fleet or local switches to that scope first (what F does), or reads it again if shown.
     const QString scope = qEnvironmentVariable("ALLOT_SCREENSHOT_SCOPE");
     const int first = provider.isEmpty() && scope.isEmpty() ? 1 : 2;
     for (int step = 0; step < weeksBack; ++step)
@@ -65,14 +87,14 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend, c
     if (!provider.isEmpty())
         QTimer::singleShot(1500, &backend, [&backend, provider] { backend.selectProvider(provider); });
     if (!scope.isEmpty())
-        QTimer::singleShot(1500, &backend, [&backend, scope] { backend.setScope(scope); });
-    QTimer::singleShot(1500 * (first + 1 + weeksBack), context, [window] {
-        QSaveFile file(qEnvironmentVariable("ALLOT_SCREENSHOT"));
-        bool saved = window != nullptr && file.open(QIODevice::WriteOnly);
-        saved = saved && window->grabWindow().save(&file, "PNG");
-        saved = saved && file.commit();
-        QCoreApplication::exit(saved ? 0 : 1);
-    });
+        QTimer::singleShot(1500, &backend, [&backend, scope] {
+            if (backend.scope() == scope)
+                backend.refresh();
+            else
+                backend.setScope(scope);
+        });
+    QTimer::singleShot(1500 * (first + 1 + weeksBack), context,
+                       [&backend, window] { captureWhenRead(backend, window); });
 }
 
 }  // namespace

@@ -84,8 +84,6 @@ class Backend : public QObject {
     // "local" (this machine's usage) or "fleet" (the hub's); always "local" without a hub.
     QString scope() const { return m_fleet ? QStringLiteral("fleet") : QStringLiteral("local"); }
     void setScope(const QString &wanted);
-    // F: this machine and the fleet in turn.
-    Q_INVOKABLE void toggleScope() { setScope(m_fleet ? QStringLiteral("local") : QStringLiteral("fleet")); }
     // Whether the fleet shown is the hub's last answer rather than its answer now, when it was read, and why.
     bool fleetStale() const { return m_fleetStale; }
     const QString &fleetFetchedAt() const { return m_fleetFetchedAt; }
@@ -145,6 +143,11 @@ class Backend : public QObject {
     void clearReport();
     // Takes the fleet's freshness, machines and accounts from a fleet report.
     void applyFleet(const QJsonObject &meta);
+    // The fleet has no answer to show, not even a last one (the hub refuses, or it is another hub now):
+    // what it said before goes. `listed` are the accounts it still lists.
+    void dropFleet(const QJsonArray &listed);
+    // Whether the fleet is shown, whose projects' budgets aren't this machine's to edit; says so.
+    bool readOnly();
     // A past week, in the shape of the current report: one window (the
     // week's, with no reset to come) and the projects with their usage in it,
     // so the pie and bars draw it unchanged.
@@ -171,7 +174,7 @@ class Backend : public QObject {
     double m_progress = 0;
     QString m_problem;
     QString m_account;
-    int m_selection = 0;  // counts provider switches
+    int m_selection = 0;  // counts switches of provider, scope and account
     int m_requested = 0;  // the switch count the report in flight was asked under
     QStringList m_providers;
     bool m_hubConfigured = false;

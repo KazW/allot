@@ -230,6 +230,8 @@ ApplicationWindow {
     readonly property string reserveState: reserved.some(w => w.reserveState === "reached") ? "reached"
                                            : reserved.some(w => w.reserveState === "near") ? "near" : "ok"
     function budgetText(v) { return v === null || v === undefined ? "–" : win.pct(v, v % 1 ? 1 : 0) }
+    // Another scope has its own projects: the cursor starts over.
+    function showScope(scope) { backend.scope = scope; legendSelected = 0; selected = 0 }
     function flash(text) { toast = text; toastTimer.restart() }
 
     Connections {
@@ -262,7 +264,7 @@ ApplicationWindow {
                onActivated: { win.windowIndex = (win.windowIndex + win.windowKeys.length - 1) % win.windowKeys.length; win.legendSelected = 0 } }
     Shortcut { sequences: ["Right", "L"]; context: Qt.ApplicationShortcut; enabled: !win.overlay && win.view === "donut"
                onActivated: { win.windowIndex = (win.windowIndex + 1) % win.windowKeys.length; win.legendSelected = 0 } }
-    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; enabled: !win.overlay && backend.hubConfigured; onActivated: { backend.toggleScope(); win.legendSelected = 0; win.selected = 0 } }
+    Shortcut { sequence: "F"; context: Qt.ApplicationShortcut; enabled: !win.overlay && backend.hubConfigured; onActivated: win.showScope(backend.scope === "fleet" ? "local" : "fleet") }
     Shortcut { sequence: "["; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.earlierWeek(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "]"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: { backend.laterWeek(); win.legendSelected = 0; win.selected = 0 } }
     Shortcut { sequence: "R"; context: Qt.ApplicationShortcut; enabled: !win.overlay; onActivated: backend.refresh() }
@@ -323,7 +325,7 @@ ApplicationWindow {
                                 font.family: theme.fontFamily
                                 font.pixelSize: 11
                             }
-                            TapHandler { onTapped: backend.scope = parent.modelData.id }
+                            TapHandler { onTapped: win.showScope(parent.modelData.id) }
                         }
                     }
                 }

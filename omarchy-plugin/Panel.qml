@@ -54,7 +54,12 @@ Panel {
   // Every Claude account Omarchy knows, one tab each; the panel opens on
   // the one Omarchy's switcher has active.
   property var accounts: []
-  property string accountId: ""
+  // The account chosen with A or a tab; empty follows the active one.
+  property string chosenAccount: ""
+  readonly property string accountId: Model.accountShown(accounts, chosenAccount)
+  // Counts choices of account: a report asked for before the latest is another account's.
+  property int accountChoice: 0
+  property int statusChoice: 0
   property bool refreshAgain: false
   // With a hub (allot hub status), the panel shows this machine or the fleet; F switches.
   property bool hubConfigured: false
@@ -69,7 +74,7 @@ Panel {
     reports = ({})
     problems = ({})
     accounts = []
-    accountId = ""
+    chosenAccount = ""
     focusSlice = -1
     refresh()
   }
@@ -122,6 +127,18 @@ Panel {
     copy[id] = text
     problems = copy
   }
+  // Whether the report being read is still the one to show.
+  function statusWanted() { return statusFleet === fleet && statusChoice === accountChoice }
+  // No report was read. A fleet without one, not even the hub's last answer, shows none: the hub
+  // refuses, or it is another hub now.
+  function statusFailed(why) {
+    if (fleet && reports[loading]) {
+      const copy = Object.assign({}, reports)
+      delete copy[loading]
+      reports = copy
+    }
+    setProblem(loading, strings.t("missing").arg(why))
+  }
   function refresh() {
     if (statusProc.running || providersProc.running) { refreshAgain = true; return }
     // The providers are asked for each time: one may have been installed since.
@@ -144,8 +161,9 @@ Panel {
     if (queue.length === 0) return
     loading = queue[0]
     queue = queue.slice(1)
-    var account = providers.length > 0 && loading === providers[0].id ? accountId : ""
+    var account = providers.length > 0 && loading === providers[0].id ? chosenAccount : ""
     statusFleet = fleet
+    statusChoice = accountChoice
     statusProc.command = Model.statusCommand(loading, account, fleet)
     statusProc.running = true
   }
@@ -175,7 +193,8 @@ Panel {
   }
   function selectAccount(id) {
     if (id === accountId) return
-    accountId = id
+    chosenAccount = id
+    accountChoice += 1
     focusSlice = -1
     refresh()
   }
@@ -218,8 +237,7 @@ Panel {
     chosen = ""
     windowIndex = 0
     focusSlice = -1
-    var active = accounts.filter(function(a) { return a.active })[0]
-    if (active) accountId = active.id
+    if (chosenAccount !== "") { chosenAccount = ""; accountChoice += 1 }
     refresh()
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
@@ -240,17 +258,17 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (root.statusFleet !== root.fleet) return
+        if (!root.statusWanted()) return
         var raw = String(text || "")
         // A report is a few kilobytes; anything far larger isn't one.
         if (raw.length === 0 || raw.length > 4 * 1024 * 1024) {
-          root.setProblem(root.loading, strings.t("missing").arg("no output"))
+          root.statusFailed("no output")
           return
         }
         try {
           const parsed = JSON.parse(raw)
           if (!root.validReport(parsed)) {
-            root.setProblem(root.loading, strings.t("missing").arg("unexpected output"))
+            root.statusFailed("unexpected output")
             return
           }
           const copy = Object.assign({}, root.reports)
@@ -258,12 +276,12 @@ Panel {
           root.reports = copy
           root.setProblem(root.loading, "")
         } catch (e) {
-          root.setProblem(root.loading, strings.t("missing").arg("unreadable output"))
+          root.statusFailed("unreadable output")
         }
       }
     }
     onExited: function(exitCode) {
-      if (exitCode !== 0 && root.statusFleet === root.fleet) root.setProblem(root.loading, strings.t("missing").arg("exit " + exitCode))
+      if (exitCode !== 0 && root.statusWanted()) root.statusFailed("exit " + exitCode)
       if (root.queue.length > 0) { Qt.callLater(root.nextProvider); return }
       if (root.refreshAgain) { root.refreshAgain = false; Qt.callLater(root.refresh) }
     }
@@ -326,9 +344,12 @@ Panel {
           const list = Array.isArray(parsed.accounts) ? parsed.accounts : []
           root.accounts = list.filter(function(a) { return a && typeof a.id === "string" }).slice(0, 8)
             .map(function(a) { return { id: a.id, label: String(a.label || a.id).slice(0, 40), plan: String(a.plan || "").slice(0, 40), active: a.active === true } })
-          // A switch of scope forgets the account: take the new scope's.
-          const active = root.accounts.filter(function(a) { return a.active })[0]
-          if (root.hubConfigured && root.accountId === "" && active) root.accountId = active.id
+          // A chosen account that is gone (another hub, say) gives way to the active one.
+          if (root.chosenAccount !== "" && root.accountId !== root.chosenAccount) {
+            root.chosenAccount = ""
+            root.accountChoice += 1
+            root.refresh()
+          }
         } catch (e) {}
       }
     }
