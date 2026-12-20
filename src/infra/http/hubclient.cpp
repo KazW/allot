@@ -4,6 +4,7 @@
 #include "infra/plain/hubwire.h"
 #include "qtstd.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -64,6 +65,11 @@ bool forgetHubConnection() {
     return !QFile::exists(path) || QFile::remove(path);
 }
 
+QString hubConnectionId(const HubConnection &connection) {
+    const QByteArray text = (connection.url + '\n' + connection.key).toUtf8();
+    return QString::fromLatin1(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex().first(16));
+}
+
 namespace {
 QNetworkRequest hubRequest(const HubConnection &connection, const QString &pathAndQuery, int timeoutMs) {
     QNetworkRequest request(QUrl(connection.url + pathAndQuery));
@@ -104,6 +110,8 @@ Outcome HttpHubClient::send(const IngestBatch &batch) {
 FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     QNetworkAccessManager network;
     QNetworkReply *reply = network.get(hubRequest(m_connection, pathAndQuery, m_timeoutMs));
+    // The request's own timeout counts only silence: a hub that trickles its answer would never meet it.
+    QTimer::singleShot(m_timeoutMs, reply, &QNetworkReply::abort);
     waitFor(reply);
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QByteArray body = reply->readAll();

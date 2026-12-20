@@ -150,7 +150,8 @@ FleetViewService *Runtime::fleet(QString *problem) {
     if (!connection)
         return nullptr;
     m_fleetSource = std::make_unique<HttpFleetSource>(*connection);
-    m_fleetCache = std::make_unique<FleetCacheFiles>(QDir(Paths::stateDir()).filePath("fleet-cache"));
+    m_fleetCache = std::make_unique<FleetCacheFiles>(QDir(Paths::stateDir()).filePath("fleet-cache"),
+                                                     hubConnectionId(*connection));
     m_fleet = std::make_unique<FleetViewService>(*m_fleetSource, *m_fleetCache, m_clock);
     return m_fleet.get();
 }

@@ -24,6 +24,10 @@ struct HubConnection {
 // Forgets the connection; true when there is none afterwards.
 [[nodiscard]] bool forgetHubConnection();
 
+// Names the connection (its address and key) without giving the key away:
+// what one hub answered is never taken for another's, or for another key's.
+[[nodiscard]] QString hubConnectionId(const HubConnection &connection);
+
 // Sends pushes over HTTP(S), waiting at most `timeoutMs` for each.
 class HttpHubClient : public HubClient {
   public:
@@ -37,7 +41,7 @@ class HttpHubClient : public HubClient {
 };
 
 // Reads the fleet from the hub (GET /v1/pools, /v1/status), waiting at most
-// `timeoutMs` for each answer.
+// `timeoutMs` for each whole answer, however slowly it comes.
 class HttpFleetSource : public FleetSource {
   public:
     explicit HttpFleetSource(HubConnection connection, int timeoutMs = 5000)

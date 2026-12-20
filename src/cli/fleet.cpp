@@ -84,7 +84,7 @@ void printStatus(const QJsonObject &status, bool all) {
     out() << Qt::flush;
 }
 
-// The account named by --account, else this machine's when the fleet has it,
+// The account named by --account, else the one a local status shows when the fleet has it,
 // else the fleet's first; empty, with the reason printed, when there is none.
 QString chooseAccount(Runtime &runtime, FleetViewService &fleet, const QStringList &args, bool json) {
     QString named = option(args, "--account");
@@ -92,8 +92,10 @@ QString chooseAccount(Runtime &runtime, FleetViewService &fleet, const QStringLi
         return named;
     const std::string provider = runtime.info().id;
     const FleetViewService::Accounts accounts = fleet.accounts(provider);
+    const AccountSource &source = runtime.provider().accounts();
+    const std::string pinned = source.commandLineAccount();
     const std::string chosen =
-        FleetViewService::pick(accounts.accounts, runtime.provider().accounts().accounts().active());
+        FleetViewService::pick(accounts.accounts, pinned.empty() ? source.accounts().active() : pinned);
     if (chosen.empty())
         fail(accounts.ok ? QStringLiteral("The hub has no account of %1 yet").arg(toQt(provider))
                          : toQt(accounts.error),

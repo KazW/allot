@@ -8,6 +8,7 @@ source "$(dirname "$0")/lib.bash"
 db="$sandbox/hub.db"
 pid=
 start_hub() {
+  : >"$sandbox/hub.out"  # the last hub's address isn't this one's
   # The binary itself, not the allot function, so $! is the hub and stopping it stops it.
   "$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --db "$db" >"$sandbox/hub.out" 2>"$sandbox/hub.err" &
   pid=$!

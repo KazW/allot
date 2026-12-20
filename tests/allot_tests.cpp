@@ -18,6 +18,8 @@
 #include <QSslKey>
 #include <QSslServer>
 #include <QSslSocket>
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -104,6 +106,7 @@
 #include "headless/config.h"
 #include "headless/text.h"
 #include "infra/curl/hubclient.h"
+#include "infra/http/hubclient.h"
 #include "infra/curl/transfer.h"
 #include "runtime.headless.h"
 #include "runtime.push.h"
@@ -5012,6 +5015,26 @@ class AllotTests : public QObject {
         QVERIFY(!outcome.ok());
         QCOMPARE(outcome.error, std::string("Out of time; the rest goes with the next push"));
         QVERIFY(!server.waitForNewConnection(100));
+    }
+
+    // A hub that keeps trickling its answer is cut off too, so the last one can stand in.
+    void readingTheFleetEndsThoughTheAnswerTrickles() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTimer trickle;
+        connect(&server, &QTcpServer::newConnection, &server, [&server, &trickle] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            socket->write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n");
+            connect(&trickle, &QTimer::timeout, socket, [socket] { socket->write(" "); });
+            trickle.start(std::chrono::milliseconds(50));
+        });
+        HttpFleetSource source({QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()), "alk_x", {}}, 400);
+        QElapsedTimer waited;
+        waited.start();
+        const FleetFetch fetched = source.pools();
+        QVERIFY(fetched.kind == FleetFetch::Kind::Unreachable);
+        QVERIFY(!fetched.error.empty());
+        QVERIFY(waited.elapsed() < 5000);
     }
 
     // With a certificate the machine may be left out: the hub names it.
