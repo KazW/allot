@@ -76,6 +76,37 @@ CI runs `lint:standards` and `lint:surfaces` over a pull request's commits
 (`--range BASE..HEAD`). `mise run test-hooks` proves each hook refuses what it
 should in a throwaway repository.
 
+## Finding your way around
+
+The C++17 core uses ports and adapters. Dependencies point inward: adapters
+call services in `src/app/`, services use the rules and interfaces in
+`src/domain/`, and neither layer depends on Qt. Includes are relative to
+`src/`, for example `#include "domain/usage.h"`.
+
+- Start at `src/main.cpp` for the desktop binary. `src/cli/` handles commands
+  and the daemon, `src/mcp/` serves MCP requests, and `src/ui/` contains the
+  Qt Quick window and its `Backend`. These adapters parse input and present
+  results. Put decisions shared across them in a service.
+- `src/runtime.cpp` wires services to concrete adapters in `src/infra/`,
+  including SQLite storage, budget files, notifications and provider
+  integrations. `edges.pri` lists sources shared by the app and Qt tests.
+- For a new metered provider, implement [Provider](src/domain/provider.h)
+  under `src/infra/`, register it in `Runtime` and add its sources to
+  `edges.pri`. `MeteredPlan` exposes the declaration, accounts and readings
+  needed for reports on a [hub](docs/hub.md). A local `Provider` also
+  supplies usage, integration and project resolution. The ChatGPT scanner
+  records tokens only, not a metered plan.
+- Services work with the windows declared by `ProviderInfo`. Window IDs key
+  budgets, readings and JSON reports. Prefix new IDs with the provider ID
+  (like `agy.gemini.weekly`); Claude's original IDs stay unprefixed for
+  compatibility. See [Antigravity](docs/antigravity.md) for a second plan.
+- The [bar widget](omarchy-plugin/) runs in Omarchy's shell. Its `Model.js`
+  shares segment geometry and hit testing with `src/ui/DonutChart.qml`.
+- The two Qt-free programs have separate entry points in `src/push/` and
+  `src/headless/`. [allot-push](docs/allot-push.md) relays scanned usage to
+  a hub; [headless allot](docs/headless.md) reads fleet reports from it.
+  They use `src/infra/curl/` for HTTP.
+
 ## Building and testing
 
 Tools are pinned with [mise](https://mise.jdx.dev/) (`mise.toml`); Qt 6 and a
@@ -95,14 +126,17 @@ pip install -r tests/cli/requirements.txt
 Tasks are scripts in `.mise/tasks/`:
 
 ```bash
-mise run build     # build/app/allot (and the allot-core library it links)
+mise run build     # build/app/allot, build/push/allot-push and build/headless/allot
 mise run test      # Qt unit tests, the CLI tests, and the rest of the suites (including the hooks)
 mise run test:sanitize   # tests + daemon soak under ASan/UBSan (part of ci)
 mise run lint      # every linter below; fix with clang-format -i
 mise run ci        # what the ci check runs
-mise run sandbox -- status   # run build/app/allot on throwaway data (see AGENTS.md)
 mise run install   # build the Arch package and install it with pacman
 ```
+
+The build uses qmake6 and make. `mise run build-portable` builds the two
+Qt-free programs for static distribution. The desktop package recipes are
+in `pkgbuild/` (local install) and `aur/` (release).
 
 `mise run lint` is strict, and CI runs it:
 
@@ -133,6 +167,32 @@ logic, shell tests in `tests/cli/` for the commands, and
 `tests/bar/ModelTest.qml` for the bar widget's slice and donut logic. Tests run offscreen
 and never touch your real `~/.claude` or allot data.
 
+For a new port, add a fake in `tests/fakes.h` and test the service against
+it. `FakeProvider` declares `fake.week` and `fake.day` so tests catch
+assumptions about any particular plan's windows.
+
+## Trying changes without real data
+
+`mise run run` opens your real data. For manual checks, use the sandbox
+instead. The CLI tests and sandbox tasks share `tests/sandbox.bash`, which
+isolates `HOME`, XDG directories and data paths and stubs desktop commands.
+
+```sh
+mise run sandbox -- status                       # fresh temporary directory
+mise run sandbox -- --name trial --seed DIR status  # copy synthetic fixtures
+mise run sandbox -- --name trial status          # reuse build/sandbox/trial
+mise run sandbox:window -- --shot window.png     # offscreen; Qt warnings fail
+mise run sandbox:demo -- --shot demo.png         # calibrated, connected sample
+mise run sandbox:bar -- --shot bar.png --focus 1 --used 65
+```
+
+To compare revisions, `mise run build-ref -- REF` prints the path to a
+baseline binary. Pass `--bin PATH` before the command in `sandbox` or before
+`--shot` in `sandbox:window` to try that build with the same fixtures.
+Set `ALLOT_SCREENSHOT_WEEK=N` to step back N weeks before a window capture.
+The bar preview paints the donut on synthetic data; `Panel.qml` itself
+requires the Omarchy shell.
+
 ## Conventions
 
 - The window follows the Omarchy theme and language live, like Omarchy's own
@@ -143,5 +203,5 @@ and never touch your real `~/.claude` or allot data.
   `Text` with data in it uses `textFormat: Text.PlainText`, and its strings
   live in `omarchy-plugin/i18n/`.
 - Screenshots in issues, pull requests, or the README use made-up data:
-  `mise run sandbox:demo -- --shot FILE` builds it and takes the shot.
+  use the [demo sandbox](#trying-changes-without-real-data).
 - Comments explain why, in full sentences.
