@@ -2,7 +2,7 @@
 
 The headless `allot` is the desktop allot's fleet commands for a machine
 without a desktop, such as a cluster VM or a container: what an
-[allot hub](../README.md#a-fleet-hub) says of each account's plan, and of the
+[allot hub](hub.md) says of each account's plan, and of the
 pools work can be routed to. It reads the hub and nothing else. It needs no Qt
 and no database, keeps nothing, and is set up through its environment, like
 [`allot-push`](allot-push.md), which sends the agent's usage to the same hub.
@@ -33,8 +33,7 @@ names others.
 | `ALLOT_PROVIDER` | The provider to show without `--provider`. Default: Claude Code's, or the first the hub has when it has none of that |
 | `ALLOT_ACCOUNT` | The account to show without `--account`. Default: the hub's first of the provider |
 
-Over a client certificate, the hub's policy needs to give the machine
-`usage:read`.
+For the `usage:read` certificate grant, see [hub policy](hub.md#client-certificates).
 
 ## Commands
 
