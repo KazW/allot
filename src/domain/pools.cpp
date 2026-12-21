@@ -78,6 +78,21 @@ void pace(PoolWindow &w, const WindowSpec *spec, std::int64_t now) {
     return w;
 }
 
+// Whether a pool's windows have all reset since its newest reading: the
+// primary one has, and each other has too or was not running. Such a pool is
+// known to be unused, though nothing has read it since.
+[[nodiscard]] bool resetSince(const Pool &pool, std::int64_t now) {
+    bool primary = false;
+    for (const PoolWindow &w : pool.windows) {
+        const bool reset = w.resetsAt > 0 && w.resetsAt <= now;
+        const bool idle = w.resetsAt == 0 && w.percent == 0.0;
+        if (!reset && !idle)
+            return false;
+        primary = primary || (w.primary && reset);
+    }
+    return primary;
+}
+
 // Fills in the tightest window, the headroom and freshness of a pool.
 void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
     const auto tightest =
@@ -86,7 +101,7 @@ void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
     ALLOT_EXPECT(tightest != pool.windows.end());
     pool.tightest = tightest->window;
     pool.headroom = std::clamp(100.0 - tightest->percent, 0.0, 100.0);
-    pool.fresh = now - pool.updatedAt <= freshFor;
+    pool.fresh = now - pool.updatedAt <= freshFor || resetSince(pool, now);
     // No window has less left than the tightest.
     ALLOT_EXPECT(std::all_of(pool.windows.begin(), pool.windows.end(),
                              [&pool](const PoolWindow &w) { return 100.0 - w.percent >= pool.headroom; }));

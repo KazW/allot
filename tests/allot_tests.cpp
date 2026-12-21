@@ -3058,6 +3058,35 @@ class AllotTests : public QObject {
         return r;
     }
 
+    // A pool nobody has read since its windows reset is known to be unused:
+    // fresh, with all its room. One still running in the stale reading isn't.
+    void aPoolIsFreshOnceItsWindowsHaveReset() {
+        const std::int64_t now = 1'800'000'000'000;
+        const FakeProvider fake;
+        const auto old = [](const std::string &account, const std::string &window, double percent,
+                            std::int64_t resetsAt) {
+            Reading r = fakeReading(account, window, percent, resetsAt);
+            r.ts = now - (8 * Hour);
+            return r;
+        };
+        const std::vector<Reading> readings{
+            old("a", "fake.week", 100, now - Hour), old("a", "fake.day", 100, now - Hour),
+            old("b", "fake.week", 100, now - Hour), old("b", "fake.day", 20, now + Hour),
+            old("c", "fake.week", 100, now - Hour), old("c", "fake.day", 0, 0),
+            old("d", "fake.week", 100, now + Hour), old("d", "fake.day", 100, now - Hour),
+            old("e", "fake.day", 100, now - Hour),
+        };
+        const std::vector<Pool> pools = poolsOf(readings, {}, now, 6 * Hour, {fake.info()});
+        QCOMPARE(pools.size(), std::size_t{5});
+        QVERIFY(pools[0].fresh);
+        QCOMPARE(pools[0].headroom, 100.0);
+        QCOMPARE(pools[0].updatedAt, now - (8 * Hour));
+        QVERIFY(!pools[1].fresh);
+        QVERIFY(pools[2].fresh);
+        QVERIFY(!pools[3].fresh);
+        QVERIFY(!pools[4].fresh);  // no primary window reset
+    }
+
     // A window's pace is how far its use is ahead of the time gone in it:
     // within 5 points is on pace, more than 15 ahead (or used up) critical.
     void aPaceIsHowFarUseIsAheadOfTime() {
@@ -4673,6 +4702,66 @@ class AllotTests : public QObject {
         answer = f.fleet.select(question);
         QVERIFY(answer.problem == FleetReports::Problem::NoBudgets);
         QVERIFY(answer.ranked.empty());
+    }
+
+    // A pool whose windows have reset since its stale reading counts as fresh
+    // at 0%: it is allowed, and sequential picks it before a fresh pool.
+    void theFleetCountsAResetPoolAsFresh() {
+        DispatchFleet f;
+        for (const char *window : {"fake.week", "fake.day"}) {
+            Reading r = f.level;
+            r.account = "work";
+            r.window = window;
+            r.percent = 100;
+            r.ts = DispatchFleet::Now - (8 * Hour);
+            r.resetsAt = DispatchFleet::Now - Hour;
+            f.hub.latest.push_back(r);
+        }
+        const FleetReports::BudgetAnswer answer = f.ask("shop", Priority::Normal, "work");
+        QVERIFY(answer.problem == FleetReports::Problem::None);
+        QVERIFY(answer.decision.allow && answer.decision.fresh);
+        QVERIFY(answer.decision.verdict == BudgetVerdict::Ok);
+
+        FleetReports::SelectQuestion question;
+        question.project = "shop";
+        question.options.strategy = SelectStrategy::Sequential;
+        question.candidates = {{"work", "fake", "work", "", CandidateTier::Subscription},
+                               {"personal", "fake", "personal", "", CandidateTier::Subscription}};
+        const FleetReports::SelectAnswer chosen = f.fleet.select(question);
+        QCOMPARE(chosen.ranked.front().candidate.id, std::string("work"));
+        QVERIFY(chosen.selection.allow && chosen.selection.fresh);
+    }
+
+    // Over HTTP, a pool that reset since its stale reading is fresh at 0%.
+    void theHubAnswersForAPoolThatHasReset() {
+        DispatchFleet f;
+        for (const char *window : {"fake.week", "fake.day"}) {
+            Reading r = f.level;
+            r.account = "work";
+            r.window = window;
+            r.percent = 100;
+            r.ts = DispatchFleet::Now - (8 * Hour);
+            r.resetsAt = DispatchFleet::Now - Hour;
+            f.hub.latest.push_back(r);
+        }
+        HubService service(f.hub, f.clock);
+        const Anyone anyone;
+        HubServer server(service, f.fleet, anyone, nullptr);
+        HubListen where;
+        where.port = 0;
+        QString error;
+        QVERIFY2(server.listen(where, &error), qPrintable(error));
+        auto [status, body] = hubGet(server.port(), "/v1/budget?provider=fake&account=work&project=shop");
+        QCOMPARE(status, QByteArray("HTTP/1.1 200 OK"));
+        QCOMPARE(body.value("allow").toBool(), true);
+        QCOMPARE(body.value("fresh").toBool(), true);
+        QCOMPARE(body.value("verdict").toString(), QString("ok"));
+        std::tie(status, body) = hubPost(server.port(), "/v1/select", R"({"project": "shop", "strategy": "sequential",
+            "candidates": [{"id": "work", "provider": "fake", "account": "work"},
+                           {"id": "personal", "provider": "fake", "account": "personal"}]})");
+        QCOMPARE(body.value("allow").toBool(), true);
+        QCOMPARE(body.value("selected").toObject().value("id").toString(), QString("work"));
+        QCOMPARE(body.value("fresh").toBool(), true);
     }
 
     // POST /v1/select takes Hive's candidates (under "allot", other fields
