@@ -1,6 +1,8 @@
 #include "runtime.push.h"
 
 #include "infra/agy/scanner.h"
+#include "infra/chatgpt/scanner.h"
+#include "infra/plain/files.h"
 #include "infra/claude/scanner.h"
 
 #include <memory>
@@ -13,5 +15,10 @@ std::vector<PushSource> pushSources(const Environment &env) {
         sources.push_back({"claude", claude, std::make_unique<Scanner>(claude + "/projects")});
     if (const std::string gemini = env("ADJUTANT_GEMINI_DIR"); !gemini.empty())
         sources.push_back({"agy", gemini, std::make_unique<AgyScanner>(gemini + "/antigravity-cli/brain")});
+    if (const auto state = env("ADJUTANT_STATE_DIR");
+        !state.empty() && (sources.empty() || Plain::isDirectory(state + "/usage")))
+        sources.push_back({ChatGPTScanner::ProviderId, state,
+                           std::make_unique<ChatGPTScanner>(state, env("ALLOT_PROJECT"), env("ADJUTANT_WORKSPACE"),
+                                                            env("ALLOT_ACCOUNT"))});
     return sources;
 }

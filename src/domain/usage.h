@@ -33,4 +33,6 @@ struct Message {
     std::optional<std::string> model;
     std::optional<std::string> family;
     Tokens tokens;
+    // A ledger records the account for each response, even across switches.
+    std::optional<std::string> recordedAccount = std::nullopt;
 };
