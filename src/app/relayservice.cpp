@@ -91,8 +91,12 @@ RelayService::Report RelayService::relay() {
             return -1;
         // Kept batch by batch: the program may be stopped before the scan ends.
         sent.positions.insert_or_assign(found.path, found.offset);
-        for (const ProjectLink &link : found.projects)
-            sent.projects.insert_or_assign(link.folder, link.path);
+        for (const ProjectLink &link : found.projects) {
+            if (link.path.empty())
+                sent.projects.erase(link.folder);
+            else
+                sent.projects.insert_or_assign(link.folder, link.path);
+        }
         return keep(sent, report) ? report.messages - before : -1;
     });
     report.unread = result.unread;

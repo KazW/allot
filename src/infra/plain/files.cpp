@@ -1,5 +1,6 @@
 #include "infra/plain/files.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -56,6 +57,31 @@ std::string firstFolder(const std::string &root, const std::string &path) {
     if (path.compare(0, prefix.size(), prefix) != 0)
         return {};
     return path.substr(prefix.size(), path.find('/', prefix.size()) - prefix.size());
+}
+
+std::string decodeDashedPath(const std::string &folder) {
+    std::string path = folder;
+    if (path.empty() || path.front() != '-')
+        path.insert(0, 1, '-');
+    path.front() = '/';
+    // Each match consumes a directory. Try the remaining suffix first,
+    // then shorten it one dash at a time before committing a separator.
+    std::size_t start = 1;
+    // loop bound: each match advances start past at least one dash.
+    while (start < path.size()) {
+        std::size_t end = path.size();
+        // loop bound: each failed lookup moves end to an earlier dash or npos.
+        while (end != std::string::npos && end > start && !isDirectory(path.substr(0, end)))
+            end = path.rfind('-', end - 1);
+        if (end == std::string::npos || end <= start)
+            break;
+        if (end == path.size())
+            return path;
+        path[end] = '/';
+        start = end + 1;
+    }
+    std::replace(path.begin() + static_cast<std::ptrdiff_t>(start), path.end(), '-', '/');
+    return path;
 }
 
 bool isFile(const std::string &path) {
