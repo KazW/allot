@@ -32,11 +32,16 @@ jobs:
       ALLOT_WERROR: 1
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel clang clazy git qt6-base qt6-declarative qt6-wayland qt6-httpserver libnotify
+        run: pacman -Syu --noconfirm --needed base-devel clang clazy git qt6-base qt6-declarative qt6-wayland qt6-httpserver libnotify python python-pip
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
       - uses: jdx/mise-action@v3
+      - name: Install hub contract test dependencies
+        run: |
+          python -m venv /tmp/hub-contract
+          /tmp/hub-contract/bin/pip install -r tests/cli/requirements.txt
+          echo /tmp/hub-contract/bin >> "$GITHUB_PATH"
       - run: mise run ci
 
   # Works out the version this push would be released as, without tagging, so

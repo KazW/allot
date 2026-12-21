@@ -1,0 +1,600 @@
+openapi: 3.1.0
+info:
+  title: allot fleet hub
+  version: '1.0'
+  description: |
+    Numeric timestamps are Unix milliseconds. Report timestamps are UTC strings.
+    Only ingest and health successes have an ok field. Unknown paths and wrong
+    methods return 404 (MissingRoute), not 405. POST parses JSON regardless of
+    Content-Type and ignores extra fields. The key and mTLS listeners are separate;
+    even public operations on the latter require a successful TLS handshake.
+security:
+  - hubKey: []
+  - clientCertificate: ['usage:read']
+paths:
+  /v1/health:
+    get:
+      summary: Check database availability without application authentication
+      security: []
+      responses:
+        '200':
+          description: Database responds
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok: {type: boolean, const: true}
+        '503':
+          description: Database does not respond
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /v1/ingest:
+    post:
+      summary: Push up to 16777216 bytes of usage and plan readings
+      description: |
+        Certificates require usage:push, plus readings:push for any nonempty
+        readings array (even malformed items); denial rejects the entire push.
+        Machine is mandatory with a key, inferred from the certificate otherwise.
+      security:
+        - hubKey: []
+        - clientCertificate: ['usage:push']
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Batch'}
+      responses:
+        '200':
+          description: Stored. Each item counts once as new, duplicate or refused.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Counts'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '503':
+          description: Storage failed; retry the batch
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /v1/pools:
+    get:
+      summary: List account pools and recommend a fresh one
+      security:
+        - hubKey: []
+        - clientCertificate: ['usage:read']
+        - oidcBearer: []
+      responses:
+        '200':
+          description: Snapshot across machines
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Pools'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503':
+          description: Temporary OIDC verification failure
+          headers:
+            Retry-After:
+              required: true
+              schema: {type: integer, const: 1}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /v1/status:
+    get:
+      summary: Report one account across machines
+      parameters:
+        - {$ref: '#/components/parameters/Provider'}
+        - {$ref: '#/components/parameters/Account'}
+      responses:
+        '200':
+          description: Account report with contributing machines
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/UnknownPlan'}
+        '503': {$ref: '#/components/responses/NoBudgets'}
+  /v1/budget:
+    get:
+      summary: Decide whether work may start on one account
+      parameters:
+        - {$ref: '#/components/parameters/Provider'}
+        - {$ref: '#/components/parameters/Account'}
+        - name: project
+          in: query
+          description: Empty or absent asks about the plan reserve only
+          schema: {type: string, default: ''}
+        - name: group
+          in: query
+          description: Model family for window filtering; not echoed
+          schema: {type: string, default: ''}
+        - name: priority
+          in: query
+          schema: {$ref: '#/components/schemas/Priority'}
+      responses:
+        '200':
+          description: Decision, including holds and stale fail-open answers
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Budget'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/UnknownPlan'}
+        '503': {$ref: '#/components/responses/NoBudgets'}
+  /v1/select:
+    post:
+      summary: Rank candidates and select one if allowed (1048576 bytes maximum)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Question'}
+      responses:
+        '200':
+          description: Unknown accounts fail open rather than returning 404
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Selection'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '503': {$ref: '#/components/responses/NoBudgets'}
+  /metrics:
+    get:
+      summary: Scrape Prometheus metrics on the key listener only
+      description: |
+        No key or an invalid key still returns aggregates. Only a valid hub key
+        adds per-pool metrics. OIDC does not grant this access.
+      security:
+        - {}
+        - hubKey: []
+      responses:
+        '200':
+          description: |
+            Prometheus 0.0.4 UTF-8 text. With prefix allot_hub_, counters are
+            requests_total{route,status}, ingested_messages_total, ingested_readings_total,
+            duplicate_items_total and refused_items_total. Gauges are database_up and
+            pools; authenticated scrapes add pool_headroom_percent{pool,provider,account},
+            pool_age_seconds{pool} and pool_fresh{pool}.
+          content:
+            text/plain:
+              schema: {type: string, pattern: '^# HELP allot_hub_requests_total '}
+        '404': {$ref: '#/components/responses/MissingRoute'}
+components:
+  securitySchemes:
+    hubKey:
+      type: http
+      scheme: bearer
+      bearerFormat: alk_
+      description: A non-revoked alk_ key grants all actions. Keys have no individual scopes.
+    clientCertificate:
+      type: mutualTLS
+      description: |
+        Separate TLS 1.3+ listener with a trusted client certificate. One non-wildcard
+        DNS SAN label below the configured suffix names the lowercase principal and
+        machine. Policy grants usage:read, usage:push, readings:push or *; absent or
+        unreadable policy denies all actions. Bad trust fails before HTTP.
+    oidcBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Optional on the key listener for GET /v1/pools only. RS256 or ES256 JWT
+        with configured issuer, matching audience and expiry. Expiration and
+        optional not-before checks allow 60 seconds of clock skew.
+  parameters:
+    Provider:
+      name: provider
+      in: query
+      required: true
+      schema: {$ref: '#/components/schemas/Name'}
+    Account:
+      name: account
+      in: query
+      required: true
+      schema: {$ref: '#/components/schemas/Name'}
+  responses:
+    BadRequest:
+      description: Invalid JSON object, invalid fields or missing required parameters
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unauthorized:
+      description: Missing or invalid credentials, including a certificate without a matching SAN
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Forbidden:
+      description: Policy denied a capability or machine differs from the certificate
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    UnknownPlan:
+      description: Unknown provider or account; error lists known names
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TooLarge:
+      description: Body exceeds the operation byte limit
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NoBudgets:
+      description: Cannot read budgets
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    MissingRoute:
+      description: No such route, including disabled metrics or metrics on the certificate listener
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [ok, error]
+      properties:
+        ok: {type: boolean, const: false}
+        error: {type: string, minLength: 1}
+    Name: {type: string, minLength: 1}
+    Timestamp: {type: integer, minimum: 0, maximum: 253402300799999}
+    Reset: {type: [integer, 'null'], minimum: 1, description: Unix ms or null if unavailable}
+    NumberOrNull: {type: [number, 'null']}
+    TextOrNull: {type: [string, 'null']}
+    Batch:
+      type: object
+      description: |
+        Item schemas describe storable data. Invalid items (even nonobjects) count
+        as refused under HTTP 200. Non-array lists cause 400. Non-string optional
+        text is treated as absent. A missing or non-string machine is empty.
+      properties:
+        machine: {type: [string, 'null'], description: Nonempty for keys; absent or empty uses certificate name}
+        messages:
+          type: array
+          items: {$ref: '#/components/schemas/Message'}
+        readings:
+          type: array
+          items: {$ref: '#/components/schemas/Reading'}
+    Message:
+      type: object
+      description: Token counts default to zero, including negatives and non-integers
+      required: [provider, id, ts, project]
+      properties:
+        provider: {$ref: '#/components/schemas/Name'}
+        account: {$ref: '#/components/schemas/TextOrNull'}
+        id: {$ref: '#/components/schemas/Name'}
+        ts: {$ref: '#/components/schemas/Timestamp'}
+        project: {$ref: '#/components/schemas/Name'}
+        session: {$ref: '#/components/schemas/TextOrNull'}
+        model: {$ref: '#/components/schemas/TextOrNull'}
+        family: {$ref: '#/components/schemas/TextOrNull'}
+        input: {type: [integer, 'null']}
+        output: {type: [integer, 'null']}
+        cw5m: {type: [integer, 'null'], description: Five-minute cache writes}
+        cw1h: {type: [integer, 'null'], description: One-hour cache writes}
+        cr: {type: [integer, 'null'], description: Cache reads}
+    Reading:
+      type: object
+      required: [provider, ts, source, window, percent]
+      properties:
+        provider: {$ref: '#/components/schemas/Name'}
+        account: {$ref: '#/components/schemas/TextOrNull'}
+        ts: {$ref: '#/components/schemas/Timestamp'}
+        source: {$ref: '#/components/schemas/Name'}
+        window: {$ref: '#/components/schemas/Name'}
+        percent: {type: number, minimum: 0, description: Pools clamp values above 100}
+        resetsAt: {type: [integer, 'null'], maximum: 253402300799999, description: Missing or negative becomes zero (unknown)}
+        session: {$ref: '#/components/schemas/TextOrNull'}
+    Counts:
+      type: object
+      additionalProperties: false
+      required: [ok, messages, readings, duplicates, refused]
+      properties:
+        ok: {type: boolean, const: true}
+        messages: {type: integer, minimum: 0}
+        readings: {type: integer, minimum: 0}
+        duplicates: {type: integer, minimum: 0}
+        refused: {type: integer, minimum: 0}
+    Fresh:
+      type: boolean
+      description: |
+        Newest pool reading no older than freshForSeconds, OR at least one primary
+        window has reset and every window has reset or is idle (no reset time and
+        zero used). Stale is always the inverse. Stale decisions fail open;
+        unknown candidates are stale and overflow is treated as fresh.
+    Pools:
+      type: object
+      additionalProperties: false
+      required: [at, freshForSeconds, recommended, pools]
+      properties:
+        at: {$ref: '#/components/schemas/Timestamp'}
+        freshForSeconds: {type: integer, description: Age threshold; default six hours}
+        recommended: {type: [string, 'null'], description: Fresh pool id with most headroom or null if none fresh}
+        pools:
+          type: array
+          items: {$ref: '#/components/schemas/Pool'}
+    Pool:
+      type: object
+      additionalProperties: false
+      required: [id, provider, account, headroom, tightest, updatedAt, fresh, stale, ageSeconds, windows]
+      properties:
+        id: {type: string, description: provider-account after aliasing}
+        provider: {type: string}
+        account: {type: string}
+        headroom: {type: number, minimum: 0, maximum: 100}
+        tightest: {type: string, description: Window id with least remaining}
+        updatedAt: {$ref: '#/components/schemas/Timestamp'}
+        fresh: {$ref: '#/components/schemas/Fresh'}
+        stale: {type: boolean}
+        ageSeconds: {type: integer}
+        windows:
+          type: array
+          items: {$ref: '#/components/schemas/PoolWindow'}
+    PoolWindow:
+      type: object
+      additionalProperties: false
+      required: [window, percent, resetsAt, at, label, shortLabel, primary, remaining,
+                 lengthSeconds, active, startedAt, pacePercent, paceDelta, paceStatus]
+      properties:
+        window: {type: string}
+        percent: {type: number, minimum: 0, maximum: 100, description: Used; zero once reset}
+        resetsAt: {$ref: '#/components/schemas/Reset', description: Positive reset time retained even after reset}
+        at: {$ref: '#/components/schemas/Timestamp'}
+        label: {type: string}
+        shortLabel: {type: string}
+        primary: {type: boolean}
+        remaining: {type: number, minimum: 0, maximum: 100}
+        lengthSeconds: {type: [integer, 'null']}
+        active: {type: boolean, description: Reset time is in the future}
+        startedAt: {type: [integer, 'null']}
+        pacePercent: {$ref: '#/components/schemas/NumberOrNull', description: Percent of duration elapsed}
+        paceDelta: {$ref: '#/components/schemas/NumberOrNull', description: Usage minus elapsed percentage}
+        paceStatus: {type: string, enum: [idle, under, 'on', over, critical]}
+    ReportTime:
+      description: UTC ISO timestamp or empty string when unknown
+      type: string
+      anyOf:
+        - {format: date-time}
+        - {const: ''}
+    Report:
+      type: object
+      description: Each windows[].id is also a top-level key holding its WindowState
+      required: [provider, windows, generatedAt, account, projects, machines]
+      properties:
+        provider: {type: string}
+        windows:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label, shortLabel, budgetName, primary, listed]
+            properties:
+              id: {type: string}
+              label: {type: string}
+              shortLabel: {type: string}
+              budgetName: {type: string}
+              primary: {type: boolean}
+              listed: {type: boolean}
+        generatedAt: {type: string, format: date-time}
+        account:
+          type: object
+          additionalProperties: false
+          required: [id, label, plan, primary]
+          properties:
+            id: {type: string}
+            label: {type: string}
+            plan: {type: string}
+            primary: {type: boolean}
+        projects:
+          type: array
+          items: {$ref: '#/components/schemas/Project'}
+        machines:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, lastPush]
+            properties:
+              name: {type: string}
+              lastPush: {type: string, format: date-time}
+      additionalProperties: {$ref: '#/components/schemas/WindowState'}
+    WindowState:
+      type: object
+      additionalProperties: false
+      required: [known, shown, percent, lastReading, lastReadingAt, start, resetsAt,
+                 local, elsewhere, reserve, reserveFollows, reserveState, calibration]
+      properties:
+        known: {type: boolean}
+        shown: {type: boolean}
+        percent: {$ref: '#/components/schemas/NumberOrNull'}
+        lastReading: {$ref: '#/components/schemas/NumberOrNull'}
+        lastReadingAt: {$ref: '#/components/schemas/ReportTime'}
+        start: {$ref: '#/components/schemas/ReportTime'}
+        resetsAt: {$ref: '#/components/schemas/ReportTime'}
+        local: {$ref: '#/components/schemas/NumberOrNull'}
+        elsewhere: {$ref: '#/components/schemas/NumberOrNull'}
+        reserve: {$ref: '#/components/schemas/NumberOrNull'}
+        reserveFollows: {$ref: '#/components/schemas/TextOrNull'}
+        reserveState: {type: string, enum: [none, ok, near, reached]}
+        calibration:
+          type: object
+          additionalProperties: false
+          required: [calibrated, steps, stepsFromElsewhere, error]
+          properties:
+            calibrated: {type: boolean}
+            steps: {type: integer}
+            stepsFromElsewhere: {type: integer}
+            error: {type: number}
+    Tokens:
+      type: object
+      additionalProperties: false
+      required: [input, output, cacheWrite5m, cacheWrite1h, cacheRead, total]
+      properties:
+        input: {type: integer}
+        output: {type: integer}
+        cacheWrite5m: {type: integer}
+        cacheWrite1h: {type: integer}
+        cacheRead: {type: integer}
+        total: {type: integer}
+    Models:
+      type: object
+      additionalProperties: {$ref: '#/components/schemas/Tokens'}
+    Project:
+      type: object
+      description: Each window id maps to usage; primary id plus ByModel aliases byModel
+      required: [path, name, renamed, reserveUser, merged, state, lastActive, byModel, allTime]
+      properties:
+        path: {type: string}
+        name: {type: string}
+        renamed: {type: boolean}
+        reserveUser: {type: boolean}
+        merged: {type: array, items: {type: string}}
+        state: {type: string, enum: [none, ok, near, over]}
+        lastActive: {$ref: '#/components/schemas/ReportTime'}
+        byModel: {$ref: '#/components/schemas/Models'}
+        allTime: {$ref: '#/components/schemas/Tokens'}
+      patternProperties:
+        '^.+ByModel$': {$ref: '#/components/schemas/Models'}
+      additionalProperties: {$ref: '#/components/schemas/Usage'}
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [percent, budget, budgetSource, budgetFollows, budgetKind, reserve, reserveRoom, state, tokens]
+      properties:
+        percent: {$ref: '#/components/schemas/NumberOrNull'}
+        budget: {$ref: '#/components/schemas/NumberOrNull'}
+        budgetSource: {type: [string, 'null'], enum: [explicit, follows, null]}
+        budgetFollows: {$ref: '#/components/schemas/TextOrNull'}
+        budgetKind: {type: [string, 'null'], enum: [default, own, null]}
+        reserve: {type: [string, 'null'], enum: [none, ok, near, reached, null]}
+        reserveRoom: {$ref: '#/components/schemas/NumberOrNull'}
+        state: {type: string, enum: [none, ok, near, over]}
+        tokens: {$ref: '#/components/schemas/Tokens'}
+    Priority: {type: string, enum: [low, normal, high, critical], default: normal}
+    Decision:
+      type: object
+      required: [verdict, allow, fresh, stale, resetsAt, reason]
+      properties:
+        verdict: {type: string, enum: [ok, near, over, reserve]}
+        allow: {type: boolean}
+        fresh: {$ref: '#/components/schemas/Fresh'}
+        stale: {type: boolean}
+        resetsAt: {$ref: '#/components/schemas/Reset'}
+        reason: {type: string}
+    Budget:
+      type: object
+      description: resetsAt is null for ok or unknown reset. Stale always allows work.
+      allOf:
+        - {$ref: '#/components/schemas/Decision'}
+      unevaluatedProperties: false
+      required: [provider, account, project, priority]
+      properties:
+        provider: {type: string}
+        account: {type: string}
+        project: {type: string}
+        priority: {$ref: '#/components/schemas/Priority'}
+    Question:
+      type: object
+      description: Null options are treated like omitted ones
+      required: [candidates]
+      properties:
+        project: {$ref: '#/components/schemas/TextOrNull'}
+        priority:
+          anyOf:
+            - {$ref: '#/components/schemas/Priority'}
+            - {type: 'null'}
+        strategy:
+          type: [string, 'null']
+          enum: [drain_soonest_reset, sequential, balance, null]
+          default: drain_soonest_reset
+        avoid_cold_start:
+          type: [boolean, 'null']
+          description: Defaults to true only for drain_soonest_reset
+        candidates:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/Candidate'}
+    Location:
+      type: object
+      required: [provider, account]
+      properties:
+        provider: {$ref: '#/components/schemas/Name'}
+        account: {$ref: '#/components/schemas/Name'}
+        group: {$ref: '#/components/schemas/TextOrNull'}
+    Candidate:
+      type: object
+      description: An object under allot takes precedence over inline location fields
+      required: [id]
+      properties:
+        id: {$ref: '#/components/schemas/Name'}
+        tier: {type: [string, 'null'], enum: [subscription, overflow, api, null], default: subscription}
+      if:
+        required: [allot]
+        properties:
+          allot: {type: object}
+      then:
+        properties:
+          allot: {$ref: '#/components/schemas/Location'}
+      else: {$ref: '#/components/schemas/Location'}
+    Identity:
+      type: object
+      description: Flat even for nested requests. api normalizes to overflow.
+      required: [id, provider, account, group, tier]
+      properties:
+        id: {$ref: '#/components/schemas/Name'}
+        provider: {$ref: '#/components/schemas/Name'}
+        account: {$ref: '#/components/schemas/Name'}
+        group: {type: string}
+        tier: {type: string, enum: [subscription, overflow]}
+    Selection:
+      type: object
+      description: First allowed candidate or null; resetsAt is the earliest known release only if all held
+      allOf:
+        - {$ref: '#/components/schemas/Decision'}
+      unevaluatedProperties: false
+      required: [selected, ranked]
+      properties:
+        selected:
+          anyOf:
+            - type: object
+              allOf:
+                - {$ref: '#/components/schemas/Identity'}
+              unevaluatedProperties: false
+            - {type: 'null'}
+        ranked:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/Rank'}
+    Rank:
+      type: object
+      description: Reset of longest window or, when held, the decision reset
+      allOf:
+        - {$ref: '#/components/schemas/Identity'}
+        - {$ref: '#/components/schemas/Decision'}
+      unevaluatedProperties: false
+      required: [headroom, windows]
+      properties:
+        headroom: {$ref: '#/components/schemas/NumberOrNull'}
+        windows:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [window, percent, resetsAt, active]
+            properties:
+              window: {type: string}
+              percent: {type: number}
+              resetsAt: {$ref: '#/components/schemas/Reset', description: Past resets become null}
+              active: {type: boolean}

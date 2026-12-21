@@ -294,6 +294,8 @@ it off.
 
 ## A fleet hub
 
+See the [OpenAPI 3.1 contract](docs/hub-api.yaml) for routes, authentication and wire formats.
+
 Agents that run on other machines (cluster VMs) use the same plans, so allot
 can add every machine's usage up in one hub: `allot hub`, the same binary in
 server mode, keeping its own database (`ALLOT_HUB_DB`, or `--db PATH`).
