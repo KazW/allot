@@ -272,13 +272,12 @@ int run(const Args &args, const Context &context) {
         context.err << usage();
         return NotSetUp;
     }
-    if (args.words.size() >= 3 && args.words[0] == "hub" && args.words[1] == "connect"
-        && !Plain::safeHubUrl(args.words[2]))
-        return fail(context, "Hub URL " + args.words[2] + ": use https:// unless the hub is on loopback", args.json,
-                    NotSetUp);
+    const bool connect = args.words.size() >= 3 && args.words[0] == "hub" && args.words[1] == "connect";
+    if (connect && !Plain::safeHubUrl(args.words[2]))
+        return fail(context, Plain::hubUrlProblem(args.words[2]), args.json, NotSetUp);
     if (!isHeadless(args.words))
         return fail(context,
-                    "'" + joined(args.words)
+                    "'" + (connect ? "hub connect" : joined(args.words))
                         + "' needs the desktop allot: this is the headless allot, which only reads a hub "
                           "(allot --help lists what it does)",
                     args.json, NotSetUp);

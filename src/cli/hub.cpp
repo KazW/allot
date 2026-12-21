@@ -505,7 +505,7 @@ int connect(QStringList args, bool json) {
     const QString ca = takeOption(args, "--ca");
     const QString url = args.value(0).trimmed();
     if (!url.isEmpty() && !Plain::safeHubUrl(toStd(url)))
-        return fail(QStringLiteral("Hub URL %1: use https:// unless the hub is on loopback").arg(url), json, 2);
+        return fail(toQt(Plain::hubUrlProblem(toStd(url))), json, 2);
     const QString key = QTextStream(stdin).readLine().trimmed();
     if (url.isEmpty() || !key.startsWith("alk_"))
         return fail("Usage: allot hub connect URL [--ca FILE], with the alk_ key on stdin", json);

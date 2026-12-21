@@ -28,7 +28,7 @@ std::string hubAccessProblem(const HubAccess &hub) {
     if (hub.url.empty())
         return "set ALLOT_HUB_URL to the hub's address";
     if (!Plain::safeHubUrl(hub.url))
-        return "ALLOT_HUB_URL " + hub.url + " must start with https:// unless the hub is on loopback";
+        return "ALLOT_HUB_URL: " + Plain::hubUrlProblem(hub.url);
     if (hub.tokenFile.empty() && (hub.certFile.empty() || hub.keyFile.empty()))
         return "set ALLOT_CLIENT_CERT and ALLOT_CLIENT_KEY (or ALLOT_TOKEN_FILE)";
     return {};

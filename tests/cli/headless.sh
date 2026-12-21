@@ -65,6 +65,8 @@ expect "plain http only to this machine" "$rc" 2
 rc=0; vm hub connect http://hub.example:8443 --json >"$sandbox/out" 2>"$sandbox/err" || rc=$?
 expect "unsafe connect" "$rc" 2
 jq -e '.ok == false and (.error | contains("http://hub.example:8443") and contains("https://"))' "$sandbox/out" >/dev/null || fail "no HTTPS hint"
+connect_json() { vm hub connect "$1" --json; }
+check_hub_url_errors connect_json
 for safe in 'http://[::1]:8443' http://127.2.3.4:80 http://localhost https://hub.example; do
   rc=0; vm ALLOT_HUB_URL="$safe" hub status 2>"$sandbox/err" || rc=$?
   expect "needs credentials" "$rc" 2
