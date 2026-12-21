@@ -41,11 +41,7 @@ std::string Scanner::canonicalProject(const std::string &cwd) {
     return path;
 }
 
-std::string Scanner::decodeFolder(const std::string &folder) {
-    std::string path = folder;
-    std::replace(path.begin(), path.end(), '-', '/');
-    return startsWith(path, "/") ? path : "/" + path;
-}
+std::string Scanner::decodeFolder(const std::string &folder) { return Plain::decodeDashedPath(folder); }
 
 std::string Scanner::folderKey(const std::string &directory) {
     std::string key;
@@ -70,13 +66,8 @@ std::string Scanner::folderPrefix(const std::string &folder) const { return m_ro
 
 std::string Scanner::folderOf(const std::string &path) const { return Plain::firstFolder(m_root, path); }
 
-std::string Scanner::projectFor(const UsageCursor &cursor, const std::string &folder) {
-    const auto known = cursor.projects.find(folder);
-    return known != cursor.projects.end() ? known->second : decodeFolder(folder);
-}
-
-void Scanner::rememberProject(UsageCursor &cursor, const std::string &folder, const std::string &path,
-                              ScanBatch &batch) {
+void Scanner::rememberProject(UsageCursor &cursor, const FileRead &read, const std::string &path, ScanBatch &batch) {
+    const std::string &folder = read.folder;
     const auto known = cursor.projects.find(folder);
     if ((known != cursor.projects.end() ? known->second : std::string()) == path)
         return;
@@ -84,7 +75,7 @@ void Scanner::rememberProject(UsageCursor &cursor, const std::string &folder, co
     // Rows written before the folder's real path was known used the decoded
     // folder name; the ledger moves the stored ones over, and so do the ones
     // of this batch.
-    const std::string provisional = decodeFolder(folder);
+    const std::string &provisional = read.provisional;
     const ProjectLink link{folder, path, provisional};
     // A repair stores it at the very end, when every row is known to have moved.
     if (m_repair.count(link.folder) > 0)
@@ -180,7 +171,7 @@ void Scanner::settleProject(const std::string &cwd, FileRead &read, UsageCursor 
         return;
     if (!read.projectsBefore)
         read.projectsBefore = cursor.projects;
-    rememberProject(cursor, read.folder, canonicalProject(cwd), batch);
+    rememberProject(cursor, read, canonicalProject(cwd), batch);
     read.settled = true;
 }
 
@@ -215,7 +206,8 @@ Line Scanner::readLines(std::istream &file, FileRead &read, UsageCursor &cursor,
         settleProject(cwd, read, cursor, batch);
         if (!billable)
             continue;
-        m.project = projectFor(cursor, read.folder);
+        const auto known = cursor.projects.find(read.folder);
+        m.project = known != cursor.projects.end() ? known->second : read.provisional;
         batch.messages.push_back(std::move(m));
         batch.ends.push_back(read.offset);
         lastFind = read.offset;
@@ -232,7 +224,7 @@ void Scanner::finishRepair(FileRead &read, UsageCursor &cursor, ScanBatch &batch
     if (!read.projectsBefore)
         read.projectsBefore = cursor.projects;
     if (cursor.projects.count(folder) == 0)
-        rememberProject(cursor, folder, decodeFolder(folder), batch);
+        rememberProject(cursor, read, read.provisional, batch);
     const auto waiting = m_deferred.find(folder);
     if (waiting != m_deferred.end()) {
         batch.projects.push_back(waiting->second);
@@ -280,13 +272,14 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
     state.path = path;
     state.size = size;
     state.folder = folderOf(path);
+    state.provisional = decodeFolder(state.folder);
     state.offset = offset;
     // Settled once a cwd that encodes to the folder has been seen (or was in an
     // earlier scan): the agent cds around during a session, so a cwd that does
     // not encode to the folder says nothing about it. A stored path equal to
     // the decoded name may be only that guess, so such a folder keeps looking.
     const auto stored = cursor.projects.find(state.folder);
-    state.settled = stored != cursor.projects.end() && stored->second != decodeFolder(state.folder)
+    state.settled = stored != cursor.projects.end() && stored->second != state.provisional
                     && pathFitsFolder(stored->second, state.folder);
 
     return scanBatches(file, state, cursor, sink);

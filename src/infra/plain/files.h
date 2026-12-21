@@ -17,6 +17,10 @@ std::string absolutePath(const std::string &path);
 // The first folder of a path below root; empty when the path isn't below it.
 std::string firstFolder(const std::string &root, const std::string &path);
 
+// Decode a dash-separated absolute path, preferring the longest existing
+// directory name at each level. Unresolved dashes become separators.
+std::string decodeDashedPath(const std::string &folder);
+
 bool isFile(const std::string &path);
 // 0 when there is no such file; nothing when it is there but can't be looked at.
 std::optional<std::int64_t> fileSize(const std::string &path);

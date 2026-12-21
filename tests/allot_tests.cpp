@@ -1318,6 +1318,41 @@ class AllotTests : public QObject {
         QVERIFY(Scanner::pathFitsFolder("/home/u/app", "-home-u-app--claude-worktrees-spike"));
     }
 
+    void transcriptFolderDashes_data() {
+        QTest::addColumn<QString>("existing");
+        QTest::addColumn<QString>("cwd");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("on disk") << "checkout-folder" << "" << "checkout-folder";
+        QTest::newRow("missing") << "checkout" << "" << "checkout/folder";
+        QTest::newRow("cwd wins") << "checkout-folder" << "checkout/folder" << "checkout/folder";
+    }
+
+    void transcriptFolderDashes() {
+        QFETCH(QString, existing);
+        QFETCH(QString, cwd);
+        QFETCH(QString, expected);
+        const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
+        QVERIFY(dir.isValid());
+        const QString work = dir.filePath("work/");
+        QVERIFY(QDir().mkpath(work + "checkout"));  // A shorter match must not win.
+        QVERIFY(QDir().mkpath(work + existing));
+        const QString projects = dir.filePath("projects");
+        const std::string folder = Scanner::folderKey((work + "checkout-folder").toStdString());
+        QJsonObject line = QJsonDocument::fromJson(assistantLine("msg_1", "2026-11-27T10:00:00.000Z", 1)).object();
+        if (cwd.isEmpty())
+            line.remove("cwd");
+        else
+            line.insert("cwd", work + cwd);
+        write(projects + "/" + QString::fromStdString(folder) + "/s1.jsonl",
+              QJsonDocument(line).toJson(QJsonDocument::Compact) + "\n");
+        SqliteStore store(dir.filePath("allot.db"));
+        Scan(store, projects).scanAll();
+        const auto totals = store.projectTotals("claude");
+        QCOMPARE(totals.size(), std::size_t(1));
+        QCOMPARE(totals.front().project, (work + expected).toStdString());
+        QVERIFY(Scanner::pathFitsFolder(totals.front().project, folder));
+    }
+
     void sessionThatChangedDirectoryStaysWithItsLaunchDirectory() {
         const QTemporaryDir dir;
         const QString projects = dir.filePath("projects");

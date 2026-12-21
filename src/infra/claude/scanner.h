@@ -52,8 +52,6 @@ class Scanner : public UsageSource {
 
   private:
     [[nodiscard]] std::string folderOf(const std::string &path) const;
-    static std::string projectFor(const UsageCursor &cursor, const std::string &folder);
-    void rememberProject(UsageCursor &cursor, const std::string &folder, const std::string &path, ScanBatch &batch);
     [[nodiscard]] std::string folderPrefix(const std::string &folder) const;
     ScanResult scanFile(const std::string &unit, UsageCursor &cursor, const BatchSink &sink);
     // The start of a full scan: clears its state and picks the folders to repair.
@@ -75,10 +73,12 @@ class Scanner : public UsageSource {
         std::string path;
         std::int64_t size = 0;
         std::string folder;
+        std::string provisional;  // Decode once per file, not once per response.
         std::int64_t offset = 0;
         bool settled = false;
         std::optional<std::map<std::string, std::string>> projectsBefore;
     };
+    void rememberProject(UsageCursor &cursor, const FileRead &read, const std::string &path, ScanBatch &batch);
     // Reads and hands over the rest of a transcript, a batch at a time.
     ScanResult scanBatches(std::istream &file, FileRead &state, UsageCursor &cursor, const BatchSink &sink);
     // Reads complete lines into the batch until it is full or the file has no
