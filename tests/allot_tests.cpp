@@ -1027,6 +1027,15 @@ class AllotTests : public QObject {
         QVERIFY(!Plain::Json("[1.]").root().exists());
     }
 
+    void plainJsonKeepsWholeNumbersExact() {
+        const Plain::Json json(R"([9223372036854775807,9223372036854775808,1.75,2e3])");
+        const auto first = json.root().first();
+        QCOMPARE(first.integer(), std::numeric_limits<std::int64_t>::max());
+        QCOMPARE(first.next().integer(), std::int64_t(0));
+        QCOMPARE(first.next().next().integer(), std::int64_t(1));
+        QCOMPARE(first.next().next().next().integer(), std::int64_t(2000));
+    }
+
     void plainJsonWalksListsAndBoundsWhatItReads() {
         const Plain::Json json(R"({"list":[1,"two",{"n":3}],"huge":1e300,"tiny":1e-999})");
         std::vector<std::string> seen;

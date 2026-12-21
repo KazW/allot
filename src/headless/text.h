@@ -12,7 +12,7 @@ namespace Headless {
 [[nodiscard]] std::string isoTime(std::int64_t ms);
 
 // The windows of a /v1/status payload, a line each, and with `all` the
-// projects' share of the primary window.
+// projects' share of the primary window. Without windows, always show token totals.
 [[nodiscard]] std::string statusText(std::string_view payload, bool all);
 
 // The pools of a /v1/pools payload, a line each, the recommended one starred.

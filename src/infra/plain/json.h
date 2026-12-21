@@ -62,7 +62,7 @@ class Json {
     struct Node {
         Type type = Type::Null;
         Span key;
-        Span string;  // still escaped
+        Span literal;  // A still-escaped string or the original number.
         double number = 0;
         std::uint32_t first = 0;
         std::uint32_t last = 0;

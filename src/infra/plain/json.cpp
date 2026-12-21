@@ -232,7 +232,7 @@ class JsonParser {
             Json::Span span;
             if (!string(span))
                 return false;
-            add(Json::Type::String).string = span;
+            add(Json::Type::String).literal = span;
             return true;
         }
         if (c == '-' || isDigit(c))
@@ -275,7 +275,9 @@ class JsonParser {
         // Out of range covers a number too small to hold as well; neither is a count or a time.
         if (end != last || (error != std::errc() && error != std::errc::result_out_of_range))
             return false;
-        add(Json::Type::Number).number = error == std::errc() ? parsed : 0;
+        auto &node = add(Json::Type::Number);
+        node.literal = {from, m_at - from};
+        node.number = error == std::errc() ? parsed : 0;
         return true;
     }
 
@@ -340,12 +342,22 @@ bool JsonValue::isTrue() const {
 }
 
 std::string JsonValue::text() const {
-    return isString() ? unescape(m_json->raw(m_json->m_nodes[m_index].string)) : std::string();
+    return isString() ? unescape(m_json->raw(m_json->m_nodes[m_index].literal)) : std::string();
 }
 
 double JsonValue::number() const { return isNumber() ? m_json->m_nodes[m_index].number : 0; }
 
 std::int64_t JsonValue::integer() const {
+    if (!isNumber())
+        return 0;
+    // A double cannot distinguish adjacent token counts above 2^53.
+    const std::string_view literal = m_json->raw(m_json->m_nodes[m_index].literal);
+    const char *const start = literal.data();
+    const char *const last = std::next(start, static_cast<std::ptrdiff_t>(literal.size()));
+    std::int64_t exact = 0;
+    const auto [end, error] = std::from_chars(start, last, exact);
+    if (end == last)
+        return error == std::errc() ? exact : 0;
     const double value = number();
     constexpr double Limit = 9.2e18;
     return std::isfinite(value) && std::abs(value) < Limit ? static_cast<std::int64_t>(value) : 0;
