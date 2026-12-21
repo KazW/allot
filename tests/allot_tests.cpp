@@ -4620,7 +4620,7 @@ class AllotTests : public QObject {
 
     // A candidate's windows are the ones its group counts, as its pool read
     // them; a start-on-use window with no reading in a fresh pool is one
-    // nothing was sent in yet, and a reset passed counts as none.
+    // nothing was sent in yet.
     void selectionReadsTheWindowsOfTheGroup() {
         const std::int64_t now = 1'800'000'000'000;
         Report report = dispatchReport(now);
@@ -4652,9 +4652,13 @@ class AllotTests : public QObject {
         windows = candidateWindows(report, "", &pool);
         QCOMPARE(windows.size(), std::size_t{1});
         QCOMPARE(windows[0].window, std::string("fake.week"));
-        // A reset passed: nothing running; no pool: nothing read.
-        pool.windows = {readWindow("fake.day", 0, now - Hour, now - Day)};
-        QCOMPARE(candidateWindows(report, "big", &pool)[1].resetsAt, std::int64_t{0});
+        // Only the scheduled window keeps running after a reset.
+        pool.windows = {readWindow("fake.week", 0, now - Hour, now - Day),
+                        readWindow("fake.day", 0, now - Day, now - (2 * Day))};
+        windows = candidateWindows(report, "big", &pool);
+        QVERIFY(!windows[0].active);
+        QCOMPARE(windows[0].resetsAt, std::int64_t{0});
+        QCOMPARE(windows[1].resetsAt, now + Day);
         windows = candidateWindows(report, "big", nullptr);
         QVERIFY(std::none_of(windows.cbegin(), windows.cend(), [](const SelectWindow &w) { return w.read; }));
         ok.fresh = false;
@@ -4730,6 +4734,35 @@ class AllotTests : public QObject {
         const FleetReports::SelectAnswer chosen = f.fleet.select(question);
         QCOMPARE(chosen.ranked.front().candidate.id, std::string("work"));
         QVERIFY(chosen.selection.allow && chosen.selection.fresh);
+    }
+
+    void theFleetRanksScheduledWindowsByTheirNextReset() {
+        DispatchFleet f;
+        const std::int64_t now = DispatchFleet::Now;
+        Reading work = f.level;
+        work.account = "work";
+        work.ts = now - (8 * Hour);
+        work.resetsAt = now - Hour;
+        f.hub.latest.front().resetsAt = now + (2 * Day);
+        f.hub.latest.push_back(work);
+        FleetReports::SelectQuestion question;
+        question.project = "shop";
+        question.options.strategy = SelectStrategy::DrainSoonestReset;
+        question.candidates = {{"work", "fake", "work", "", CandidateTier::Subscription},
+                               {"personal", "fake", "personal", "", CandidateTier::Subscription}};
+        const auto first = f.fleet.select(question);
+        QCOMPARE(first.ranked.size(), std::size_t{2});
+        QVERIFY(first.ranked.front().fresh() && first.ranked.back().fresh());
+        QCOMPARE(first.ranked.front().candidate.id, std::string("personal"));
+        QCOMPARE(first.ranked.back().resetsAt, now + (7 * Day) - Hour);
+
+        // Even several weeks later the schedule is known, not sorted last.
+        f.hub.latest.back().ts = now - (17 * Day);
+        f.hub.latest.back().resetsAt = now - (16 * Day);
+        f.hub.latest.front().resetsAt = now + (6 * Day);
+        const auto second = f.fleet.select(question);
+        QCOMPARE(second.ranked.front().candidate.id, std::string("work"));
+        QCOMPARE(second.ranked.front().resetsAt, now + (5 * Day));
     }
 
     // Over HTTP, a pool that reset since its stale reading is fresh at 0%.
