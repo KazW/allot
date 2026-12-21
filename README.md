@@ -339,8 +339,10 @@ the account goes by its name in the fleet, and usage whose account no machine
 knew is left out), `GET /v1/budget?provider=P&account=A[&project=X][&priority=…][&group=G]`
 (a dispatcher's check, below) and `POST /v1/select` (which account to start
 work on, below). A pool is fresh
-for 6 hours after its newest reading; `allot hub fresh SECONDS` changes that
-while the hub runs. Each needs `Authorization: Bearer alk_…`.
+for 6 hours after its newest reading, or longer when its primary window's
+reset has passed since that reading and every other window has reset too or
+wasn't running (it counts as unused, at 0%, until something reads it again);
+`allot hub fresh SECONDS` changes the 6 hours while the hub runs. Each needs `Authorization: Bearer alk_…`.
 
 Each window in `/v1/pools` has, beside `window`, `percent`, `resetsAt` and
 `at`, how its provider declares it and how its use compares with the time gone
