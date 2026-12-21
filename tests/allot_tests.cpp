@@ -1328,9 +1328,9 @@ class AllotTests : public QObject {
     }
 
     void transcriptFolderDashes() {
-        QFETCH(QString, existing);
-        QFETCH(QString, cwd);
-        QFETCH(QString, expected);
+        QFETCH(const QString, existing);
+        QFETCH(const QString, cwd);
+        QFETCH(const QString, expected);
         const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
         QVERIFY(dir.isValid());
         const QString work = dir.filePath("work/");
@@ -1360,7 +1360,7 @@ class AllotTests : public QObject {
     }
 
     void cwdAfterFolderChange() {
-        QFETCH(bool, created);
+        QFETCH(const bool, created);
         const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
         QVERIFY(dir.isValid());
         const QString dashed = dir.filePath("work/checkout-folder");
@@ -1405,7 +1405,7 @@ class AllotTests : public QObject {
     }
 
     void cwdDoesNotMoveAnotherFoldersWorktree() {
-        QFETCH(bool, upgrade);
+        QFETCH(const bool, upgrade);
         const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
         const QString projects = dir.filePath("projects");
         const QString split = dir.filePath("work/checkout/folder");
@@ -4293,15 +4293,17 @@ class AllotTests : public QObject {
             for (int i = 1; i <= 3; ++i)
                 QVERIFY(store.insertReading(poolReading("main", "week", 10.0 * i, i)));
             QSqlQuery q(store.db());
+            constexpr const char *createOld =
+                "CREATE TABLE old(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
+                " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
+                " PRIMARY KEY(provider, ts, source, window))";
+            // The first row is gone, so the numbers don't start at 1.
+            constexpr const char *copyReadings =
+                "INSERT INTO old(rowid, provider, ts, source, window, percent, resets_at, session, account)"
+                " SELECT rowid, provider, ts, source, window, percent, resets_at, session, account FROM readings"
+                " WHERE ts > 1";
             for (const char *sql :
-                 {"CREATE TABLE old(provider TEXT NOT NULL, ts INTEGER NOT NULL, source TEXT NOT NULL,"
-                  " window TEXT NOT NULL, percent REAL NOT NULL, resets_at INTEGER, session TEXT, account TEXT,"
-                  " PRIMARY KEY(provider, ts, source, window))",
-                  // The first row is gone, so the numbers don't start at 1.
-                  "INSERT INTO old(rowid, provider, ts, source, window, percent, resets_at, session, account)"
-                  " SELECT rowid, provider, ts, source, window, percent, resets_at, session, account FROM readings"
-                  " WHERE ts > 1",
-                  "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
+                 {createOld, copyReadings, "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
                   "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
                   "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
                   "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
