@@ -6,6 +6,7 @@
 #include "infra/curl/hubclient.h"
 #include "infra/plain/filelock.h"
 #include "infra/plain/files.h"
+#include "infra/plain/json.h"
 #include "infra/plain/pushstate.h"
 #include "push/config.h"
 #include "runtime.push.h"
@@ -53,7 +54,7 @@ std::string problemText(const RelayService::Report &report) {
     return {};
 }
 
-int push(const PushConfig &config, const std::vector<PushSource> &sources) {
+int push(const PushConfig &config, const std::vector<PushSource> &sources, bool json) {
     const auto deadline = std::chrono::steady_clock::now() + MostTime;
     if (!Plain::makePrivateFolder(config.stateFolder)) {
         std::cerr << "allot-push: can't keep a private folder at " << config.stateFolder << '\n';
@@ -77,7 +78,8 @@ int push(const PushConfig &config, const std::vector<PushSource> &sources) {
         setup.outOfTime = [deadline] { return std::chrono::steady_clock::now() >= deadline - SendReserve; };
         RelayService relay(std::move(setup), *source.usage, cursors, hub);
         const RelayService::Report report = relay.relay();
-        std::cout << source.provider << ": " << report.messages << " sent\n";
+        if (!json)
+            std::cout << source.provider << ": " << report.messages << " sent\n";
         if (report.problem != RelayService::Problem::None) {
             std::cerr << "allot-push: " << source.provider << ": " << problemText(report) << '\n';
             result = NotSent;
@@ -93,18 +95,25 @@ int main(int argc, char **argv) {
         std::cout << "allot-push " << ALLOT_VERSION << '\n';
         return Sent;
     }
-    if (!args.empty()) {
-        std::cerr << "usage: allot-push [--version]\nIt is set up through its environment: see docs/allot-push.md\n";
+    const bool json = args.size() == 1 && args.front() == "--json";
+    if (!args.empty() && !json) {
+        std::cerr
+            << "usage: allot-push [--version | --json]\nIt is set up through its environment: see docs/allot-push.md\n";
         return NotSetUp;
     }
     const PushConfig config = pushConfig(variable);
     const std::vector<PushSource> sources = pushSources(variable);
     if (!config.error.empty() || sources.empty()) {
-        std::cerr << "allot-push: " << (config.error.empty() ? NoPushSources : config.error) << '\n';
+        const std::string message = config.error.empty() ? NoPushSources : config.error;
+        std::cerr << "allot-push: " << message << '\n';
+        if (json)
+            std::cout << R"({"ok":false,"error":)" << Plain::jsonString(message) << "}\n";
         return NotSetUp;
     }
     curl_global_init(CURL_GLOBAL_DEFAULT);
-    const int result = push(config, sources);
+    const int result = push(config, sources, json);
+    if (json)
+        std::cout << (result == Sent ? R"({"ok":true})" : R"({"ok":false,"error":"Push failed; see stderr"})") << '\n';
     curl_global_cleanup();
     return result;
 }

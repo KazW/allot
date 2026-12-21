@@ -4,7 +4,6 @@
 #include "infra/plain/gitorigin.h"
 
 #include <string>
-#include <string_view>
 
 namespace {
 std::string projectOf(const Environment &env) {
@@ -16,8 +15,8 @@ std::string projectOf(const Environment &env) {
     return origin.empty() ? workspace.substr(workspace.rfind('/') + 1) : origin;
 }
 
-std::string_view missingFrom(const PushConfig &config) {
-    if (const std::string_view problem = hubAccessProblem(config.hub); !problem.empty())
+std::string missingFrom(const PushConfig &config) {
+    if (const std::string problem = hubAccessProblem(config.hub); !problem.empty())
         return problem;
     // With a certificate the hub reads the machine's name in it.
     if (config.machine.empty() && !config.hub.tokenFile.empty())

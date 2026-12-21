@@ -29,6 +29,17 @@ statusline_input "$project" "$file" 40 10 | allot statusline >/dev/null
 if allot hub push 2>"$sandbox/err"; then fail "pushed without a hub"; fi
 grep -q 'allot hub connect' "$sandbox/err" || fail "no hint to connect: $(cat "$sandbox/err")"
 if echo "not-a-key" | allot hub connect "$url" 2>/dev/null; then fail "connected with a bad key"; fi
+for unsafe in http://hub.example:8443 http://localhost.example; do
+  rc=0; allot hub connect "$unsafe" --json <<<"$key" >"$sandbox/out" 2>"$sandbox/err" || rc=$?
+  expect "refuse $unsafe" "$rc" 2
+  jq -e --arg url "$unsafe" '.ok == false and (.error | contains($url) and contains("https://"))' "$sandbox/out" >/dev/null || fail "no HTTPS hint"
+  [[ ! -e $ALLOT_CONFIG_DIR/hub ]] || fail "saved an unsafe URL"
+done
+connect_json() { allot hub connect "$1" --json <<<"$key"; }
+check_hub_url_errors connect_json
+for safe in https://hub.example:8443 http://127.2.3.4:80 'http://[::1]:8443' http://localhost; do
+  allot hub connect "$safe" <<<"$key" >/dev/null || fail "refused $safe"
+done
 echo "$key" | allot hub connect "$url" >/dev/null
 expect "the connection file is private" "$(stat -c %a "$ALLOT_CONFIG_DIR/hub")" 600
 chmod 644 "$ALLOT_CONFIG_DIR/hub"
@@ -46,6 +57,16 @@ expect "named by its account" "$(jq -r '.pools[0].account | length > 0' <<<"$poo
 if grep -qa "$sandbox/work" "$db"*; then fail "a path from this machine reached the hub"; fi
 
 expect "a second push sends nothing" "$(allot hub push --json | jq -c '[([.pushed[].messages] | add), ([.pushed[].readings] | add)]')" "[0,0]"
+
+# Linux routes 0.0.0.0 to the local listener, but it isn't a loopback address.
+# Simulate a connection saved before the rule and push another message.
+transcript "$project" s1 msg_legacy 20 1000 >/dev/null
+sed -i 's/127\.0\.0\.1/0.0.0.0/' "$ALLOT_CONFIG_DIR/hub"
+allot hub push --json >"$sandbox/out" 2>"$sandbox/err" || fail "legacy push failed"
+expect "legacy push" "$(jq '[.pushed[].messages] | add' "$sandbox/out")" 1
+expect "one warning per run" "$(grep -c 'sends its key unencrypted; reconnect with https://' "$sandbox/err")" 1
+if grep -Fq "$key" "$sandbox/err"; then fail "warning leaked the key"; fi
+allot hub connect "$url" <<<"$key" >/dev/null
 
 # The hub goes down: the push fails and what it held is sent once it's back.
 stop_hub
