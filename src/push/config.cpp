@@ -4,7 +4,6 @@
 #include "infra/plain/gitorigin.h"
 
 #include <string>
-#include <string_view>
 
 namespace {
 std::string projectOf(const Environment &env) {
@@ -16,8 +15,8 @@ std::string projectOf(const Environment &env) {
     return origin.empty() ? workspace.substr(workspace.rfind('/') + 1) : origin;
 }
 
-std::string_view missingFrom(const PushConfig &config) {
-    if (const std::string_view problem = hubAccessProblem(config.hub); !problem.empty())
+std::string missingFrom(const PushConfig &config) {
+    if (const std::string problem = hubAccessProblem(config.hub); !problem.empty())
         return problem;
     // With a certificate the hub reads the machine's name in it.
     if (config.machine.empty() && !config.hub.tokenFile.empty())
@@ -38,6 +37,8 @@ PushConfig pushConfig(const Environment &env) {
         config.machine = env("ADJUTANT_AGENT_NAME");
     config.account = env("ALLOT_ACCOUNT").empty() ? env("ADJUTANT_ACCOUNT") : env("ALLOT_ACCOUNT");
     config.project = projectOf(env);
+    if (config.project.empty() && !env("ADJUTANT_STATE_DIR").empty())
+        config.project = "unknown";
     config.stateFolder = env("ALLOT_STATE_DIR");
     if (config.stateFolder.empty() && !env("ADJUTANT_STATE_DIR").empty())
         config.stateFolder = env("ADJUTANT_STATE_DIR") + "/allot";

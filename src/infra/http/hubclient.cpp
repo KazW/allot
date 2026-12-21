@@ -1,6 +1,7 @@
 #include "infra/http/hubclient.h"
 
 #include "infra/paths.h"
+#include "infra/plain/huburl.h"
 #include "infra/plain/hubwire.h"
 #include "qtstd.h"
 
@@ -20,6 +21,8 @@
 #include <QSslConfiguration>
 #include <QTimer>
 #include <QUrl>
+#include <cstdio>
+#include <mutex>
 #include <string>
 
 std::optional<HubConnection> loadHubConnection(QString *error) {
@@ -41,6 +44,14 @@ std::optional<HubConnection> loadHubConnection(QString *error) {
     if (!QUrl(connection.url).isValid() || connection.url.isEmpty() || !connection.key.startsWith("alk_")) {
         *error = QStringLiteral("%1 needs a \"url\" and an alk_ \"key\"").arg(path);
         return std::nullopt;
+    }
+    if (QUrl(connection.url).scheme() == "http" && !Plain::safeHubUrl(toStd(connection.url))) {
+        static std::once_flag warning;
+        std::call_once(warning, [] {
+            static_cast<void>(std::fputs("allot: the hub connection sends its key unencrypted; reconnect with https:// "
+                                         "(plain http to other hosts stops working in a later release)\n",
+                                         stderr));
+        });
     }
     return connection;
 }

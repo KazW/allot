@@ -4,6 +4,7 @@
 #include "push/config.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,13 +13,16 @@ struct PushSource {
     std::string provider;
     std::string folder;  // the agent's own, which must be there
     std::unique_ptr<UsageSource> usage;
+    // An explicit key for a source that must not use the current folder.
+    std::optional<std::string> project = std::nullopt;
 };
 
 // The providers whose records the environment names a folder for:
 //   CLAUDE_CONFIG_DIR    Claude Code's
 //   ADJUTANT_GEMINI_DIR  Antigravity's
-// Only those named: the one account it is told is that agent's.
+//   ADJUTANT_STATE_DIR  Adjutant native records
 [[nodiscard]] std::vector<PushSource> pushSources(const Environment &env);
 
 // What to tell the user when the environment names none.
-inline constexpr const char *NoPushSources = "set CLAUDE_CONFIG_DIR or ADJUTANT_GEMINI_DIR to the agent's folder";
+inline constexpr const char *NoPushSources =
+    "set ADJUTANT_STATE_DIR, CLAUDE_CONFIG_DIR or ADJUTANT_GEMINI_DIR to the agent's folder";

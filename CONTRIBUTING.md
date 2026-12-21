@@ -82,7 +82,17 @@ Tools are pinned with [mise](https://mise.jdx.dev/) (`mise.toml`); Qt 6 and a
 C++ compiler come from the system (`base-devel qt6-base qt6-declarative
 qt6-wayland`), and so do clang-tidy and clang-format (`clang`) and clazy
 (`clazy`), which `mise run lint` needs (they have to match the system LLVM and
-Qt); cppcheck is pinned by mise. Tasks are scripts in `.mise/tasks/`:
+Qt); cppcheck is pinned by mise. The hub contract test also needs Python 3
+with the pinned development dependencies in `tests/cli/requirements.txt`.
+Install them once and activate that environment before testing:
+
+```sh
+python3 -m venv build/contract-env
+source build/contract-env/bin/activate
+pip install -r tests/cli/requirements.txt
+```
+
+Tasks are scripts in `.mise/tasks/`:
 
 ```bash
 mise run build     # build/app/allot (and the allot-core library it links)

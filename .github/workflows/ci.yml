@@ -19,7 +19,7 @@ jobs:
       ALLOT_WERROR: 1
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel clang clazy git qt6-base qt6-declarative qt6-wayland qt6-httpserver libnotify
+        run: pacman -Syu --noconfirm --needed base-devel clang clazy git qt6-base qt6-declarative qt6-wayland qt6-httpserver libnotify python python-pip
       - uses: actions/checkout@v6
         with:
           # The commit checks read every commit of the pull request.
@@ -33,4 +33,9 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mise run lint:standards -- --range "$RANGE"
           mise run lint:surfaces -- --range "$RANGE"
+      - name: Install hub contract test dependencies
+        run: |
+          python -m venv /tmp/hub-contract
+          /tmp/hub-contract/bin/pip install -r tests/cli/requirements.txt
+          echo /tmp/hub-contract/bin >> "$GITHUB_PATH"
       - run: mise run ci

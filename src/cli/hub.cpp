@@ -14,6 +14,7 @@
 #include "infra/http/hubserver.h"
 #include "infra/http/oidcverifier.h"
 #include "infra/paths.h"
+#include "infra/plain/huburl.h"
 #include "qtstd.h"
 
 #include <QCoreApplication>
@@ -37,12 +38,12 @@ QTextStream &out() {
     return s;
 }
 
-int fail(const QString &message, bool json) {
+int fail(const QString &message, bool json, int code = 1) {
     if (json)
         out() << QJsonDocument(QJsonObject{{"ok", false}, {"error", message}}).toJson(QJsonDocument::Compact)
               << Qt::endl;
     QTextStream(stderr) << "allot: " << message << Qt::endl;
-    return 1;
+    return code;
 }
 
 void printJson(const QJsonObject &o) { out() << QJsonDocument(o).toJson(QJsonDocument::Indented) << Qt::flush; }
@@ -503,6 +504,8 @@ int poolsCommand(HubRuntime &runtime, bool json) {
 int connect(QStringList args, bool json) {
     const QString ca = takeOption(args, "--ca");
     const QString url = args.value(0).trimmed();
+    if (!url.isEmpty() && !Plain::safeHubUrl(toStd(url)))
+        return fail(toQt(Plain::hubUrlProblem(toStd(url))), json, 2);
     const QString key = QTextStream(stdin).readLine().trimmed();
     if (url.isEmpty() || !key.startsWith("alk_"))
         return fail("Usage: allot hub connect URL [--ca FILE], with the alk_ key on stdin", json);
@@ -518,13 +521,19 @@ int connect(QStringList args, bool json) {
 int push(bool json) {
     QJsonArray reports;
     bool failed = false;
-    const QStringList ids = Runtime::providerIds();
+    const QStringList ids = Runtime::usageIds();
     for (const QString &id : ids) {
         Runtime runtime(id);
         if (!runtime.open())
             return fail(runtime.error(), json);
         // What the transcripts gained since the daemon last looked goes too.
-        runtime.sync().scan();
+        if (runtime.tokenOnly()) {
+            const auto scan = runtime.scanTokens();
+            if (scan.failed || scan.unread > 0)
+                return fail("Could not scan the usage ledger", json);
+        } else {
+            runtime.sync().scan();
+        }
         QString problem;
         const std::optional<PushService::Report> report = runtime.pushToHub(&problem);
         if (!report)

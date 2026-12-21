@@ -21,7 +21,7 @@ expect "file written" "$(jq -r --arg p "${api##*/}" '.names[$p]' <(allot budget 
 
 status="$(allot status --all --json)"
 expect "status shows the name" "$(jq -r --arg p "${api##*/}" '.projects[] | select(.path == $p) | .name' <<<"$status")" payments
-(cd "$api" && allot status) | grep -q "^payments " || fail "status text doesn't show the name"
+(cd "$api" && allot status) | grep -c "^payments " >/dev/null || fail "status text doesn't show the name"
 allot budget set "$api" --weekly 50 >/dev/null
 expect "budget untouched by rename" "$(allot budget list --json | jq -r --arg p "${api##*/}" '.projects[$p].weekly')" 50
 expect "budget list holds the stored shares and what applies" "$(allot budget list --json | jq -c 'keys')" '["projects","shares"]'
@@ -31,7 +31,7 @@ line="$(jq -nc --arg p "$api" '{cwd:$p, workspace:{current_dir:$p}}' | allot sta
 
 allot project list --json >"$sandbox/out"
 expect "list names" "$(jq -r --arg p "${api##*/}" '.names[$p]' "$sandbox/out")" payments
-allot project list | grep -q "named payments" || fail "text list lacks the name"
+allot project list | grep -c "named payments" >/dev/null || fail "text list lacks the name"
 
 allot project rename "$api" --clear >/dev/null
 expect "cleared name" "$(allot project list --json | jq -c .names)" "{}"
@@ -57,7 +57,7 @@ expect "usage folded" "$(jq -r --arg p "${shop##*/}" '[.projects[] | select(.pat
 expect "merged list" "$(jq -r --arg p "${shop##*/}" '.projects[] | select(.path == $p) | .merged[0]' <<<"$status")" "${old##*/}"
 expect "budget followed the merge" "$(jq -r --arg p "${shop##*/}" '.projects[] | select(.path == $p) | .weekly.budget' <<<"$status")" 3
 expect "status in the old folder is the target" "$(cd "$old" && allot status --json | jq -r .project.path)" "${shop##*/}"
-allot project list | grep -q "merged into ${shop##*/}" || fail "text list lacks the merge"
+allot project list | grep -c "merged into ${shop##*/}" >/dev/null || fail "text list lacks the merge"
 if allot budget set "$old" --weekly 9 2>"$sandbox/err" >/dev/null; then fail "set a budget on a merged project"; fi
 grep -q "merged into" "$sandbox/err" || fail "no reason for refusing a budget on a merged project"
 
@@ -77,7 +77,7 @@ allot project unmerge "$old" >/dev/null
 allot project merge "$old" "$shop" --json >"$sandbox/out"
 expect "both had budgets" "$(jq -r .bothHadBudgets "$sandbox/out")" true
 allot project unmerge "$old" >/dev/null
-allot project merge "$old" "$shop" | grep -q "budget applies" || fail "text output doesn't say whose budget wins"
+allot project merge "$old" "$shop" | grep -c "budget applies" >/dev/null || fail "text output doesn't say whose budget wins"
 expect "target's budget wins" "$(allot status --all --json | jq -r --arg p "${shop##*/}" '.projects[] | select(.path == $p) | .weekly.budget')" 60
 
 # Name survives a merge into it; chains; refusals.

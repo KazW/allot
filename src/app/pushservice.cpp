@@ -36,9 +36,10 @@ IngestBatch PushService::batchOf(const Outgoing &rows) const {
     // Each response names its account: the hub has no records of its own to
     // work it out from.
     for (const auto &[row, message] : rows.messages) {
-        const bool inSession = message.session && !message.session->empty();
-        batch.messages.push_back(
-            {m_setup.provider, message, inSession ? m_accountOf(*message.session, message.ts) : std::string()});
+        std::string account = message.recordedAccount.value_or("");
+        if (!message.recordedAccount && message.session && !message.session->empty())
+            account = m_accountOf(*message.session, message.ts);
+        batch.messages.push_back({m_setup.provider, message, std::move(account)});
     }
     for (const auto &[row, stored] : rows.readings) {
         Reading reading = stored;

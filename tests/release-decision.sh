@@ -36,7 +36,7 @@ check "a Release-As in prose is not a footer" "action=none" 0.3.0 "" "docs: expl
 
 # The workflow pipes the script into tee, so it must fail on the script's exit.
 workflow="$(dirname "$script")/../workflows/release.yml"
-if sed -n '/name: Decide how to tag/,/name: Bump version/p' "$workflow" | grep -q 'set -o pipefail'; then
+if sed -n '/name: Decide how to tag/,/name: Bump version/p' "$workflow" | grep -c 'set -o pipefail' >/dev/null; then
   echo "ok   the decide step fails when the script does"
 else
   echo "FAIL the decide step lacks pipefail: a rejected Release-As would pass"

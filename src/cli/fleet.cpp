@@ -71,7 +71,12 @@ void printStatus(const QJsonObject &status, bool all) {
         out() << "  " << w.toObject().value("label").toString().leftJustified(14)
               << (percent.isDouble() ? QString::number(percent.toDouble(), 'f', 1) + "%" : QStringLiteral("–")) << "\n";
     }
-    if (all) {
+    if (windows.isEmpty()) {
+        const QJsonArray projects = status.value("projects").toArray();
+        for (const auto &p : projects)
+            out() << "  " << p.toObject().value("path").toString().leftJustified(30)
+                  << p.toObject().value("allTime").toObject().value("total").toInteger() << " tokens\n";
+    } else if (all) {
         out() << "\n";
         const QJsonArray projects = status.value("projects").toArray();
         for (const auto &p : projects) {
@@ -90,6 +95,10 @@ QString chooseAccount(Runtime &runtime, FleetViewService &fleet, const QStringLi
     QString named = option(args, "--account");
     if (!named.isEmpty())
         return named;
+    if (runtime.tokenOnly()) {
+        fail("Token-only fleet status needs --account ID", json);
+        return {};
+    }
     const std::string provider = runtime.info().id;
     const FleetViewService::Accounts accounts = fleet.accounts(provider);
     const AccountSource &source = runtime.provider().accounts();
@@ -114,7 +123,7 @@ int fleetStatus(const QString &providerId, const QStringList &args) {
     const QString account = chooseAccount(runtime, *fleet, args, json);
     if (account.isEmpty())
         return 1;
-    const FleetViewService::View view = fleet->status(runtime.info().id, toStd(account));
+    const FleetViewService::View view = fleet->status(toStd(providerId), toStd(account));
     if (!view.ok)
         return fail(toQt(view.error), json);
     QJsonObject status = QJsonDocument::fromJson(QByteArray::fromStdString(view.payload)).object();
@@ -123,8 +132,9 @@ int fleetStatus(const QString &providerId, const QStringList &args) {
         printJson(status);
         return 0;
     }
-    printBanner(QStringLiteral("%1, account %2").arg(toQt(runtime.info().name), account), view.stale, view.fetchedAt,
-                view.error);
+    printBanner(
+        QStringLiteral("%1, account %2").arg(runtime.tokenOnly() ? providerId : toQt(runtime.info().name), account),
+        view.stale, view.fetchedAt, view.error);
     printStatus(status, args.contains("--all"));
     return 0;
 }

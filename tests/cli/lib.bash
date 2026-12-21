@@ -27,6 +27,21 @@ expect() {
   [[ $2 == "$3" ]] || fail "$1: expected '$3', got '$2'"
 }
 
+# Exercise each hub URL entry point with the same untrusted input. The
+# callback takes a URL and requests JSON so both diagnostic streams are checked.
+check_hub_url_errors() {
+  local unsafe rc
+  for unsafe in 'http://127.0.0.1:80@hub.example?PRIVATE_MARKER' \
+    'http://user:PRIVATE_MARKER@hub.example' 'http://hub.example/PRIVATE_MARKER' \
+    'http://hub.example?token=PRIVATE_MARKER' 'http://hub.example#PRIVATE_MARKER' \
+    $'http://hub.example\nPRIVATE_MARKER' 'http://hub.example:PRIVATE_MARKER'; do
+    rc=0; "$1" "$unsafe" >"$sandbox/out" 2>"$sandbox/err" || rc=$?
+    expect "unsafe hub URL" "$rc" 2
+    jq -e '.ok == false and (.error | contains("https://"))' "$sandbox/out" >/dev/null || fail "no JSON error"
+    if grep -Fq PRIVATE_MARKER "$sandbox/out" "$sandbox/err"; then fail "hub URL leaked in diagnostics"; fi
+  done
+}
+
 # A timestamp minutes ago, as Claude Code writes them.
 ago() { date -u -d "-$1 minutes" +%Y-%m-%dT%H:%M:%S.000Z; }
 

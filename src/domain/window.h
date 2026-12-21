@@ -43,6 +43,15 @@ struct WindowSpec {
     // orders the projects, and is the one the by-model breakdown is of.
     bool primary = false;
 
+    // The first reset strictly after now, or zero without a known schedule.
+    [[nodiscard]] std::int64_t nextReset(std::int64_t resetsAt, std::int64_t now) const {
+        if (resetsAt > now)
+            return resetsAt;
+        if (resetsAt <= 0 || reset == Reset::OnUse || length <= 0)
+            return 0;
+        return now + (length - ((now - resetsAt) % length));
+    }
+
     [[nodiscard]] std::string name() const { return title.empty() ? label : title; }
     [[nodiscard]] bool counts(const std::string &family) const {
         return modelFilter.empty() || family.compare(0, modelFilter.size(), modelFilter) == 0;

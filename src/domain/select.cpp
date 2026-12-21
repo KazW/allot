@@ -153,7 +153,7 @@ std::vector<SelectWindow> candidateWindows(const Report &report, const std::stri
         if (const PoolWindow *read = readingOf(pool, w.window)) {
             w.read = true;
             w.percent = read->percent;
-            w.resetsAt = read->resetsAt > report.now ? read->resetsAt : 0;
+            w.resetsAt = state->spec.nextReset(read->resetsAt, report.now);
         }
         w.active = !w.onUse || w.resetsAt > 0 || w.percent > 0;
         windows.push_back(std::move(w));

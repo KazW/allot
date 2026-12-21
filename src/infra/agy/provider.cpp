@@ -48,7 +48,7 @@ ProviderInfo AgyProvider::describe() {
     WindowSpec geminiWeekly = onUse(Week, "gemini");
     geminiWeekly.id = "agy.gemini.weekly";
     geminiWeekly.label = geminiWeekly.limitName = "gemini weekly";
-    geminiWeekly.shortLabel = "g-wk";
+    geminiWeekly.shortLabel = "Gemini weekly";
     geminiWeekly.budgetName = "Gemini weekly limit";
     geminiWeekly.hint = "the 7-day limit of the Gemini models, which starts with the first response";
     geminiWeekly.show = WindowSpec::Show::Always;
@@ -57,21 +57,21 @@ ProviderInfo AgyProvider::describe() {
     WindowSpec gemini5h = onUse(5LL * Hour, "gemini");
     gemini5h.id = "agy.gemini.5h";
     gemini5h.label = gemini5h.limitName = "gemini 5-hour";
-    gemini5h.shortLabel = "g-5h";
+    gemini5h.shortLabel = "Gemini 5h";
     gemini5h.budgetName = "Gemini 5-hour limit";
     gemini5h.hint = "the 5-hour limit of the Gemini models";
 
     WindowSpec otherWeekly = onUse(Week, "3p");
     otherWeekly.id = "agy.other.weekly";
     otherWeekly.label = otherWeekly.limitName = "claude/gpt weekly";
-    otherWeekly.shortLabel = "3p-wk";
+    otherWeekly.shortLabel = "Claude/GPT weekly";
     otherWeekly.budgetName = "Claude/GPT weekly limit";
     otherWeekly.hint = "the 7-day limit of the third-party (Claude and GPT) models";
 
     WindowSpec other5h = onUse(5LL * Hour, "3p");
     other5h.id = "agy.other.5h";
     other5h.label = other5h.limitName = "claude/gpt 5-hour";
-    other5h.shortLabel = "3p-5h";
+    other5h.shortLabel = "Claude/GPT 5h";
     other5h.budgetName = "Claude/GPT 5-hour limit";
     other5h.hint = "the 5-hour limit of the third-party (Claude and GPT) models";
     agy.windows = {geminiWeekly, gemini5h, otherWeekly, other5h};

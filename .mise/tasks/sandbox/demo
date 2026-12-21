@@ -72,8 +72,14 @@ done
 "$bin" calibration >/dev/null
 
 sandbox_mkdir "$ALLOT_CONFIG_DIR"
-sandbox_emit "$ALLOT_CONFIG_DIR/budgets.json" 644 <<'J'
-{"projects": {"/home/demo/storefront": {"weekly": 40.0}, "/home/demo/api": {"weekly": 13.0}, "/home/demo/docs-site": {"weekly": 12.0}}, "reserve": {"weekly": 15.0}}
+# Seed both providers together: the daemon imports this file and moves it aside.
+budgets="$ALLOT_CONFIG_DIR/budgets.json"
+sandbox_emit "$budgets" 644 <<'J'
+{"projects": {
+  "/home/demo/storefront": {"weekly": 40.0, "agy.gemini.weekly": 35.0},
+  "/home/demo/api": {"weekly": 13.0, "agy.gemini.weekly": 20.0},
+  "/home/demo/docs-site": {"weekly": 12.0}
+}, "reserve": {"weekly": 15.0}}
 J
 sandbox_emit "$ALLOT_CLAUDE_DIR/settings.json" 644 <<'J'
 {"statusLine": {"type": "command", "command": "allot statusline", "padding": 0},
@@ -119,10 +125,8 @@ cat <<'X'
 X
 J
 export ALLOT_AGY_BIN="$SANDBOX_ROOT/agy"
+[[ -s $budgets ]] || sandbox_die "missing or empty budget seed: $budgets"
 ALLOT_TICK_LIMIT=1 "$bin" daemon >/dev/null
-budgets="$ALLOT_CONFIG_DIR/budgets.json"
-merged="$(jq '.projects["/home/demo/storefront"]["agy.gemini.weekly"] = 35 | .projects["/home/demo/api"]["agy.gemini.weekly"] = 20' "$budgets")"
-sandbox_emit "$budgets" 644 <<<"$merged"
 
 args=(--name "$name" --bin "$bin")
 [[ -z $shot ]] || args+=(--shot "$shot")
