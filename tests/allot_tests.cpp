@@ -1398,7 +1398,14 @@ class AllotTests : public QObject {
         }
     }
 
+    void cwdDoesNotMoveAnotherFoldersWorktree_data() {
+        QTest::addColumn<bool>("upgrade");
+        QTest::newRow("current") << false;
+        QTest::newRow("v14") << true;
+    }
+
     void cwdDoesNotMoveAnotherFoldersWorktree() {
+        QFETCH(bool, upgrade);
         const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
         const QString projects = dir.filePath("projects");
         const QString split = dir.filePath("work/checkout/folder");
@@ -1409,15 +1416,41 @@ class AllotTests : public QObject {
         };
         write(transcript(tree), assistantLine("tree", "2026-11-27T10:00:00.000Z", 1, tree));
         write(transcript(split), assistantLine("guess", "2026-11-27T10:01:00.000Z", 2, ""));
-        SqliteStore store(dir.filePath("allot.db"));
-        QCOMPARE(Scan(store, projects).scanAll().messages, 2);
-        QCOMPARE(store.projectTotals("claude").size(), std::size_t{1});
+        const QString db = dir.filePath("allot.db");
+        const auto end = QFileInfo(transcript(split)).size();
+        {
+            SqliteStore store(db);
+            QCOMPARE(Scan(store, projects).scanAll().messages, 2);
+            QCOMPARE(store.projectTotals("claude").size(), std::size_t{1});
+            QCOMPARE(store.offset(toStd(transcript(split))), end);
+            QCOMPARE(store.projectFolders("claude").size(), std::size_t{1});
+            if (upgrade) {
+                QSqlQuery q(store.db());
+                QVERIFY(q.exec("DROP INDEX messages_provisional"));
+                QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
+                QVERIFY(q.exec("PRAGMA user_version=14"));
+            }
+        }
+        SqliteStore store(db);
+        QVERIFY2(store.ok(), qPrintable(store.error()));
+        QCOMPARE(store.offset(toStd(transcript(split))), upgrade ? 0 : end);
+        QCOMPARE(store.offset(toStd(transcript(tree))), QFileInfo(transcript(tree)).size());
+        QCOMPARE(store.messages("claude", 0).size(), std::size_t{2});
         write(transcript(split), assistantLine("cwd", "2026-11-27T10:02:00.000Z", 4, dashed), true);
-        QCOMPARE(Scan(store, projects).scanAll().messages, 1);
-        const auto totals = store.projectTotals("claude");
-        QCOMPARE(totals.size(), std::size_t{2});
-        for (const auto &total : totals)
-            QCOMPARE(total.tokens.output, total.project == toStd(split) ? 1 : 6);
+        for (int pass = 0; pass < 2; ++pass) {
+            const ScanResult result = Scan(store, projects).scanAll();
+            QVERIFY(!result.failed);
+            QCOMPARE(result.messages, pass == 0 ? (upgrade ? 2 : 1) : 0);
+            QCOMPARE(store.messages("claude", 0).size(), std::size_t{3});
+            const auto totals = store.projectTotals("claude");
+            QCOMPARE(totals.size(), std::size_t{2});
+            for (const auto &total : totals) {
+                const bool worktree = total.project == toStd(split);
+                QVERIFY(worktree || total.project == toStd(dashed));
+                QCOMPARE(total.tokens.input, worktree ? 10 : 20);
+                QCOMPARE(total.tokens.output, worktree ? 1 : 6);
+            }
+        }
     }
 
     void sessionThatChangedDirectoryStaysWithItsLaunchDirectory() {

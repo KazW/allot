@@ -283,6 +283,16 @@ constexpr std::array kReadingAccounts{
 constexpr std::array kProvisionalFolders{
     "ALTER TABLE messages ADD COLUMN provisional_folder TEXT",
     "CREATE INDEX messages_provisional ON messages(provider, provisional_folder) WHERE provisional_folder IS NOT NULL",
+    // v14 replaced every dash with a slash. Reverse that only to find
+    // transcripts to replay, never to tag rows by path: a confirmed worktree
+    // can share that path. Missing transcripts keep all their old messages.
+    "CREATE TEMP TABLE guessed_folders AS SELECT replace(project, '/', '-') AS folder FROM messages"
+    " WHERE provider = 'claude' AND machine IS NULL AND NOT EXISTS (SELECT 1 FROM machines)"
+    " EXCEPT SELECT key FROM projects WHERE provider = 'claude'",
+    "UPDATE files SET offset = 0 WHERE provider = 'claude' AND EXISTS"
+    " (SELECT 1 FROM guessed_folders WHERE instr(files.path, '/' || folder || '/') > 0)"
+    " AND NOT EXISTS (SELECT 1 FROM projects WHERE provider = 'claude' AND instr(files.path, '/' || key || '/') > 0)",
+    "DROP TABLE guessed_folders",
     "PRAGMA user_version=15",
 };
 
