@@ -38,6 +38,7 @@ class FleetReports {
         const UsageReader &usage;
         FitCache &cache;
         const BudgetStore &budgets;
+        std::string tokenProvider = {};
     };
     FleetReports(std::vector<ProviderInfo> providers, const Stores &stores, const ProjectNames &names,
                  const Clock &clock)

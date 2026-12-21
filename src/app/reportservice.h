@@ -9,8 +9,14 @@
 #include "domain/report.h"
 #include "domain/usage_store.h"
 
+#include <map>
 #include <string>
 #include <vector>
+
+// Usage without a metered plan: all-time project totals by recorded account.
+using TokenReports = std::map<std::string, Report>;
+[[nodiscard]] TokenReports tokenReports(const UsageReader &reader, const std::string &provider, const Clock &clock,
+                                        const std::map<std::string, std::string> &aliases = {});
 
 struct ReportRequest {
     std::string account;  // empty: the one this process runs as

@@ -13,5 +13,6 @@ HubRuntime::HubRuntime(const QString &path)
     m_budgets.attach(m_db.get());
     m_service = std::make_unique<HubService>(*m_hub, m_clock, Runtime::declarations());
     m_reports = std::make_unique<FleetReports>(
-        Runtime::declarations(), FleetReports::Stores{*m_hub, *m_hub, *m_db, m_budgets}, m_names, m_clock);
+        Runtime::declarations(), FleetReports::Stores{*m_hub, *m_hub, *m_db, m_budgets, Runtime::tokenProvider()},
+        m_names, m_clock);
 }

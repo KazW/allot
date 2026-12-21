@@ -234,6 +234,7 @@ void usage() {
         + line("project merge FROM INTO", "Count FROM's usage, history and budget under INTO") + pad
         + "(INTO's budget wins when both have one)\n" + line("project unmerge FROM", "Split FROM back out")
         + line("project list [--json]", "Every name and merge") + line("scan [--json]", "Read new usage now")
+        + line("status --provider " + toQt(Runtime::tokenProvider()), "All-time token counts by account and project")
         + line("calibration [--check] [--json] [--account ID]") + pad
         + "How the percentages are estimated; --check tests\n" + pad
         + "them against the limits the account actually hit\n" + line(p + " setup [--replace-statusline]") + pad
@@ -425,9 +426,42 @@ int statusFolder(Context &c, const StatusArgs &a, const Report &r) {
     return 0;
 }
 
+int tokenStatus(const QStringList &args) {
+    const bool json = args.contains("--json");
+    Runtime runtime(toQt(Runtime::tokenProvider()));
+    if (!runtime.open())
+        return fail(runtime.error(), json);
+    const auto result = runtime.scanTokens();
+    if (result.failed || result.unread)
+        return fail("Could not scan the usage ledger", json);
+    const auto at = args.indexOf("--account");
+    const auto account = at < 0 ? QString() : args.value(at + 1);
+    if (at >= 0 && (account.isEmpty() || account.startsWith("--")))
+        return fail("--account takes an account name", json);
+    QJsonArray list;
+    for (const auto &[name, report] : runtime.tokens()) {
+        if (!account.isEmpty() && account != toQt(name))
+            continue;
+        if (json)
+            list.append(reportJson(report));
+        else
+            for (const auto &project : report.projects)
+                out() << toQt(name) << "  " << toQt(project.path) << "  " << project.total.total() << " tokens ("
+                      << project.total.input << " in, " << project.total.cacheRead << " cached, "
+                      << project.total.output << " out)\n";
+    }
+    if (json)
+        printJson({{"provider", toQt(Runtime::tokenProvider())}, {"accounts", list}});
+    else
+        out() << Qt::flush;
+    return 0;
+}
+
 int status(const QString &providerId, const QStringList &args) {
     if (args.contains("--fleet"))
         return fleetStatus(providerId, args);
+    if (providerId == toQt(Runtime::tokenProvider()))
+        return tokenStatus(args);
     const StatusArgs a = parseStatusArgs(args);
     if (a.badWeek)
         return fail("--week takes 0 for this week, -1 for last week, -2 for the one before, or a date like "
@@ -790,14 +824,17 @@ int scan(const QString &providerId, const QStringList &args) {
     Runtime runtime(providerId);
     if (!runtime.open())
         return fail(runtime.error(), json);
-    const ScanResult r = runtime.sync().scan([&](std::int64_t done, std::int64_t total) {
-        if (!json && total > 0)
-            err() << "\rScanning transcripts "
-                  << static_cast<int>(100.0 * static_cast<double>(done) / static_cast<double>(total)) << "%"
-                  << Qt::flush;
-    });
+    const ScanResult r =
+        runtime.tokenOnly() ? runtime.scanTokens() : runtime.sync().scan([&](std::int64_t done, std::int64_t total) {
+            if (!json && total > 0)
+                err() << "\rScanning transcripts "
+                      << static_cast<int>(100.0 * static_cast<double>(done) / static_cast<double>(total)) << "%"
+                      << Qt::flush;
+        });
     if (!json)
         err() << "\r" << Qt::flush;
+    if (runtime.tokenOnly() && r.unread)
+        return fail("Could not read the usage ledger", json);
     if (r.failed)
         return fail("Couldn't store what was read; it will be read again next time", json);
     if (json)
@@ -1175,7 +1212,7 @@ QString takeProvider(QStringList &args, QString &problem) {
     const bool given = at + 1 < args.size() && !args[at + 1].startsWith("--");
     const QString id = given ? args[at + 1] : QString();
     args.remove(at, given ? 2 : 1);
-    if (!Runtime::knows(id))
+    if (!Runtime::knows(id) && id != toQt(Runtime::tokenProvider()))
         problem = "--provider takes " + Runtime::providerIds().join(", ") + (id.isEmpty() ? "" : "; not " + id);
     return id;
 }
@@ -1216,6 +1253,8 @@ int run(const QStringList &args) {
     if (perProvider.contains(command)) {
         QString problem;
         providerId = takeProvider(rest, problem);
+        if (providerId == toQt(Runtime::tokenProvider()) && command != "status" && command != "scan")
+            problem = "Token-only usage supports status and scan";
         if (!problem.isEmpty())
             return fail(problem, rest.contains("--json"));
     }

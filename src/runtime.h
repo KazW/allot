@@ -52,6 +52,12 @@ class Runtime {
 
     // The ids of the built-in providers, default first, for commands that name one.
     static QStringList providerIds();
+    // Token ledgers participate in sync and push, not plan services or the UI.
+    static QStringList usageIds();
+    static std::string tokenProvider();
+    ScanResult scanTokens();
+    [[nodiscard]] TokenReports tokens() const;
+    [[nodiscard]] bool tokenOnly() const { return m_tokenOnly; }
     // The provider that is used when none is named.
     static QString defaultProviderId();
     // What every provider allot can work with declares, installed here or not:
@@ -105,6 +111,7 @@ class Runtime {
     [[nodiscard]] FleetViewService *fleet(QString *problem);
 
   private:
+    bool m_tokenOnly = false;
     SystemClock m_clock;
     NotifySend m_notifier;
     Providers m_providers;

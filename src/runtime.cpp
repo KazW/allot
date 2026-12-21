@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "infra/chatgpt/scanner.h"
 #include "infra/agy/paths.h"
 #include "app/attribution.h"
 #include "infra/http/fleetcache.h"
@@ -21,7 +22,35 @@ Runtime::Providers builtIn() {
 }
 }
 
-Runtime::Runtime(const QString &providerId) : Runtime(builtIn(), providerId) {}
+Runtime::Runtime(const QString &providerId) : Runtime(builtIn(), providerId) {
+    m_tokenOnly = providerId == toQt(tokenProvider());
+}
+
+std::string Runtime::tokenProvider() { return ChatGPTScanner::ProviderId; }
+
+QStringList Runtime::usageIds() {
+    auto ids = providerIds();
+    if (!qEnvironmentVariableIsEmpty("ADJUTANT_STATE_DIR"))
+        ids << toQt(tokenProvider());
+    return ids;
+}
+
+ScanResult Runtime::scanTokens() {
+    const auto state = qEnvironmentVariable("ADJUTANT_STATE_DIR");
+    if (state.isEmpty())
+        return {};
+    ChatGPTScanner scanner(toStd(state), toStd(qEnvironmentVariable("ALLOT_PROJECT").trimmed()),
+                           toStd(qEnvironmentVariable("ADJUTANT_WORKSPACE")),
+                           toStd(qEnvironmentVariable("ALLOT_ACCOUNT")));
+    UsageCursor cursor{m_store->offsets(), {}};
+    return scanner.scanAll(cursor, [this](const ScanBatch &found) {
+        ScanBatch batch = found;
+        batch.provider = tokenProvider();
+        return m_store->commit(batch);
+    });
+}
+
+TokenReports Runtime::tokens() const { return tokenReports(*m_store, tokenProvider(), m_clock); }
 
 Runtime::Runtime(Providers providers, const QString &providerId) : m_providers(std::move(providers)) {
     const auto chosen = std::find_if(m_providers.cbegin(), m_providers.cend(),
@@ -67,6 +96,8 @@ bool Runtime::openSettings() {
         m_store.reset();
         return false;
     }
+    if (m_tokenOnly)
+        return true;
     m_budgetSettings.attach(m_store.get());
     // ALLOT_PROJECT names the project of the folder the agent runs in (a VM's
     // /workspace says nothing about which project it holds). A key is a name,
@@ -87,6 +118,8 @@ bool Runtime::openSettings() {
 bool Runtime::open(bool again) {
     if (!openSettings())
         return false;
+    if (m_tokenOnly)
+        return true;
     Provider &chosen = provider();
     // Keys an older version gave wrongly are put right first; when that can't
     // be done now, the next start tries again.
@@ -129,17 +162,22 @@ std::optional<PushService::Report> Runtime::pushToHub(QString *problem) {
     if (!connection || !m_store)
         return std::nullopt;
     // What is pushed is named by project keys, never by this machine's paths.
-    static_cast<void>(m_keys->keyAll());
+    if (!m_tokenOnly)
+        static_cast<void>(m_keys->keyAll());
     HttpHubClient hub(*connection);
     const Provider &chosen = provider();
-    const Attribution attribution(chosen.info(), *m_store, chosen.plan(), chosen.accounts());
+    std::optional<Attribution> attribution;
+    if (!m_tokenOnly)
+        attribution.emplace(chosen.info(), *m_store, chosen.plan(), chosen.accounts());
     // ALLOT_MACHINE names this machine to the hub (a VM's agent name); else its host name.
     const QString named = qEnvironmentVariable("ALLOT_MACHINE").trimmed();
     // The daemon and a push by hand take turns: a short wait, then give up.
     Plain::PushLockFiles lock(toStd(Paths::stateDir()), std::chrono::seconds{5});
-    PushService push(
-        {chosen.info().id, toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)}, lock, *m_store, hub,
-        [&attribution](const std::string &session, std::int64_t ts) { return attribution.account(session, ts); });
+    PushService push({m_tokenOnly ? tokenProvider() : chosen.info().id,
+                      toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)},
+                     lock, *m_store, hub, [&attribution](const std::string &session, std::int64_t ts) {
+                         return attribution ? attribution->account(session, ts) : std::string();
+                     });
     return push.push();
 }
 
