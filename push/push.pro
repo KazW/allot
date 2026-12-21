@@ -31,10 +31,12 @@ SOURCES += \
     $$PWD/../src/push/main.cpp \
     $$PWD/../src/infra/agy/models.cpp \
     $$PWD/../src/infra/agy/scanner.cpp \
+    $$PWD/../src/infra/chatgpt/scanner.cpp \
     $$PWD/../src/infra/claude/models.cpp \
     $$PWD/../src/infra/claude/scanner.cpp \
     $$PWD/../src/infra/plain/filelock.cpp \
     $$PWD/../src/infra/plain/files.cpp \
+    $$PWD/../src/infra/plain/gitorigin.cpp \
     $$PWD/../src/infra/plain/hubwire.cpp \
     $$PWD/../src/infra/plain/isotime.cpp \
     $$PWD/../src/infra/plain/json.cpp \

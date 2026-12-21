@@ -521,13 +521,19 @@ int connect(QStringList args, bool json) {
 int push(bool json) {
     QJsonArray reports;
     bool failed = false;
-    const QStringList ids = Runtime::providerIds();
+    const QStringList ids = Runtime::usageIds();
     for (const QString &id : ids) {
         Runtime runtime(id);
         if (!runtime.open())
             return fail(runtime.error(), json);
         // What the transcripts gained since the daemon last looked goes too.
-        runtime.sync().scan();
+        if (runtime.tokenOnly()) {
+            const auto scan = runtime.scanTokens();
+            if (scan.failed || scan.unread > 0)
+                return fail("Could not scan the usage ledger", json);
+        } else {
+            runtime.sync().scan();
+        }
         QString problem;
         const std::optional<PushService::Report> report = runtime.pushToHub(&problem);
         if (!report)

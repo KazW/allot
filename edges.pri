@@ -29,6 +29,8 @@ HEADERS += \
     $$PWD/src/infra/agy/accounts.h \
     $$PWD/src/infra/agy/summaries.h \
     $$PWD/src/infra/agy/scanner.h \
+    $$PWD/src/infra/chatgpt/scanner.h \
+    $$PWD/src/infra/plain/gitorigin.h \
     $$PWD/src/infra/agy/workspaces.h \
     $$PWD/src/infra/plain/filelock.h \
     $$PWD/src/infra/plain/files.h \
@@ -101,6 +103,8 @@ SOURCES += \
     $$PWD/src/infra/agy/accounts.cpp \
     $$PWD/src/infra/agy/summaries.cpp \
     $$PWD/src/infra/agy/scanner.cpp \
+    $$PWD/src/infra/chatgpt/scanner.cpp \
+    $$PWD/src/infra/plain/gitorigin.cpp \
     $$PWD/src/infra/agy/plan.cpp \
     $$PWD/src/infra/agy/jsonfile.cpp \
     $$PWD/src/infra/agy/hook.cpp \

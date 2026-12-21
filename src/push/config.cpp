@@ -37,6 +37,8 @@ PushConfig pushConfig(const Environment &env) {
         config.machine = env("ADJUTANT_AGENT_NAME");
     config.account = env("ALLOT_ACCOUNT").empty() ? env("ADJUTANT_ACCOUNT") : env("ALLOT_ACCOUNT");
     config.project = projectOf(env);
+    if (config.project.empty() && !env("ADJUTANT_STATE_DIR").empty())
+        config.project = "unknown";
     config.stateFolder = env("ALLOT_STATE_DIR");
     if (config.stateFolder.empty() && !env("ADJUTANT_STATE_DIR").empty())
         config.stateFolder = env("ADJUTANT_STATE_DIR") + "/allot";

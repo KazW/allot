@@ -37,7 +37,7 @@ void Daemon::tick() {
 // Each provider is synced on a runtime of its own, in turn, so one that
 // fails doesn't hold the others back.
 void Daemon::runOnce() {
-    const QStringList ids = Runtime::providerIds();
+    const QStringList ids = Runtime::usageIds();
     for (const QString &id : ids)
         runProvider(id, m_omarchyModified[id]);
     m_first = false;
@@ -60,6 +60,13 @@ void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
     Runtime runtime(id);
     if (!runtime.open(m_first)) {
         QTextStream(stderr) << "allot daemon: " << runtime.error() << Qt::endl;
+        return;
+    }
+    if (runtime.tokenOnly()) {
+        const auto scan = runtime.scanTokens();
+        if (scan.failed || scan.unread > 0)
+            QTextStream(stderr) << "allot daemon: could not scan the usage ledger" << Qt::endl;
+        pushToHub(id, runtime);
         return;
     }
     runtime.sync().pollPlan();

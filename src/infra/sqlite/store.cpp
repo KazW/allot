@@ -394,7 +394,7 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
     std::vector<Message> rows;
     QSqlQuery q(m_db);
     prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr, "
-                   + sessionSql(sessions, "m.")
+                   + sessionSql(sessions, "m.") + ", m.account"
                    + " FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
                      " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
     q.addBindValue(toQt(provider));
@@ -409,6 +409,7 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
         m.tokens = {q.value(4).toLongLong(), q.value(5).toLongLong(), q.value(6).toLongLong(), q.value(7).toLongLong(),
                     q.value(8).toLongLong()};
         m.session = readOptionalText(q.value(9));
+        m.recordedAccount = readOptionalText(q.value(10));
         rows.push_back(m);
     }
     return rows;
@@ -1052,7 +1053,7 @@ bool writeMessages(const QSqlDatabase &db, const ScanBatch &batch, int *stored) 
     prepare(
         insert,
         "INSERT OR REPLACE INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h,"
-        " cr) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        " cr, account) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const Message &m : batch.messages) {
         // A response must name itself and its project; refusing it here keeps
         // the whole batch unstored, as the NOT NULL columns always did.
@@ -1070,6 +1071,7 @@ bool writeMessages(const QSqlDatabase &db, const ScanBatch &batch, int *stored) 
         insert.addBindValue(sqlInt(m.tokens.cacheWrite5m));
         insert.addBindValue(sqlInt(m.tokens.cacheWrite1h));
         insert.addBindValue(sqlInt(m.tokens.cacheRead));
+        insert.addBindValue(optionalText(m.recordedAccount));
         if (!insert.exec())
             return false;
         ++*stored;
@@ -1117,10 +1119,11 @@ int SqliteStore::commit(const ScanBatch &batch) {
 Outgoing SqliteStore::pending(const std::string &provider, const PushCursor &after, int limit) const {
     Outgoing rows;
     QSqlQuery q(m_db);
-    prepare(q, "SELECT m.rowid, m.id, m.ts, COALESCE(k.key, m.project), m.session, m.model, m.family, m.input,"
-               " m.output, m.cw5m, m.cw1h, m.cr FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
-               " WHERE m.provider = ? AND m.rowid > ? AND (k.key IS NOT NULL OR m.project NOT LIKE '/%')"
-               " ORDER BY m.rowid LIMIT ?");
+    prepare(q,
+            "SELECT m.rowid, m.id, m.ts, COALESCE(k.key, m.project), m.session, m.model, m.family, m.input,"
+            " m.output, m.cw5m, m.cw1h, m.cr, m.account FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
+            " WHERE m.provider = ? AND m.rowid > ? AND (k.key IS NOT NULL OR m.project NOT LIKE '/%')"
+            " ORDER BY m.rowid LIMIT ?");
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(after.messages));
     q.addBindValue(limit);
@@ -1135,6 +1138,7 @@ Outgoing SqliteStore::pending(const std::string &provider, const PushCursor &aft
         m.family = readOptionalText(q.value(6));
         m.tokens = {q.value(7).toLongLong(), q.value(8).toLongLong(), q.value(9).toLongLong(), q.value(10).toLongLong(),
                     q.value(11).toLongLong()};
+        m.recordedAccount = readOptionalText(q.value(12));
         rows.messages.emplace_back(q.value(0).toLongLong(), std::move(m));
     }
     prepare(q, "SELECT rowid, ts, source, window, percent, resets_at, session, account FROM readings"

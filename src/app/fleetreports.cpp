@@ -151,6 +151,20 @@ std::set<std::string> accountsOf(const std::string &provider, const FleetReader 
 }  // namespace
 
 FleetReports::Answer FleetReports::status(const std::string &provider, const std::string &account) const {
+    // Token-only usage is available for status, never for dispatch or budgets.
+    if (!provider.empty() && provider == m_tokenProvider) {
+        Answer answer;
+        answer.machines = m_stores.hub.machines();
+        auto reports = tokenReports(m_stores.usage, provider, m_clock, m_stores.hub.accountAliases());
+        if (const auto found = reports.find(account); found != reports.end()) {
+            answer.report = std::move(found->second);
+        } else {
+            answer.problem = Problem::NoSuchAccount;
+            for (const auto &entry : reports)
+                answer.known.insert(entry.first);
+        }
+        return answer;
+    }
     Budgets budgets;
     if (!m_stores.budgets.load(budgets).ok()) {
         Answer answer;
