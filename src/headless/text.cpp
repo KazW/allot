@@ -66,17 +66,25 @@ std::string statusText(std::string_view payload, bool all) {
     const Plain::JsonValue status = json.root();
     std::string text;
     std::string primary;
-    for (Plain::JsonValue window = status["windows"].first(); window.exists(); window = window.next()) {
+    const Plain::JsonValue first = status["windows"].first();
+    for (Plain::JsonValue window = first; window.exists(); window = window.next()) {
         const std::string id = window["id"].text();
         if (window["primary"].isTrue())
             primary = id;
         text += "  " + padded(window["label"].text(), 14) + percentText(status[id]["percent"]) + "\n";
     }
-    if (!all)
-        return text;
-    text += '\n';
-    for (Plain::JsonValue project = status["projects"].first(); project.exists(); project = project.next())
-        text += "  " + padded(project["path"].text(), 30) + percentText(project[primary]["percent"]) + "\n";
+    if (first.exists()) {
+        if (!all)
+            return text;
+        text += '\n';
+    }
+    for (Plain::JsonValue project = status["projects"].first(); project.exists(); project = project.next()) {
+        text += "  " + padded(project["path"].text(), 30);
+        if (first.exists())
+            text += percentText(project[primary]["percent"]) + "\n";
+        else
+            text += std::to_string(project["allTime"]["total"].integer()) + " tokens\n";
+    }
     return text;
 }
 

@@ -116,7 +116,8 @@ mtls="$(grep -o 'https://[^ ]*' "$sandbox/hub.out")" || fail "no mTLS listener: 
 now=$(($(date +%s) * 1000))
 later=$((now + 86400000))
 batch="$(jq -nc --argjson now "$now" --argjson later "$later" '{machine: "vm-1",
-  messages: [{provider: "claude", id: "c1", ts: $now, project: "shop", session: "v1", account: "team", input: 10, output: 20}],
+  messages: [{provider: "openai-chatgpt", id: "g1", ts: $now, project: "store", session: "v2", account: "demo", input: 9007199254740992, output: 1},
+             {provider: "claude", id: "c1", ts: $now, project: "shop", session: "v1", account: "team", input: 10, output: 20}],
   readings: [{provider: "claude", ts: $now, source: "statusline", window: "weekly", percent: 40, resetsAt: $later, account: "team"},
              {provider: "claude", ts: ($now - 1000), source: "statusline", window: "weekly", percent: 10, resetsAt: $later, account: "solo"},
              {provider: "agy", ts: $now, source: "statusline", window: "agy.gemini.weekly", percent: 5, resetsAt: $later, account: "x y"}]}')"
@@ -155,6 +156,15 @@ text="$(keyed status --account team --all)"
 grep -q '^Fleet: .*, account team$' <<<"$text" || fail "no banner: $text"
 grep -q '%' <<<"$text" || fail "no windows: $text"
 grep -q '^  shop ' <<<"$text" || fail "--all doesn't list the projects: $text"
+# A provider without quota windows reports all-time project tokens, even without --all.
+tokens=(status --fleet --provider openai-chatgpt --account demo)
+status="$(keyed "${tokens[@]}" --json)"
+expect "token-only status" "$(jq -c '[.windows, .projects[].path, .projects[].allTime.total, .fleet, .stale]' <<<"$status")" \
+  '[[],"store",9007199254740993,true,false]'
+text="$(keyed "${tokens[@]}")"
+expect "the exact project total" "$text" "$(printf 'Fleet: openai-chatgpt, account demo\n  %-30s%s tokens' store 9007199254740993)"
+expect "--all needs no quota column" "$(keyed "${tokens[@]}" --all)" "$text"
+
 rc=0; keyed status --account nobody --json >"$sandbox/out" 2>/dev/null || rc=$?
 expect "an account the hub doesn't have" "$rc" 1
 expect "says so in JSON" "$(jq -c .ok "$sandbox/out")" false
