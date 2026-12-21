@@ -192,9 +192,9 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
     const std::int64_t confirmedAt = confirmedTime(readings, last);
     w.reading = last.percent;
     w.readingAt = confirmedAt;
-    w.resetsAt = last.resetsAt;
-    if (last.resetsAt > 0 && now >= last.resetsAt
-        && (w.spec.reset == WindowSpec::Reset::OnUse || now >= last.resetsAt + length)) {
+    w.resetsAt = w.spec.nextReset(last.resetsAt, now);
+    // Only infer a level for the first scheduled window after a reading.
+    if (last.resetsAt > 0 && (w.resetsAt == 0 || now >= last.resetsAt + length)) {
         // The window is over and nothing has read the next one. A window that
         // only starts with the next message can't be inferred.
         w.reading = -1;
@@ -208,7 +208,6 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
     if (last.resetsAt > 0 && now >= last.resetsAt) {
         // A scheduled window reset since the last reading: a new one began then.
         w.start = last.resetsAt;
-        w.resetsAt = last.resetsAt + length;
         w.reading = 0;
         w.readingAt = last.resetsAt;
     } else if (last.resetsAt > 0) {
