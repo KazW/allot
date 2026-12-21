@@ -64,7 +64,7 @@ void Daemon::runProvider(const QString &id, std::int64_t &omarchyModified) {
     }
     if (runtime.tokenOnly()) {
         const auto scan = runtime.scanTokens();
-        if (scan.failed || scan.unread)
+        if (scan.failed || scan.unread > 0)
             QTextStream(stderr) << "allot daemon: could not scan the usage ledger" << Qt::endl;
         pushToHub(id, runtime);
         return;

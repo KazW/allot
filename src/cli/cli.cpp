@@ -193,7 +193,6 @@ void usage() {
     Runtime runtime;
     const ProviderInfo &info = runtime.info();
     const SetupStatus setup = runtime.provider().integration().status();
-    // A left column of 39 characters, then what the line does.
     const auto line = [](const QString &command, const QString &what = {}) {
         return what.isEmpty() ? "  allot " + command + "\n" : ("  allot " + command).leftJustified(39) + what + "\n";
     };
@@ -432,7 +431,7 @@ int tokenStatus(const QStringList &args) {
     if (!runtime.open())
         return fail(runtime.error(), json);
     const auto result = runtime.scanTokens();
-    if (result.failed || result.unread)
+    if (result.failed || result.unread > 0)
         return fail("Could not scan the usage ledger", json);
     const auto at = args.indexOf("--account");
     const auto account = at < 0 ? QString() : args.value(at + 1);
@@ -833,7 +832,7 @@ int scan(const QString &providerId, const QStringList &args) {
         });
     if (!json)
         err() << "\r" << Qt::flush;
-    if (runtime.tokenOnly() && r.unread)
+    if (runtime.tokenOnly() && r.unread > 0)
         return fail("Could not read the usage ledger", json);
     if (r.failed)
         return fail("Couldn't store what was read; it will be read again next time", json);

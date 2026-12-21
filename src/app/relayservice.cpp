@@ -51,11 +51,10 @@ bool RelayService::send(const ScanBatch &found, UsageCursor &sent, Report &repor
         batch.messages.reserve(to - from);
         for (std::size_t i = from; i < to; ++i) {
             PushedMessage pushed{m_setup.provider, found.messages[rows[i]], m_setup.account};
-            // The folder means nothing to the hub, and no path leaves the machine.
             if (pushed.message.recordedAccount)
                 pushed.account = *pushed.message.recordedAccount;
-            else
-                pushed.message.project = m_setup.project;
+            // The folder means nothing to the hub, and no path leaves the machine.
+            pushed.message.project = m_setup.project;
             batch.messages.push_back(std::move(pushed));
         }
         ALLOT_EXPECT(!batch.messages.empty() && batch.messages.size() <= m_setup.batchSize);

@@ -38,11 +38,11 @@ class FleetReports {
         const UsageReader &usage;
         FitCache &cache;
         const BudgetStore &budgets;
-        std::string tokenProvider = {};
     };
     FleetReports(std::vector<ProviderInfo> providers, const Stores &stores, const ProjectNames &names,
-                 const Clock &clock)
-        : m_providers(std::move(providers)), m_stores(stores), m_names(names), m_clock(clock) {}
+                 const Clock &clock, std::string tokenProvider = {})
+        : m_providers(std::move(providers)), m_stores(stores), m_names(names), m_clock(clock),
+          m_tokenProvider(std::move(tokenProvider)) {}
 
     // Why there is no report.
     enum class Problem : std::uint8_t { None, NoSuchProvider, NoSuchAccount, NoBudgets };
@@ -113,4 +113,5 @@ class FleetReports {
     Stores m_stores;
     const ProjectNames &m_names;
     const Clock &m_clock;
+    std::string m_tokenProvider;
 };

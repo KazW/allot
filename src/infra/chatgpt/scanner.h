@@ -10,6 +10,7 @@ class ChatGPTScanner : public UsageSource {
   public:
     static constexpr const char *ProviderId = "openai-chatgpt";
     ChatGPTScanner(const std::string &state, std::string project, const std::string &workspace, std::string account);
+    [[nodiscard]] const std::string &project() const { return m_project; }
     ScanResult scanAll(UsageCursor &cursor, const BatchSink &sink, const ScanProgress &progress = {}) override;
     ScanResult scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) override;
 

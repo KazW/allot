@@ -4,6 +4,7 @@
 #include "push/config.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,8 @@ struct PushSource {
     std::string provider;
     std::string folder;  // the agent's own, which must be there
     std::unique_ptr<UsageSource> usage;
+    // An explicit key for a source that must not use the current folder.
+    std::optional<std::string> project = std::nullopt;
 };
 
 // The providers whose records the environment names a folder for:

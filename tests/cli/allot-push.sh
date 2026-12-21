@@ -140,3 +140,15 @@ expect "desktop sends unique responses" "$(push_native)" 3
 expect "desktop outbox drained" "$(push_native)" 0
 expect "desktop and relay combined" "$(native_status second | jq '.projects[0].allTime.total')" 40
 expect "unknown account survives push" "$(native_status unknown | jq '.projects[0].allTime.total')" 7
+
+# No explicit workspace: don't send the working directory's name. Refusal
+# must leave the new line available, and a replay must not inflate totals.
+record retry third >>"$usage/2027-01.jsonl"
+if native_push ADJUTANT_WORKSPACE= ALLOT_TOKEN_FILE="$sandbox/wrong" >/dev/null 2>&1; then
+  fail "native push with an invalid key succeeded"
+fi
+expect "retry after refusal" "$(native_push ADJUTANT_WORKSPACE=)" "openai-chatgpt: 1 sent"
+expect "unknown project" "$(native_status third | jq -r '.projects[0].path')" unknown
+record retry third >>"$usage/2027-01.jsonl"
+native_push ADJUTANT_WORKSPACE= >/dev/null
+expect "replayed id counted once" "$(native_status third | jq '.projects[0].allTime.total')" 20

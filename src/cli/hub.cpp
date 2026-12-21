@@ -526,10 +526,11 @@ int push(bool json) {
         // What the transcripts gained since the daemon last looked goes too.
         if (runtime.tokenOnly()) {
             const auto scan = runtime.scanTokens();
-            if (scan.failed || scan.unread)
+            if (scan.failed || scan.unread > 0)
                 return fail("Could not scan the usage ledger", json);
-        } else
+        } else {
             runtime.sync().scan();
+        }
         QString problem;
         const std::optional<PushService::Report> report = runtime.pushToHub(&problem);
         if (!report)
