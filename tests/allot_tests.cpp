@@ -4654,7 +4654,7 @@ class AllotTests : public QObject {
         QCOMPARE(windows[0].window, std::string("fake.week"));
         // Only the scheduled window keeps running after a reset.
         pool.windows = {readWindow("fake.week", 0, now - Hour, now - Day),
-                        readWindow("fake.day", 0, now - Day, now - 2 * Day)};
+                        readWindow("fake.day", 0, now - Day, now - (2 * Day))};
         windows = candidateWindows(report, "big", &pool);
         QVERIFY(!windows[0].active);
         QCOMPARE(windows[0].resetsAt, std::int64_t{0});
@@ -4741,9 +4741,9 @@ class AllotTests : public QObject {
         const std::int64_t now = DispatchFleet::Now;
         Reading work = f.level;
         work.account = "work";
-        work.ts = now - 8 * Hour;
+        work.ts = now - (8 * Hour);
         work.resetsAt = now - Hour;
-        f.hub.latest.front().resetsAt = now + 2 * Day;
+        f.hub.latest.front().resetsAt = now + (2 * Day);
         f.hub.latest.push_back(work);
         FleetReports::SelectQuestion question;
         question.project = "shop";
@@ -4754,15 +4754,15 @@ class AllotTests : public QObject {
         QCOMPARE(first.ranked.size(), std::size_t{2});
         QVERIFY(first.ranked.front().fresh() && first.ranked.back().fresh());
         QCOMPARE(first.ranked.front().candidate.id, std::string("personal"));
-        QCOMPARE(first.ranked.back().resetsAt, now + 7 * Day - Hour);
+        QCOMPARE(first.ranked.back().resetsAt, now + (7 * Day) - Hour);
 
         // Even several weeks later the schedule is known, not sorted last.
-        f.hub.latest.back().ts = now - 17 * Day;
-        f.hub.latest.back().resetsAt = now - 16 * Day;
-        f.hub.latest.front().resetsAt = now + 6 * Day;
+        f.hub.latest.back().ts = now - (17 * Day);
+        f.hub.latest.back().resetsAt = now - (16 * Day);
+        f.hub.latest.front().resetsAt = now + (6 * Day);
         const auto second = f.fleet.select(question);
         QCOMPARE(second.ranked.front().candidate.id, std::string("work"));
-        QCOMPARE(second.ranked.front().resetsAt, now + 5 * Day);
+        QCOMPARE(second.ranked.front().resetsAt, now + (5 * Day));
     }
 
     // Over HTTP, a pool that reset since its stale reading is fresh at 0%.

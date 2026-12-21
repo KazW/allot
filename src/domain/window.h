@@ -49,7 +49,7 @@ struct WindowSpec {
             return resetsAt;
         if (resetsAt <= 0 || reset == Reset::OnUse || length <= 0)
             return 0;
-        return now + (length - (now - resetsAt) % length);
+        return now + (length - ((now - resetsAt) % length));
     }
 
     [[nodiscard]] std::string name() const { return title.empty() ? label : title; }
