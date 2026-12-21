@@ -3,6 +3,7 @@
 #include "app/fleetviewservice.h"
 #include "headless/skills.h"
 #include "headless/text.h"
+#include "infra/plain/huburl.h"
 #include "infra/plain/json.h"
 #include "runtime.headless.h"
 
@@ -271,6 +272,10 @@ int run(const Args &args, const Context &context) {
         context.err << usage();
         return NotSetUp;
     }
+    if (args.words.size() >= 3 && args.words[0] == "hub" && args.words[1] == "connect"
+        && !Plain::safeHubUrl(args.words[2]))
+        return fail(context, "Hub URL " + args.words[2] + ": use https:// unless the hub is on loopback", args.json,
+                    NotSetUp);
     if (!isHeadless(args.words))
         return fail(context,
                     "'" + joined(args.words)

@@ -26,7 +26,7 @@ names others.
 
 | Variable | Meaning |
 |---|---|
-| `ALLOT_HUB_URL` | The hub, an `https://` address (or `http://127.0.0.1:PORT`). Required |
+| `ALLOT_HUB_URL` | Required. Use `https://` even with client certificates. `http://` is allowed only for `localhost`, `127.0.0.0/8` or `[::1]` (e.g. `http://127.0.0.1:17300`). |
 | `ALLOT_TOKEN_FILE` | A file holding an `alk_` key |
 | `ALLOT_CLIENT_CERT`, `ALLOT_CLIENT_KEY` | A client certificate and its key (PEM), when there is no token file. Default: `ADJUTANT_TLS_CERT`, `ADJUTANT_TLS_KEY` |
 | `ALLOT_CA_CERT` | What to trust instead of the system's authorities. Default: `ADJUTANT_TLS_CA` |

@@ -10,6 +10,8 @@ away. It finishes within 12 seconds. `mise run build` makes
 `build/push/allot-push`; each GitHub release carries it, statically linked, as
 `allot-push-linux-amd64.xz` (see [the headless allot](headless.md)).
 
+With `--json`, stdout reports `{"ok":true}` or `{"ok":false,"error":"..."}` instead of per-provider counts.
+
 ## Set it up
 
 Everything comes from its environment. No variable holds a secret: keys and
@@ -17,7 +19,7 @@ certificates are files, named by their paths.
 
 | Variable | Meaning |
 |---|---|
-| `ALLOT_HUB_URL` | The hub, an `https://` address. Required |
+| `ALLOT_HUB_URL` | Required. Use `https://` even with client certificates. `http://` is allowed only for `localhost`, `127.0.0.0/8` or `[::1]` (e.g. `http://127.0.0.1:17300`). |
 | `ALLOT_CLIENT_CERT`, `ALLOT_CLIENT_KEY` | A client certificate and its key (PEM). Default: `ADJUTANT_TLS_CERT`, `ADJUTANT_TLS_KEY` |
 | `ALLOT_CA_CERT` | What to trust instead of the system's authorities. Default: `ADJUTANT_TLS_CA` |
 | `ALLOT_TOKEN_FILE` | A file holding an `alk_` key, used instead of a certificate |

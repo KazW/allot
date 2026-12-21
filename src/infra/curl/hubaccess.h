@@ -27,4 +27,4 @@ using Environment = std::function<std::string(const std::string &name)>;
 [[nodiscard]] HubAccess hubAccessOf(const Environment &env);
 
 // What is missing or wrong in it; empty when nothing is.
-[[nodiscard]] std::string_view hubAccessProblem(const HubAccess &hub);
+[[nodiscard]] std::string hubAccessProblem(const HubAccess &hub);

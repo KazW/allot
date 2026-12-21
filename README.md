@@ -319,6 +319,12 @@ allot hub push                    # push now, rather than on the daemon's next t
 allot hub disconnect
 ```
 
+Use `https://` for a hub on another machine. Plain `http://` is only for
+`localhost`, `127.0.0.0/8` or `[::1]`. An existing connection to another
+machine over HTTP still works for this release, but warns once per run:
+it sends the key unencrypted. Reconnect with `allot hub connect https://…`
+before upgrading again.
+
 `ALLOT_MACHINE` names the machine to the hub (its host name by default).
 An agent in a container or VM has no daemon: it runs
 [`allot-push`](docs/allot-push.md) after each turn instead, and reads the

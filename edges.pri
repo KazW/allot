@@ -36,6 +36,7 @@ HEADERS += \
     $$PWD/src/infra/plain/isotime.h \
     $$PWD/src/infra/plain/json.h \
     $$PWD/src/infra/plain/lines.h \
+    $$PWD/src/infra/plain/huburl.h \
     $$PWD/src/infra/plain/text.h \
     $$PWD/src/infra/agy/plan.h \
     $$PWD/src/infra/agy/jsonfile.h \

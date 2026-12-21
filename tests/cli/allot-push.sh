@@ -39,6 +39,13 @@ expect "the version" "$("$push_bin" --version | cut -d' ' -f1)" allot-push
 rc=0; agent_push ALLOT_HUB_URL= 2>"$sandbox/err" || rc=$?
 expect "without a hub it isn't set up" "$rc" 2
 
+rc=0; agent_push ALLOT_HUB_URL=http://hub.example 2>"$sandbox/err" || rc=$?
+expect "no plain HTTP to other hosts" "$rc" 2
+grep -q 'http://hub.example.*https://' "$sandbox/err" || fail "no HTTPS hint"
+rc=0; env -i PATH="$PATH" ALLOT_HUB_URL=http://hub.example ALLOT_CLIENT_CERT=/none ALLOT_CLIENT_KEY=/none   "$push_bin" --json >"$sandbox/out" 2>"$sandbox/err" || rc=$?
+expect "same rule with certificates" "$rc" 2
+jq -e '.ok == false and (.error | contains("https://"))' "$sandbox/out" >/dev/null || fail "no JSON error"
+
 rc=0; agent_push CLAUDE_CONFIG_DIR="$sandbox/none" >/dev/null 2>"$sandbox/err" || rc=$?
 expect "a missing agent folder isn't success" "$rc" 1
 
