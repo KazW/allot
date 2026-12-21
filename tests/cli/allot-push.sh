@@ -74,3 +74,69 @@ transcript "$workspace" s1 msg_4 10 1000 >/dev/null
 expect "pushed under Adjutant's account" "$(agent_push ALLOT_ACCOUNT= ADJUTANT_ACCOUNT=side)" "claude: 1 sent"
 status="$(curl -s -H "Authorization: Bearer $(cat "$sandbox/key")" "$url/v1/status?provider=claude&account=side")"
 expect "counted under Adjutant's account" "$(jq -c '[.projects[].path]' <<<"$status")" '["shop"]'
+
+# Native usage: the state directory alone selects the scanner. A single
+# session may switch accounts, even in the same millisecond.
+usage="$sandbox/vm/state/usage"
+mkdir -p "$usage"
+native_push() { agent_push CLAUDE_CONFIG_DIR= ALLOT_ACCOUNT= ADJUTANT_ACCOUNT=current "$@"; }
+native_status() { allot status --provider openai-chatgpt --fleet --account "$1" --json; }
+allot hub connect "$url" <"$sandbox/key" >/dev/null
+ledger="$usage/2026-12.jsonl"
+record() {
+  jq -nc --arg id "$1" --arg account "$2" '{provider:"openai-chatgpt",time:"2026-12-31T23:59:59.123456Z",
+    model:"example",session_id:"shared",response_id:$id,account:$account,input_tokens:13,cached_input_tokens:5,
+    output_tokens:7,reasoning_tokens:3}'
+}
+record a first >"$ledger"
+record b second >>"$ledger"
+record c first | tr -d '\n' >>"$ledger"
+expect "complete lines pushed" "$(native_push)" "openai-chatgpt: 2 sent"
+expect "partial append waits" "$(native_push)" "openai-chatgpt: 0 sent"
+expect "cached and reasoning tokens included once" "$(native_status first | jq -c '[.windows,.projects[0].path, (.projects[0].allTime | .input,.cacheRead,.output,.total)]')" '[[],"shop",8,5,7,20]'
+expect "same session other account" "$(native_status second | jq '.projects[0].allTime.total')" 20
+printf '\n' >>"$ledger"
+record d first | jq -c '.time="2027-01-01T00:00:00Z" | del(.cached_input_tokens,.reasoning_tokens)' >"$usage/2027-01.jsonl"
+expect "finishes December and starts January" "$(native_push)" "openai-chatgpt: 2 sent"
+expect "both months counted" "$(native_status first | jq '.projects[0].allTime.total')" 60
+record e second >>"$ledger"
+expect "explicit account override" "$(native_push ALLOT_PROJECT=another ALLOT_ACCOUNT=override)" "openai-chatgpt: 1 sent"
+expect "explicit project" "$(native_status override | jq -r '.projects[0].path')" another
+expect "nothing more" "$(native_push)" "openai-chatgpt: 0 sent"
+
+# Desktop scan, report and SQLite outbox, using the same synthetic format.
+export ADJUTANT_STATE_DIR="$sandbox/desktop"
+mkdir -p "$ADJUTANT_STATE_DIR/usage"
+ledger="$ADJUTANT_STATE_DIR/usage/2026-12.jsonl"
+record ignored first >"$ADJUTANT_STATE_DIR/usage/2026-13.jsonl"
+record ignored first >"$ADJUTANT_STATE_DIR/usage/other.jsonl"
+{
+  echo 'not json'
+  record api first | jq -c '.provider="openai"'
+  record other first | jq -c '.provider="anthropic"'
+  record bad first | jq -c '.input_tokens="13"'
+  record negative first | jq -c '.output_tokens=-5'
+  record invalid first | jq -c '.cached_input_tokens=20'
+  record error first | jq -c '.error="limit"'
+  record unknown first | jq -c '.kind="future"'
+  record missing first | jq -c 'del(.response_id)'
+  record badtime first | jq -c '.time="bad"'
+  record u1 first | jq -c 'del(.account,.session_id,.input_tokens,.cached_input_tokens,.reasoning_tokens)'
+} >"$ledger"
+scan_native() { allot scan --provider openai-chatgpt --json | jq .messages; }
+expect "valid records only" "$(scan_native)" 1
+expect "stable cursor" "$(scan_native)" 0
+export ALLOT_PROJECT=shop
+{
+  record desk desktop
+  record desk desktop
+  record desk2 second
+} >>"$ledger"
+local_report="$(allot status --provider openai-chatgpt --all --json)"
+expect "no guesses or duplicate responses" "$(jq -c '[.accounts[] | [.account.id,.projects[0].path,.projects[0].allTime.total]]' <<<"$local_report")" '[["desktop","shop",20],["second","shop",20],["unknown","unknown",7]]'
+if grep -Eq 'percent|headroom|resetsAt|cost' <<<"$local_report"; then fail "unexpected plan estimate"; fi
+push_native() { allot hub push --json | jq '.pushed[] | select(.provider=="openai-chatgpt") | .messages'; }
+expect "desktop sends unique responses" "$(push_native)" 3
+expect "desktop outbox drained" "$(push_native)" 0
+expect "desktop and relay combined" "$(native_status second | jq '.projects[0].allTime.total')" 40
+expect "unknown account survives push" "$(native_status unknown | jq '.projects[0].allTime.total')" 7

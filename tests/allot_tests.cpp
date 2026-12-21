@@ -5899,6 +5899,10 @@ class AllotTests : public QObject {
         for (const char *url : {"git@h:me/shop.git", "https://h/me/shop", "ssh://h/shop.git/", "shop"})
             QCOMPARE(toQt(Plain::nameInUrl(url)), GitWorkspace::nameInUrl(url));
 
+        const auto native = pushSources(env);
+        QCOMPARE(native.size(), std::size_t{1});
+        QCOMPARE(native.front().provider, std::string("openai-chatgpt"));
+        set.erase("ADJUTANT_STATE_DIR");
         QVERIFY(pushSources(env).empty());
         set["CLAUDE_CONFIG_DIR"] = "/state/claude";
         set["ADJUTANT_GEMINI_DIR"] = "/state/gemini";

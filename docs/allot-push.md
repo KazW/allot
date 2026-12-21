@@ -22,6 +22,7 @@ certificates are files, named by their paths.
 | `ALLOT_CA_CERT` | What to trust instead of the system's authorities. Default: `ADJUTANT_TLS_CA` |
 | `ALLOT_TOKEN_FILE` | A file holding an `alk_` key, used instead of a certificate |
 | `CLAUDE_CONFIG_DIR` | Claude Code's folder |
+| `ADJUTANT_STATE_DIR` | Adjutant native state, including ChatGPT sign-in usage (see below) |
 | `ADJUTANT_GEMINI_DIR` | Antigravity's folder |
 | `ALLOT_ACCOUNT` | The account the agent is signed in to. Default: `ADJUTANT_ACCOUNT`. Without either the hub stores the usage but can't count it towards a plan |
 | `ALLOT_PROJECT` | The project. Default: the name of the `origin` remote, then of the folder, of `ADJUTANT_WORKSPACE` (or the current folder) |
@@ -37,8 +38,34 @@ name, so the hub files the usage under `shop-lead`; set it, and it must be
 `shop-lead`: the hub refuses a push that names another machine. The hub's policy needs to give the
 agent `usage:push`, and nothing more: allot-push sends no plan readings.
 
-At least one of the two agent folders must be set. Both count towards the same
-`ALLOT_ACCOUNT`, so set only the one the agent uses.
+Set at least one agent folder. For Adjutant native, `ADJUTANT_STATE_DIR`
+is enough; no Claude or Gemini folder is needed.
+
+## ChatGPT sign-in
+
+Both `allot-push` and the desktop `allot` read complete lines from
+`$ADJUTANT_STATE_DIR/usage/YYYY-MM.jsonl` (UTC), across all months. Only
+`openai-chatgpt` responses count, not API-key usage or other providers.
+Keep the state directory across runs. An unfinished line waits for its newline.
+
+Each response keeps its own account, not the agent's current `ADJUTANT_ACCOUNT`.
+Set `ALLOT_ACCOUNT` only to override **all** newly read records. Set `ALLOT_PROJECT`
+to the project name or `ADJUTANT_WORKSPACE` to its checkout (origin name,
+then folder name). Without these, the project is `unknown`, not the folder
+where the push happens to run. A missing account is also `unknown`.
+
+```sh
+allot scan --provider openai-chatgpt
+allot status --provider openai-chatgpt --json
+allot status --provider openai-chatgpt --fleet --account work --json
+```
+
+Local status scans first and lists accounts and their projects. Use `--account`
+to filter locally; fleet status requires it. The daemon and `allot hub push`
+also scan and push when `ADJUTANT_STATE_DIR` is set. Totals are all-time:
+`input` excludes `cacheRead`, `output` includes reasoning, and `total` counts
+both input categories and output once. There are no plan windows, estimated
+costs, resets or quota pools for this source.
 
 ## What it sends
 
