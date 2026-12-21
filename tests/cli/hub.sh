@@ -67,10 +67,10 @@ expect "age and staleness" "$(jq -c '[.pools[0] | (.ageSeconds < 60), .stale, .f
 expect "the default freshness" "$(jq -r .freshForSeconds "$sandbox/body")" 21600
 hub alias main personal >/dev/null
 expect "renamed" "$(hub pools --json | jq -c '[.pools[].id]')" '["p-personal","p-work"]'
-hub pools | grep -q '^\* p-personal' || fail "the text list doesn't mark the recommended pool: $(hub pools)"
+hub pools | grep -c '^\* p-personal' >/dev/null || fail "the text list doesn't mark the recommended pool: $(hub pools)"
 # A pool of two windows lists each under it, the untightest too.
-hub pools | grep -qE '^    weekly +60\.0% left$' || fail "the text list doesn't show each window: $(hub pools)"
-hub pools | grep -qE '^    session +30\.0% left$' || fail "the text list doesn't show the tightest window: $(hub pools)"
+hub pools | grep -cE '^    weekly +60\.0% left$' >/dev/null || fail "the text list doesn't show each window: $(hub pools)"
+hub pools | grep -cE '^    session +30\.0% left$' >/dev/null || fail "the text list doesn't show the tightest window: $(hub pools)"
 hub alias main --clear >/dev/null
 # Freshness lives in the database and changes while the hub runs: with none
 # fresh, nothing is recommended (null, so a dispatcher can tell).
@@ -93,7 +93,7 @@ status() { call -H "Authorization: Bearer $key" "$url/v1/status$1"; }
 expect "status needs a key" "$(call "$url/v1/status?provider=claude&account=personal")" 401
 expect "status names its plan" "$(status "?provider=claude")" 400
 expect "no such account" "$(status "?provider=claude&account=main")" 404
-jq -r .error "$sandbox/body" | grep -q 'there are: personal' || fail "doesn't list the accounts: $(cat "$sandbox/body")"
+jq -r .error "$sandbox/body" | grep -c 'there are: personal' >/dev/null || fail "doesn't list the accounts: $(cat "$sandbox/body")"
 expect "no such provider" "$(status "?provider=nope&account=personal")" 404
 expect "status" "$(status "?provider=claude&account=personal")" 200
 expect "both machines add up" "$(jq -c '[.account.id, .weekly.percent, (.projects[] | select(.path == "shop") | .weekly.tokens.output)]' "$sandbox/body")" '["personal",42,40]'
@@ -123,7 +123,7 @@ expect "a window's share removed" "$(hub budget set shop session=off --json | jq
 expect "the default" "$(hub budget default weekly=50 --json | jq -c .default)" '{"weekly":50}'
 expect "the reserve" "$(hub budget reserve weekly=70 --json | jq -c .reserve)" '{"weekly":70}'
 expect "a reserve user" "$(hub budget reserve-user shop on --json | jq -c .reserveUsers)" '["shop"]'
-hub budget show | grep -q '^reserve users  shop$' || fail "the text doesn't list the reserve users: $(hub budget show)"
+hub budget show | grep -c '^reserve users  shop$' >/dev/null || fail "the text doesn't list the reserve users: $(hub budget show)"
 budget() { call -H "Authorization: Bearer $key" "$url/v1/budget$1"; }
 expect "the check needs a key" "$(call "$url/v1/budget?provider=claude&account=main")" 401
 expect "the check names its plan" "$(budget "?provider=claude")" 400

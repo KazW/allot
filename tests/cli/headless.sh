@@ -25,13 +25,13 @@ vm() {
 # --- what needs no hub ---
 expect "the version" "$(vm --version | cut -d' ' -f1)" allot
 [[ -n $(vm --version | cut -d' ' -f2) ]] || fail "no version number"
-vm --help | grep -q 'hub pools' || fail "the help doesn't list hub pools"
-vm -h | grep -q ALLOT_HUB_URL || fail "the help doesn't list the environment"
+vm --help | grep -c 'hub pools' >/dev/null || fail "the help doesn't list hub pools"
+vm -h | grep -c ALLOT_HUB_URL >/dev/null || fail "the help doesn't list the environment"
 
 # --- the skills, which need no hub either ---
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 skill=allot-agent-quickstart
-vm --help | grep -q 'skills show' || fail "the help doesn't list the skills"
+vm --help | grep -c 'skills show' >/dev/null || fail "the help doesn't list the skills"
 expect "the skills are the Markdown files" "$(vm skills list | cut -f1)" "$(basename -a -s .md "$root"/skills/*.md)"
 while IFS=$'\t' read -r name description; do
   [[ -n $description ]] || fail "$name has no description"
@@ -43,7 +43,7 @@ expect "the list in JSON" "$(vm skills list --json | jq -r '.[] | [.name, .descr
 expect "its fields" "$(vm skills list --json | jq -c '.[0] | keys')" '["description","name"]'
 expect "a skill's fields" "$(vm skills show "$skill" --json | jq -c '[keys, .name]')" \
   "[[\"content\",\"description\",\"name\"],\"$skill\"]"
-vm skills | grep -q 'skills COMMAND' || fail "allot skills doesn't say how to use it"
+vm skills | grep -c 'skills COMMAND' >/dev/null || fail "allot skills doesn't say how to use it"
 for wrong in "show nosuch" show "show $skill more" nosuch "list more" "list --bogus"; do
   rc=0
   # shellcheck disable=SC2086 # the words of the command
@@ -120,10 +120,10 @@ keyed() { vm ALLOT_HUB_URL="$url/" ALLOT_TOKEN_FILE="$sandbox/key" "$@"; }
 expect "the hub answers" "$(keyed hub status --json | jq -c '[.configured, .url, .reachable]')" "[true,\"$url\",true]"
 # A proxy in the environment never gets a local hub's requests, or the key in them.
 expect "a proxy isn't used for a local hub" "$(keyed http_proxy=http://127.0.0.1:1 hub status --json | jq -c .reachable)" true
-keyed hub status | grep -q "Connected to $url" || fail "hub status doesn't say which hub"
-if keyed hub status --json | grep -q alk_; then fail "hub status shows the key"; fi
+keyed hub status | grep -c "Connected to $url" >/dev/null || fail "hub status doesn't say which hub"
+if keyed hub status --json | grep -c alk_ >/dev/null; then fail "hub status shows the key"; fi
 expect "the pools" "$(keyed hub pools --json | jq -c '[.pools[].id] | sort')" '["agy-x y","claude-solo","claude-team"]'
-keyed hub pools | grep -qE '^[* ] claude-team +60\.0% left \(weekly\)' || fail "the pools as text: $(keyed hub pools)"
+keyed hub pools | grep -cE '^[* ] claude-team +60\.0% left \(weekly\)' >/dev/null || fail "the pools as text: $(keyed hub pools)"
 
 accounts="$(keyed accounts --fleet --json)"
 expect "the provider's accounts" "$(jq -c '[.accounts[].id]' <<<"$accounts")" '["solo","team"]'
@@ -131,7 +131,7 @@ expect "fresh accounts" "$(jq -c '[.fleet, .stale, .active]' <<<"$accounts")" '[
 
 expect "ALLOT_ACCOUNT marks the active one" \
   "$(vm ALLOT_HUB_URL="$url" ALLOT_TOKEN_FILE="$sandbox/key" ALLOT_ACCOUNT=team accounts --json | jq -r .active)" team
-keyed accounts | grep -q '^Fleet: ' || fail "the accounts' text doesn't say it's the fleet's"
+keyed accounts | grep -c '^Fleet: ' >/dev/null || fail "the accounts' text doesn't say it's the fleet's"
 expect "another provider's" "$(keyed accounts --provider agy --json | jq -c '[.accounts[].id]')" '["x y"]'
 
 status="$(keyed status --fleet --account team --json)"

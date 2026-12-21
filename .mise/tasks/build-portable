@@ -87,10 +87,10 @@ link allot-push "$out/push.list"
 
 # Smoke test: both start and know their version.
 [[ $("$out/allot" --version) == "allot $version" ]] || { echo "build-portable: allot --version is wrong" >&2; exit 1; }
-"$out/allot" --help | grep -q ALLOT_HUB_URL || { echo "build-portable: allot --help is wrong" >&2; exit 1; }
+"$out/allot" --help | grep -c ALLOT_HUB_URL >/dev/null || { echo "build-portable: allot --help is wrong" >&2; exit 1; }
 [[ $("$out/allot-push" --version) == "allot-push $version" ]] || { echo "build-portable: allot-push --version is wrong" >&2; exit 1; }
 for program in allot allot-push; do
-  if [[ $static == 1 ]] && readelf -d "$out/$program" | grep -q '(NEEDED)'; then
+  if [[ $static == 1 ]] && readelf -d "$out/$program" | grep -c '(NEEDED)' >/dev/null; then
     echo "build-portable: $program isn't statically linked:" >&2
     readelf -d "$out/$program" | grep '(NEEDED)' >&2
     exit 1
