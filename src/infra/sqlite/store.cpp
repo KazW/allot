@@ -278,6 +278,14 @@ constexpr std::array kReadingAccounts{
     "PRAGMA user_version=14",
 };
 
+// Version 15: a guessed project belongs to the transcript folder, not to
+// every response whose project happens to be that path.
+constexpr std::array kProvisionalFolders{
+    "ALTER TABLE messages ADD COLUMN provisional_folder TEXT",
+    "CREATE INDEX messages_provisional ON messages(provider, provisional_folder) WHERE provisional_folder IS NOT NULL",
+    "PRAGMA user_version=15",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -298,7 +306,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 14)
+    if (version >= 15)
         return true;
     return upgrade(q);
 }
@@ -320,7 +328,7 @@ bool SqliteStore::upgrade(QSqlQuery &q) {
     const bool done = step(1, kSchema) && step(2, kAccounts) && step(3, kProviders) && step(11, kDerivedDropped)
                       && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
                       && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines)
-                      && step(14, kReadingAccounts);
+                      && step(14, kReadingAccounts) && step(15, kProvisionalFolders);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -1026,6 +1034,12 @@ namespace {
 // folder's provisional name.
 bool writeProjectLink(const QSqlDatabase &db, const ScanBatch &batch, const ProjectLink &link) {
     QSqlQuery q(db);
+    if (link.path.empty()) {
+        prepare(q, "DELETE FROM projects WHERE provider = ? AND key = ?");
+        q.addBindValue(toQt(batch.provider));
+        q.addBindValue(toQt(link.folder));
+        return q.exec();
+    }
     prepare(q, "INSERT OR REPLACE INTO projects(provider, key, path) VALUES(?, ?, ?)");
     q.addBindValue(toQt(batch.provider));
     q.addBindValue(toQt(link.folder));
@@ -1034,10 +1048,15 @@ bool writeProjectLink(const QSqlDatabase &db, const ScanBatch &batch, const Proj
         return false;
     // Rows written before the folder's real path was known used the
     // provisional name; move them over.
-    prepare(q, "UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
+    if (link.provisional.empty())
+        prepare(
+            q,
+            "UPDATE messages SET project = ?, provisional_folder = NULL WHERE provider = ? AND provisional_folder = ?");
+    else
+        prepare(q, "UPDATE messages SET project = ? WHERE provider = ? AND project = ?");
     q.addBindValue(toQt(link.path));
     q.addBindValue(toQt(batch.provider));
-    q.addBindValue(toQt(link.provisional));
+    q.addBindValue(toQt(link.provisional.empty() ? link.folder : link.provisional));
     return q.exec();
 }
 
@@ -1052,7 +1071,8 @@ bool writeMessages(const QSqlDatabase &db, const ScanBatch &batch, int *stored) 
     prepare(
         insert,
         "INSERT OR REPLACE INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h,"
-        " cr) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        " cr, provisional_folder) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const QVariant folder = batch.provisionalFolder.empty() ? QVariant() : QVariant(toQt(batch.provisionalFolder));
     for (const Message &m : batch.messages) {
         // A response must name itself and its project; refusing it here keeps
         // the whole batch unstored, as the NOT NULL columns always did.
@@ -1070,6 +1090,7 @@ bool writeMessages(const QSqlDatabase &db, const ScanBatch &batch, int *stored) 
         insert.addBindValue(sqlInt(m.tokens.cacheWrite5m));
         insert.addBindValue(sqlInt(m.tokens.cacheWrite1h));
         insert.addBindValue(sqlInt(m.tokens.cacheRead));
+        insert.addBindValue(folder);
         if (!insert.exec())
             return false;
         ++*stored;

@@ -76,7 +76,7 @@ void Scanner::rememberProject(UsageCursor &cursor, const FileRead &read, const s
     // folder name; the ledger moves the stored ones over, and so do the ones
     // of this batch.
     const std::string &provisional = read.provisional;
-    const ProjectLink link{folder, path, provisional};
+    const ProjectLink link{folder, path, {}};
     // A repair stores it at the very end, when every row is known to have moved.
     if (m_repair.count(link.folder) > 0)
         m_deferred.insert_or_assign(link.folder, link);
@@ -224,7 +224,7 @@ void Scanner::finishRepair(FileRead &read, UsageCursor &cursor, ScanBatch &batch
     if (!read.projectsBefore)
         read.projectsBefore = cursor.projects;
     if (cursor.projects.count(folder) == 0)
-        rememberProject(cursor, read, read.provisional, batch);
+        batch.projects.push_back({folder, {}, {}});  // Forget the wrong link; a guess is not a cwd.
     const auto waiting = m_deferred.find(folder);
     if (waiting != m_deferred.end()) {
         batch.projects.push_back(waiting->second);
@@ -272,15 +272,11 @@ ScanResult Scanner::scanFile(const std::string &unit, UsageCursor &cursor, const
     state.path = path;
     state.size = size;
     state.folder = folderOf(path);
-    state.provisional = decodeFolder(state.folder);
     state.offset = offset;
-    // Settled once a cwd that encodes to the folder has been seen (or was in an
-    // earlier scan): the agent cds around during a session, so a cwd that does
-    // not encode to the folder says nothing about it. A stored path equal to
-    // the decoded name may be only that guess, so such a folder keeps looking.
-    const auto stored = cursor.projects.find(state.folder);
-    state.settled = stored != cursor.projects.end() && stored->second != state.provisional
-                    && pathFitsFolder(stored->second, state.folder);
+    // Only a matching cwd creates a link, even if it equals today's guess.
+    state.settled = cursor.projects.count(state.folder) != 0;
+    if (!state.settled)
+        state.provisional = decodeFolder(state.folder);
 
     return scanBatches(file, state, cursor, sink);
 }
@@ -302,6 +298,8 @@ ScanResult Scanner::scanBatches(std::istream &file, FileRead &state, UsageCursor
         }
         if (stopped != Line::Complete)
             finishRepair(state, cursor, batch);
+        if (!state.settled)
+            batch.provisionalFolder = state.folder;
         const int written = sink(batch);
         if (written < 0) {
             if (state.projectsBefore)

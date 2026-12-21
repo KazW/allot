@@ -12,8 +12,8 @@
 // working directory the transcripts name.
 struct ProjectLink {
     std::string folder;
-    std::string path;
-    std::string provisional;  // what rows read before the path was known call the project
+    std::string path;         // empty to forget an invalid link
+    std::string provisional;  // stable placeholder, or empty to match provisionalFolder instead
 };
 
 // What one scan of one transcript file found, to be stored together.
@@ -26,6 +26,9 @@ struct ScanBatch {
     // The scan re-attributed rows already stored: the shares held from the old
     // attribution are forgotten in the same step, so reports rebuild them.
     bool reattributed = false;
+    // A guessed path can change between scans. Keep its source on the rows
+    // until the folder's working directory is known.
+    std::string provisionalFolder;
     std::vector<Message> messages;
     // Where reading could resume after each message, for a source that can stop
     // between any two; empty when only `offset` will do.

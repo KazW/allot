@@ -1353,6 +1353,73 @@ class AllotTests : public QObject {
         QVERIFY(Scanner::pathFitsFolder(totals.front().project, folder));
     }
 
+    void cwdAfterFolderChange_data() {
+        QTest::addColumn<bool>("created");
+        QTest::newRow("created") << true;
+        QTest::newRow("removed") << false;
+    }
+
+    void cwdAfterFolderChange() {
+        QFETCH(bool, created);
+        const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
+        QVERIFY(dir.isValid());
+        const QString dashed = dir.filePath("work/checkout-folder");
+        const QString split = dir.filePath("work/checkout/folder");
+        QVERIFY(QDir().mkpath(split));
+        if (!created)
+            QVERIFY(QDir().mkpath(dashed));
+        const QString projects = dir.filePath("projects");
+        const std::string folder = Scanner::folderKey(toStd(dashed));
+        const QString file = projects + "/" + toQt(folder) + "/s1.jsonl";
+        const QString db = dir.filePath("allot.db");
+        QJsonObject first = QJsonDocument::fromJson(assistantLine("first", "2026-11-27T10:00:00.000Z", 7)).object();
+        first.remove("cwd");
+        write(file, QJsonDocument(first).toJson(QJsonDocument::Compact) + "\n");
+        {
+            SqliteStore store(db);
+            QCOMPARE(Scan(store, projects).scanAll().messages, 1);
+            QCOMPARE(store.projectTotals("claude").front().project, toStd(created ? split : dashed));
+            QVERIFY(store.projectFolders("claude").empty());
+        }
+        QVERIFY(created ? QDir().mkpath(dashed) : QDir().rmdir(dashed));
+        const QString cwd = created ? dashed : split;
+        write(file, assistantLine("second", "2026-11-27T10:01:00.000Z", 11, cwd), true);
+        SqliteStore store(db);
+        for (int pass = 0; pass < 2; ++pass) {
+            const ScanResult result = Scan(store, projects).scanAll();
+            QVERIFY(!result.failed);
+            QCOMPARE(result.messages, pass == 0 ? 1 : 0);
+            QCOMPARE(store.projectFolders("claude").at(folder), toStd(cwd));
+            const auto totals = store.projectTotals("claude");
+            QCOMPARE(totals.size(), std::size_t{1});
+            QCOMPARE(totals.front().project, toStd(cwd));
+            QCOMPARE(totals.front().tokens.input, 20);
+            QCOMPARE(totals.front().tokens.output, 18);
+        }
+    }
+
+    void cwdDoesNotMoveAnotherFoldersWorktree() {
+        const QTemporaryDir dir(QDir::tempPath() + "/XXXXXX");
+        const QString projects = dir.filePath("projects");
+        const QString split = dir.filePath("work/checkout/folder");
+        const QString dashed = dir.filePath("work/checkout-folder");
+        const QString tree = split + "/.claude/worktrees/spike";
+        const auto transcript = [&projects](const QString &path) {
+            return projects + "/" + toQt(Scanner::folderKey(toStd(path))) + "/s.jsonl";
+        };
+        write(transcript(tree), assistantLine("tree", "2026-11-27T10:00:00.000Z", 1, tree));
+        write(transcript(split), assistantLine("guess", "2026-11-27T10:01:00.000Z", 2, ""));
+        SqliteStore store(dir.filePath("allot.db"));
+        QCOMPARE(Scan(store, projects).scanAll().messages, 2);
+        QCOMPARE(store.projectTotals("claude").size(), std::size_t{1});
+        write(transcript(split), assistantLine("cwd", "2026-11-27T10:02:00.000Z", 4, dashed), true);
+        QCOMPARE(Scan(store, projects).scanAll().messages, 1);
+        const auto totals = store.projectTotals("claude");
+        QCOMPARE(totals.size(), std::size_t{2});
+        for (const auto &total : totals)
+            QCOMPARE(total.tokens.output, total.project == toStd(split) ? 1 : 6);
+    }
+
     void sessionThatChangedDirectoryStaysWithItsLaunchDirectory() {
         const QTemporaryDir dir;
         const QString projects = dir.filePath("projects");
@@ -3895,6 +3962,7 @@ class AllotTests : public QObject {
                   "INSERT INTO readings(rowid, provider, machine, ts, source, window, percent, account) VALUES"
                   " (5, 'p', 'laptop', 10, 'test', 'week', 40, 'personal'),"
                   " (9, 'p', 'laptop', 20, 'test', 'week', 50, NULL)",
+                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
                   "PRAGMA user_version=13"})
                 QVERIFY2(q.exec(sql), sql);
         }
@@ -3902,7 +3970,7 @@ class AllotTests : public QObject {
         QVERIFY2(db.ok(), qPrintable(db.error()));
         QSqlQuery q(db.db());
         QVERIFY(q.exec("PRAGMA user_version") && q.next());
-        QCOMPARE(q.value(0).toInt(), 14);
+        QCOMPARE(q.value(0).toInt(), 15);
         QVERIFY(q.exec("SELECT rowid, account FROM readings ORDER BY rowid"));
         QVERIFY(q.next());
         QCOMPARE(q.value(0).toLongLong(), qlonglong{5});
@@ -3941,6 +4009,7 @@ class AllotTests : public QObject {
                 for (const char *sql :
                      {insert, "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
                       "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                      "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
                       "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
                 if (isHub)
@@ -4120,6 +4189,7 @@ class AllotTests : public QObject {
                   " ('p', 'laptop', 1, 'line', 'week', 1, 's1'), ('p', 'laptop', 2, 'line', 'week', 1, 's1'),"
                   " ('p', 'laptop', 3, 'line', 'week', 1, 's2'), ('p', 'vm-1', 3, 'line', 'week', 1, 's2')",
                   "INSERT INTO machines VALUES('laptop', 1), ('vm-1', 1)", "ALTER TABLE messages DROP COLUMN machine",
+                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
                   "PRAGMA user_version=12"})
                 QVERIFY2(q.exec(sql), sql);
         }
@@ -4151,6 +4221,8 @@ class AllotTests : public QObject {
             SqliteStore store(path);
             QSqlQuery q(store.db());
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("DROP INDEX messages_provisional"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=12"));
         }
         // The other process holds the lock, upgraded, until a moment after
@@ -4199,6 +4271,7 @@ class AllotTests : public QObject {
                   "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
                   "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
                   "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
                   "PRAGMA user_version=10"})
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(store.setPushCursor("p", {0, 2}));
@@ -9418,7 +9491,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 14);
+        QCOMPARE(q.value(0).toInt(), 15);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -9450,6 +9523,8 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("DROP INDEX messages_provisional"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=3"));
         }
         SqliteStore store(path);
@@ -9475,7 +9550,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 14);
+        QCOMPARE(q.value(0).toInt(), 15);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -9505,6 +9580,8 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("DROP INDEX messages_provisional"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=4"));
         }
         SqliteStore store(path);
@@ -9530,7 +9607,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 14);
+        QCOMPARE(q.value(0).toInt(), 15);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -9560,6 +9637,8 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("DROP INDEX messages_provisional"));
+            QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=5"));
         }
         SqliteStore store(path);
@@ -9585,7 +9664,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 14);
+        QCOMPARE(q.value(0).toInt(), 15);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {
