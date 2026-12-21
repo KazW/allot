@@ -26,6 +26,7 @@ cat <<'J'
   {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9,"reset_time":"$reset"},
   {"id":"gemini-5h","window":"5h","remaining_fraction":0.8,"reset_time":"$reset"}]},
  {"name":"Claude and GPT models","buckets":[
+  {"id":"3p-5h","window":"5h","remaining_fraction":0.7,"reset_time":"$reset"},
   {"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}
 J
 SH
@@ -40,12 +41,18 @@ status="$(allot status --all --provider agy --json)"
 expect "the provider" "$(jq -r .provider <<<"$status")" agy
 expect "the windows" "$(jq -r '[.windows[].id] | join(",")' <<<"$status")" \
   "agy.gemini.weekly,agy.gemini.5h,agy.other.weekly,agy.other.5h"
+expect "compact window labels" "$(jq -r '[.windows[].shortLabel] | join(",")' <<<"$status")" \
+  "Gemini weekly,Gemini 5h,Claude/GPT weekly,Claude/GPT 5h"
 expect "the weekly reading" "$(jq -r '.["agy.gemini.weekly"].lastReading * 100 | round' <<<"$status")" 1000
 expect "the 5-hour reading" "$(jq -r '.["agy.gemini.5h"].lastReading * 100 | round' <<<"$status")" 2000
-# The untouched third-party group reads as nothing used and no window running.
+# The untouched third-party weekly bucket reads as nothing used and no window running.
 expect "the third-party window is read untouched" \
   "$(jq -c '.["agy.other.weekly"] | [.known, .lastReading, .resetsAt]' <<<"$status")" '[true,0,""]'
 expect "tokens counted" "$(jq -r '.projects[0]["agy.gemini.weekly"].tokens.output' <<<"$status")" 100
+
+# A narrow status line still names each active model group and window.
+line="$(COLUMNS=80 allot statusline --provider agy <<<'{}')"
+[[ $line == *"Gemini weekly"*"Gemini 5h"*"Claude/GPT 5h"* ]] || fail "missing compact labels: $line"
 
 # Claude is untouched: its report is its own, with no agy window in it.
 claude="$(allot status --all --json)"
