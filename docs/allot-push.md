@@ -1,6 +1,6 @@
 # allot-push
 
-`allot-push` sends an agent's usage to an [allot hub](../README.md#a-fleet-hub)
+`allot-push` sends an agent's usage to an [allot hub](hub.md)
 from a machine without a desktop, such as a container or a VM. It reads the
 agent's own transcripts, sends what is new, and exits. It needs no Qt and no
 database: only libcurl and a folder that lasts.
@@ -31,14 +31,7 @@ certificates are files, named by their paths.
 | `ALLOT_MACHINE` | This machine's name. With a certificate it is optional: left out, the hub takes the name it reads in the certificate (see below); set, it must be that name. With `ALLOT_TOKEN_FILE` it is required. Default: `ADJUTANT_AGENT_NAME` with `ALLOT_TOKEN_FILE`, none with a certificate |
 | `ALLOT_STATE_DIR` | Where it keeps how far it got, readable by its own user alone. Default: `allot` in `ADJUTANT_STATE_DIR` |
 
-With a certificate, the hub takes the machine's name from the certificate's DNS
-name under the suffix it was started with (`--mtls-san-suffix`): the one label
-before the suffix, in lower case. With the suffix `agents.example`, a
-certificate for `shop-lead.agents.example` (or `Shop-Lead.agents.example`) is
-the machine `shop-lead`. Leave `ALLOT_MACHINE` unset and allot-push sends no
-name, so the hub files the usage under `shop-lead`; set it, and it must be
-`shop-lead`: the hub refuses a push that names another machine. The hub's policy needs to give the
-agent `usage:push`, and nothing more: allot-push sends no plan readings.
+For certificate identity and the required `usage:push` grant, see [hub policy](hub.md#client-certificates).
 
 Set at least one agent folder. For Adjutant native, `ADJUTANT_STATE_DIR`
 is enough; no Claude or Gemini folder is needed.
