@@ -52,7 +52,7 @@ export ALLOT_ACCOUNTS="$sandbox/accounts.json"
 jq -n --arg home "$work" '{active:"main", accounts:[{id:"main", label:"Main", home:"", primary:true},
                                                     {id:"work", label:"Work", home:$home}]}' >"$ALLOT_ACCOUNTS"
 if allot claude status >/dev/null; then fail "connected before the work account was registered"; fi
-allot claude setup | grep -q "every Work session" || fail "work account not registered"
+allot claude setup | grep -c "every Work session" >/dev/null || fail "work account not registered"
 expect "work registered" "$(jq -r '.mcpServers | has("allot")' "$work/.claude.json")" true
 allot claude status >/dev/null || fail "not connected with both accounts registered"
 

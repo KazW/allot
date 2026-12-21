@@ -34,8 +34,8 @@ expect "the push" "$code" 200
 
 echo "$key" | allot hub connect "$url" >/dev/null
 expect "connected" "$(allot hub status --json | jq -c '[.configured, .url]')" "[true,\"$url\"]"
-if allot hub status --json | grep -q alk_; then fail "hub status shows the key"; fi
-allot hub status | grep -q "$url" || fail "hub status doesn't say which hub"
+if allot hub status --json | grep -c alk_ >/dev/null; then fail "hub status shows the key"; fi
+allot hub status | grep -c "$url" >/dev/null || fail "hub status doesn't say which hub"
 
 accounts="$(allot accounts --fleet --json)"
 expect "the fleet's accounts of the provider" "$(jq -c '[.accounts[].id]' <<<"$accounts")" '["solo","team"]'
@@ -47,7 +47,7 @@ expect "fresh status" "$(jq -c '[.fleet, .stale, has("staleReason")]' <<<"$statu
 fetched="$(jq -r .fetchedAt <<<"$status")"
 [[ $fetched == *Z ]] || fail "fetchedAt isn't UTC ISO 8601: $fetched"
 expect "the first account when none is named" "$(allot status --fleet --json | jq -r .account.id)" solo
-allot status --fleet --account team --all | grep -q "^Fleet:" || fail "the text doesn't say it's the fleet's"
+allot status --fleet --account team --all | grep -c "^Fleet:" >/dev/null || fail "the text doesn't say it's the fleet's"
 expect "the cache folder is private" "$(stat -c %a "$ALLOT_STATE_DIR/fleet-cache")" 700
 for f in "$ALLOT_STATE_DIR"/fleet-cache/*/; do expect "$f is private" "$(stat -c %a "$f")" 700; done
 for f in "$ALLOT_STATE_DIR"/fleet-cache/*/*.json; do expect "$f is private" "$(stat -c %a "$f")" 600; done
@@ -60,7 +60,7 @@ offline="$(allot status --fleet --account team --json)"
 expect "the last status" "$(jq -c '[.account.id, .weekly.percent, .fleet, .stale]' <<<"$offline")" '["team",40,true,true]'
 expect "when it was read" "$(jq -r .fetchedAt <<<"$offline")" "$fetched"
 [[ -n $(jq -r .staleReason <<<"$offline") ]] || fail "no reason it is stale: $offline"
-allot status --fleet --account team | grep -q "^Stale:" || fail "no stale banner offline"
+allot status --fleet --account team | grep -c "^Stale:" >/dev/null || fail "no stale banner offline"
 expect "the last accounts" "$(allot accounts --fleet --json | jq -c '[.stale, [.accounts[].id]]')" '[true,["solo","team"]]'
 if allot status --fleet --account never --json >/dev/null 2>&1; then fail "a status offline with nothing kept"; fi
 
