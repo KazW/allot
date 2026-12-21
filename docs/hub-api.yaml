@@ -189,7 +189,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Optional configured issuer and audience; key listener GET /v1/pools only.
+      description: |
+        Optional on the key listener for GET /v1/pools only. RS256 or ES256 JWT
+        with configured issuer, matching audience and expiry. Expiration and
+        optional not-before checks allow 60 seconds of clock skew.
   parameters:
     Provider:
       name: provider
