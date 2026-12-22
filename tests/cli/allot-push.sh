@@ -163,3 +163,38 @@ expect "unknown project" "$(native_status third | jq -r '.projects[0].path')" un
 record retry third >>"$usage/2027-01.jsonl"
 native_push ADJUTANT_WORKSPACE= >/dev/null
 expect "replayed id counted once" "$(native_status third | jq '.projects[0].allTime.total')" 20
+
+# The limits an account hits: from their own ledger, once, and never as usage.
+limits="$sandbox/vm/state/limits"
+mkdir -p "$limits"
+limit() { # SECONDS_AGO [RETRY_AFTER as JSON]
+  jq -nc --argjson ago "$1" --argjson retry "${2:-null}" '{time:((now - $ago) | todate),session_id:"s1",
+    provider:"openai-chatgpt",account:"capped",model:"example",error_code:"usage_limit_reached"}
+    + (if $retry == null then {} else {retry_after:$retry} end)'
+}
+capped() { allot hub pools --json --db "$db" | jq -c '.pools[] | select(.id=="openai-chatgpt-capped") | '"$1"; }
+ask() { curl -s -H "Authorization: Bearer $(cat "$sandbox/key")" -H 'Content-Type: application/json' "$url$1" "${@:2}"; }
+{ echo 'not json'; limit 7200 60; } >"$limits/2026-12.jsonl"
+expect "an ended limit" "$(native_push)" "openai-chatgpt: 0 sent, 1 limits"
+expect "is over" "$(capped '[.limited,.limitedAt,.retryAt,.headroom,[.windows[].percent]]')" '[false,null,null,null,[null,null]]'
+limit 60 | tr -d '\n' >"$limits/2027-01.jsonl"
+expect "a partial limit waits" "$(native_push)" "openai-chatgpt: 0 sent"
+printf '\n' >>"$limits/2027-01.jsonl"
+if native_push ALLOT_TOKEN_FILE="$sandbox/wrong" >/dev/null 2>&1; then fail "limits pushed with an invalid key"; fi
+expect "the next month's limit" "$(native_push)" "openai-chatgpt: 0 sent, 1 limits"
+expect "a limit is sent once" "$(native_push)" "openai-chatgpt: 0 sent"
+expect "limited" "$(capped '[.limited,(.limitedAt|type),.retryAt,.headroom,[.windows[].tokens]]')" '[true,"number",null,0,[0,0]]'
+allot hub pools --db "$db" | grep -q 'openai-chatgpt-capped.* 0.0% left (limited since' || fail "no limit in the text"
+expect "in its status" "$(native_status capped | jq -c '[.pool.limited,.projects]')" '[true,[]]'
+allot status --provider openai-chatgpt --fleet --account capped | grep -q '^  limited since ' || fail "no limit in status"
+metrics="$(ask /metrics)"
+for name in headroom_percent limited; do
+  grep -q "^allot_hub_pool_$name{pool=\"openai-chatgpt-capped\",.*account=\"capped\"} $([[ $name == limited ]] && echo 1 || echo 0)\$" \
+    <<<"$metrics" || fail "no $name metric"
+done
+expect "budget holds even critical work" "$(ask '/v1/budget?provider=openai-chatgpt&account=capped&priority=critical' | jq -c '[.allow,.resetsAt]')" '[false,null]'
+expect "select passes it over" "$(ask /v1/select --data '{"strategy":"sequential","candidates":[
+  {"id":"a","provider":"openai-chatgpt","account":"capped"},{"id":"b","provider":"openai-chatgpt","account":"first"}]}' | jq -r .selected.id)" b
+record back capped | jq -c '.time=(now|todate)' >>"$usage/2027-01.jsonl"
+expect "it answers again" "$(native_push)" "openai-chatgpt: 1 sent"
+expect "and is let go" "$(capped '[.limited,.headroom,[.windows[].tokens]]')" '[false,null,[20,20]]'

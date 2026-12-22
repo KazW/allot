@@ -88,6 +88,7 @@
 #include "infra/agy/jsonfile.h"
 #include "infra/agy/setup.h"
 #include "infra/agy/summaries.h"
+#include "infra/chatgpt/scanner.h"
 #include "infra/claude/accounts.h"
 #include "infra/claude/provider.h"
 #include "infra/claude/readings.h"
@@ -4011,6 +4012,231 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(1).toInt(), 1);
     }
 
+    // `retry` is the retry_after as JSON; none when empty.
+    static std::string limitLine(const std::string &time, const std::string &account, const std::string &retry = {}) {
+        QJsonObject line{{"time", toQt(time)},       {"session_id", "s1"}, {"provider", "openai-chatgpt"},
+                         {"account", toQt(account)}, {"model", "example"}, {"error_code", "usage_limit_reached"}};
+        if (!retry.empty())
+            line.insert("retry_after",
+                        QJsonDocument::fromJson(QByteArray::fromStdString("[" + retry + "]")).array().at(0));
+        return QJsonDocument(line).toJson(QJsonDocument::Compact).toStdString() + "\n";
+    }
+
+    // Adjutant's limit ledger: every month of it, whole lines only, each line
+    // once, and what isn't a ChatGPT limit is passed over. None is a response.
+    void chatgptLimitsAreReadOnce() {
+        const QTemporaryDir dir;
+        const std::string state = toStd(dir.path());
+        const std::string last = limitLine("2027-01-02T00:00:00Z", "demo");
+        const QString december = dir.filePath("limits/2026-12.jsonl");
+        const QString january = dir.filePath("limits/2027-01.jsonl");
+        const std::string first = "not json\n[]\n" + limitLine("2026-12-31T23:50:00Z", "demo", "\"90\"")
+                                  + limitLine("2026-12-31T23:51:00Z", "demo", "60")
+                                  + limitLine("2026-12-31T23:52:00Z", "demo", "\"Fri, 01 Jan 2027 00:10:00 GMT\"")
+                                  + limitLine("2026-12-31T23:53:00Z", "demo", "\"soon\"")
+                                  + limitLine("2026-12-31T23:54:00Z", "demo", "-5") + limitLine("no time", "demo")
+                                  + limitLine("2026-12-31T23:55:00Z", "")
+                                  + R"({"time":"2026-12-31T23:56:00Z","provider":"openai","account":"demo",)"
+                                    R"("error_code":"x"})"
+                                    "\n"
+                                  + R"({"time":"2026-12-31T23:56:00Z","provider":"openai-chatgpt","account":"demo"})"
+                                    "\n";
+        write(december, QByteArray::fromStdString(first));
+        write(january, QByteArray::fromStdString(limitLine("2027-01-01T00:00:00Z", "other") + last.substr(0, 40)));
+        write(dir.filePath("limits/2026-13.jsonl"), QByteArray::fromStdString(last));
+
+        UsageCursor cursor;
+        std::vector<LimitEvent> found;
+        std::size_t messages = 0;
+        const BatchSink sink = [&found, &messages](const ScanBatch &batch) {
+            found.insert(found.end(), batch.limits.begin(), batch.limits.end());
+            messages += batch.messages.size();
+            return 0;
+        };
+        // Only whoever asks for the limits gets them.
+        UsageCursor plain;
+        ChatGPTScanner(state, "shop", "", "").scanAll(plain, sink);
+        QVERIFY(found.empty() && plain.positions.empty());
+
+        using Reads = ChatGPTScanner::Reads;
+        ChatGPTScanner scanner(state, "shop", "", "", Reads::UsageAndLimits);
+        scanner.scanAll(cursor, sink);
+        QCOMPARE(found.size(), std::size_t{6});
+        QCOMPARE(messages, std::size_t{0});
+        const std::int64_t hit = Plain::parseIsoTime("2026-12-31T23:50:00Z");
+        QCOMPARE(found[0].ts, hit);
+        QCOMPARE(found[0].account, std::string("demo"));
+        QCOMPARE(found[0].session, std::string("s1"));
+        QCOMPARE(found[0].model, std::string("example"));
+        QCOMPARE(found[0].code, std::string("usage_limit_reached"));
+        QCOMPARE(found[0].retryAt, hit + 90'000);
+        QCOMPARE(found[1].retryAt, found[1].ts + 60'000);
+        QCOMPARE(found[2].retryAt, Plain::parseIsoTime("2027-01-01T00:10:00Z"));
+        QCOMPARE(found[3].retryAt, std::int64_t{0});
+        QCOMPARE(found[4].retryAt, std::int64_t{0});
+        QCOMPARE(found[5].account, std::string("other"));
+
+        // The line that was being written is read once it is whole, and only then.
+        scanner.scanAll(cursor, sink);
+        QCOMPARE(found.size(), std::size_t{6});
+        write(january, QByteArray::fromStdString(limitLine("2027-01-01T00:00:00Z", "other") + last));
+        scanner.scanAll(cursor, sink);
+        scanner.scanAll(cursor, sink);
+        QCOMPARE(found.size(), std::size_t{7});
+        QCOMPARE(found[6].ts, Plain::parseIsoTime("2027-01-02T00:00:00Z"));
+
+        // A told account overrides the ledger's.
+        UsageCursor again;
+        found.clear();
+        ChatGPTScanner(state, "shop", "", "told", Reads::UsageAndLimits).scanAll(again, sink);
+        QCOMPARE(found.size(), std::size_t{8});
+        QVERIFY(std::all_of(found.begin(), found.end(), [](const LimitEvent &l) { return l.account == "told"; }));
+
+        for (const char *text : {"", "Fri, 01 Jan 2027 00:10:00 UTC", "Fri, 01 Foo 2027 00:10:00 GMT",
+                                 "Fri, 41 Jan 2027 00:10:00 GMT", "2027-01-01T00:10:00Z"})
+            QVERIFY2(Plain::parseHttpDate(text) == 0, text);
+        QCOMPARE(Plain::parseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT"), std::int64_t{784111777000});
+    }
+
+    static PushedMessage tokenMessage(const std::string &id, const std::string &account, std::int64_t ts,
+                                      std::int64_t output) {
+        Message message;
+        message.id = id;
+        message.ts = ts;
+        message.project = "shop";
+        message.tokens.output = output;
+        return {ChatGPTScanner::ProviderId, message, account};
+    }
+
+    // An account without percentages is a pool all the same: its headroom is
+    // unknown until it hits a limit, 0 until the limit ends, and while it is
+    // limited no work is sent there, whatever its priority.
+    void aTokenAccountIsAPoolAndIsHeldAtItsLimit() {
+        const std::string provider = ChatGPTScanner::ProviderId;
+        const std::int64_t now = 1'800'000'000'000;
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub store(db);
+        FakeClock clock(now);
+        HubService hub(store, clock, {}, provider);
+        FakeFitCache cache;
+        const FakeBudgetStore budgets;
+        const FakeWorkspaces workspaces;
+        const ProjectNames names(workspaces);
+        const FleetReports fleet({}, {store, store, cache, budgets}, names, clock, provider);
+        const auto push = [&hub](const IngestBatch &batch) {
+            bool stored = false;
+            const IngestCount count = hub.ingest(batch, &stored);
+            return stored ? count : IngestCount{-1, -1, -1, -1, -1};
+        };
+        const auto pool = [&hub](const std::string &id) {
+            for (const Pool &p : hub.pools().pools)
+                if (p.id == id)
+                    return p;
+            return Pool();
+        };
+        const std::string id = provider + "-demo";
+        const FleetReports::BudgetQuestion ask{provider, "demo", "shop", Priority::Critical, ""};
+
+        IngestBatch used;
+        used.machine = "vm";
+        used.messages = {tokenMessage("a", "demo", now - Hour, 10), tokenMessage("b", "demo", now - (2 * Day), 200),
+                         tokenMessage("c", "demo", now - (8 * Day), 3000), tokenMessage("d", "spare", now - Hour, 1)};
+        QCOMPARE(push(used).messages, 4);
+        Pool demo = pool(id);
+        QCOMPARE(demo.windows.size(), std::size_t{2});
+        QCOMPARE(demo.windows[0].tokens.value_or(-1), std::int64_t{10});
+        QCOMPARE(demo.windows[1].tokens.value_or(-1), std::int64_t{210});
+        QVERIFY(!demo.limited && !demo.headroomKnown());
+        // Not known is null, never 0, and nothing to recommend.
+        QJsonObject json = poolsJson(hub.pools()).value("pools").toArray().at(0).toObject();
+        QCOMPARE(json.value("limited"), QJsonValue(false));
+        for (const char *field : {"headroom", "limitedAt", "retryAt"})
+            QVERIFY2(json.contains(field) && json.value(field).isNull(), field);
+        const QJsonObject window = json.value("windows").toArray().at(0).toObject();
+        for (const char *field : {"percent", "remaining", "resetsAt"})
+            QVERIFY2(window.contains(field) && window.value(field).isNull(), field);
+        QCOMPARE(window.value("tokens").toInteger(), qint64{10});
+        QCOMPARE(hub.pools().recommended, std::string());
+        QVERIFY(fleet.budget(ask).decision.allow);
+        QVERIFY(!HubMetrics().text(hub.pools(), true, true).contains("allot_hub_pool_headroom_percent{"));
+
+        // A limit without a time to try again. Pushed twice, it is one.
+        IngestBatch refused;
+        refused.machine = "vm";
+        refused.limits = {{provider, "demo", now - Minute, 0, "s1", "example", "usage_limit_reached"},
+                          {provider, "", now - Minute, 0, "s1", "example", "usage_limit_reached"}};
+        IngestCount count = push(refused);
+        QCOMPARE(count.limits, 1);
+        QCOMPARE(count.refused, 1);
+        count = push(refused);
+        QCOMPARE(count.limits, 0);
+        QCOMPARE(count.duplicates, 1);
+        demo = pool(id);
+        QVERIFY(demo.limited && demo.headroomKnown() && demo.fresh);
+        QCOMPARE(demo.headroom, 0.0);
+        QCOMPARE(demo.limitedAt, now - Minute);
+        QCOMPARE(demo.retryAt, std::int64_t{0});
+        // It is no response: the tokens are as they were.
+        QCOMPARE(demo.windows[1].tokens.value_or(-1), std::int64_t{210});
+        json = poolsJson(hub.pools()).value("pools").toArray().at(0).toObject();
+        QCOMPARE(json.value("limited"), QJsonValue(true));
+        QCOMPARE(json.value("headroom"), QJsonValue(0.0));
+        QCOMPARE(json.value("limitedAt").toInteger(), now - Minute);
+        QVERIFY(json.value("retryAt").isNull());
+        const QByteArrayList lines = HubMetrics().text(hub.pools(), true, true).split('\n');
+        const QByteArray labels = R"({pool="openai-chatgpt-demo",provider="openai-chatgpt",account="demo"} )";
+        QVERIFY(lines.contains("allot_hub_pool_headroom_percent" + labels + "0"));
+        QVERIFY(lines.contains("allot_hub_pool_limited" + labels + "1"));
+        QVERIFY(lines.contains(
+            R"(allot_hub_pool_limited{pool="openai-chatgpt-spare",provider="openai-chatgpt",account="spare"} 0)"));
+
+        QVERIFY(!fleet.budget(ask).decision.allow);
+        QVERIFY(fleet.budget({provider, "nobody", "", Priority::Normal, ""}).problem
+                == FleetReports::Problem::NoSuchAccount);
+        FleetReports::SelectQuestion question;
+        question.priority = Priority::Critical;
+        question.options.strategy = SelectStrategy::Sequential;
+        question.candidates = {{"demo", provider, "demo", "", CandidateTier::Subscription},
+                               {"spare", provider, "spare", "", CandidateTier::Subscription}};
+        const FleetReports::SelectAnswer answer = fleet.select(question);
+        QVERIFY((rankedIds(answer.ranked) == std::vector<std::string>{"spare", "demo"}));
+        QVERIFY(answer.selection.allow);
+        question.candidates.pop_back();
+        QVERIFY(!fleet.select(question).selection.allow);
+        const std::optional<Pool> shown = fleet.status(provider, "demo").pool;
+        QVERIFY(shown && shown->limited);
+
+        // It stands however long it takes, until the account is answered again.
+        clock.set(now + (2 * Day));
+        QVERIFY(pool(id).limited);
+        used.messages = {tokenMessage("e", "demo", now - Minute, 1)};
+        QCOMPARE(push(used).messages, 1);
+        QVERIFY(pool(id).limited);  // a response of the same moment isn't after it
+        used.messages = {tokenMessage("f", "demo", now + Day, 1)};
+        QCOMPARE(push(used).messages, 1);
+        QVERIFY(!pool(id).limited);
+        QCOMPARE(pool(id).limitedAt, std::int64_t{0});
+        QVERIFY(fleet.budget(ask).decision.allow);
+
+        // With one, it ends then.
+        refused.limits = {{provider, "demo", clock.now(), clock.now() + Hour, "s2", "example", "usage_limit_reached"}};
+        QCOMPARE(push(refused).limits, 1);
+        QCOMPARE(pool(id).retryAt, clock.now() + Hour);
+        QCOMPARE(fleet.budget(ask).decision.resetsAt, clock.now() + Hour);
+        clock.set(clock.now() + Hour - 1);
+        QVERIFY(pool(id).limited);
+        clock.set(clock.now() + 1);
+        QVERIFY(!pool(id).limited);
+
+        // An account that was only ever refused is a pool too, by its fleet name.
+        QVERIFY(store.setAccountAlias("local", "fleet"));
+        refused.limits = {{provider, "local", clock.now(), 0, "s3", "example", "usage_limit_reached"}};
+        QCOMPARE(push(refused).limits, 1);
+        QVERIFY(pool(provider + "-fleet").limited);
+        QVERIFY(fleet.status(provider, "fleet").report.has_value());
+    }
+
     // Version 14 keys readings by their account too: the rows keep their
     // numbers, an unknown account becomes '', and two accounts read in the
     // same millisecond by one machine can both be stored.
@@ -4037,7 +4263,7 @@ class AllotTests : public QObject {
         QVERIFY2(db.ok(), qPrintable(db.error()));
         QSqlQuery q(db.db());
         QVERIFY(q.exec("PRAGMA user_version") && q.next());
-        QCOMPARE(q.value(0).toInt(), 15);
+        QCOMPARE(q.value(0).toInt(), 16);
         QVERIFY(q.exec("SELECT rowid, account FROM readings ORDER BY rowid"));
         QVERIFY(q.next());
         QCOMPARE(q.value(0).toLongLong(), qlonglong{5});
@@ -4075,9 +4301,9 @@ class AllotTests : public QObject {
                     " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')";
                 for (const char *sql :
                      {insert, "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
-                      "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
-                      "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
-                      "PRAGMA user_version=11"})
+                      "DROP INDEX messages_account_ts", "ALTER TABLE messages DROP COLUMN account",
+                      "ALTER TABLE messages DROP COLUMN machine", "DROP INDEX messages_provisional",
+                      "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
                 if (isHub)
                     QVERIFY(q.exec("INSERT INTO machines VALUES('laptop', 1)"));
@@ -4143,9 +4369,10 @@ class AllotTests : public QObject {
         const IngestBatch laptop{
             "laptop",
             {{"fake", response("m1", 3 * Hour, "shop"), "personal"}, {"fake", response("m3", Hour, "shop"), ""}},
+            {},
             {}};
         QVERIFY(hub.ingest(laptop, now));
-        const IngestBatch other{"agent-2", {{"fake", response("m2", 2 * Hour, "blog"), "work"}}, {}};
+        const IngestBatch other{"agent-2", {{"fake", response("m2", 2 * Hour, "blog"), "work"}}, {}, {}};
         QVERIFY(hub.ingest(other, now));
 
         const FakeProvider declared;
@@ -4176,8 +4403,8 @@ class AllotTests : public QObject {
                                  const char *account) {
             return PushedMessage{"p", Message{id, ts, "x", std::move(session), {}, {}, {}}, account};
         };
-        QVERIFY(hub.ingest({"laptop", {answered("m1", 10, "", "a"), answered("m3", 30, {}, "a")}, {}}, 100));
-        QVERIFY(hub.ingest({"vm-1", {answered("m2", 20, "", "b")}, {}}, 100));
+        QVERIFY(hub.ingest({"laptop", {answered("m1", 10, "", "a"), answered("m3", 30, {}, "a")}, {}, {}}, 100));
+        QVERIFY(hub.ingest({"vm-1", {answered("m2", 20, "", "b")}, {}, {}}, 100));
 
         const std::vector<SessionAccount> spans = hub.sessionAccounts("p");
         QCOMPARE(spans.size(), std::size_t{2});
@@ -4213,7 +4440,7 @@ class AllotTests : public QObject {
             Reading reading = poolReading(account, "week", 10, ts);
             reading.session = session;
             return IngestBatch{
-                machine, {{"p", Message{"m" + machine, ts, "x", session, {}, {}, {}}, account}}, {reading}};
+                machine, {{"p", Message{"m" + machine, ts, "x", session, {}, {}, {}}, account}}, {reading}, {}};
         };
         QVERIFY(hub.ingest(batch("alice" + unit + "x", "y", 10, "a"), 100));
         QVERIFY(hub.ingest(batch("alice", "x" + unit + "y", 20, "b"), 100));
@@ -4338,7 +4565,7 @@ class AllotTests : public QObject {
                 " WHERE ts > 1";
             for (const char *sql :
                  {createOld, copyReadings, "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
-                  "CREATE INDEX readings_window_ts ON readings(provider, window, ts)",
+                  "CREATE INDEX readings_window_ts ON readings(provider, window, ts)", "DROP INDEX messages_account_ts",
                   "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
                   "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
                   "PRAGMA user_version=10"})
@@ -5664,7 +5891,7 @@ class AllotTests : public QObject {
         metrics.answered("/v1/pools", 401);
         metrics.answered("/wp-admin", 404);
         metrics.answered("/.env", 404);
-        metrics.ingested({3, 1, 4, 2});
+        metrics.ingested({3, 1, 4, 2, 6});
         metrics.ingested({1, 0, 1, 0});
         HubService::PoolsAnswer pools;
         pools.at = 100'000;
@@ -5686,12 +5913,12 @@ class AllotTests : public QObject {
         QVERIFY2(!bare.contains("allot_hub_pool_") && !bare.contains("p-a"), bare.constData());
         const QByteArray text = metrics.text(pools, true, true);
         const QByteArrayList lines = text.split('\n');
-        for (const char *line :
-             {R"(allot_hub_requests_total{route="/v1/pools",status="200"} 2)",
-              R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
-              R"(allot_hub_requests_total{route="other",status="404"} 2)", "allot_hub_ingested_messages_total 4",
-              "allot_hub_ingested_readings_total 1", "allot_hub_duplicate_items_total 5",
-              "allot_hub_refused_items_total 2", "allot_hub_database_up 1", "allot_hub_pools 1"})
+        for (const char *line : {R"(allot_hub_requests_total{route="/v1/pools",status="200"} 2)",
+                                 R"(allot_hub_requests_total{route="/v1/pools",status="401"} 1)",
+                                 R"(allot_hub_requests_total{route="other",status="404"} 2)",
+                                 "allot_hub_ingested_messages_total 4", "allot_hub_ingested_readings_total 1",
+                                 "allot_hub_ingested_limits_total 6", "allot_hub_duplicate_items_total 5",
+                                 "allot_hub_refused_items_total 2", "allot_hub_database_up 1", "allot_hub_pools 1"})
             QVERIFY2(lines.contains(line), line);
         const QByteArray id = "{pool=\"p-" + escaped + '"';
         // No window label: a series stays one series when its tightest window changes.
@@ -5980,6 +6207,9 @@ class AllotTests : public QObject {
         QCOMPARE(read.messages.size(), std::size_t{2});
 
         QVERIFY(Plain::pushOutcome(200, R"({"ok":true,"messages":2})").ok());
+        // A hub from before the limits drops them without a word: they aren't sent.
+        QVERIFY(!Plain::pushOutcome(200, R"({"ok":true,"messages":0})", true).ok());
+        QVERIFY(Plain::pushOutcome(200, R"({"ok":true,"messages":0,"limits":0})", true).ok());
         QVERIFY(!Plain::pushOutcome(200, "<html>").ok());
         QVERIFY(!Plain::pushOutcome(200, R"({"ok":false})").ok());
         QCOMPARE(Plain::pushOutcome(401, R"({"ok":false,"error":"no key"})").error,
@@ -9597,7 +9827,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 15);
+        QCOMPARE(q.value(0).toInt(), 16);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -9627,6 +9857,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("DROP INDEX messages_account_ts"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
@@ -9656,7 +9887,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 15);
+        QCOMPARE(q.value(0).toInt(), 16);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -9684,6 +9915,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("DROP INDEX messages_account_ts"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
@@ -9713,7 +9945,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 15);
+        QCOMPARE(q.value(0).toInt(), 16);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -9741,6 +9973,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO share_windows VALUES('claude', 'main', 'weekly', 1)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
+            QVERIFY(q.exec("DROP INDEX messages_account_ts"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
@@ -9770,7 +10003,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 15);
+        QCOMPARE(q.value(0).toInt(), 16);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

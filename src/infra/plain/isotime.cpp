@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace Plain {
@@ -154,5 +155,27 @@ std::int64_t parseIsoTime(std::string_view text) {
     const std::int64_t seconds =
         (daysSinceEpoch(f) * 86400) + (f.hour * 3600LL) + (f.minute * 60LL) + f.second - offset;
     return (seconds * 1000) + f.ms;
+}
+
+std::int64_t parseHttpDate(std::string_view text) {
+    static constexpr std::string_view months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    static constexpr std::string_view days = "MonTueWedThuFriSatSun";
+    static constexpr std::size_t length = 29;
+    if (text.size() != length || days.find(text.substr(0, 3)) % 3 != 0 || text.substr(3, 2) != ", " || text[7] != ' '
+        || text[11] != ' ' || text[16] != ' ' || text.substr(25) != " GMT")
+        return 0;
+    const std::size_t month = months.find(text.substr(8, 3));
+    if (month == std::string_view::npos || month % 3 != 0)
+        return 0;
+    const std::size_t number = (month / 3) + 1;
+    std::string iso(text.substr(12, 4));
+    iso += number < 10 ? "-0" : "-";
+    iso += std::to_string(number);
+    iso += '-';
+    iso += text.substr(5, 2);
+    iso += 'T';
+    iso += text.substr(17, 8);
+    iso += 'Z';
+    return parseIsoTime(iso);
 }
 }

@@ -113,6 +113,19 @@ std::string readingText(const Reading &r) {
     return o.text();
 }
 
+std::string limitText(const LimitEvent &l) {
+    ObjectText o;
+    o.put("provider", std::string_view(l.provider))
+        .put("account", std::string_view(l.account))
+        .put("ts", l.ts)
+        .put("session", std::string_view(l.session))
+        .put("model", std::string_view(l.model))
+        .put("code", std::string_view(l.code));
+    if (l.retryAt > 0)
+        o.put("retryAt", l.retryAt);
+    return o.text();
+}
+
 template <typename T, typename Write> std::string listText(const std::vector<T> &items, Write write) {
     std::string text = "[";
     for (const T &item : items) {
@@ -130,13 +143,18 @@ std::string pushText(const IngestBatch &batch) {
     if (!batch.machine.empty())
         o.put("machine", std::string_view(batch.machine));
     o.raw("messages", listText(batch.messages, messageText)).raw("readings", listText(batch.readings, readingText));
+    if (!batch.limits.empty())
+        o.raw("limits", listText(batch.limits, limitText));
     return o.text();
 }
 
-Outcome pushOutcome(long status, std::string_view body) {
+Outcome pushOutcome(long status, std::string_view body, bool limits) {
     const Json json(body);
-    if (status == 200 && json.root()["ok"].isTrue())
+    if (status == 200 && json.root()["ok"].isTrue()) {
+        if (limits && !json.root()["limits"].isNumber())
+            return Outcome::failure("The hub is too old to take limits; they are kept until it is updated");
         return {};
+    }
     const std::string reason = json.root()["error"].text();
     return Outcome::failure("The hub refused the push (HTTP " + std::to_string(status) + ")"
                             + (reason.empty() ? "" : ": " + reason));

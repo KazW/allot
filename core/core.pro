@@ -45,6 +45,7 @@ HEADERS += \
     $$PWD/../src/domain/budgets.h \
     $$PWD/../src/domain/hub_policy.h \
     $$PWD/../src/domain/hub_store.h \
+    $$PWD/../src/domain/limit_event.h \
     $$PWD/../src/domain/pools.h \
     $$PWD/../src/domain/dispatch.h \
     $$PWD/../src/domain/select.h \

@@ -52,6 +52,18 @@ Reading readReading(const QJsonObject &o) {
     return r;
 }
 
+LimitEvent readLimit(const QJsonObject &o) {
+    LimitEvent l;
+    l.provider = text(o, "provider");
+    l.account = text(o, "account");
+    l.ts = integer(o, "ts");
+    l.retryAt = std::max<std::int64_t>(0, integer(o, "retryAt"));
+    l.session = text(o, "session");
+    l.model = text(o, "model");
+    l.code = text(o, "code");
+    return l;
+}
+
 template <typename T, typename Read> std::vector<T> readAll(const QJsonValue &value, Read read) {
     std::vector<T> items;
     const QJsonArray array = value.toArray();
@@ -64,7 +76,7 @@ template <typename T, typename Read> std::vector<T> readAll(const QJsonValue &va
 }  // namespace
 
 bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
-    for (const char *list : {"messages", "readings"})
+    for (const char *list : {"messages", "readings", "limits"})
         if (json.contains(list) && !json.value(list).isArray()) {
             *error = QStringLiteral("\"%1\" must be an array").arg(QLatin1String(list));
             return false;
@@ -72,12 +84,14 @@ bool readBatch(const QJsonObject &json, IngestBatch *batch, QString *error) {
     batch->machine = text(json, "machine");
     batch->messages = readAll<PushedMessage>(json.value("messages"), readMessage);
     batch->readings = readAll<Reading>(json.value("readings"), readReading);
+    batch->limits = readAll<LimitEvent>(json.value("limits"), readLimit);
     return true;
 }
 
-QJsonObject countJson(IngestCount count) {
+QJsonObject countJson(const IngestCount &count) {
     return {{"messages", count.messages},
             {"readings", count.readings},
+            {"limits", count.limits},
             {"duplicates", count.duplicates},
             {"refused", count.refused}};
 }
@@ -92,38 +106,51 @@ QJsonValue orNull(std::optional<double> value) { return value ? QJsonValue(*valu
 
 QJsonObject poolWindowJson(const PoolWindow &w) {
     return {{"window", toQt(w.window)},
-            {"percent", w.percent},
+            {"percent", w.tokens ? QJsonValue(QJsonValue::Null) : QJsonValue(w.percent)},
             {"resetsAt", w.resetsAt > 0 ? QJsonValue(static_cast<qint64>(w.resetsAt)) : QJsonValue(QJsonValue::Null)},
             {"at", static_cast<qint64>(w.at)},
             {"label", toQt(w.label)},
             {"shortLabel", toQt(w.shortLabel)},
             {"primary", w.primary},
-            {"remaining", w.remaining},
+            {"remaining", w.tokens ? QJsonValue(QJsonValue::Null) : QJsonValue(w.remaining)},
             {"lengthSeconds", orNull(w.lengthSeconds)},
             {"active", w.active},
             {"startedAt", orNull(w.startedAt)},
             {"pacePercent", orNull(w.pacePercent)},
             {"paceDelta", orNull(w.paceDelta)},
-            {"paceStatus", toQt(paceStatusName(w.paceStatus))}};
+            {"paceStatus", toQt(paceStatusName(w.paceStatus))},
+            {"tokens", orNull(w.tokens)}};
 }
+
+namespace {
+QJsonValue timeOrNull(std::int64_t ms) {
+    return ms > 0 ? QJsonValue(static_cast<qint64>(ms)) : QJsonValue(QJsonValue::Null);
+}
+
+QJsonObject poolJson(const Pool &pool, std::int64_t now) {
+    QJsonArray windows;
+    for (const PoolWindow &w : pool.windows)
+        windows.append(poolWindowJson(w));
+    return {{"id", toQt(pool.id)},
+            {"provider", toQt(pool.provider)},
+            {"account", toQt(pool.account)},
+            {"headroom", pool.headroomKnown() ? QJsonValue(pool.headroom) : QJsonValue(QJsonValue::Null)},
+            {"tightest", toQt(pool.tightest)},
+            {"updatedAt", static_cast<qint64>(pool.updatedAt)},
+            {"fresh", pool.fresh},
+            {"stale", !pool.fresh},
+            {"ageSeconds", static_cast<qint64>((now - pool.updatedAt) / 1000)},
+            {"limited", pool.limited},
+            {"limitedAt", timeOrNull(pool.limitedAt)},
+            {"retryAt", timeOrNull(pool.retryAt)},
+            {"windows", windows}};
+}
+}  // namespace
 
 QJsonObject poolsJson(const HubService::PoolsAnswer &answer) {
     QJsonArray pools;
-    for (const Pool &pool : answer.pools) {
-        QJsonArray windows;
-        for (const PoolWindow &w : pool.windows)
-            windows.append(poolWindowJson(w));
-        pools.append(QJsonObject{{"id", toQt(pool.id)},
-                                 {"provider", toQt(pool.provider)},
-                                 {"account", toQt(pool.account)},
-                                 {"headroom", pool.headroom},
-                                 {"tightest", toQt(pool.tightest)},
-                                 {"updatedAt", static_cast<qint64>(pool.updatedAt)},
-                                 {"fresh", pool.fresh},
-                                 {"stale", !pool.fresh},
-                                 {"ageSeconds", static_cast<qint64>((answer.at - pool.updatedAt) / 1000)},
-                                 {"windows", windows}});
-    }
+    for (const Pool &pool : answer.pools)
+        pools.append(poolJson(pool, answer.at));
     return {{"at", static_cast<qint64>(answer.at)},
             {"freshForSeconds", static_cast<qint64>(answer.freshFor / 1000)},
             {"recommended",
@@ -139,6 +166,8 @@ QJsonObject statusJson(const FleetReports::Answer &answer) {
             QJsonObject{{"name", toQt(name)},
                         {"lastPush", QDateTime::fromMSecsSinceEpoch(lastPush).toUTC().toString(Qt::ISODate)}});
     o.insert("machines", machines);
+    if (answer.pool && answer.report)
+        o.insert("pool", poolJson(*answer.pool, answer.report->now));
     return o;
 }
 
@@ -164,6 +193,11 @@ QString dispatchReason(const DispatchDecision &decision) {
         break;
     }
     const QString priority = toQt(std::string(priorityName(decision.priority)));
+    if (decision.limited)
+        return (*decision.limited ? QStringLiteral("the account hit its limit; %1 priority waits")
+                                  : QStringLiteral("the plan reports only its limits, and none is hit; %1 priority "
+                                                   "may start"))
+            .arg(priority);
     if (!decision.fresh)
         return reason + QStringLiteral("; readings are stale, so %1 priority may start (fail-open)").arg(priority);
     return reason
@@ -251,10 +285,6 @@ bool readSelectOptions(const QJsonObject &json, FleetReports::SelectQuestion *qu
     return true;
 }
 
-QJsonValue resetJson(std::int64_t resetsAt) {
-    return resetsAt > 0 ? QJsonValue(static_cast<qint64>(resetsAt)) : QJsonValue(QJsonValue::Null);
-}
-
 QString percent(double value) { return QString::number(value, 'g', 4); }
 
 QJsonObject candidateJson(const SelectCandidate &c) {
@@ -285,14 +315,14 @@ QJsonObject rankedJson(const CandidateState &s) {
     for (const SelectWindow &w : s.windows)
         windows.append(QJsonObject{{"window", toQt(w.window)},
                                    {"percent", w.percent},
-                                   {"resetsAt", resetJson(w.resetsAt)},
+                                   {"resetsAt", timeOrNull(w.resetsAt)},
                                    {"active", w.active}});
     o.insert("allow", s.decision.allow);
     o.insert("verdict", toQt(std::string(verdictName(s.decision.verdict))));
     o.insert("fresh", s.fresh());
     o.insert("stale", !s.fresh());
     o.insert("headroom", s.headroom ? QJsonValue(*s.headroom) : QJsonValue(QJsonValue::Null));
-    o.insert("resetsAt", resetJson(s.resetsAt));
+    o.insert("resetsAt", timeOrNull(s.resetsAt));
     o.insert("windows", windows);
     o.insert("reason", candidateReason(s));
     return o;
@@ -366,7 +396,7 @@ QJsonObject selectJson(const FleetReports::SelectQuestion &question, const Fleet
             {"verdict", toQt(std::string(verdictName(selection.verdict)))},
             {"fresh", selection.fresh},
             {"stale", !selection.fresh},
-            {"resetsAt", resetJson(selection.resetsAt)},
+            {"resetsAt", timeOrNull(selection.resetsAt)},
             {"reason", selectionReason(question, answer)},
             {"ranked", ranked}};
 }

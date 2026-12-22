@@ -80,7 +80,8 @@ int push(const PushConfig &config, const std::vector<PushSource> &sources, bool 
         RelayService relay(std::move(setup), *source.usage, cursors, hub);
         const RelayService::Report report = relay.relay();
         if (!json)
-            std::cout << source.provider << ": " << report.messages << " sent\n";
+            std::cout << source.provider << ": " << report.messages << " sent"
+                      << (report.limits > 0 ? ", " + std::to_string(report.limits) + " limits" : "") << '\n';
         if (report.problem != RelayService::Problem::None) {
             std::cerr << "allot-push: " << source.provider << ": " << problemText(report) << '\n';
             result = NotSent;

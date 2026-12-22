@@ -296,6 +296,17 @@ constexpr std::array kProvisionalFolders{
     "PRAGMA user_version=15",
 };
 
+// Version 16: the hub keeps the limits accounts hit on a plan that reports no
+// percentages, and finds when an account last had a response without reading
+// every one of them.
+constexpr std::array kLimits{
+    "CREATE TABLE IF NOT EXISTS limits(provider TEXT NOT NULL, machine TEXT NOT NULL, account TEXT NOT NULL,"
+    " ts INTEGER NOT NULL, session TEXT NOT NULL, model TEXT NOT NULL, code TEXT NOT NULL, retry_at INTEGER NOT NULL,"
+    " PRIMARY KEY(provider, account, ts, machine, session, model, code))",
+    "CREATE INDEX IF NOT EXISTS messages_account_ts ON messages(provider, account, ts)",
+    "PRAGMA user_version=16",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -316,7 +327,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 15)
+    if (version >= 16)
         return true;
     return upgrade(q);
 }
@@ -338,7 +349,7 @@ bool SqliteStore::upgrade(QSqlQuery &q) {
     const bool done = step(1, kSchema) && step(2, kAccounts) && step(3, kProviders) && step(11, kDerivedDropped)
                       && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
                       && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines)
-                      && step(14, kReadingAccounts) && step(15, kProvisionalFolders);
+                      && step(14, kReadingAccounts) && step(15, kProvisionalFolders) && step(16, kLimits);
     if (!done) {
         run(q, "ROLLBACK");
         return false;

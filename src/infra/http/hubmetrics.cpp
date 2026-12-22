@@ -22,25 +22,31 @@ QByteArray header(const char *name, const char *type, const char *help) {
 }
 
 QByteArray poolsText(const HubService::PoolsAnswer &answer, bool withPools) {
-    QByteArray count = header("allot_hub_pools", "gauge", "Pools (an account of a plan) with a reading.")
+    QByteArray count = header("allot_hub_pools", "gauge", "Pools (an account of a plan) the hub knows.")
                        + "allot_hub_pools " + number(static_cast<std::uint64_t>(answer.pools.size())) + '\n';
     if (!withPools)
         return count;
     // No window label: the tightest window changes, and with it would the series.
     QByteArray headroom = header("allot_hub_pool_headroom_percent", "gauge",
-                                 "Percent left on the pool's tightest window, as its latest readings have it.");
+                                 "Percent left on the pool's tightest window, as its latest readings have it; 0 while "
+                                 "it is limited, and no sample while it isn't known.");
     QByteArray age = header("allot_hub_pool_age_seconds", "gauge", "Seconds since the pool's newest reading.");
+    QByteArray limited =
+        header("allot_hub_pool_limited", "gauge", "Whether the pool hit its limit and hasn't been let go of it.");
     QByteArray fresh =
         header("allot_hub_pool_fresh", "gauge", "Whether the pool was read recently enough to route work by.");
     for (const Pool &pool : answer.pools) {
         const QByteArray id = "{pool=" + label(toQt(pool.id));
-        headroom += "allot_hub_pool_headroom_percent" + id + ",provider=" + label(toQt(pool.provider))
-                    + ",account=" + label(toQt(pool.account)) + "} " + number(pool.headroom) + '\n';
+        const QByteArray whole =
+            id + ",provider=" + label(toQt(pool.provider)) + ",account=" + label(toQt(pool.account)) + "} ";
+        if (pool.headroomKnown())
+            headroom += "allot_hub_pool_headroom_percent" + whole + number(pool.headroom) + '\n';
+        limited += "allot_hub_pool_limited" + whole + (pool.limited ? "1" : "0") + '\n';
         age += "allot_hub_pool_age_seconds" + id + "} "
                + number(static_cast<double>(answer.at - pool.updatedAt) / 1000.0) + '\n';
         fresh += "allot_hub_pool_fresh" + id + "} " + (pool.fresh ? "1" : "0") + '\n';
     }
-    return count + headroom + age + fresh;
+    return count + headroom + age + fresh + limited;
 }
 }  // namespace
 
@@ -52,9 +58,10 @@ QString HubMetrics::route(const QString &path) {
 
 void HubMetrics::answered(const QString &path, int status) { ++m_requests[{route(path), status}]; }
 
-void HubMetrics::ingested(IngestCount count) {
+void HubMetrics::ingested(const IngestCount &count) {
     m_messages += static_cast<std::uint64_t>(count.messages);
     m_readings += static_cast<std::uint64_t>(count.readings);
+    m_limits += static_cast<std::uint64_t>(count.limits);
     m_duplicates += static_cast<std::uint64_t>(count.duplicates);
     m_refused += static_cast<std::uint64_t>(count.refused);
 }
@@ -68,10 +75,11 @@ QByteArray HubMetrics::text(const HubService::PoolsAnswer &pools, bool healthy, 
             + "allot_hub_ingested_messages_total " + number(m_messages) + '\n';
     text += header("allot_hub_ingested_readings_total", "counter", "Plan readings pushes stored anew.")
             + "allot_hub_ingested_readings_total " + number(m_readings) + '\n';
-    text +=
-        header("allot_hub_duplicate_items_total", "counter", "Responses and readings pushed that the hub already had.")
-        + "allot_hub_duplicate_items_total " + number(m_duplicates) + '\n';
-    text += header("allot_hub_refused_items_total", "counter", "Responses and readings refused as malformed.")
+    text += header("allot_hub_ingested_limits_total", "counter", "Limits hit that pushes stored anew.")
+            + "allot_hub_ingested_limits_total " + number(m_limits) + '\n';
+    text += header("allot_hub_duplicate_items_total", "counter", "Items pushed that the hub already had.")
+            + "allot_hub_duplicate_items_total " + number(m_duplicates) + '\n';
+    text += header("allot_hub_refused_items_total", "counter", "Items refused as malformed.")
             + "allot_hub_refused_items_total " + number(m_refused) + '\n';
     text += header("allot_hub_database_up", "gauge", "Whether the hub's database answers.") + "allot_hub_database_up "
             + (healthy ? "1" : "0") + '\n';

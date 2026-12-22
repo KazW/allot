@@ -51,6 +51,7 @@ class FleetReports {
         Problem problem = Problem::None;
         std::set<std::string> known;                   // with a problem: the providers or accounts there are
         std::map<std::string, std::int64_t> machines;  // when each machine last pushed
+        std::optional<Pool> pool = std::nullopt;       // the account's, when its plan reports no percentages
     };
     // The report of an account, by the name it has in the fleet. Usage that
     // no machine named an account for is in nobody's.
@@ -75,6 +76,7 @@ class FleetReports {
     // project it was merged into, if any. A project with no usage yet is held
     // to the default budget and the reserve. The account's readings are
     // fresh as its pool is (see HubService::pools); with none it is stale.
+    // An account of the token provider is held by its limit alone.
     [[nodiscard]] BudgetAnswer budget(const BudgetQuestion &question) const;
 
     // A dispatcher's other question: which of these accounts should work of
@@ -102,6 +104,9 @@ class FleetReports {
     };
     [[nodiscard]] Decided decide(const BudgetQuestion &question, const Budgets &budgets,
                                  const std::vector<Pool> &pools) const;
+    // The status and the decision for an account of the token provider.
+    [[nodiscard]] Answer tokenStatus(const std::string &account) const;
+    [[nodiscard]] BudgetAnswer decideTokens(const BudgetQuestion &question, const std::vector<Pool> &pools) const;
     [[nodiscard]] CandidateState assess(const SelectQuestion &question, std::size_t order, const Budgets &budgets,
                                         const std::vector<Pool> &pools) const;
     [[nodiscard]] Answer build(const std::string &provider, const std::string &account, const Budgets &budgets,

@@ -102,6 +102,23 @@ call('/v1/budget' + query + '&priority=invalid', 400)
 call('/v1/budget' + query + '&project=sample&group=any&priority=high')
 call('/v1/budget' + query)
 
+# Accounts whose plan reports no percentages: one with usage, one at its limit.
+chatgpt = dict(provider='openai-chatgpt', account='idle')
+capped = dict(chatgpt, account='capped')
+limit = dict(**capped, ts=now, retryAt=now + 3600000, session='s', model='m', code='usage_limit_reached')
+counts = call('/v1/ingest', body=dict(machine='fixture', limits=[limit, limit],
+                                      messages=[dict(**chatgpt, id='g', ts=now, project='sample', input=5)]))
+assert (counts['limits'], counts['duplicates'], counts['refused']) == (1, 1, 0)
+call('/v1/ingest', 400, dict(machine='fixture', limits={}))
+pools = {pool['account']: pool for pool in call('/v1/pools')['pools'] if pool['provider'] == 'openai-chatgpt'}
+assert pools['capped']['limited'] and pools['capped']['headroom'] == 0 and pools['capped']['retryAt'] == now + 3600000
+assert not pools['idle']['limited'] and pools['idle']['headroom'] is None and pools['idle']['retryAt'] is None
+assert call('/v1/status?provider=openai-chatgpt&account=capped')['pool']['limited']
+assert not call('/v1/budget?provider=openai-chatgpt&account=capped&priority=critical')['allow']
+assert call('/v1/budget?provider=openai-chatgpt&account=idle')['allow']
+chosen = call('/v1/select', body={'candidates': [dict(id='x', **capped), dict(id='y', **chatgpt)]})
+assert chosen['selected']['id'] == 'y'
+
 candidate = dict(id='a', allot=plan)
 held = call('/v1/select', body={'candidates': [candidate]})
 assert held['selected'] is None and not held['allow']

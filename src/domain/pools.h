@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/limit_event.h"
 #include "domain/reading.h"
 #include "domain/window.h"
 
@@ -49,6 +50,9 @@ struct PoolWindow {
     std::optional<double> pacePercent;          // the share of it gone, 0-100, when it started
     std::optional<double> paceDelta;            // percent - pacePercent
     PaceStatus paceStatus = PaceStatus::Idle;
+    // Only of a plan that reports no percentages: what was used in the rolling
+    // window that ends now. Its percent, remaining and reset aren't known then.
+    std::optional<std::int64_t> tokens;
 };
 
 struct Pool {
@@ -57,9 +61,35 @@ struct Pool {
     std::string account;
     std::vector<PoolWindow> windows;  // by window id
     std::string tightest;             // the window with the least left
-    double headroom = 0;              // percent left on the tightest window
-    std::int64_t updatedAt = 0;       // its newest reading
-    bool fresh = false;               // read recently enough to route by
+    double headroom = 0;              // percent left on the tightest window; 0 while limited; see headroomKnown
+    std::int64_t updatedAt = 0;       // its newest reading, or response or limit when it isn't metered
+    bool fresh = false;               // read recently enough to route by, or limited
+    bool metered = true;              // false: the plan reports no percentages, only the limits it hits
+    bool limited = false;             // it hit its limit, and nothing shows that it is over
+    std::int64_t limitedAt = 0;       // when, ms since epoch; 0 when not limited
+    std::int64_t retryAt = 0;         // when the limit ends, ms since epoch; 0: not limited, or not known
+    [[nodiscard]] bool headroomKnown() const { return metered || limited; }
+};
+
+// The rolling windows a plan without percentages is counted over.
+namespace TokenWindows {
+constexpr std::int64_t Short = 5LL * 60 * 60 * 1000;
+constexpr std::int64_t Long = 7LL * 24 * 60 * 60 * 1000;
+}
+
+// What an account used lately, all kinds of tokens together.
+struct TokenUse {
+    std::string account;
+    std::int64_t inShort = 0;  // in the last TokenWindows::Short
+    std::int64_t inLong = 0;   // in the last TokenWindows::Long
+    std::int64_t lastAt = 0;   // its latest response, ms since epoch; 0: none
+};
+
+// What is known of the accounts of a provider that reports no percentages.
+struct TokenRecords {
+    std::string provider;
+    std::vector<TokenUse> uses;
+    std::vector<LimitEvent> limits;  // the latest of each account, at least
 };
 
 // The name an account has in the fleet: its alias, or its own when it has none.
@@ -76,6 +106,16 @@ struct Pool {
                                         const std::map<std::string, std::string> &aliases, std::int64_t now,
                                         std::int64_t freshFor, const std::vector<ProviderInfo> &providers = {});
 
+// The pools of a provider that reports no percentages: one for each account
+// with a response or a limit, in order of id. An account is limited from its
+// latest limit until the time the provider gave, or its first response after
+// the limit, whichever is first; without either it stays limited. Its headroom
+// is then 0, and otherwise not known.
+[[nodiscard]] std::vector<Pool> tokenPoolsOf(const TokenRecords &records,
+                                             const std::map<std::string, std::string> &aliases, std::int64_t now,
+                                             std::int64_t freshFor);
+
 // The pool to send new work to: the fresh one with the most headroom (the
-// first by id when two tie). Empty when none is fresh.
+// first by id when two tie), never a limited one or one whose headroom isn't
+// known. Empty when there is none.
 [[nodiscard]] std::string recommendedPool(const std::vector<Pool> &pools);

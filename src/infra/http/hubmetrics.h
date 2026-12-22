@@ -17,7 +17,7 @@ class HubMetrics {
     // A request answered, under its route and with its status.
     void answered(const QString &path, int status);
     // A push stored, with what of it was taken and refused.
-    void ingested(IngestCount count);
+    void ingested(const IngestCount &count);
 
     // Every metric, with the pools as they are now and whether the database
     // answers. Each pool's own series (its id, provider and account, its
@@ -36,6 +36,7 @@ class HubMetrics {
     std::map<std::pair<QString, int>, std::uint64_t> m_requests;
     std::uint64_t m_messages = 0;
     std::uint64_t m_readings = 0;
+    std::uint64_t m_limits = 0;
     std::uint64_t m_duplicates = 0;
     std::uint64_t m_refused = 0;
 };

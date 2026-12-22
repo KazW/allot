@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -16,6 +17,11 @@ namespace {
 
 [[nodiscard]] bool wellFormed(const Reading &r) {
     return !r.provider.empty() && !r.window.empty() && !r.source.empty() && r.plausible() && r.percent >= 0;
+}
+
+[[nodiscard]] bool wellFormed(const LimitEvent &l) {
+    return !l.provider.empty() && !l.account.empty() && l.ts > 0 && l.ts <= Reading::MaxTime && l.retryAt >= 0
+           && l.retryAt <= Reading::MaxTime;
 }
 
 // The items that are well-formed, and how many were not.
@@ -31,10 +37,11 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
     *stored = false;
     IngestCount count;
     if (batch.machine.empty()) {
-        count.refused = static_cast<int>(batch.messages.size() + batch.readings.size());
+        count.refused = static_cast<int>(batch.messages.size() + batch.readings.size() + batch.limits.size());
         return count;
     }
-    IngestBatch kept{batch.machine, keep(batch.messages, &count.refused), keep(batch.readings, &count.refused)};
+    IngestBatch kept{batch.machine, keep(batch.messages, &count.refused), keep(batch.readings, &count.refused),
+                     keep(batch.limits, &count.refused)};
     // Only what is well-formed goes to the store.
     ALLOT_EXPECT(
         std::all_of(kept.readings.begin(), kept.readings.end(), [](const Reading &r) { return wellFormed(r); }));
@@ -45,15 +52,37 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
     // A store writes no more rows than it was given.
     ALLOT_EXPECT(written->messages >= 0 && written->readings >= 0
                  && written->messages <= static_cast<int>(kept.messages.size())
-                 && written->readings <= static_cast<int>(kept.readings.size()));
+                 && written->readings <= static_cast<int>(kept.readings.size()) && written->limits >= 0
+                 && written->limits <= static_cast<int>(kept.limits.size()));
     count.messages = written->messages;
     count.readings = written->readings;
-    count.duplicates =
-        static_cast<int>(kept.messages.size() + kept.readings.size()) - written->messages - written->readings;
+    count.limits = written->limits;
+    count.duplicates = static_cast<int>(kept.messages.size() + kept.readings.size() + kept.limits.size())
+                       - written->messages - written->readings - written->limits;
     // Every item is either stored, already there, or refused.
-    ALLOT_EXPECT(count.messages + count.readings + count.duplicates + count.refused
-                 == static_cast<int>(batch.messages.size() + batch.readings.size()));
+    ALLOT_EXPECT(count.messages + count.readings + count.limits + count.duplicates + count.refused
+                 == static_cast<int>(batch.messages.size() + batch.readings.size() + batch.limits.size()));
     return count;
+}
+
+std::vector<Pool> fleetPools(const HubStore &store, const std::vector<ProviderInfo> &providers,
+                             const std::string &tokenProvider, std::int64_t now, std::int64_t freshFor) {
+    ALLOT_EXPECT(freshFor > 0);
+    const std::map<std::string, std::string> aliases = store.accountAliases();
+    std::vector<Pool> pools = poolsOf(store.latestReadings(), aliases, now, freshFor, providers);
+    if (tokenProvider.empty())
+        return pools;
+    // Its plan has no readings; should a machine push some, they make no second pool.
+    pools.erase(std::remove_if(pools.begin(), pools.end(),
+                               [&tokenProvider](const Pool &pool) { return pool.provider == tokenProvider; }),
+                pools.end());
+    std::vector<Pool> counted = tokenPoolsOf(
+        {tokenProvider, store.tokenUse(tokenProvider, now), store.latestLimits(tokenProvider)}, aliases, now, freshFor);
+    pools.insert(pools.end(), std::make_move_iterator(counted.begin()), std::make_move_iterator(counted.end()));
+    const auto byId = [](const Pool &a, const Pool &b) { return a.id < b.id; };
+    std::sort(pools.begin(), pools.end(), byId);
+    ALLOT_EXPECT(std::is_sorted(pools.cbegin(), pools.cend(), byId));
+    return pools;
 }
 
 HubService::PoolsAnswer HubService::pools() const {
@@ -62,7 +91,7 @@ HubService::PoolsAnswer HubService::pools() const {
     // Read once: the setting can change between two reads.
     const std::int64_t configured = m_store.freshFor();
     answer.freshFor = configured > 0 ? configured : FreshFor;
-    answer.pools = poolsOf(m_store.latestReadings(), m_store.accountAliases(), answer.at, answer.freshFor, m_providers);
+    answer.pools = fleetPools(m_store, m_providers, m_tokenProvider, answer.at, answer.freshFor);
     answer.recommended = recommendedPool(answer.pools);
     ALLOT_EXPECT(answer.freshFor > 0);
     // The recommendation is one of the pools, and a fresh one.

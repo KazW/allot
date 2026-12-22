@@ -60,6 +60,20 @@ void printBanner(const QString &what, bool stale, std::int64_t fetchedAt, const 
         out() << "Stale: the hub can't be reached (" << toQt(reason) << "); as it was at " << iso(fetchedAt) << "\n";
 }
 
+// The recent use, and the limit, of an account whose plan reports no percentages.
+void printTokenPool(const QJsonObject &pool) {
+    const QJsonArray windows = pool.value("windows").toArray();
+    for (const auto &w : windows)
+        out() << "  " << w.toObject().value("label").toString().leftJustified(14)
+              << w.toObject().value("tokens").toInteger() << " tokens\n";
+    if (!pool.value("limited").toBool())
+        return;
+    out() << "  limited since " << iso(pool.value("limitedAt").toInteger());
+    if (pool.value("retryAt").isDouble())
+        out() << " until " << iso(pool.value("retryAt").toInteger());
+    out() << "\n";
+}
+
 void printStatus(const QJsonObject &status, bool all) {
     const QJsonArray windows = status.value("windows").toArray();
     QString primary;
@@ -71,6 +85,8 @@ void printStatus(const QJsonObject &status, bool all) {
         out() << "  " << w.toObject().value("label").toString().leftJustified(14)
               << (percent.isDouble() ? QString::number(percent.toDouble(), 'f', 1) + "%" : QStringLiteral("–")) << "\n";
     }
+    if (status.contains("pool"))
+        printTokenPool(status.value("pool").toObject());
     if (windows.isEmpty()) {
         const QJsonArray projects = status.value("projects").toArray();
         for (const auto &p : projects)

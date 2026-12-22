@@ -39,6 +39,7 @@ class RelayService {
     };
     struct Report {
         int messages = 0;  // how many the hub took, whatever went wrong after
+        int limits = 0;    // the same of the limits hit
         Problem problem = Problem::None;
         std::string reason;
         int unread = 0;
@@ -49,6 +50,8 @@ class RelayService {
     // Sends what a scan found, moving the cursor along as the hub takes it;
     // false, with the report's problem, when it doesn't.
     [[nodiscard]] bool send(const ScanBatch &found, UsageCursor &sent, Report &report);
+    // Sends the limits of a batch in one request, which its messages went before.
+    [[nodiscard]] bool sendLimits(const ScanBatch &found, Report &report);
     // Stores the cursor; false, with the report's problem, when it can't.
     [[nodiscard]] bool keep(const UsageCursor &sent, Report &report);
 

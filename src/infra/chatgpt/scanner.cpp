@@ -7,10 +7,14 @@
 #include "infra/plain/lines.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace {
@@ -51,10 +55,58 @@ bool parse(std::string_view line, Message &message) {
     return used.total() > 0;
 }
 
-bool readBatch(std::istream &file, ScanBatch &batch) {
+// When a Retry-After says to try again, by the time of the answer it came
+// with: a number of seconds, or an HTTP date. 0 when it is neither.
+std::int64_t retryTime(Plain::JsonValue value, std::int64_t ts) {
+    std::int64_t seconds = -1;
+    if (value.isNumber()) {
+        if (value.number() >= 0)
+            seconds = value.integer();
+    } else {
+        const std::string text = value.text();
+        const char *last = std::next(text.data(), static_cast<std::ptrdiff_t>(text.size()));
+        const auto [end, error] = std::from_chars(text.data(), last, seconds);
+        if (error != std::errc() || end != last || text.front() == '-')
+            return Plain::parseHttpDate(text);
+    }
+    return seconds >= 0 && seconds <= (Reading::MaxTime - ts) / 1000 ? ts + (seconds * 1000) : 0;
+}
+
+bool parseLimit(std::string_view line, LimitEvent &limit) {
+    const Plain::Json json(line);
+    const auto row = json.root();
+    if (row["provider"].text() != ChatGPTScanner::ProviderId || row["type"].exists() || row["kind"].exists())
+        return false;
+    limit.provider = ChatGPTScanner::ProviderId;
+    limit.account = row["account"].text();
+    limit.code = row["error_code"].text();
+    limit.ts = Plain::parseIsoTime(row["time"].text());
+    if (limit.code.empty() || limit.ts <= 0 || limit.ts > Reading::MaxTime)
+        return false;
+    limit.session = row["session_id"].text();
+    limit.model = row["model"].text();
+    limit.retryAt = retryTime(row["retry_after"], limit.ts);
+    return true;
+}
+
+constexpr std::size_t BatchRows = 500;
+
+// Puts what a line of a ledger says in the batch, if it says something.
+void takeLine(const std::string &line, bool limits, ScanBatch &batch) {
+    if (limits) {
+        if (LimitEvent limit; parseLimit(line, limit))
+            batch.limits.push_back(std::move(limit));
+    } else if (Message message; parse(line, message)) {
+        batch.messages.push_back(std::move(message));
+        batch.ends.push_back(batch.offset);
+    }
+}
+
+bool readBatch(std::istream &file, bool limits, ScanBatch &batch) {
     const auto start = batch.offset;
     std::string line;
-    while (batch.offset < batch.size && batch.offset - start < Plain::BatchBytes && batch.messages.size() < 500) {
+    while (batch.offset < batch.size && batch.offset - start < Plain::BatchBytes && batch.messages.size() < BatchRows
+           && batch.limits.size() < BatchRows) {
         std::int64_t bytes = 0;
         const auto status = Plain::nextLine(file, line, bytes);
         if (status == Plain::Line::Unreadable)
@@ -62,19 +114,18 @@ bool readBatch(std::istream &file, ScanBatch &batch) {
         if (status == Plain::Line::Partial || status == Plain::Line::End)
             break;
         batch.offset += bytes;
-        Message message;
-        if (status == Plain::Line::Complete && parse(line, message)) {
-            batch.messages.push_back(std::move(message));
-            batch.ends.push_back(batch.offset);
-        }
+        if (status == Plain::Line::Complete)
+            takeLine(line, limits, batch);
     }
     return true;
 }
 }
 
 ChatGPTScanner::ChatGPTScanner(const std::string &state, std::string project, const std::string &workspace,
-                               std::string account)
-    : m_root(Plain::absolutePath(state) + "/usage"), m_project(std::move(project)), m_account(std::move(account)) {
+                               std::string account, Reads reads)
+    : m_root(Plain::absolutePath(state) + "/usage"),
+      m_limits(reads == Reads::UsageAndLimits ? Plain::absolutePath(state) + "/limits" : std::string()),
+      m_project(std::move(project)), m_account(std::move(account)) {
     if (m_project.empty() && !workspace.empty()) {
         const std::string path = Plain::absolutePath(workspace);
         m_project = Plain::originName(path);
@@ -85,10 +136,27 @@ ChatGPTScanner::ChatGPTScanner(const std::string &state, std::string project, co
         m_project = "unknown";
 }
 
+void ChatGPTScanner::attribute(ScanBatch &batch) const {
+    for (Message &message : batch.messages) {
+        message.project = m_project;
+        if (!m_account.empty())
+            message.recordedAccount = m_account;
+    }
+    if (!m_account.empty())
+        for (LimitEvent &limit : batch.limits)
+            limit.account = m_account;
+    // One that names no account is nobody's limit.
+    batch.limits.erase(std::remove_if(batch.limits.begin(), batch.limits.end(),
+                                      [](const LimitEvent &limit) { return limit.account.empty(); }),
+                       batch.limits.end());
+}
+
 ScanResult ChatGPTScanner::scanUnit(const std::string &unit, UsageCursor &cursor, const BatchSink &sink) {
     ScanResult result;
     const auto slash = unit.rfind('/');
-    if (unit.substr(0, slash) != m_root || !monthly(unit.substr(slash + 1)))
+    const std::string folder = unit.substr(0, slash);
+    const bool limits = !m_limits.empty() && folder == m_limits;
+    if ((folder != m_root && !limits) || !monthly(unit.substr(slash + 1)))
         return result;
     const auto size = Plain::fileSize(unit);
     std::ifstream file(unit, std::ios::binary);
@@ -105,16 +173,12 @@ ScanResult ChatGPTScanner::scanUnit(const std::string &unit, UsageCursor &cursor
         batch.path = unit;
         batch.size = *size;
         batch.offset = offset;
-        const bool readable = readBatch(file, batch);
+        const bool readable = readBatch(file, limits, batch);
         if (!readable)
             ++result.unread;
         if (batch.offset == offset)
             break;
-        for (Message &message : batch.messages) {
-            message.project = m_project;
-            if (!m_account.empty())
-                message.recordedAccount = m_account;
-        }
+        attribute(batch);
         const int stored = sink(batch);
         if (stored < 0) {
             result.failed = true;
@@ -135,6 +199,13 @@ ScanResult ChatGPTScanner::scanAll(UsageCursor &cursor, const BatchSink &sink, c
     std::sort(listing.files.begin(), listing.files.end());
     ScanResult result;
     result.unread = listing.complete ? 0 : 1;
+    // The usage goes first: a hub that can't take limits still gets it.
+    if (!m_limits.empty()) {
+        auto limits = Plain::list(m_limits);
+        std::sort(limits.files.begin(), limits.files.end());
+        listing.files.insert(listing.files.end(), limits.files.begin(), limits.files.end());
+        result.unread += limits.complete ? 0 : 1;
+    }
     std::int64_t done = 0;
     for (const auto &path : listing.files) {
         const auto part = scanUnit(path, cursor, sink);

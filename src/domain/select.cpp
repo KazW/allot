@@ -82,6 +82,8 @@ void settle(CandidateState &state) {
                             [](double most, const SelectWindow &w) { return std::max(most, w.percent); });
         state.headroom = std::clamp(100.0 - used, 0.0, 100.0);
     }
+    if (state.decision.limited.value_or(false))
+        state.headroom = 0.0;
     if (!state.decision.allow)
         state.resetsAt = state.decision.resetsAt;
     state.spillover = state.fresh() && spills(state);

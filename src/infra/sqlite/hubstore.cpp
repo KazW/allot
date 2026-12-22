@@ -70,6 +70,20 @@ bool writeReading(QSqlQuery &q, const std::string &machine, const Reading &r) {
     return q.exec();
 }
 
+bool writeLimit(QSqlQuery &q, const std::string &machine, const LimitEvent &l) {
+    // Bound empty rather than NULL, for the key: a null QString would be NULL.
+    const auto text = [](const std::string &value) { return value.empty() ? QString(QLatin1String("")) : toQt(value); };
+    q.addBindValue(toQt(l.provider));
+    q.addBindValue(toQt(machine));
+    q.addBindValue(toQt(l.account));
+    q.addBindValue(sqlInt(l.ts));
+    q.addBindValue(text(l.session));
+    q.addBindValue(text(l.model));
+    q.addBindValue(text(l.code));
+    q.addBindValue(sqlInt(l.retryAt));
+    return q.exec();
+}
+
 // Corrects the responses a machine sent again: the project it now counts them
 // under, and the account that wasn't known the first time. Only its own: a
 // response another machine pushed (or one from before the hub knew who pushed
@@ -137,6 +151,13 @@ bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at, I
     if (!writeRows(readings, batch.readings, &written->readings,
                    [&batch](QSqlQuery &q, const Reading &r) { return writeReading(q, batch.machine, r); }))
         return false;
+    QSqlQuery limits(db);
+    static_cast<void>(
+        limits.prepare("INSERT INTO limits(provider, machine, account, ts, session, model, code, retry_at)"
+                       " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"));
+    if (!writeRows(limits, batch.limits, &written->limits,
+                   [&batch](QSqlQuery &q, const LimitEvent &l) { return writeLimit(q, batch.machine, l); }))
+        return false;
     QSqlQuery machine(db);
     static_cast<void>(machine.prepare("INSERT INTO machines(machine, last_push) VALUES(?, ?)"
                                       " ON CONFLICT(machine) DO UPDATE SET last_push = excluded.last_push"));
@@ -182,6 +203,46 @@ std::vector<Reading> SqliteHub::latestReadings() const {
         r.account = toStd(q.value(7).toString());
         rows.push_back(std::move(r));
     }
+    return rows;
+}
+
+std::vector<LimitEvent> SqliteHub::latestLimits(const std::string &provider) const {
+    std::vector<LimitEvent> rows;
+    QSqlQuery q(m_store.db());
+    static_cast<void>(
+        q.prepare("SELECT l.account, l.ts, l.retry_at, l.session, l.model, l.code FROM limits l"
+                  " JOIN (SELECT account, MAX(ts) AS ts FROM limits WHERE provider = ? GROUP BY account) newest"
+                  " ON l.account = newest.account AND l.ts = newest.ts WHERE l.provider = ?"));
+    q.addBindValue(toQt(provider));
+    q.addBindValue(toQt(provider));
+    if (!q.exec())
+        return rows;
+    while (q.next())
+        rows.push_back({provider, toStd(q.value(0).toString()), q.value(1).toLongLong(), q.value(2).toLongLong(),
+                        toStd(q.value(3).toString()), toStd(q.value(4).toString()), toStd(q.value(5).toString())});
+    return rows;
+}
+
+std::vector<TokenUse> SqliteHub::tokenUse(const std::string &provider, std::int64_t now) const {
+    std::vector<TokenUse> rows;
+    QSqlQuery q(m_store.db());
+    // When each account last had a response comes from the index alone; only
+    // the longer window's responses are read for their tokens.
+    static_cast<void>(q.prepare(
+        "SELECT a.account, a.last, COALESCE(u.short, 0), COALESCE(u.long, 0) FROM"
+        " (SELECT account, MAX(ts) AS last FROM messages WHERE provider = ? AND account > '' GROUP BY account) a"
+        " LEFT JOIN (SELECT account, SUM(CASE WHEN ts > ? THEN input + output + cw5m + cw1h + cr ELSE 0 END) AS short,"
+        " SUM(input + output + cw5m + cw1h + cr) AS long FROM messages WHERE provider = ? AND ts > ?"
+        " GROUP BY account) u ON u.account = a.account"));
+    q.addBindValue(toQt(provider));
+    q.addBindValue(sqlInt(now - TokenWindows::Short));
+    q.addBindValue(toQt(provider));
+    q.addBindValue(sqlInt(now - TokenWindows::Long));
+    if (!q.exec())
+        return rows;
+    while (q.next())
+        rows.push_back(
+            {toStd(q.value(0).toString()), q.value(2).toLongLong(), q.value(3).toLongLong(), q.value(1).toLongLong()});
     return rows;
 }
 
@@ -323,7 +384,7 @@ bool SqliteHub::usable() const {
     QSqlQuery q(m_store.db());
     return q.exec("SELECT EXISTS(SELECT 1 FROM messages), EXISTS(SELECT 1 FROM readings),"
                   " EXISTS(SELECT 1 FROM hub_keys), EXISTS(SELECT 1 FROM settings),"
-                  " EXISTS(SELECT 1 FROM machines)")
+                  " EXISTS(SELECT 1 FROM machines), EXISTS(SELECT 1 FROM limits)")
            && q.next();
 }
 
