@@ -33,8 +33,8 @@ The key listener uses plain HTTP unless you supply both `--tls-cert FILE`
 and `--tls-key FILE`. Keep HTTP private, including on the container network.
 For remote clients use HTTPS from the first request, directly or through a
 TLS-terminating proxy. A redirect cannot protect a key already sent.
-`--no-metrics` disables scraping. The optional certificate listener and OIDC
-settings are described under authentication below.
+`--no-metrics` disables scraping on both listeners. The optional certificate
+listener and OIDC settings are described under authentication below.
 
 The container checks `ALLOT_HUB_HEALTH_URL` (default
 `http://127.0.0.1:17300/v1/health`) every 30 seconds, with a 5-second
@@ -123,7 +123,7 @@ minute. Check then import a policy with `allot hub policy check FILE` and
 `allot hub policy import FILE` against the serving database. Changes apply
 on the next request; missing or unreadable policy denies all capabilities.
 For example, this policy lets one machine submit usage and readings and
-another read pools, status, budgets and selections:
+another read pools, status, budgets, selections and per-pool metrics:
 
 ```json
 {"allot":[
@@ -372,11 +372,12 @@ verdicts, headroom and windows. Unlike pools, selection windows return
 call "$hub/metrics" | grep '^allot_hub_pool'
 ```
 
-The key listener returns Prometheus text. Public aggregates cover requests
+Both listeners return Prometheus text. Public aggregates cover requests
 by route and status, accepted, duplicate and refused items, database health
-and pool count. A valid hub key adds `allot_hub_pool_headroom_percent`,
-`allot_hub_pool_limited`, `allot_hub_pool_age_seconds` and
-`allot_hub_pool_fresh`. A limited pool reports 0 headroom, so an alert on low
+and pool count. A caller who may read the pools (a valid hub key, or a
+client certificate with `usage:read`) also gets
+`allot_hub_pool_headroom_percent`, `allot_hub_pool_limited`,
+`allot_hub_pool_age_seconds` and `allot_hub_pool_fresh`. A limited pool reports 0 headroom, so an alert on low
 headroom fires on the hit; one whose headroom is unknown has no headroom
 sample. These identify accounts. Give Prometheus a separate key (`admin key add prometheus > prometheus.key` with `umask 077`) and install the file at the configured path:
 
@@ -390,5 +391,30 @@ scrape_configs:
       - targets: ["hub.example:17300"]
 ```
 
-A missing or invalid key (including an OIDC token) still gets aggregates.
-Disabled metrics and the certificate listener return 404.
+On the [certificate listener](#client-certificates) Prometheus needs no key.
+Give it a client certificate and let its principal read, here `prometheus`
+for the DNS SAN `prometheus.agents.example`:
+
+```json
+{"allot":[{"principals":["prometheus"],"capabilities":["usage:read"]}]}
+```
+
+A policy import replaces the whole policy, so add the rule to the one in use.
+
+```yaml
+scrape_configs:
+  - job_name: allot-hub
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/allot-hub/ca.crt        # signed the hub's certificate
+      cert_file: /etc/prometheus/allot-hub/client.crt
+      key_file: /etc/prometheus/allot-hub/client.key
+    static_configs:
+      - targets: ["hub.example:17301"]
+```
+
+Prometheus reads the certificate and key files again for new connections, so
+a renewed certificate needs no restart.
+
+A missing or invalid key (including an OIDC token), or a certificate the
+policy doesn't let read, still gets aggregates. Disabled metrics return 404.

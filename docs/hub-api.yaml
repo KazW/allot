@@ -154,20 +154,23 @@ paths:
         '503': {$ref: '#/components/responses/NoBudgets'}
   /metrics:
     get:
-      summary: Scrape Prometheus metrics on the key listener only
+      summary: Scrape Prometheus metrics on either listener
       description: |
-        No key or an invalid key still returns aggregates. Only a valid hub key
-        adds per-pool metrics. OIDC does not grant this access.
+        Every caller gets aggregates, including one with no key, an invalid key or a
+        certificate without usage:read. A valid hub key, or on the certificate
+        listener a certificate with usage:read, adds per-pool metrics. OIDC does not
+        grant this access.
       security:
         - {}
         - hubKey: []
+        - clientCertificate: ['usage:read']
       responses:
         '200':
           description: |
             Prometheus 0.0.4 UTF-8 text. With prefix allot_hub_, counters are
             requests_total{route,status}, ingested_messages_total, ingested_readings_total,
             ingested_limits_total, duplicate_items_total and refused_items_total. Gauges are database_up and
-            pools; authenticated scrapes add pool_headroom_percent{pool,provider,account}
+            pools; scrapes that may read the pools add pool_headroom_percent{pool,provider,account}
             (0 while limited, absent while unknown), pool_limited{pool,provider,account},
             pool_age_seconds{pool} and pool_fresh{pool}.
           content:
@@ -239,7 +242,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     MissingRoute:
-      description: No such route, including disabled metrics or metrics on the certificate listener
+      description: No such route, including disabled metrics
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

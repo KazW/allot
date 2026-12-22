@@ -132,7 +132,8 @@ call('/v1/select', 400, {'candidates': [{'id': 'bad'}]})
 call('/v1/select', 413, {'project': 'x' * (1024 * 1024)})
 assert 'allot_hub_pool_fresh{' not in call('/metrics', auth=None)
 assert 'allot_hub_pool_fresh{' in call('/metrics')
-call('/metrics', 404, auth='cert')
+# The certificate has no policy that lets it read.
+assert 'allot_hub_pool_fresh{' not in call('/metrics', auth='cert')
 
 # Simulate missing storage only after the normal calls, in the disposable DB.
 with sqlite3.connect(sandbox / 'hub.db') as db:

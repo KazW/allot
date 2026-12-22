@@ -97,7 +97,12 @@ grep -q 'plan readings' "$sandbox/body" || fail "no reason for refusing readings
 expect "nor to read" "$(as agent-1 "$url/v1/pools")" 403
 expect "the common name counts for nothing" "$(as agent-1.agents.example --data "$push" "$url/v1/ingest")" 401
 expect "the DNS name is what counts" "$(as outsider.elsewhere.example --data "$push" "$url/v1/ingest")" 200
-expect "no metrics on this listener" "$(as agent-1 "$url/metrics")" 404
+# Metrics: the totals for any certificate, each pool's series for one that may read the pools.
+totals_only() {
+  expect "metrics for $1" "$(as "$1" "$url/metrics")" 200
+  grep -q '^allot_hub_pools ' "$sandbox/body" || fail "no totals for $1: $(cat "$sandbox/body")"
+  if grep -q '^allot_hub_pool_' "$sandbox/body"; then fail "pool series for $1: $(cat "$sandbox/body")"; fi
+}
 expect "nor one that isn't in the policy" "$(as reader "$url/v1/pools")" 403
 expect "the laptop's key still reads" "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" "$plain/v1/pools")" 200
 
@@ -138,6 +143,14 @@ hub budget reserve weekly=50 >/dev/null
 expect "the check" "$(as reader "$url/v1/budget?provider=claude&account=work&project=shop&priority=low")" 200
 # The only reading is ancient: stale, so the check fails open.
 expect "stale readings let work start" "$(jq -c '[.project, .priority, .allow, .fresh, .stale]' "$sandbox/body")" '["shop","low",true,false,true]'
+# There is a pool by now, so only the policy keeps its series from the others.
+expect "metrics for a reader" "$(as reader "$url/metrics")" 200
+grep -q '^allot_hub_pool_fresh{' "$sandbox/body" || fail "no pool series for a reader: $(cat "$sandbox/body")"
+grep -q '^allot_hub_pool_limited{.*account="work"} 0$' "$sandbox/body" || fail "no account: $(cat "$sandbox/body")"
+totals_only agent-1
+totals_only outsider
+expect "no connection for metrics without a certificate" \
+  "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$tls/ca.crt" "$url/metrics" || true)" 000
 expect "a priority it knows" "$(as reader "$url/v1/budget?provider=claude&account=work&priority=urgent")" 400
 
 # --- the selection, for the same reader ---
@@ -145,3 +158,17 @@ choice='{"project": "shop", "candidates": [{"id": "claude-work", "allot": {"prov
 expect "the selection needs leave to read" "$(as agent-1 --data "$choice" "$url/v1/select")" 403
 expect "the selection" "$(as reader --data "$choice" "$url/v1/select")" 200
 expect "a stale account may start" "$(jq -c '[.allow, .selected.id, .stale, .ranked[0].stale]' "$sandbox/body")" '[true,"claude-work",true,true]'
+
+# --- the policy decides for the next scrape too, and --no-metrics turns both listeners' off ---
+hub policy import "$sandbox/policy.hujson" >/dev/null
+totals_only reader
+hub policy import "$sandbox/reader.hujson" >/dev/null
+kill -TERM "$pid" && wait "$pid" 2>/dev/null || true
+"$ALLOT_BIN" hub serve --listen 127.0.0.1:0 --no-metrics --db "$db" --mtls-listen 127.0.0.1:0 \
+  --mtls-cert "$tls/server.crt" --mtls-key "$tls/server.key" --mtls-client-ca "$tls/ca.crt" \
+  --mtls-san-suffix agents.example >"$sandbox/quiet" 2>"$sandbox/err" &
+pid=$!
+wait_for_hub "$pid" "$sandbox/quiet" "$sandbox/err" 'client certificates' "the hub without metrics"
+url="$(grep -o 'https://[^ ]*' "$sandbox/quiet")" || fail "no hub address: $(cat "$sandbox/quiet")"
+expect "the reader still reads the pools" "$(as reader "$url/v1/pools")" 200
+expect "no metrics when turned off" "$(as reader "$url/metrics")" 404
