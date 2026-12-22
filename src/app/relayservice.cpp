@@ -72,6 +72,26 @@ bool RelayService::send(const ScanBatch &found, UsageCursor &sent, Report &repor
                 return false;
         }
     }
+    return sendLimits(found, report);
+}
+
+bool RelayService::sendLimits(const ScanBatch &found, Report &report) {
+    if (found.limits.empty())
+        return true;
+    IngestBatch batch;
+    batch.machine = m_setup.machine;
+    batch.limits = found.limits;
+    for (LimitEvent &limit : batch.limits)
+        limit.provider = m_setup.provider;
+    // A limit is never a response: nothing here is counted as usage.
+    ALLOT_EXPECT(batch.messages.empty() && batch.readings.empty());
+    if (const Outcome taken = m_hub.send(batch); !taken.ok()) {
+        report.problem = Problem::Refused;
+        report.reason = taken.error;
+        return false;
+    }
+    report.limits += static_cast<int>(batch.limits.size());
+    ALLOT_EXPECT(report.limits > 0);
     return true;
 }
 

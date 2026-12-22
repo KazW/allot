@@ -548,8 +548,32 @@ class FakeHubStore : public HubStore {
         for (const Reading &r : batch.readings)
             if (readingKeys.emplace(r.provider, batch.machine, r.account, r.ts, r.source, r.window).second)
                 ++written.readings;
+        for (const LimitEvent &l : batch.limits)
+            if (limitKeys.emplace(l.provider, batch.machine, l.account, l.ts, l.session).second)
+                ++written.limits;
         return written;
     }
+    [[nodiscard]] std::vector<LimitEvent> latestLimits(const std::string &provider) const override {
+        std::vector<LimitEvent> found;
+        std::copy_if(limits.begin(), limits.end(), std::back_inserter(found),
+                     [&provider](const LimitEvent &l) { return l.provider == provider; });
+        return found;
+    }
+    [[nodiscard]] bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const override {
+        return std::any_of(batches.begin(), batches.end(), [&limit, &machine](const IngestBatch &b) {
+            return b.machine == machine
+                   && std::any_of(b.messages.begin(), b.messages.end(), [&limit](const PushedMessage &m) {
+                          return m.provider == limit.provider && m.account == limit.account;
+                      });
+        });
+    }
+    [[nodiscard]] std::vector<TokenUse> tokenUse(const std::string & /*provider*/,
+                                                 std::int64_t /*now*/) const override {
+        return uses;
+    }
+    std::vector<LimitEvent> limits;
+    std::vector<TokenUse> uses;
+    std::set<std::tuple<std::string, std::string, std::string, std::int64_t, std::string>> limitKeys;
     [[nodiscard]] std::vector<Reading> latestReadings() const override { return latest; }
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
         std::vector<SessionAccount> found;

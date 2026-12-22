@@ -478,8 +478,18 @@ void printPoolWindows(const Pool &pool) {
     if (pool.windows.size() < 2)
         return;
     for (const PoolWindow &w : pool.windows)
-        out() << "    " << toQt(w.window).leftJustified(18) << QString::number(w.remaining, 'f', 1) << "% left"
-              << (w.active ? "" : "  idle") << "\n";
+        out() << "    " << toQt(w.window).leftJustified(18)
+              << (w.tokens ? QString::number(*w.tokens) + " tokens"
+                           : QString::number(w.remaining, 'f', 1) + "% left" + (w.active ? "" : "  idle"))
+              << "\n";
+}
+
+// What a pool's headroom is of: its limit, its tightest window, or nothing known.
+QString headroomSource(const Pool &pool) {
+    const auto iso = [](std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate); };
+    if (pool.limited)
+        return "limited since " + iso(pool.limitedAt) + " until " + iso(pool.retryAt);
+    return pool.metered ? toQt(pool.tightest) : QStringLiteral("not reported");
 }
 
 int poolsCommand(HubRuntime &runtime, bool json) {
@@ -489,9 +499,9 @@ int poolsCommand(HubRuntime &runtime, bool json) {
         return 0;
     }
     for (const Pool &pool : answer.pools) {
-        out() << (pool.id == answer.recommended ? "* " : "  ") << toQt(pool.id).leftJustified(20)
-              << QString::number(pool.headroom, 'f', 1) << "% left (" << toQt(pool.tightest) << ")"
-              << (pool.fresh ? "" : "  stale") << "\n";
+        out() << (pool.id == answer.recommended ? "* " : "  ") << (toQt(pool.id) + " ").leftJustified(20)
+              << (pool.headroomKnown() ? QString::number(pool.headroom, 'f', 1) + "%" : QStringLiteral("–"))
+              << " left (" << headroomSource(pool) << ")" << (pool.fresh ? "" : "  stale") << "\n";
         printPoolWindows(pool);
     }
     if (answer.pools.empty())

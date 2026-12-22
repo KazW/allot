@@ -48,6 +48,8 @@ struct DispatchDecision {
     bool fresh = false;
     std::int64_t resetsAt = 0;         // the latest reset of the windows behind the verdict; 0: none or not known
     std::vector<std::string> windows;  // the windows behind the verdict, in the provider's order; none when ok
+    // Only for an account whose plan reports no percentages: whether it is at its limit.
+    std::optional<bool> limited = std::nullopt;
 };
 
 // The windows a check of `group` looks at, in the report's order.
@@ -59,3 +61,8 @@ struct DispatchDecision {
 // held by the reserve (its usage has no reserve state).
 [[nodiscard]] DispatchDecision decideDispatch(const Report &report, const ProjectUsage *project,
                                               const DispatchQuery &query);
+
+// The decision for an account whose plan reports no percentages, only the
+// limits it hits: at its limit nothing may start, whatever its priority, until
+// `retryAt` (0 when it isn't). Otherwise anything may, as on stale readings.
+[[nodiscard]] DispatchDecision decideByLimit(bool limited, std::int64_t retryAt, Priority priority);

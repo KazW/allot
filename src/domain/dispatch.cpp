@@ -119,3 +119,17 @@ DispatchDecision decideDispatch(const Report &report, const ProjectUsage *projec
     ALLOT_EXPECT(decision.resetsAt >= 0);
     return decision;
 }
+
+DispatchDecision decideByLimit(bool limited, std::int64_t retryAt, Priority priority) {
+    ALLOT_EXPECT(limited == (retryAt > 0));
+    DispatchDecision decision;
+    decision.priority = priority;
+    decision.limited = limited;
+    decision.allow = !limited;
+    decision.fresh = limited;
+    decision.verdict = limited ? BudgetVerdict::Over : BudgetVerdict::Ok;
+    decision.resetsAt = limited ? retryAt : 0;
+    // Only a limit holds it, and that holds every priority.
+    ALLOT_EXPECT(decision.allow == (decision.verdict == BudgetVerdict::Ok));
+    return decision;
+}

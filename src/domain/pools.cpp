@@ -3,6 +3,7 @@
 #include "domain/contract.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <string>
 #include <tuple>
@@ -106,6 +107,53 @@ void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
     ALLOT_EXPECT(std::all_of(pool.windows.begin(), pool.windows.end(),
                              [&pool](const PoolWindow &w) { return 100.0 - w.percent >= pool.headroom; }));
 }
+
+// An account's use and latest limit, whatever its machines call it.
+struct TokenAccount {
+    TokenUse use;
+    LimitEvent limit;  // its ts is 0 when none was hit
+};
+
+[[nodiscard]] PoolWindow tokenWindow(const std::string &provider, const char *label, const char *shortLabel,
+                                     std::int64_t length, std::int64_t tokens) {
+    ALLOT_EXPECT(length > 0 && tokens >= 0);
+    PoolWindow w;
+    w.window = provider + "." + shortLabel;
+    w.label = label;
+    w.shortLabel = shortLabel;
+    w.lengthSeconds = length / 1000;
+    w.tokens = tokens;
+    // It rolls, so it never resets and has no pace.
+    ALLOT_EXPECT(!w.active && w.resetsAt == 0 && w.paceStatus == PaceStatus::Idle);
+    return w;
+}
+
+[[nodiscard]] Pool tokenPool(const std::string &provider, const std::string &account, const TokenAccount &known,
+                             std::int64_t now, std::int64_t freshFor) {
+    ALLOT_EXPECT(!provider.empty() && !account.empty());
+    Pool pool;
+    pool.id = provider + "-" + account;
+    pool.provider = provider;
+    pool.account = account;
+    pool.metered = false;
+    pool.windows = {tokenWindow(provider, "Last 5 hours", "5h", TokenWindows::Short, known.use.inShort),
+                    tokenWindow(provider, "Last 7 days", "7d", TokenWindows::Long, known.use.inLong)};
+    for (PoolWindow &w : pool.windows)
+        w.at = now;
+    pool.updatedAt = std::max(known.use.lastAt, known.limit.ts);
+    const LimitEvent &limit = known.limit;
+    pool.limited = limit.ts > 0 && known.use.lastAt <= limit.ts && now < limitEnd(limit);
+    if (pool.limited) {
+        pool.limitedAt = limit.ts;
+        pool.retryAt = limitEnd(limit);
+    }
+    // A limit stands until it ends, however long ago it was hit.
+    pool.fresh = pool.limited || now - pool.updatedAt <= freshFor;
+    ALLOT_EXPECT(pool.headroom <= 0 && pool.headroomKnown() == pool.limited);
+    // Every limit has an end.
+    ALLOT_EXPECT(!pool.limited || pool.retryAt > now);
+    return pool;
+}
 }  // namespace
 
 std::string_view paceStatusName(PaceStatus status) {
@@ -174,12 +222,50 @@ std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<s
     return pools;
 }
 
+std::int64_t limitEnd(const LimitEvent &limit) {
+    ALLOT_EXPECT(limit.ts > 0 && limit.retryAt >= 0);
+    const std::int64_t end = std::max(limit.ts + TokenWindows::Short, limit.retryAt);
+    ALLOT_EXPECT(end > limit.ts && end >= limit.retryAt);
+    return end;
+}
+
+std::vector<Pool> tokenPoolsOf(const TokenRecords &records, const std::map<std::string, std::string> &aliases,
+                               std::int64_t now, std::int64_t freshFor) {
+    const std::string &provider = records.provider;
+    ALLOT_EXPECT(!provider.empty());
+    std::map<std::string, TokenAccount> accounts;
+    for (const TokenUse &use : records.uses) {
+        if (use.account.empty())
+            continue;
+        TokenUse &sum = accounts[fleetAccount(aliases, use.account)].use;
+        sum.inShort += use.inShort;
+        sum.inLong += use.inLong;
+        sum.lastAt = std::max(sum.lastAt, use.lastAt);
+    }
+    for (const LimitEvent &limit : records.limits) {
+        if (limit.provider != provider || limit.account.empty() || limit.ts <= 0)
+            continue;
+        LimitEvent &latest = accounts[fleetAccount(aliases, limit.account)].limit;
+        // Of two at once, the one that says it lasts longer.
+        if (limit.ts > latest.ts || (limit.ts == latest.ts && limit.retryAt > latest.retryAt))
+            latest = limit;
+    }
+    std::vector<Pool> pools;
+    pools.reserve(accounts.size());
+    std::transform(accounts.cbegin(), accounts.cend(), std::back_inserter(pools),
+                   [&](const auto &entry) { return tokenPool(provider, entry.first, entry.second, now, freshFor); });
+    // One pool for each account, in order.
+    ALLOT_EXPECT(pools.size() == accounts.size());
+    ALLOT_EXPECT(std::is_sorted(pools.begin(), pools.end(), [](const Pool &a, const Pool &b) { return a.id < b.id; }));
+    return pools;
+}
+
 std::string recommendedPool(const std::vector<Pool> &pools) {
     const Pool *best = nullptr;
     for (const Pool &pool : pools)
-        if (pool.fresh && (best == nullptr || pool.headroom > best->headroom))
+        if (pool.fresh && pool.metered && !pool.limited && (best == nullptr || pool.headroom > best->headroom))
             best = &pool;
-    // Only a fresh pool is ever recommended.
-    ALLOT_EXPECT(best == nullptr || best->fresh);
+    // Only a fresh pool is ever recommended, and never one at its limit.
+    ALLOT_EXPECT(best == nullptr || (best->fresh && !best->limited));
     return best == nullptr ? std::string() : best->id;
 }

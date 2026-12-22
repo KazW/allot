@@ -60,12 +60,25 @@ to filter locally; fleet status requires it. The daemon and `allot hub push`
 also scan and push when `ADJUTANT_STATE_DIR` is set. Totals are all-time:
 `input` excludes `cacheRead`, `output` includes reasoning, and `total` counts
 both input categories and output once. There are no plan windows, estimated
-costs, resets or quota pools for this source.
+costs or resets for this source; the hub lists each account as a
+[pool](hub.md#get-v1pools) by its recent tokens and the limits it hits.
+
+`allot-push` also reads the limits, from complete lines of
+`$ADJUTANT_STATE_DIR/limits/YYYY-MM.jsonl` (UTC): `time`, `session_id`,
+`provider`, `account`, `model`, `error_code` and optionally `retry_after`
+(seconds or an HTTP date). Lines without a time, an account or an error code,
+and those of other providers, are skipped. Each is sent once and never counts
+as usage. The hub [refuses](hub.md) the limits of an account this machine has
+sent no usage for, such as one hit on its very first request; they aren't sent
+again, as the usage that would admit them also ends the limit. The desktop `allot` doesn't send limits. Update the hub first: one
+too old to take limits makes the push exit with 1, after sending the usage,
+and they are kept for later.
 
 ## What it sends
 
 Each response's id, time, model, token counts and session, with the account,
-project and machine names above. Never a path, a prompt or an answer. It doesn't
+project and machine names above, and each ChatGPT limit's time, session, model,
+error code and retry time. Never a path, a prompt or an answer. It doesn't
 send the plan's percentages; those come from a machine running allot itself.
 
 ## Exit codes

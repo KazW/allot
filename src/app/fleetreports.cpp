@@ -150,21 +150,58 @@ std::set<std::string> accountsOf(const std::string &provider, const FleetReader 
 }
 }  // namespace
 
-FleetReports::Answer FleetReports::status(const std::string &provider, const std::string &account) const {
-    // Token-only usage is available for status, never for dispatch or budgets.
-    if (!provider.empty() && provider == m_tokenProvider) {
-        Answer answer;
-        answer.machines = m_stores.hub.machines();
-        auto reports = tokenReports(m_stores.usage, provider, m_clock, m_stores.hub.accountAliases());
-        if (const auto found = reports.find(account); found != reports.end()) {
-            answer.report = std::move(found->second);
-        } else {
-            answer.problem = Problem::NoSuchAccount;
-            for (const auto &entry : reports)
-                answer.known.insert(entry.first);
-        }
-        return answer;
+namespace {
+[[nodiscard]] const Pool *poolOf(const std::vector<Pool> &pools, const std::string &provider,
+                                 const std::string &account) {
+    const auto found = std::find_if(pools.cbegin(), pools.cend(), [&provider, &account](const Pool &pool) {
+        return pool.provider == provider && pool.account == account;
+    });
+    return found != pools.cend() ? &*found : nullptr;
+}
+
+// The accounts of a provider that have a pool.
+[[nodiscard]] std::set<std::string> pooledAccounts(const std::vector<Pool> &pools, const std::string &provider) {
+    ALLOT_EXPECT(!provider.empty());
+    std::set<std::string> names;
+    for (const Pool &pool : pools)
+        if (pool.provider == provider)
+            names.insert(pool.account);
+    ALLOT_EXPECT(names.size() <= pools.size());
+    return names;
+}
+}  // namespace
+
+// Its usage is counted for all time and in its pool, never against a budget.
+FleetReports::Answer FleetReports::tokenStatus(const std::string &account) const {
+    ALLOT_EXPECT(!m_tokenProvider.empty());
+    Answer answer;
+    answer.machines = m_stores.hub.machines();
+    const std::vector<Pool> pools = currentPools();
+    if (const Pool *pool = poolOf(pools, m_tokenProvider, account))
+        answer.pool = *pool;
+    auto reports = tokenReports(m_stores.usage, m_tokenProvider, m_clock, m_stores.hub.accountAliases());
+    if (const auto found = reports.find(account); found != reports.end()) {
+        answer.report = std::move(found->second);
+    } else if (answer.pool) {
+        // It hit its limit before anything was answered.
+        Report report;
+        report.provider = m_tokenProvider;
+        report.now = m_clock.now();
+        report.account = {account, account, "", "", false};
+        answer.report = std::move(report);
+    } else {
+        answer.problem = Problem::NoSuchAccount;
+        answer.known = pooledAccounts(pools, m_tokenProvider);
+        for (const auto &entry : reports)
+            answer.known.insert(entry.first);
     }
+    ALLOT_EXPECT(answer.report.has_value() == (answer.problem == Problem::None));
+    return answer;
+}
+
+FleetReports::Answer FleetReports::status(const std::string &provider, const std::string &account) const {
+    if (!provider.empty() && provider == m_tokenProvider)
+        return tokenStatus(account);
     Budgets budgets;
     if (!m_stores.budgets.load(budgets).ok()) {
         Answer answer;
@@ -214,18 +251,8 @@ std::vector<Pool> FleetReports::currentPools() const {
     const std::int64_t freshFor = configured > 0 ? configured : HubService::FreshFor;
     // Fresh for some time, as HubService::pools has it.
     ALLOT_EXPECT(freshFor > 0);
-    return poolsOf(m_stores.hub.latestReadings(), m_stores.hub.accountAliases(), m_clock.now(), freshFor, m_providers);
+    return fleetPools(m_stores.hub, m_providers, m_tokenProvider, m_clock.now(), freshFor);
 }
-
-namespace {
-[[nodiscard]] const Pool *poolOf(const std::vector<Pool> &pools, const std::string &provider,
-                                 const std::string &account) {
-    const auto found = std::find_if(pools.cbegin(), pools.cend(), [&provider, &account](const Pool &pool) {
-        return pool.provider == provider && pool.account == account;
-    });
-    return found != pools.cend() ? &*found : nullptr;
-}
-}  // namespace
 
 FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) const {
     Budgets budgets;
@@ -242,9 +269,29 @@ FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) 
     return answer;
 }
 
+FleetReports::BudgetAnswer FleetReports::decideTokens(const BudgetQuestion &question,
+                                                      const std::vector<Pool> &pools) const {
+    ALLOT_EXPECT(question.provider == m_tokenProvider);
+    BudgetAnswer answer;
+    answer.question = question;
+    if (const Pool *pool = poolOf(pools, question.provider, question.account)) {
+        answer.decision = decideByLimit(pool->limited, pool->retryAt, question.priority);
+        // Nothing starts on a limited account.
+        ALLOT_EXPECT(answer.decision.allow != pool->limited);
+        return answer;
+    }
+    answer.problem = Problem::NoSuchAccount;
+    answer.known = pooledAccounts(pools, question.provider);
+    return answer;
+}
+
 FleetReports::Decided FleetReports::decide(const BudgetQuestion &question, const Budgets &budgets,
                                            const std::vector<Pool> &pools) const {
     Decided decided;
+    if (!m_tokenProvider.empty() && question.provider == m_tokenProvider) {
+        decided.answer = decideTokens(question, pools);
+        return decided;
+    }
     BudgetAnswer &answer = decided.answer;
     answer.question = question;
     // A merged project's usage and budget are the project it ended up in.
@@ -285,6 +332,8 @@ CandidateState FleetReports::assess(const SelectQuestion &question, std::size_t 
         return overflowCandidate(candidate, order, question.priority);
     const Decided decided = decide(
         {candidate.provider, candidate.account, question.project, question.priority, candidate.group}, budgets, pools);
+    if (decided.answer.decision.limited)
+        return knownCandidate(candidate, order, decided.answer.decision, {});
     if (!decided.report)
         return unknownCandidate(candidate, order, question.priority);
     const Pool *pool = poolOf(pools, candidate.provider, candidate.account);

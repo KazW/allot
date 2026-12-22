@@ -42,11 +42,40 @@ std::string poolWindowsText(Plain::JsonValue windows) {
     std::string text;
     int count = 0;
     for (Plain::JsonValue w = windows.first(); w.exists(); w = w.next()) {
-        text += "    " + padded(w["window"].text(), 18) + percentText(w["remaining"]) + " left";
-        text += w["active"].isTrue() ? "\n" : "  idle\n";
+        text += "    " + padded(w["window"].text(), 18);
         ++count;
+        if (w["tokens"].isNumber()) {
+            text += std::to_string(w["tokens"].integer()) + " tokens\n";
+            continue;
+        }
+        text += percentText(w["remaining"]) + " left";
+        text += w["active"].isTrue() ? "\n" : "  idle\n";
     }
     return count > 1 ? text : std::string();
+}
+
+// "limited since T until T".
+std::string limitText(Plain::JsonValue pool) {
+    return "limited since " + Headless::isoTime(pool["limitedAt"].integer()) + " until "
+           + Headless::isoTime(pool["retryAt"].integer());
+}
+
+// What a pool's headroom is of: its limit, its tightest window, or nothing known.
+std::string headroomSource(Plain::JsonValue pool) {
+    if (pool["limited"].isTrue())
+        return limitText(pool);
+    const std::string tightest = pool["tightest"].text();
+    return tightest.empty() ? "not reported" : tightest;
+}
+
+// The recent use, and the limit, of an account whose plan reports no percentages.
+std::string tokenPoolText(Plain::JsonValue pool) {
+    std::string text;
+    for (Plain::JsonValue w = pool["windows"].first(); w.exists(); w = w.next())
+        text += "  " + padded(w["label"].text(), 14) + std::to_string(w["tokens"].integer()) + " tokens\n";
+    if (pool["limited"].isTrue())
+        text += "  " + limitText(pool) + "\n";
+    return text;
 }
 }  // namespace
 
@@ -78,6 +107,8 @@ std::string statusText(std::string_view payload, bool all) {
             return text;
         text += '\n';
     }
+    if (status["pool"].exists())
+        text += tokenPoolText(status["pool"]);
     for (Plain::JsonValue project = status["projects"].first(); project.exists(); project = project.next()) {
         text += "  " + padded(project["path"].text(), 30);
         if (first.exists())
@@ -95,8 +126,8 @@ std::string poolsText(std::string_view payload) {
     for (Plain::JsonValue pool = json.root()["pools"].first(); pool.exists(); pool = pool.next()) {
         const std::string id = pool["id"].text();
         text += id == recommended ? "* " : "  ";
-        text += padded(id, 20) + percentText(pool["headroom"]);
-        text += " left (" + pool["tightest"].text() + ")";
+        text += padded(id + " ", 20) + percentText(pool["headroom"]);
+        text += " left (" + headroomSource(pool) + ")";
         text += pool["fresh"].isTrue() ? "\n" : "  stale\n";
         text += poolWindowsText(pool["windows"]);
     }

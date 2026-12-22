@@ -133,8 +133,10 @@ expect "the hub answers" "$(keyed hub status --json | jq -c '[.configured, .url,
 expect "a proxy isn't used for a local hub" "$(keyed http_proxy=http://127.0.0.1:1 hub status --json | jq -c .reachable)" true
 keyed hub status | grep -c "Connected to $url" >/dev/null || fail "hub status doesn't say which hub"
 if keyed hub status --json | grep -c alk_ >/dev/null; then fail "hub status shows the key"; fi
-expect "the pools" "$(keyed hub pools --json | jq -c '[.pools[].id] | sort')" '["agy-x y","claude-solo","claude-team"]'
+expect "the pools" "$(keyed hub pools --json | jq -c '[.pools[].id] | sort')" '["agy-x y","claude-solo","claude-team","openai-chatgpt-demo"]'
 keyed hub pools | grep -cE '^[* ] claude-team +60\.0% left \(weekly\)' >/dev/null || fail "the pools as text: $(keyed hub pools)"
+
+keyed hub pools | grep -cE '^  openai-chatgpt-demo +– left \(not reported\)' >/dev/null || fail "a pool without percentages: $(keyed hub pools)"
 
 accounts="$(keyed accounts --fleet --json)"
 expect "the provider's accounts" "$(jq -c '[.accounts[].id]' <<<"$accounts")" '["solo","team"]'
@@ -162,7 +164,8 @@ status="$(keyed "${tokens[@]}" --json)"
 expect "token-only status" "$(jq -c '[.windows, .projects[].path, .projects[].allTime.total, .fleet, .stale]' <<<"$status")" \
   '[[],"store",9007199254740993,true,false]'
 text="$(keyed "${tokens[@]}")"
-expect "the exact project total" "$text" "$(printf 'Fleet: openai-chatgpt, account demo\n  %-30s%s tokens' store 9007199254740993)"
+expect "the exact project total" "$text" "$(printf 'Fleet: openai-chatgpt, account demo\n  %-14s%s tokens\n  %-14s%s tokens\n  %-30s%s tokens' \
+  'Last 5 hours' 9007199254740993 'Last 7 days' 9007199254740993 store 9007199254740993)"
 expect "--all needs no quota column" "$(keyed "${tokens[@]}" --all)" "$text"
 
 rc=0; keyed status --account nobody --json >"$sandbox/out" 2>/dev/null || rc=$?
@@ -189,7 +192,7 @@ adjutant() {
     ADJUTANT_TLS_CA="$tls/ca.crt" "$@"
 }
 expect "mTLS: the hub answers" "$(certified hub status --json | jq -c .reachable)" true
-expect "mTLS: the pools" "$(certified hub pools --json | jq '.pools | length')" 3
+expect "mTLS: the pools" "$(certified hub pools --json | jq '.pools | length')" 4
 expect "mTLS: the status" "$(certified status --account team --json | jq -c '[.account.id, .weekly.percent]')" '["team",40]'
 expect "mTLS by Adjutant's names" "$(adjutant accounts --json | jq -c '[.accounts[].id]')" '["solo","team"]'
 expect "Adjutant's names: the status" "$(adjutant status --json | jq -r .account.id)" solo

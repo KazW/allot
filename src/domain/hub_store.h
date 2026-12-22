@@ -1,5 +1,7 @@
 #pragma once
 
+#include "domain/limit_event.h"
+#include "domain/pools.h"
 #include "domain/reading.h"
 #include "domain/usage.h"
 #include "domain/usage_store.h"
@@ -19,28 +21,32 @@ struct PushedMessage {
     std::string account;  // empty when the machine didn't know
 };
 
-// What one machine sends the hub in one push: the responses and plan
-// readings it recorded since its last acknowledged push.
+// What one machine sends the hub in one push: the responses, plan readings
+// and limits hit that it recorded since its last acknowledged push.
 struct IngestBatch {
     std::string machine;
     std::vector<PushedMessage> messages;
     std::vector<Reading> readings;
+    std::vector<LimitEvent> limits;
 };
 
 // How much of a push was taken: the rows stored anew, the well-formed rows
 // that were already there (a resend, or the same row twice in one push), and
-// the malformed rows refused.
+// the rows refused: malformed ones, and limits of accounts the machine pushes no
+// usage for.
 struct IngestCount {
     int messages = 0;
     int readings = 0;
     int duplicates = 0;
     int refused = 0;
+    int limits = 0;
 };
 
 // The rows a store actually wrote of a batch; the rest were already there.
 struct IngestWritten {
     int messages = 0;
     int readings = 0;
+    int limits = 0;
 };
 
 // Where the hub keeps every machine's usage. A push can arrive twice (a
@@ -58,6 +64,15 @@ class HubStore {
     [[nodiscard]] virtual std::optional<IngestWritten> ingest(const IngestBatch &batch, std::int64_t at) = 0;
     // The latest reading of every (provider, account, window) that names its account.
     [[nodiscard]] virtual std::vector<Reading> latestReadings() const = 0;
+    // The latest limit each account of the provider hit; more than one of an
+    // account when several share its time.
+    [[nodiscard]] virtual std::vector<LimitEvent> latestLimits(const std::string &provider) const = 0;
+    // Whether the machine has pushed a response of the limit's account.
+    [[nodiscard]] virtual bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const = 0;
+    // What each account of the provider used in the rolling windows that end
+    // at `now` (TokenWindows), and when it last did; every account a response
+    // ever named, however long ago.
+    [[nodiscard]] virtual std::vector<TokenUse> tokenUse(const std::string &provider, std::int64_t now) const = 0;
     // The account each session ran as, from each response where it changed, as
     // the machines named them; a session's are in time order. A session is one
     // machine's: two machines that name a session alike have one each, keyed

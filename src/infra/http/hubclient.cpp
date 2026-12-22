@@ -115,7 +115,7 @@ Outcome HttpHubClient::send(const IngestBatch &batch) {
     if (failedToConnect)
         return Outcome::failure(
             toStd(QStringLiteral("Can't reach the hub at %1: %2").arg(m_connection.url, networkError)));
-    return Plain::pushOutcome(status, answer);
+    return Plain::pushOutcome(status, answer, !batch.limits.empty());
 }
 
 FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {

@@ -29,5 +29,5 @@ Outcome CurlHubClient::send(const IngestBatch &batch) {
         return Outcome::failure(OutOfTime);
     if (answer.status == 0)
         return Outcome::failure(answer.error);
-    return Plain::pushOutcome(answer.status, answer.body);
+    return Plain::pushOutcome(answer.status, answer.body, !batch.limits.empty());
 }

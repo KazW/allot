@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/limit_event.h"
 #include "domain/reading.h"
 #include "domain/usage.h"
 
@@ -34,6 +35,8 @@ struct ScanBatch {
     // between any two; empty when only `offset` will do.
     std::vector<std::int64_t> ends;
     std::vector<Reading> readings;  // limit hits the transcript recorded
+    // Limits hit on a plan without readings, from a source that was asked for them.
+    std::vector<LimitEvent> limits;
 };
 
 // The bookkeeping of reading transcripts incrementally: how far each file has

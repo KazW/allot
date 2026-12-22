@@ -38,6 +38,8 @@ paths:
       description: |
         Certificates require usage:push, plus readings:push for any nonempty
         readings array (even malformed items); denial rejects the entire push.
+        Limits need usage:push only, and are refused for an account without a message
+        from the same machine, in this batch or stored before.
         Machine is mandatory with a key, inferred from the certificate otherwise.
       security:
         - hubKey: []
@@ -164,8 +166,9 @@ paths:
           description: |
             Prometheus 0.0.4 UTF-8 text. With prefix allot_hub_, counters are
             requests_total{route,status}, ingested_messages_total, ingested_readings_total,
-            duplicate_items_total and refused_items_total. Gauges are database_up and
-            pools; authenticated scrapes add pool_headroom_percent{pool,provider,account},
+            ingested_limits_total, duplicate_items_total and refused_items_total. Gauges are database_up and
+            pools; authenticated scrapes add pool_headroom_percent{pool,provider,account}
+            (0 while limited, absent while unknown), pool_limited{pool,provider,account},
             pool_age_seconds{pool} and pool_fresh{pool}.
           content:
             text/plain:
@@ -267,6 +270,9 @@ components:
         readings:
           type: array
           items: {$ref: '#/components/schemas/Reading'}
+        limits:
+          type: array
+          items: {$ref: '#/components/schemas/Limit'}
     Message:
       type: object
       description: Token counts default to zero, including negatives and non-integers
@@ -297,14 +303,29 @@ components:
         percent: {type: number, minimum: 0, description: Pools clamp values above 100}
         resetsAt: {type: [integer, 'null'], maximum: 253402300799999, description: Missing or negative becomes zero (unknown)}
         session: {$ref: '#/components/schemas/TextOrNull'}
+    Limit:
+      type: object
+      description: |
+        A limit an account hit on a plan that reports no percentages. Not usage:
+        it has no tokens. The same limit pushed again is a duplicate.
+      required: [provider, account, ts]
+      properties:
+        provider: {$ref: '#/components/schemas/Name'}
+        account: {$ref: '#/components/schemas/Name'}
+        ts: {$ref: '#/components/schemas/Timestamp'}
+        retryAt: {type: [integer, 'null'], maximum: 253402300799999, description: When the provider said to retry; missing or negative becomes zero (not said)}
+        session: {$ref: '#/components/schemas/TextOrNull'}
+        model: {$ref: '#/components/schemas/TextOrNull'}
+        code: {$ref: '#/components/schemas/TextOrNull', description: The provider's error code}
     Counts:
       type: object
       additionalProperties: false
-      required: [ok, messages, readings, duplicates, refused]
+      required: [ok, messages, readings, limits, duplicates, refused]
       properties:
         ok: {type: boolean, const: true}
         messages: {type: integer, minimum: 0}
         readings: {type: integer, minimum: 0}
+        limits: {type: integer, minimum: 0}
         duplicates: {type: integer, minimum: 0}
         refused: {type: integer, minimum: 0}
     Fresh:
@@ -312,7 +333,8 @@ components:
       description: |
         Newest pool reading no older than freshForSeconds, OR at least one primary
         window has reset and every window has reset or is idle (no reset time and
-        zero used). Stale is always the inverse. Stale decisions fail open;
+        zero used). A limited pool is always fresh. A pool without percentages goes
+        by its last response or limit. Stale is always the inverse. Stale decisions fail open;
         unknown candidates are stale and overflow is treated as fresh.
     Pools:
       type: object
@@ -321,24 +343,32 @@ components:
       properties:
         at: {$ref: '#/components/schemas/Timestamp'}
         freshForSeconds: {type: integer, description: Age threshold; default six hours}
-        recommended: {type: [string, 'null'], description: Fresh pool id with most headroom or null if none fresh}
+        recommended: {type: [string, 'null'], description: Fresh pool id with most headroom; never a limited pool or one of unknown headroom; null if none}
         pools:
           type: array
           items: {$ref: '#/components/schemas/Pool'}
     Pool:
       type: object
       additionalProperties: false
-      required: [id, provider, account, headroom, tightest, updatedAt, fresh, stale, ageSeconds, windows]
+      required: [id, provider, account, headroom, tightest, updatedAt, fresh, stale, ageSeconds,
+                 limited, limitedAt, retryAt, windows]
       properties:
         id: {type: string, description: provider-account after aliasing}
         provider: {type: string}
         account: {type: string}
-        headroom: {type: number, minimum: 0, maximum: 100}
-        tightest: {type: string, description: Window id with least remaining}
+        headroom:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: Zero while limited; null when the plan reports no percentages and is not limited
+        tightest: {type: string, description: Window id with least remaining; empty without percentages}
         updatedAt: {$ref: '#/components/schemas/Timestamp'}
         fresh: {$ref: '#/components/schemas/Fresh'}
         stale: {type: boolean}
         ageSeconds: {type: integer}
+        limited: {type: boolean, description: The account hit its limit; clears at retryAt or at its first later response}
+        limitedAt: {type: [integer, 'null'], description: When it was hit; null when not limited}
+        retryAt: {type: [integer, 'null'], description: 'When the limit ends: 5 hours after limitedAt, or the retryAt pushed with it if later. Always set while limited, null otherwise'}
         windows:
           type: array
           items: {$ref: '#/components/schemas/PoolWindow'}
@@ -346,22 +376,23 @@ components:
       type: object
       additionalProperties: false
       required: [window, percent, resetsAt, at, label, shortLabel, primary, remaining,
-                 lengthSeconds, active, startedAt, pacePercent, paceDelta, paceStatus]
+                 lengthSeconds, active, startedAt, pacePercent, paceDelta, paceStatus, tokens]
       properties:
         window: {type: string}
-        percent: {type: number, minimum: 0, maximum: 100, description: Used; zero once reset}
+        percent: {type: [number, 'null'], minimum: 0, maximum: 100, description: Used; zero once reset; null when not reported}
         resetsAt: {$ref: '#/components/schemas/Reset', description: Positive reset time retained even after reset}
         at: {$ref: '#/components/schemas/Timestamp'}
         label: {type: string}
         shortLabel: {type: string}
         primary: {type: boolean}
-        remaining: {type: number, minimum: 0, maximum: 100}
+        remaining: {type: [number, 'null'], minimum: 0, maximum: 100}
         lengthSeconds: {type: [integer, 'null']}
         active: {type: boolean, description: Reset time is in the future}
         startedAt: {type: [integer, 'null']}
         pacePercent: {$ref: '#/components/schemas/NumberOrNull', description: Percent of duration elapsed}
         paceDelta: {$ref: '#/components/schemas/NumberOrNull', description: Usage minus elapsed percentage}
         paceStatus: {type: string, enum: [idle, under, 'on', over, critical]}
+        tokens: {type: [integer, 'null'], description: Used in the rolling window ending now; null when percent is reported}
     ReportTime:
       description: UTC ISO timestamp or empty string when unknown
       type: string
@@ -409,6 +440,7 @@ components:
             properties:
               name: {type: string}
               lastPush: {type: string, format: date-time}
+        pool: {$ref: '#/components/schemas/Pool', description: Only on a plan that reports no percentages}
       additionalProperties: {$ref: '#/components/schemas/WindowState'}
     WindowState:
       type: object
@@ -495,7 +527,9 @@ components:
         reason: {type: string}
     Budget:
       type: object
-      description: resetsAt is null for ok or unknown reset. Stale always allows work.
+      description: |
+        resetsAt is null for ok or unknown reset. Stale always allows work.
+        A limited account is held at every priority and is never stale; its resetsAt is retryAt.
       allOf:
         - {$ref: '#/components/schemas/Decision'}
       unevaluatedProperties: false

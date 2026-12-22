@@ -230,7 +230,8 @@ QHttpServerResponse HubServer::ingest(const QHttpServerRequest &request) {
     // usage without being trusted with them: a batch that carries any is
     // refused whole, and nothing of it is kept. Both are decided again
     // together, on one reading of the policy: the one above may have been
-    // replaced since.
+    // replaced since. A limit needs no more than usage does: the agent that was
+    // refused reports it, and it only counts for a plan without readings.
     if (!batch.readings.empty()) {
         if (std::optional<QHttpServerResponse> refused =
                 refusal(request, {HubAction::Push, HubAction::PushReadings}, &caller))

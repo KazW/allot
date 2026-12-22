@@ -215,11 +215,18 @@ batch=$(jq -cn '((now*1000)|floor) as $t | {
 call --json "$batch" "$hub/v1/ingest"
 ```
 
-On an empty hub expect `{"ok":true,"messages":1,"readings":1,"duplicates":0,"refused":0}`.
+On an empty hub expect `{"ok":true,"messages":1,"readings":1,"limits":0,"duplicates":0,"refused":0}`.
 Resending the identical batch gives two duplicates. Check `refused` even on
 200: malformed items can fail individually. Retry storage failures (503).
 The body limit is 16 MiB. Numeric timestamps are Unix **milliseconds**.
 Keys require `machine`; use stable response IDs and project keys, not local paths.
+
+`limits` holds the limits accounts hit on a plan that reports no percentages:
+`{provider, account, ts}`, optionally `retryAt`, `session`, `model` and `code`.
+They need only `usage:push`, carry no tokens and never count as usage. A
+machine can only mark accounts it pushes usage for: a limit is `refused` unless
+the same batch has a message of that account, or the hub already stores one
+from that machine.
 
 ### GET /v1/pools
 
@@ -261,6 +268,21 @@ and `paceDelta` is usage minus elapsed percentage. Otherwise all three are
 In the example half the week has elapsed, so `pacePercent` is about 50,
 `paceDelta` about −10 points and `paceStatus` is `under`.
 
+**ChatGPT accounts.** An `openai-chatgpt` sign-in reports no percentages, so
+its pool shows what is known: two rolling windows (`openai-chatgpt.5h` and
+`openai-chatgpt.7d`) with the `tokens` used, cache reads included. `headroom`,
+`percent`, `remaining` and `resetsAt` are `null`: unknown, not empty or full.
+It is never `recommended`. For other plans `tokens` is `null`.
+
+When a request is refused for its limit, `limited` becomes `true`,
+`limitedAt` says when, and `headroom` is 0. `retryAt` is always set
+then: 5 hours after `limitedAt`, or the pushed limit's `retryAt` if that is
+later. The provider's time is a hint for retrying the request, not the plan's
+reset, so it can lengthen the hold but not shorten it. The limit clears at
+`retryAt`, or at the account's first response after `limitedAt`, whichever
+comes first. A later limit starts a new hold.
+Every other plan has `limited: false`.
+
 ### GET /v1/status
 
 ```bash
@@ -271,7 +293,8 @@ Use the fleet account name. Look for `node-8` and its `lastPush`, and
 `orchard` in the projects. Responses without a known account are excluded.
 Each `windows[].id` names a top-level state such as `weekly`. Report times
 are UTC strings, not numeric timestamps. Status and budget return 404 for
-unknown plans and 503 if budgets cannot be read.
+unknown plans and 503 if budgets cannot be read. A ChatGPT account has no
+windows here; its report carries its `pool`, as `/v1/pools` has it.
 
 ### GET /v1/budget
 
@@ -305,6 +328,10 @@ reserve, not project limits.
 on an adverse verdict. `resetsAt` is the latest known reset among windows
 behind the worst verdict, or `null` for `ok` or no known reset.
 
+A ChatGPT account has no budget to check, only its limit: while it is limited
+**every** priority is held (`over`, with `resetsAt` its `retryAt`), and
+otherwise all may start.
+
 ### POST /v1/select
 
 ```bash
@@ -337,7 +364,7 @@ wins. The response flattens candidate fields and normalizes tier `api` to
 `selected` is `null` and the top-level `resetsAt` gives the earliest known
 release; otherwise that time is `null`. Ranked entries show individual
 verdicts, headroom and windows. Unlike pools, selection windows return
-`null` for past resets.
+`null` for past resets. A limited account is never selected.
 
 ### GET /metrics
 
@@ -348,8 +375,10 @@ call "$hub/metrics" | grep '^allot_hub_pool'
 The key listener returns Prometheus text. Public aggregates cover requests
 by route and status, accepted, duplicate and refused items, database health
 and pool count. A valid hub key adds `allot_hub_pool_headroom_percent`,
-`allot_hub_pool_age_seconds` and `allot_hub_pool_fresh`. These identify
-accounts. Give Prometheus a separate key (`admin key add prometheus > prometheus.key` with `umask 077`) and install the file at the configured path:
+`allot_hub_pool_limited`, `allot_hub_pool_age_seconds` and
+`allot_hub_pool_fresh`. A limited pool reports 0 headroom, so an alert on low
+headroom fires on the hit; one whose headroom is unknown has no headroom
+sample. These identify accounts. Give Prometheus a separate key (`admin key add prometheus > prometheus.key` with `umask 077`) and install the file at the configured path:
 
 ```yaml
 scrape_configs:
