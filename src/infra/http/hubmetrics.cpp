@@ -28,8 +28,9 @@ QByteArray poolsText(const HubService::PoolsAnswer &answer, bool withPools) {
         return count;
     // No window label: the tightest window changes, and with it would the series.
     QByteArray headroom = header("allot_hub_pool_headroom_percent", "gauge",
-                                 "Percent left on the pool's tightest window, as its latest readings have it; 0 while "
-                                 "it is limited, and no sample while it isn't known.");
+                                 "Percent left on the pool's tightest window, as its latest readings have it, or "
+                                 "estimated from a token cap; 0 while it is limited, and no sample while it isn't "
+                                 "known.");
     QByteArray age = header("allot_hub_pool_age_seconds", "gauge", "Seconds since the pool's newest reading.");
     QByteArray limited =
         header("allot_hub_pool_limited", "gauge", "Whether the pool hit its limit and hasn't been let go of it.");

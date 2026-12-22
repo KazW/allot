@@ -171,7 +171,7 @@ paths:
             requests_total{route,status}, ingested_messages_total, ingested_readings_total,
             ingested_limits_total, duplicate_items_total and refused_items_total. Gauges are database_up and
             pools; scrapes that may read the pools add pool_headroom_percent{pool,provider,account}
-            (0 while limited, absent while unknown), pool_limited{pool,provider,account},
+            (0 while limited, estimated with a token cap, absent while unknown), pool_limited{pool,provider,account},
             pool_age_seconds{pool} and pool_fresh{pool}.
           content:
             text/plain:
@@ -347,7 +347,7 @@ components:
       properties:
         at: {$ref: '#/components/schemas/Timestamp'}
         freshForSeconds: {type: integer, description: Age threshold; default six hours}
-        recommended: {type: [string, 'null'], description: Fresh pool id with most headroom; never a limited pool or one of unknown headroom; null if none}
+        recommended: {type: [string, 'null'], description: Fresh pool id with most headroom; never a limited pool or one whose headroom is unknown or estimated; null if none}
         pools:
           type: array
           items: {$ref: '#/components/schemas/Pool'}
@@ -364,8 +364,8 @@ components:
           type: [number, 'null']
           minimum: 0
           maximum: 100
-          description: Zero while limited; null when the plan reports no percentages and is not limited
-        tightest: {type: string, description: Window id with least remaining; empty without percentages}
+          description: Zero while limited; estimated when a window is; null when the plan reports no percentages, has no token cap and is not limited
+        tightest: {type: string, description: Window id with least remaining; empty without percentages, or while a plan that reports none is limited}
         updatedAt: {$ref: '#/components/schemas/Timestamp'}
         fresh: {$ref: '#/components/schemas/Fresh'}
         stale: {type: boolean}
@@ -380,10 +380,10 @@ components:
       type: object
       additionalProperties: false
       required: [window, percent, resetsAt, at, label, shortLabel, primary, remaining,
-                 lengthSeconds, active, startedAt, pacePercent, paceDelta, paceStatus, tokens]
+                 lengthSeconds, active, startedAt, pacePercent, paceDelta, paceStatus, tokens, estimated]
       properties:
         window: {type: string}
-        percent: {type: [number, 'null'], minimum: 0, maximum: 100, description: Used; zero once reset; null when not reported}
+        percent: {type: [number, 'null'], minimum: 0, maximum: 100, description: Used; zero once reset; null when neither reported nor estimated}
         resetsAt: {$ref: '#/components/schemas/Reset', description: Positive reset time retained even after reset}
         at: {$ref: '#/components/schemas/Timestamp'}
         label: {type: string}
@@ -396,7 +396,8 @@ components:
         pacePercent: {$ref: '#/components/schemas/NumberOrNull', description: Percent of duration elapsed}
         paceDelta: {$ref: '#/components/schemas/NumberOrNull', description: Usage minus elapsed percentage}
         paceStatus: {type: string, enum: [idle, under, 'on', over, critical]}
-        tokens: {type: [integer, 'null'], description: Used in the rolling window ending now; null when percent is reported}
+        tokens: {type: [integer, 'null'], description: Used in the rolling window ending now; null when the plan reports percentages}
+        estimated: {type: boolean, description: 'percent and remaining are a guess, tokens over a cap set on the hub, not reported by the provider'}
     ReportTime:
       description: UTC ISO timestamp or empty string when unknown
       type: string

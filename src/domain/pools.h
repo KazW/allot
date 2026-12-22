@@ -53,6 +53,10 @@ struct PoolWindow {
     // Only of a plan that reports no percentages: what was used in the rolling
     // window that ends now. Its percent, remaining and reset aren't known then.
     std::optional<std::int64_t> tokens;
+    // Its percent and remaining are known after all, as a guess: the tokens
+    // against a cap set for the account (TokenCap), not the provider's word.
+    bool estimated = false;
+    [[nodiscard]] bool percentKnown() const { return !tokens || estimated; }
 };
 
 struct Pool {
@@ -68,7 +72,8 @@ struct Pool {
     bool limited = false;             // it hit its limit, which has not ended
     std::int64_t limitedAt = 0;       // when, ms since epoch; 0 when not limited
     std::int64_t retryAt = 0;         // when the limit ends (see limitEnd), ms since epoch; 0 when not limited
-    [[nodiscard]] bool headroomKnown() const { return metered || limited; }
+    bool estimated = false;           // its headroom is a guess, from a cap on a window that isn't metered
+    [[nodiscard]] bool headroomKnown() const { return metered || limited || estimated; }
 };
 
 // The rolling windows a plan without percentages is counted over.
@@ -85,11 +90,26 @@ struct TokenUse {
     std::int64_t lastAt = 0;   // its latest response, ms since epoch; 0: none
 };
 
+// The tokens an account is taken to have in each rolling window, set by hand
+// from its past limits. 0: no cap, so nothing is estimated for that window.
+struct TokenCap {
+    std::int64_t inShort = 0;
+    std::int64_t inLong = 0;
+};
+
+// What an account had used when it hit a limit: a suggestion for its cap.
+struct LimitUse {
+    std::int64_t at = 0;       // when it hit it, ms since epoch
+    std::int64_t inShort = 0;  // in the TokenWindows::Short before
+    std::int64_t inLong = 0;   // in the TokenWindows::Long before
+};
+
 // What is known of the accounts of a provider that reports no percentages.
 struct TokenRecords {
     std::string provider;
     std::vector<TokenUse> uses;
-    std::vector<LimitEvent> limits;  // the latest of each account, at least
+    std::vector<LimitEvent> limits;        // the latest of each account, at least
+    std::map<std::string, TokenCap> caps;  // by the account's name in the fleet
 };
 
 // When a limit ends by itself: when the plan resets, if the provider said so.
@@ -115,12 +135,13 @@ struct TokenRecords {
 // The pools of a provider that reports no percentages: one for each account
 // with a response or a limit, in order of id. An account is limited from its
 // latest limit until that ends (limitEnd), or its first response after it,
-// whichever is first. Its headroom is then 0, and otherwise not known.
+// whichever is first. Its headroom is then 0, whatever its cap says; otherwise
+// it is estimated from the windows it has a cap for, and not known without one.
 [[nodiscard]] std::vector<Pool> tokenPoolsOf(const TokenRecords &records,
                                              const std::map<std::string, std::string> &aliases, std::int64_t now,
                                              std::int64_t freshFor);
 
 // The pool to send new work to: the fresh one with the most headroom (the
 // first by id when two tie), never a limited one or one whose headroom isn't
-// known. Empty when there is none.
+// known or is only estimated. Empty when there is none.
 [[nodiscard]] std::string recommendedPool(const std::vector<Pool> &pools);

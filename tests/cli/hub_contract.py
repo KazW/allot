@@ -125,6 +125,8 @@ assert call('/v1/budget?provider=openai-chatgpt&account=idle')['allow']
 chosen = call('/v1/select', body={'candidates': [dict(id='x', **capped), dict(id='y', **chatgpt)]})
 assert chosen['selected']['id'] == 'y'
 
+assert not any(window['estimated'] for pool in pools.values() for window in pool['windows'])
+
 candidate = dict(id='a', allot=plan)
 held = call('/v1/select', body={'candidates': [candidate]})
 assert held['selected'] is None and not held['allow']

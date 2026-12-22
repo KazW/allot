@@ -108,10 +108,11 @@ void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
                              [&pool](const PoolWindow &w) { return 100.0 - w.percent >= pool.headroom; }));
 }
 
-// An account's use and latest limit, whatever its machines call it.
+// An account's use, latest limit and cap, whatever its machines call it.
 struct TokenAccount {
     TokenUse use;
     LimitEvent limit;  // its ts is 0 when none was hit
+    TokenCap cap;
 };
 
 [[nodiscard]] PoolWindow tokenWindow(const std::string &provider, const char *label, const char *shortLabel,
@@ -128,6 +129,31 @@ struct TokenAccount {
     return w;
 }
 
+// Estimates how much of a token window is used, when it has a cap (0: none).
+void holdToCap(PoolWindow &w, std::int64_t cap) {
+    ALLOT_EXPECT(w.tokens.has_value() && cap >= 0);
+    if (cap == 0)
+        return;
+    w.estimated = true;
+    w.percent = std::min(static_cast<double>(*w.tokens) / static_cast<double>(cap) * 100.0, 100.0);
+    w.remaining = 100.0 - w.percent;
+    ALLOT_EXPECT(w.percent >= 0.0 && w.remaining >= 0.0);
+}
+
+// Fills in the headroom of a pool from the windows that have a cap, if any does.
+void estimate(Pool &pool) {
+    ALLOT_EXPECT(!pool.metered && !pool.limited);
+    for (const PoolWindow &w : pool.windows) {
+        if (!w.estimated || (pool.estimated && w.remaining >= pool.headroom))
+            continue;
+        pool.estimated = true;
+        pool.tightest = w.window;
+        pool.headroom = w.remaining;
+    }
+    ALLOT_EXPECT(pool.estimated == !pool.tightest.empty());
+    ALLOT_EXPECT(pool.headroom >= 0.0 && pool.headroom <= 100.0);
+}
+
 [[nodiscard]] Pool tokenPool(const std::string &provider, const std::string &account, const TokenAccount &known,
                              std::int64_t now, std::int64_t freshFor) {
     ALLOT_EXPECT(!provider.empty() && !account.empty());
@@ -138,6 +164,8 @@ struct TokenAccount {
     pool.metered = false;
     pool.windows = {tokenWindow(provider, "Last 5 hours", "5h", TokenWindows::Short, known.use.inShort),
                     tokenWindow(provider, "Last 7 days", "7d", TokenWindows::Long, known.use.inLong)};
+    holdToCap(pool.windows.front(), known.cap.inShort);
+    holdToCap(pool.windows.back(), known.cap.inLong);
     for (PoolWindow &w : pool.windows)
         w.at = now;
     pool.updatedAt = std::max(known.use.lastAt, known.limit.ts);
@@ -146,10 +174,13 @@ struct TokenAccount {
     if (pool.limited) {
         pool.limitedAt = limit.ts;
         pool.retryAt = limitEnd(limit);
+    } else {
+        estimate(pool);
     }
     // A limit stands until it ends, however long ago it was hit.
     pool.fresh = pool.limited || now - pool.updatedAt <= freshFor;
-    ALLOT_EXPECT(pool.headroom <= 0 && pool.headroomKnown() == pool.limited);
+    // A limit is known, not estimated, and leaves nothing.
+    ALLOT_EXPECT(!pool.limited || (pool.headroom <= 0 && !pool.estimated));
     // Every limit has an end.
     ALLOT_EXPECT(!pool.limited || pool.retryAt > now);
     return pool;
@@ -254,6 +285,10 @@ std::vector<Pool> tokenPoolsOf(const TokenRecords &records, const std::map<std::
         if (limit.ts > latest.ts || (limit.ts == latest.ts && rank(limit) > rank(latest)))
             latest = limit;
     }
+    // A cap alone makes no pool: the account may be mistyped, or not used yet.
+    for (auto &[account, known] : accounts)
+        if (const auto cap = records.caps.find(account); cap != records.caps.end())
+            known.cap = cap->second;
     std::vector<Pool> pools;
     pools.reserve(accounts.size());
     std::transform(accounts.cbegin(), accounts.cend(), std::back_inserter(pools),

@@ -1,5 +1,6 @@
 #include "infra/sqlite/hubstore.h"
 
+#include "infra/http/tokencaps.h"
 #include "infra/sqlite/store.h"
 #include "qtstd.h"
 
@@ -26,6 +27,7 @@ QVariant textOrNull(const std::string &text) { return text.empty() ? QVariant() 
 
 QString aliasesKey() { return QStringLiteral("hub.aliases"); }
 QString freshForKey() { return QStringLiteral("hub.fresh_for_ms"); }
+QString tokenCapsKey() { return QStringLiteral("hub.token_caps"); }
 QString policyKey() { return QStringLiteral("hub.policy"); }
 
 // Where `path` is once its directory's links are followed; empty when its
@@ -225,6 +227,31 @@ std::vector<LimitEvent> SqliteHub::latestLimits(const std::string &provider) con
     return rows;
 }
 
+std::vector<LimitEvent> SqliteHub::limits(const std::string &provider) const {
+    std::vector<LimitEvent> rows;
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("SELECT account, ts, retry_at, session, model, code, resets_at FROM limits"
+                                " WHERE provider = ? ORDER BY ts, account"));
+    q.addBindValue(toQt(provider));
+    if (!q.exec())
+        return rows;
+    // loop bound: one pass for each stored limit of the provider
+    while (q.next())
+        rows.push_back({provider, toStd(q.value(0).toString()), q.value(1).toLongLong(), q.value(2).toLongLong(),
+                        toStd(q.value(3).toString()), toStd(q.value(4).toString()), toStd(q.value(5).toString()),
+                        q.value(6).toLongLong()});
+    return rows;
+}
+
+std::map<std::string, TokenCap> SqliteHub::tokenCaps(const std::string &provider) const {
+    const QString text = tokenCapsText();
+    if (text.isEmpty())
+        return {};
+    // Checked when it was imported: one that no longer reads estimates nothing.
+    QString problem;
+    return parseTokenCaps(text.toUtf8(), toQt(provider), &problem).value_or(std::map<std::string, TokenCap>());
+}
+
 bool SqliteHub::hasUsageOf(const LimitEvent &limit, const std::string &machine) const {
     QSqlQuery q(m_store.db());
     static_cast<void>(q.prepare("SELECT 1 FROM messages WHERE provider = ? AND account = ? AND machine = ? LIMIT 1"));
@@ -243,12 +270,13 @@ std::vector<TokenUse> SqliteHub::tokenUse(const std::string &provider, std::int6
         "SELECT a.account, a.last, COALESCE(u.short, 0), COALESCE(u.long, 0) FROM"
         " (SELECT account, MAX(ts) AS last FROM messages WHERE provider = ? AND account > '' GROUP BY account) a"
         " LEFT JOIN (SELECT account, SUM(CASE WHEN ts > ? THEN input + output + cw5m + cw1h + cr ELSE 0 END) AS short,"
-        " SUM(input + output + cw5m + cw1h + cr) AS long FROM messages WHERE provider = ? AND ts > ?"
+        " SUM(input + output + cw5m + cw1h + cr) AS long FROM messages WHERE provider = ? AND ts > ? AND ts <= ?"
         " GROUP BY account) u ON u.account = a.account"));
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(now - TokenWindows::Short));
     q.addBindValue(toQt(provider));
     q.addBindValue(sqlInt(now - TokenWindows::Long));
+    q.addBindValue(sqlInt(now));
     if (!q.exec())
         return rows;
     while (q.next())
@@ -348,6 +376,10 @@ bool SqliteHub::setFreshFor(std::int64_t ms) {
 QString SqliteHub::policy() const { return m_store.setting(policyKey()).value_or(QString()); }
 
 bool SqliteHub::setPolicy(const QString &text) { return m_store.setSetting(policyKey(), text); }
+
+QString SqliteHub::tokenCapsText() const { return m_store.setting(tokenCapsKey()).value_or(QString()); }
+
+bool SqliteHub::setTokenCaps(const QString &text) { return m_store.setSetting(tokenCapsKey(), text); }
 
 std::map<std::string, std::int64_t> SqliteHub::machines() const {
     std::map<std::string, std::int64_t> seen;

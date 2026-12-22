@@ -45,7 +45,8 @@ std::string poolWindowsText(Plain::JsonValue windows) {
         text += "    " + padded(w["window"].text(), 18);
         ++count;
         if (w["tokens"].isNumber()) {
-            text += std::to_string(w["tokens"].integer()) + " tokens\n";
+            text += std::to_string(w["tokens"].integer()) + " tokens";
+            text += w["estimated"].isTrue() ? ", about " + percentText(w["remaining"]) + " left\n" : "\n";
             continue;
         }
         text += percentText(w["remaining"]) + " left";
@@ -60,19 +61,31 @@ std::string limitText(Plain::JsonValue pool) {
            + Headless::isoTime(pool["retryAt"].integer());
 }
 
+// Whether a pool's headroom is a guess from a token cap: its windows are.
+bool isEstimated(Plain::JsonValue pool) {
+    for (Plain::JsonValue w = pool["windows"].first(); w.exists(); w = w.next())
+        if (w["estimated"].isTrue())
+            return true;
+    return false;
+}
+
 // What a pool's headroom is of: its limit, its tightest window, or nothing known.
 std::string headroomSource(Plain::JsonValue pool) {
     if (pool["limited"].isTrue())
         return limitText(pool);
     const std::string tightest = pool["tightest"].text();
-    return tightest.empty() ? "not reported" : tightest;
+    if (tightest.empty())
+        return "not reported";
+    return isEstimated(pool) ? tightest + ", estimated" : tightest;
 }
 
 // The recent use, and the limit, of an account whose plan reports no percentages.
 std::string tokenPoolText(Plain::JsonValue pool) {
     std::string text;
-    for (Plain::JsonValue w = pool["windows"].first(); w.exists(); w = w.next())
-        text += "  " + padded(w["label"].text(), 14) + std::to_string(w["tokens"].integer()) + " tokens\n";
+    for (Plain::JsonValue w = pool["windows"].first(); w.exists(); w = w.next()) {
+        text += "  " + padded(w["label"].text(), 14) + std::to_string(w["tokens"].integer()) + " tokens";
+        text += w["estimated"].isTrue() ? ", about " + percentText(w["percent"]) + " used (estimated)\n" : "\n";
+    }
     if (pool["limited"].isTrue())
         text += "  " + limitText(pool) + "\n";
     return text;

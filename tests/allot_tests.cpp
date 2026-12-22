@@ -71,6 +71,7 @@
 #include "infra/http/hubjson.h"
 #include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
+#include "infra/http/tokencaps.h"
 #include "infra/http/hubkeys.h"
 #include "infra/http/hubmetrics.h"
 #include "infra/http/oidcverifier.h"
@@ -4268,13 +4269,162 @@ class AllotTests : public QObject {
         QVERIFY(fleet.status(provider, "fleet").report.has_value());
     }
 
+    // With a cap, an account's headroom is estimated from its tokens; a limit
+    // still leaves nothing, and an estimate is never what work is routed by.
+    void aTokenCapEstimatesTheHeadroom() {
+        const std::string provider = ChatGPTScanner::ProviderId;
+        const std::int64_t now = 1'800'000'000'000;
+        FakeHubStore store;
+        const FakeClock clock(now);
+        const HubService hub(store, clock, {}, provider);
+        store.uses = {{"local", 450, 600, now}, {"spare", 5, 5, now}};
+        store.aliases = {{"local", "demo"}};
+        const auto demo = [&hub] { return hub.pools().pools.at(0); };
+        const auto json = [&hub] { return poolsJson(hub.pools()).value("pools").toArray().at(0).toObject(); };
+        const auto window = [&json](int i) { return json().value("windows").toArray().at(i).toObject(); };
+
+        // Without a cap, or with another account's, nothing is estimated.
+        store.caps = {{"local", {1000, 1000}}, {"nobody", {1, 1}}};
+        QCOMPARE(hub.pools().pools.size(), std::size_t{2});
+        QVERIFY(!demo().headroomKnown() && !demo().estimated);
+        QCOMPARE(window(0).value("estimated"), QJsonValue(false));
+        QVERIFY(window(0).value("percent").isNull());
+
+        // The tighter of the two windows is the headroom.
+        store.caps = {{"demo", {500, 6000}}};
+        QVERIFY(demo().estimated && demo().headroomKnown() && !demo().limited);
+        QCOMPARE(demo().headroom, 10.0);
+        QCOMPARE(demo().tightest, provider + ".5h");
+        QCOMPARE(window(0).value("percent"), QJsonValue(90.0));
+        QCOMPARE(window(0).value("remaining"), QJsonValue(10.0));
+        QCOMPARE(window(0).value("tokens").toInteger(), qint64{450});
+        QCOMPARE(window(0).value("estimated"), QJsonValue(true));
+        QCOMPARE(window(1).value("percent"), QJsonValue(10.0));
+        QCOMPARE(json().value("headroom"), QJsonValue(10.0));
+        const QByteArray sample = "allot_hub_pool_headroom_percent"
+                                  R"({pool="openai-chatgpt-demo",provider="openai-chatgpt",account="demo"} )";
+        QVERIFY(HubMetrics().text(hub.pools(), true, true).split('\n').contains(sample + "10"));
+        QCOMPARE(hub.pools().recommended, std::string());
+
+        // A cap on one window leaves the other unknown; past the cap is 100%.
+        store.caps = {{"demo", {0, 300}}};
+        QVERIFY(window(0).value("percent").isNull());
+        QCOMPARE(window(1).value("percent"), QJsonValue(100.0));
+        QCOMPARE(demo().tightest, provider + ".7d");
+        QCOMPARE(demo().headroom, 0.0);
+        QVERIFY(!demo().limited);
+
+        // A limit is 0 whatever the estimate says, until it ends.
+        store.caps = {{"demo", {1000000, 1000000}}};
+        QVERIFY(demo().headroom > 99.0);
+        store.hits = {{provider, "local", now, 0, "s", "m", "c"}};
+        QVERIFY(demo().limited && !demo().estimated);
+        QCOMPARE(demo().headroom, 0.0);
+        QVERIFY(HubMetrics().text(hub.pools(), true, true).split('\n').contains(sample + "0"));
+        store.uses[0].lastAt = now + 1;
+        QVERIFY(!demo().limited && demo().headroom > 99.0);
+    }
+
+    void aTokenCapFileIsChecked() {
+        QString error;
+        const QString provider = QStringLiteral("openai-chatgpt");
+        const auto read = parseTokenCaps(R"({
+            // from allot hub calibrate
+            "openai-chatgpt": [
+                {"account": "demo", "windows": {"5h": 2000, "7d": 30000}},
+                {"account": "spare", "windows": {"7d": 9007199254740993}},
+            ],
+        })",
+                                         provider, &error);
+        QVERIFY2(read.has_value(), qPrintable(error));
+        const std::map<std::string, TokenCap> caps = read.value_or(std::map<std::string, TokenCap>());
+        QCOMPARE(caps.size(), std::size_t{2});
+        QCOMPARE(caps.at("demo").inShort, std::int64_t{2000});
+        QCOMPARE(caps.at("demo").inLong, std::int64_t{30000});
+        QCOMPARE(caps.at("spare").inShort, std::int64_t{0});
+        QCOMPARE(caps.at("spare").inLong, std::int64_t{9007199254740993});
+        const auto none = parseTokenCaps(R"({"openai-chatgpt": []})", provider, &error);
+        QVERIFY(none && none->empty());
+
+        for (const char *entry :
+             {"1", R"({"account": "a"})", R"({"account": " ", "windows": {"5h": 1}})", R"({"windows": {"5h": 1}})",
+              R"({"account": "a", "windows": {}})", R"({"account": "a", "windows": {"1h": 1}})",
+              R"({"account": "a", "windows": {"5h": 0}})", R"({"account": "a", "windows": {"5h": -1}})",
+              R"({"account": "a", "windows": {"5h": 1.5}})", R"({"account": "a", "windows": {"5h": "1"}})",
+              R"({"account": "a", "windows": {"5h": null}})", R"({"account": "a", "windows": {"5h": 1}, "x": 1})",
+              R"({"account": "a", "windows": {"5h": 1}}, {"account": "a", "windows": {"7d": 1}})"}) {
+            error.clear();
+            QVERIFY2(!parseTokenCaps(QByteArray(R"({"openai-chatgpt": [)") + entry + "]}", provider, &error), entry);
+            QVERIFY2(error.startsWith("openai-chatgpt["), qPrintable(error));
+        }
+        for (const char *text :
+             {"", "[]", "{}", "{", R"({"openai-chatgpt": {}})", R"({"openai-chatgpt": [], "claude": []})"}) {
+            error.clear();
+            QVERIFY2(!parseTokenCaps(text, provider, &error), text);
+            QVERIFY2(!error.isEmpty(), text);
+        }
+        const QByteArray empty = R"({"openai-chatgpt": []})";
+        QVERIFY(!parseTokenCaps(empty + QByteArray(MaxPolicyBytes, ' '), provider, &error));
+    }
+
+    // What an account had used at each limit, over all its machines' names for
+    // it: what came after a limit, or as another account, isn't in it.
+    void calibratingAddsUpTheTokensBeforeEachLimit() {
+        const std::string provider = ChatGPTScanner::ProviderId;
+        const std::int64_t now = 1'800'000'000'000;
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub store(db);
+        const FakeClock clock(now);
+        const HubService hub(store, clock, {}, provider);
+        const std::int64_t first = now - (3 * Day);
+        const std::int64_t second = now - Hour;
+        IngestBatch batch;
+        batch.machine = "vm";
+        batch.messages = {tokenMessage("a", "demo", first - (8 * Day), 100000),
+                          tokenMessage("b", "demo", first - Day, 1000),
+                          tokenMessage("c", "demo", first - (5 * Hour), 200),  // just out of the short window
+                          tokenMessage("d", "local", first, 30),
+                          tokenMessage("e", "demo", first + 1, 4),
+                          tokenMessage("f", "spare", first - 1, 7),
+                          tokenMessage("g", "demo", second - Minute, 50)};
+        const auto limit = [&provider](const std::string &account, std::int64_t ts, const char *session) {
+            return LimitEvent{provider, account, ts, 0, session, "m", "c"};
+        };
+        batch.limits = {limit("demo", second, "s1"), limit("local", first, "s1"), limit("demo", first, "s2")};
+        QVERIFY(store.ingest(batch, now).has_value());
+        QVERIFY(store.setAccountAlias("local", "demo"));
+
+        const auto answer = hub.calibrate("demo");
+        QVERIFY(answer.has_value());
+        const std::vector<LimitUse> uses = answer.value_or(std::vector<LimitUse>());
+        QCOMPARE(uses.size(), std::size_t{2});
+        QCOMPARE(uses.at(0).at, first);
+        QCOMPARE(uses.at(0).inShort, std::int64_t{30});
+        QCOMPARE(uses.at(0).inLong, std::int64_t{1230});
+        QCOMPARE(uses.at(1).at, second);
+        QCOMPARE(uses.at(1).inShort, std::int64_t{50});
+        QCOMPARE(uses.at(1).inLong, std::int64_t{1284});
+        // One without a limit has nothing to suggest; one nobody used isn't there.
+        const auto spare = hub.calibrate("spare");
+        QVERIFY(spare.has_value() && spare->empty());
+        QVERIFY(!hub.calibrate("nobody").has_value());
+
+        // The caps are kept as they were written, and used at once.
+        QVERIFY(store.setTokenCaps(R"({"openai-chatgpt": [{"account": "demo", "windows": {"5h": 100}}]})"));
+        QCOMPARE(store.tokenCaps(provider).at("demo").inShort, std::int64_t{100});
+        QVERIFY(store.tokenCaps("other").empty());
+        QVERIFY(store.setTokenCaps("damaged"));
+        QVERIFY(store.tokenCaps(provider).empty());
+    }
+
     // Every limit ends by itself: 5 hours after it was hit, or at the time the
     // provider gave when that is later. A new one starts the hold again.
     void aLimitEndsByItself() {
         const std::int64_t now = 1'800'000'000'000;
         FakeClock clock(now);
         const auto at = [&clock](std::vector<LimitEvent> limits) {
-            return tokenPoolsOf({"p", {{"a", 0, 0, 1}}, std::move(limits)}, {}, clock.now(), Hour).at(0);
+            return tokenPoolsOf({"p", {{"a", 0, 0, 1}}, std::move(limits), {}}, {}, clock.now(), Hour).at(0);
         };
         const auto hit = [](std::int64_t ts, std::int64_t retryAt) {
             return LimitEvent{"p", "a", ts, retryAt, "s", "m", "c"};
@@ -4315,7 +4465,7 @@ class AllotTests : public QObject {
 
         // Of two at once the known reset counts, in either order.
         const auto endOf = [&provider](std::vector<LimitEvent> limits) {
-            return tokenPoolsOf({provider, {}, std::move(limits)}, {}, now, Hour).at(0).retryAt;
+            return tokenPoolsOf({provider, {}, std::move(limits), {}}, {}, now, Hour).at(0).retryAt;
         };
         QCOMPARE(endOf({hit(0, 0), hit(0, now + Hour)}), now + Hour);
         QCOMPARE(endOf({hit(0, now + Hour), hit(0, 0)}), now + Hour);
@@ -4341,6 +4491,7 @@ class AllotTests : public QObject {
         QCOMPARE(count.limits, 1);
         QCOMPARE(count.refused, 1);
         QCOMPARE(hub.pools().pools.at(0).retryAt, now + Hour);
+        QCOMPARE(store.limits(provider).at(0).resetsAt, now + Hour);
         clock.set(now + Hour);
         QVERIFY(!hub.pools().pools.at(0).limited);
     }
@@ -6600,6 +6751,18 @@ class AllotTests : public QObject {
         QCOMPARE(Headless::poolsText(pools), std::string("  p-a                 10.0% left (fake.day)  stale\n"
                                                          "* p-b                 55.5% left (fake.week)\n"));
         QVERIFY(Headless::poolsText(R"({"pools": []})").find("No pools yet") == 0);
+        // An estimate from a token cap says that it is one, in both lists.
+        const std::string estimated =
+            R"({"id": "x-demo", "headroom": 25, "tightest": "x.5h", "fresh": true, "limited": false, "windows": [)"
+            R"({"window": "x.5h", "label": "Last 5 hours", "tokens": 600, "estimated": true, "percent": 75, "remaining": 25},)"
+            R"({"window": "x.7d", "label": "Last 7 days", "tokens": 900, "estimated": false, "percent": null}]})";
+        QCOMPARE(Headless::poolsText(R"({"recommended": null, "pools": [)" + estimated + "]}"),
+                 std::string("  x-demo              25.0% left (x.5h, estimated)\n"
+                             "    x.5h              600 tokens, about 25.0% left\n"
+                             "    x.7d              900 tokens\n"));
+        QCOMPARE(Headless::statusText(R"({"windows": [], "projects": [], "pool": )" + estimated + "}", false),
+                 std::string("  Last 5 hours  600 tokens, about 75.0% used (estimated)\n"
+                             "  Last 7 days   900 tokens\n"));
         // A pool of more than one window lists each, so an untouched one shows
         // beside the tightest; a pool of one window stays one line.
         const std::string agy =

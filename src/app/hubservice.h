@@ -5,6 +5,7 @@
 #include "domain/pools.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +45,11 @@ class HubService {
         std::int64_t freshFor = 0;  // ms
     };
     [[nodiscard]] PoolsAnswer pools() const;
+
+    // What an account of the token provider (by its name in the fleet) had
+    // used at each limit it hit, oldest first: suggestions for its cap.
+    // Nothing when the hub knows no such account.
+    [[nodiscard]] std::optional<std::vector<LimitUse>> calibrate(const std::string &account) const;
 
     // Whether the hub can do its work: its store answers.
     [[nodiscard]] bool healthy() const { return m_store.usable(); }

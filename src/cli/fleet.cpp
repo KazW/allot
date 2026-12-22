@@ -63,9 +63,13 @@ void printBanner(const QString &what, bool stale, std::int64_t fetchedAt, const 
 // The recent use, and the limit, of an account whose plan reports no percentages.
 void printTokenPool(const QJsonObject &pool) {
     const QJsonArray windows = pool.value("windows").toArray();
-    for (const auto &w : windows)
-        out() << "  " << w.toObject().value("label").toString().leftJustified(14)
-              << w.toObject().value("tokens").toInteger() << " tokens\n";
+    for (const auto &each : windows) {
+        const QJsonObject w = each.toObject();
+        out() << "  " << w.value("label").toString().leftJustified(14) << w.value("tokens").toInteger() << " tokens";
+        if (w.value("estimated").toBool())
+            out() << ", about " << QString::number(w.value("percent").toDouble(), 'f', 1) << "% used (estimated)";
+        out() << "\n";
+    }
     if (!pool.value("limited").toBool())
         return;
     out() << "  limited since " << iso(pool.value("limitedAt").toInteger()) << " until "

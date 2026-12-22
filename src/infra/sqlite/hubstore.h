@@ -29,6 +29,8 @@ class SqliteHub : public HubStore, public UsageReader {
     [[nodiscard]] std::optional<IngestWritten> ingest(const IngestBatch &batch, std::int64_t at) override;
     [[nodiscard]] std::vector<Reading> latestReadings() const override;
     [[nodiscard]] std::vector<LimitEvent> latestLimits(const std::string &provider) const override;
+    [[nodiscard]] std::vector<LimitEvent> limits(const std::string &provider) const override;
+    [[nodiscard]] std::map<std::string, TokenCap> tokenCaps(const std::string &provider) const override;
     [[nodiscard]] bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const override;
     [[nodiscard]] std::vector<TokenUse> tokenUse(const std::string &provider, std::int64_t now) const override;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
@@ -52,6 +54,10 @@ class SqliteHub : public HubStore, public UsageReader {
     // when none was.
     [[nodiscard]] QString policy() const;
     [[nodiscard]] bool setPolicy(const QString &text);
+
+    // The token caps, as they were imported (see parseTokenCaps); empty when none were.
+    [[nodiscard]] QString tokenCapsText() const;
+    [[nodiscard]] bool setTokenCaps(const QString &text);
 
     // Renames an account across the fleet; an empty name removes the rename.
     [[nodiscard]] bool setAccountAlias(const std::string &account, const std::string &name);
