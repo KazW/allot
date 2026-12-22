@@ -223,6 +223,15 @@ std::vector<LimitEvent> SqliteHub::latestLimits(const std::string &provider) con
     return rows;
 }
 
+bool SqliteHub::hasUsageOf(const LimitEvent &limit, const std::string &machine) const {
+    QSqlQuery q(m_store.db());
+    static_cast<void>(q.prepare("SELECT 1 FROM messages WHERE provider = ? AND account = ? AND machine = ? LIMIT 1"));
+    q.addBindValue(toQt(limit.provider));
+    q.addBindValue(toQt(limit.account));
+    q.addBindValue(toQt(machine));
+    return q.exec() && q.next();
+}
+
 std::vector<TokenUse> SqliteHub::tokenUse(const std::string &provider, std::int64_t now) const {
     std::vector<TokenUse> rows;
     QSqlQuery q(m_store.db());

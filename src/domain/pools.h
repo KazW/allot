@@ -65,9 +65,9 @@ struct Pool {
     std::int64_t updatedAt = 0;       // its newest reading, or response or limit when it isn't metered
     bool fresh = false;               // read recently enough to route by, or limited
     bool metered = true;              // false: the plan reports no percentages, only the limits it hits
-    bool limited = false;             // it hit its limit, and nothing shows that it is over
+    bool limited = false;             // it hit its limit, which has not ended
     std::int64_t limitedAt = 0;       // when, ms since epoch; 0 when not limited
-    std::int64_t retryAt = 0;         // when the limit ends, ms since epoch; 0: not limited, or not known
+    std::int64_t retryAt = 0;         // when the limit ends (see limitEnd), ms since epoch; 0 when not limited
     [[nodiscard]] bool headroomKnown() const { return metered || limited; }
 };
 
@@ -92,6 +92,11 @@ struct TokenRecords {
     std::vector<LimitEvent> limits;  // the latest of each account, at least
 };
 
+// When a limit ends by itself: a short window after it was hit, or when the
+// provider said to retry if that is later. That is a hint for the request, not
+// when the plan resets, so it never ends the limit sooner.
+[[nodiscard]] std::int64_t limitEnd(const LimitEvent &limit);
+
 // The name an account has in the fleet: its alias, or its own when it has none.
 [[nodiscard]] std::string fleetAccount(const std::map<std::string, std::string> &aliases, const std::string &account);
 
@@ -108,9 +113,8 @@ struct TokenRecords {
 
 // The pools of a provider that reports no percentages: one for each account
 // with a response or a limit, in order of id. An account is limited from its
-// latest limit until the time the provider gave, or its first response after
-// the limit, whichever is first; without either it stays limited. Its headroom
-// is then 0, and otherwise not known.
+// latest limit until that ends (limitEnd), or its first response after it,
+// whichever is first. Its headroom is then 0, and otherwise not known.
 [[nodiscard]] std::vector<Pool> tokenPoolsOf(const TokenRecords &records,
                                              const std::map<std::string, std::string> &aliases, std::int64_t now,
                                              std::int64_t freshFor);

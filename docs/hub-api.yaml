@@ -38,7 +38,8 @@ paths:
       description: |
         Certificates require usage:push, plus readings:push for any nonempty
         readings array (even malformed items); denial rejects the entire push.
-        Limits need usage:push only.
+        Limits need usage:push only, and are refused for an account without a message
+        from the same machine, in this batch or stored before.
         Machine is mandatory with a key, inferred from the certificate otherwise.
       security:
         - hubKey: []
@@ -312,7 +313,7 @@ components:
         provider: {$ref: '#/components/schemas/Name'}
         account: {$ref: '#/components/schemas/Name'}
         ts: {$ref: '#/components/schemas/Timestamp'}
-        retryAt: {type: [integer, 'null'], maximum: 253402300799999, description: Missing or negative becomes zero (not said)}
+        retryAt: {type: [integer, 'null'], maximum: 253402300799999, description: When the provider said to retry; missing or negative becomes zero (not said)}
         session: {$ref: '#/components/schemas/TextOrNull'}
         model: {$ref: '#/components/schemas/TextOrNull'}
         code: {$ref: '#/components/schemas/TextOrNull', description: The provider's error code}
@@ -365,9 +366,9 @@ components:
         fresh: {$ref: '#/components/schemas/Fresh'}
         stale: {type: boolean}
         ageSeconds: {type: integer}
-        limited: {type: boolean, description: The account hit its limit and it is not known to be over}
+        limited: {type: boolean, description: The account hit its limit; clears at retryAt or at its first later response}
         limitedAt: {type: [integer, 'null'], description: When it was hit; null when not limited}
-        retryAt: {type: [integer, 'null'], description: When it ends; null when not limited or the provider did not say}
+        retryAt: {type: [integer, 'null'], description: 'When the limit ends: 5 hours after limitedAt, or the retryAt pushed with it if later. Always set while limited, null otherwise'}
         windows:
           type: array
           items: {$ref: '#/components/schemas/PoolWindow'}

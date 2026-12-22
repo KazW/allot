@@ -68,10 +68,8 @@ void printTokenPool(const QJsonObject &pool) {
               << w.toObject().value("tokens").toInteger() << " tokens\n";
     if (!pool.value("limited").toBool())
         return;
-    out() << "  limited since " << iso(pool.value("limitedAt").toInteger());
-    if (pool.value("retryAt").isDouble())
-        out() << " until " << iso(pool.value("retryAt").toInteger());
-    out() << "\n";
+    out() << "  limited since " << iso(pool.value("limitedAt").toInteger()) << " until "
+          << iso(pool.value("retryAt").toInteger()) << "\n";
 }
 
 void printStatus(const QJsonObject &status, bool all) {

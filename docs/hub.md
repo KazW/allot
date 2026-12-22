@@ -223,7 +223,10 @@ Keys require `machine`; use stable response IDs and project keys, not local path
 
 `limits` holds the limits accounts hit on a plan that reports no percentages:
 `{provider, account, ts}`, optionally `retryAt`, `session`, `model` and `code`.
-They need only `usage:push`, carry no tokens and never count as usage.
+They need only `usage:push`, carry no tokens and never count as usage. A
+machine can only mark accounts it pushes usage for: a limit is `refused` unless
+the same batch has a message of that account, or the hub already stores one
+from that machine.
 
 ### GET /v1/pools
 
@@ -272,10 +275,12 @@ its pool shows what is known: two rolling windows (`openai-chatgpt.5h` and
 It is never `recommended`. For other plans `tokens` is `null`.
 
 When a request is refused for its limit, `limited` becomes `true`,
-`limitedAt` says when, and `headroom` is 0. `retryAt` is when it ends, if the
-provider said. The limit clears at `retryAt`, or at the account's first
-response after `limitedAt`, whichever comes first; **without a `retryAt` it
-stays until the account answers again**, so try it with a small request.
+`limitedAt` says when, and `headroom` is 0. `retryAt` is always set
+then: 5 hours after `limitedAt`, or the pushed limit's `retryAt` if that is
+later. The provider's time is a hint for retrying the request, not the plan's
+reset, so it can lengthen the hold but not shorten it. The limit clears at
+`retryAt`, or at the account's first response after `limitedAt`, whichever
+comes first. A later limit starts a new hold.
 Every other plan has `limited: false`.
 
 ### GET /v1/status

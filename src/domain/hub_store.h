@@ -32,7 +32,8 @@ struct IngestBatch {
 
 // How much of a push was taken: the rows stored anew, the well-formed rows
 // that were already there (a resend, or the same row twice in one push), and
-// the malformed rows refused.
+// the rows refused: malformed ones, and limits of accounts the machine pushes no
+// usage for.
 struct IngestCount {
     int messages = 0;
     int readings = 0;
@@ -66,6 +67,8 @@ class HubStore {
     // The latest limit each account of the provider hit; more than one of an
     // account when several share its time.
     [[nodiscard]] virtual std::vector<LimitEvent> latestLimits(const std::string &provider) const = 0;
+    // Whether the machine has pushed a response of the limit's account.
+    [[nodiscard]] virtual bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const = 0;
     // What each account of the provider used in the rolling windows that end
     // at `now` (TokenWindows), and when it last did; every account a response
     // ever named, however long ago.

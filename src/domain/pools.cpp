@@ -142,14 +142,16 @@ struct TokenAccount {
         w.at = now;
     pool.updatedAt = std::max(known.use.lastAt, known.limit.ts);
     const LimitEvent &limit = known.limit;
-    pool.limited = limit.ts > 0 && known.use.lastAt <= limit.ts && (limit.retryAt == 0 || now < limit.retryAt);
+    pool.limited = limit.ts > 0 && known.use.lastAt <= limit.ts && now < limitEnd(limit);
     if (pool.limited) {
         pool.limitedAt = limit.ts;
-        pool.retryAt = limit.retryAt;
+        pool.retryAt = limitEnd(limit);
     }
     // A limit stands until it ends, however long ago it was hit.
     pool.fresh = pool.limited || now - pool.updatedAt <= freshFor;
     ALLOT_EXPECT(pool.headroom <= 0 && pool.headroomKnown() == pool.limited);
+    // Every limit has an end.
+    ALLOT_EXPECT(!pool.limited || pool.retryAt > now);
     return pool;
 }
 }  // namespace
@@ -218,6 +220,13 @@ std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<s
     ALLOT_EXPECT(
         std::all_of(pools.begin(), pools.end(), [](const Pool &p) { return p.id == p.provider + "-" + p.account; }));
     return pools;
+}
+
+std::int64_t limitEnd(const LimitEvent &limit) {
+    ALLOT_EXPECT(limit.ts > 0 && limit.retryAt >= 0);
+    const std::int64_t end = std::max(limit.ts + TokenWindows::Short, limit.retryAt);
+    ALLOT_EXPECT(end > limit.ts && end >= limit.retryAt);
+    return end;
 }
 
 std::vector<Pool> tokenPoolsOf(const TokenRecords &records, const std::map<std::string, std::string> &aliases,

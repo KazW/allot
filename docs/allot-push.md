@@ -68,7 +68,9 @@ costs or resets for this source; the hub lists each account as a
 `provider`, `account`, `model`, `error_code` and optionally `retry_after`
 (seconds or an HTTP date). Lines without a time, an account or an error code,
 and those of other providers, are skipped. Each is sent once and never counts
-as usage. The desktop `allot` doesn't send limits. Update the hub first: one
+as usage. The hub [refuses](hub.md) the limits of an account this machine has
+sent no usage for, such as one hit on its very first request; they aren't sent
+again, as the usage that would admit them also ends the limit. The desktop `allot` doesn't send limits. Update the hub first: one
 too old to take limits makes the push exit with 1, after sending the usage,
 and they are kept for later.
 

@@ -3,9 +3,11 @@
 #include "domain/contract.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -31,6 +33,25 @@ template <typename T> std::vector<T> keep(const std::vector<T> &items, int *refu
     *refused += static_cast<int>(items.size() - kept.size());
     return kept;
 }
+
+// Drops the limits of accounts the machine pushes no usage for, in this batch
+// or before, so it can only hold back an account it works with; how many.
+int dropOthersLimits(const HubStore &store, IngestBatch &batch) {
+    ALLOT_EXPECT(!batch.machine.empty());
+    std::map<std::pair<std::string, std::string>, bool> own;
+    std::transform(batch.messages.begin(), batch.messages.end(), std::inserter(own, own.end()),
+                   [](const PushedMessage &m) { return std::pair(std::pair(m.provider, m.account), true); });
+    const std::size_t given = batch.limits.size();
+    const auto others = [&store, &batch, &own](const LimitEvent &l) {
+        const auto [entry, added] = own.try_emplace({l.provider, l.account}, false);
+        if (added)
+            entry->second = store.hasUsageOf(l, batch.machine);
+        return !entry->second;
+    };
+    batch.limits.erase(std::remove_if(batch.limits.begin(), batch.limits.end(), others), batch.limits.end());
+    ALLOT_EXPECT(batch.limits.size() <= given);
+    return static_cast<int>(given - batch.limits.size());
+}
 }  // namespace
 
 IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
@@ -42,6 +63,7 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
     }
     IngestBatch kept{batch.machine, keep(batch.messages, &count.refused), keep(batch.readings, &count.refused),
                      keep(batch.limits, &count.refused)};
+    count.refused += dropOthersLimits(m_store, kept);
     // Only what is well-formed goes to the store.
     ALLOT_EXPECT(
         std::all_of(kept.readings.begin(), kept.readings.end(), [](const Reading &r) { return wellFormed(r); }));

@@ -559,6 +559,14 @@ class FakeHubStore : public HubStore {
                      [&provider](const LimitEvent &l) { return l.provider == provider; });
         return found;
     }
+    [[nodiscard]] bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const override {
+        return std::any_of(batches.begin(), batches.end(), [&limit, &machine](const IngestBatch &b) {
+            return b.machine == machine
+                   && std::any_of(b.messages.begin(), b.messages.end(), [&limit](const PushedMessage &m) {
+                          return m.provider == limit.provider && m.account == limit.account;
+                      });
+        });
+    }
     [[nodiscard]] std::vector<TokenUse> tokenUse(const std::string & /*provider*/,
                                                  std::int64_t /*now*/) const override {
         return uses;

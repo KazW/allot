@@ -32,7 +32,8 @@ class HubService {
     // Keeps what is well-formed of a push and counts the rest as refused: a
     // response needs a provider, an id and a project; a reading a provider, a
     // window, a source and plausible numbers (no negative percent); a limit a
-    // provider, an account and plausible times. Nothing is kept from a push without a machine, or when
+    // provider, an account and plausible times, and the machine must push usage
+    // for that account (in this push or an earlier one). Nothing is kept from a push without a machine, or when
     // storing fails (the machine sends it again).
     [[nodiscard]] IngestCount ingest(const IngestBatch &batch, bool *stored);
 

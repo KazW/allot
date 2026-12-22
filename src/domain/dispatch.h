@@ -64,5 +64,5 @@ struct DispatchDecision {
 
 // The decision for an account whose plan reports no percentages, only the
 // limits it hits: at its limit nothing may start, whatever its priority, until
-// `retryAt` (0: not known). Otherwise anything may, as on stale readings.
+// `retryAt` (0 when it isn't). Otherwise anything may, as on stale readings.
 [[nodiscard]] DispatchDecision decideByLimit(bool limited, std::int64_t retryAt, Priority priority);

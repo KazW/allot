@@ -121,7 +121,7 @@ DispatchDecision decideDispatch(const Report &report, const ProjectUsage *projec
 }
 
 DispatchDecision decideByLimit(bool limited, std::int64_t retryAt, Priority priority) {
-    ALLOT_EXPECT(retryAt >= 0);
+    ALLOT_EXPECT(limited == (retryAt > 0));
     DispatchDecision decision;
     decision.priority = priority;
     decision.limited = limited;

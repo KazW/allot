@@ -96,7 +96,7 @@ window's `lastReadingAt` there.
 **Unknown headroom.** A ChatGPT account reports no percentages: its `headroom` is
 `null` (`–` in the text) and its windows have only the `tokens` used. `"limited":
 true` means it hit its limit: its headroom is 0 and nothing may start there until
-`retryAt`, or, when that is `null`, until it answers again.
+`retryAt`, or until it answers again if that is sooner.
 
 **Check once.** Read the hub before you start a large piece of work, act on the
 answer, and carry on. Don't poll it in a loop: the readings arrive only now and

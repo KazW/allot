@@ -54,12 +54,10 @@ std::string poolWindowsText(Plain::JsonValue windows) {
     return count > 1 ? text : std::string();
 }
 
-// "limited since T", with until when if it is known.
+// "limited since T until T".
 std::string limitText(Plain::JsonValue pool) {
-    std::string text = "limited since " + Headless::isoTime(pool["limitedAt"].integer());
-    if (pool["retryAt"].isNumber())
-        text += " until " + Headless::isoTime(pool["retryAt"].integer());
-    return text;
+    return "limited since " + Headless::isoTime(pool["limitedAt"].integer()) + " until "
+           + Headless::isoTime(pool["retryAt"].integer());
 }
 
 // What a pool's headroom is of: its limit, its tightest window, or nothing known.

@@ -4117,7 +4117,7 @@ class AllotTests : public QObject {
         const QTemporaryDir dir;
         SqliteStore db(dir.filePath("hub.db"));
         SqliteHub store(db);
-        FakeClock clock(now);
+        const FakeClock clock(now);
         HubService hub(store, clock, {}, provider);
         FakeFitCache cache;
         const FakeBudgetStore budgets;
@@ -4176,14 +4176,14 @@ class AllotTests : public QObject {
         QVERIFY(demo.limited && demo.headroomKnown() && demo.fresh);
         QCOMPARE(demo.headroom, 0.0);
         QCOMPARE(demo.limitedAt, now - Minute);
-        QCOMPARE(demo.retryAt, std::int64_t{0});
+        QCOMPARE(demo.retryAt, now - Minute + (5 * Hour));
         // It is no response: the tokens are as they were.
         QCOMPARE(demo.windows[1].tokens.value_or(-1), std::int64_t{210});
         json = poolsJson(hub.pools()).value("pools").toArray().at(0).toObject();
         QCOMPARE(json.value("limited"), QJsonValue(true));
         QCOMPARE(json.value("headroom"), QJsonValue(0.0));
         QCOMPARE(json.value("limitedAt").toInteger(), now - Minute);
-        QVERIFY(json.value("retryAt").isNull());
+        QCOMPARE(json.value("retryAt").toInteger(), now - Minute + (5 * Hour));
         const QByteArrayList lines = HubMetrics().text(hub.pools(), true, true).split('\n');
         const QByteArray labels = R"({pool="openai-chatgpt-demo",provider="openai-chatgpt",account="demo"} )";
         QVERIFY(lines.contains("allot_hub_pool_headroom_percent" + labels + "0"));
@@ -4207,34 +4207,96 @@ class AllotTests : public QObject {
         const std::optional<Pool> shown = fleet.status(provider, "demo").pool;
         QVERIFY(shown && shown->limited);
 
-        // It stands however long it takes, until the account is answered again.
-        clock.set(now + (2 * Day));
-        QVERIFY(pool(id).limited);
+        // It stands until the account is answered again.
         used.messages = {tokenMessage("e", "demo", now - Minute, 1)};
         QCOMPARE(push(used).messages, 1);
         QVERIFY(pool(id).limited);  // a response of the same moment isn't after it
-        used.messages = {tokenMessage("f", "demo", now + Day, 1)};
+        used.messages = {tokenMessage("f", "demo", now, 1)};
         QCOMPARE(push(used).messages, 1);
         QVERIFY(!pool(id).limited);
         QCOMPARE(pool(id).limitedAt, std::int64_t{0});
         QVERIFY(fleet.budget(ask).decision.allow);
 
-        // With one, it ends then.
-        refused.limits = {{provider, "demo", clock.now(), clock.now() + Hour, "s2", "example", "usage_limit_reached"}};
-        QCOMPARE(push(refused).limits, 1);
-        QCOMPARE(pool(id).retryAt, clock.now() + Hour);
-        QCOMPARE(fleet.budget(ask).decision.resetsAt, clock.now() + Hour);
-        clock.set(clock.now() + Hour - 1);
-        QVERIFY(pool(id).limited);
-        clock.set(clock.now() + 1);
-        QVERIFY(!pool(id).limited);
-
         // An account that was only ever refused is a pool too, by its fleet name.
         QVERIFY(store.setAccountAlias("local", "fleet"));
         refused.limits = {{provider, "local", clock.now(), 0, "s3", "example", "usage_limit_reached"}};
-        QCOMPARE(push(refused).limits, 1);
+        QVERIFY(store.ingest(refused, clock.now()).has_value());
         QVERIFY(pool(provider + "-fleet").limited);
         QVERIFY(fleet.status(provider, "fleet").report.has_value());
+    }
+
+    // Every limit ends by itself: 5 hours after it was hit, or at the time the
+    // provider gave when that is later. A new one starts the hold again.
+    void aLimitEndsByItself() {
+        const std::int64_t now = 1'800'000'000'000;
+        FakeClock clock(now);
+        const auto at = [&clock](std::vector<LimitEvent> limits) {
+            return tokenPoolsOf({"p", {{"a", 0, 0, 1}}, std::move(limits)}, {}, clock.now(), Hour).at(0);
+        };
+        const auto hit = [](std::int64_t ts, std::int64_t retryAt) {
+            return LimitEvent{"p", "a", ts, retryAt, "s", "m", "c"};
+        };
+        const std::vector<std::pair<std::int64_t, std::int64_t>> holds{
+            {0, 5 * Hour},                  // not said
+            {now + Minute, 5 * Hour},       // sooner than the hold: only a floor
+            {now + (7 * Hour), 7 * Hour}};  // later: it wins
+        for (const auto &[retryAt, length] : holds) {
+            clock.set(now + length - 1);
+            QVERIFY(at({hit(now, retryAt)}).limited);
+            QCOMPARE(at({hit(now, retryAt)}).retryAt, now + length);
+            clock.set(now + length);
+            const Pool over = at({hit(now, retryAt)});
+            QVERIFY(!over.limited && !over.headroomKnown());
+            QCOMPARE(over.retryAt, std::int64_t{0});
+        }
+        clock.set(now + (6 * Hour));
+        const Pool renewed = at({hit(now, 0), hit(now + (4 * Hour), 0)});
+        QVERIFY(renewed.limited);
+        QCOMPARE(renewed.limitedAt, now + (4 * Hour));
+        QCOMPARE(renewed.retryAt, now + (9 * Hour));
+    }
+
+    // A machine can only mark the accounts it pushes usage for: any other
+    // limit is refused, and the account isn't held.
+    void aMachineLimitsOnlyItsOwnAccounts() {
+        const std::string provider = ChatGPTScanner::ProviderId;
+        const std::int64_t now = 1'800'000'000'000;
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub store(db);
+        const FakeClock clock(now);
+        HubService hub(store, clock, {}, provider);
+        const auto push = [&hub](const std::string &machine, std::vector<PushedMessage> messages,
+                                 std::vector<LimitEvent> limits) {
+            bool stored = false;
+            const IngestCount count = hub.ingest({machine, std::move(messages), {}, std::move(limits)}, &stored);
+            return stored ? count : IngestCount{-1, -1, -1, -1, -1};
+        };
+        const auto limited = [&hub](const std::string &account) {
+            const std::vector<Pool> pools = hub.pools().pools;
+            return std::any_of(pools.begin(), pools.end(),
+                               [&account](const Pool &p) { return p.account == account && p.limited; });
+        };
+        const auto limit = [&provider](const std::string &account) {
+            return LimitEvent{provider, account, now, 0, "s", "m", "c"};
+        };
+        QCOMPARE(push("one", {tokenMessage("a", "mine", now - Hour, 1)}, {}).messages, 1);
+
+        // Another machine's account, and one nobody has used.
+        IngestCount count = push("two", {tokenMessage("b", "other", now - Hour, 1)}, {limit("mine"), limit("new")});
+        QCOMPARE(count.refused, 2);
+        QCOMPARE(count.limits, 0);
+        QVERIFY(!limited("mine") && !limited("new"));
+
+        // Its own: from an earlier push, and from the same one.
+        count = push("one", {}, {limit("mine")});
+        QCOMPARE(count.limits, 1);
+        QCOMPARE(count.refused, 0);
+        QVERIFY(limited("mine"));
+        count = push("two", {tokenMessage("c", "fresh", now - Hour, 1)}, {limit("fresh"), limit("other")});
+        QCOMPARE(count.limits, 2);
+        QCOMPARE(count.refused, 0);
+        QVERIFY(limited("fresh") && limited("other"));
     }
 
     // Version 14 keys readings by their account too: the rows keep their

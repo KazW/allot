@@ -488,7 +488,7 @@ void printPoolWindows(const Pool &pool) {
 QString headroomSource(const Pool &pool) {
     const auto iso = [](std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate); };
     if (pool.limited)
-        return "limited since " + iso(pool.limitedAt) + (pool.retryAt > 0 ? " until " + iso(pool.retryAt) : QString());
+        return "limited since " + iso(pool.limitedAt) + " until " + iso(pool.retryAt);
     return pool.metered ? toQt(pool.tightest) : QStringLiteral("not reported");
 }
 

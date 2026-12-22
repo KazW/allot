@@ -39,7 +39,7 @@ class RelayService {
     };
     struct Report {
         int messages = 0;  // how many the hub took, whatever went wrong after
-        int limits = 0;    // the same of the limits hit
+        int limits = 0;    // how many limits it was sent; it refuses those of accounts without usage from here
         Problem problem = Problem::None;
         std::string reason;
         int unread = 0;

@@ -9,7 +9,7 @@ struct LimitEvent {
     std::string provider;
     std::string account;
     std::int64_t ts = 0;       // when it was refused, ms since epoch
-    std::int64_t retryAt = 0;  // when the provider said to try again, ms since epoch; 0: it didn't say
+    std::int64_t retryAt = 0;  // when the provider said to retry the request, ms since epoch; 0: it didn't say
     std::string session;
     std::string model;
     std::string code;  // the provider's error code

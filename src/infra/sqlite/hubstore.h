@@ -29,6 +29,7 @@ class SqliteHub : public HubStore, public UsageReader {
     [[nodiscard]] std::optional<IngestWritten> ingest(const IngestBatch &batch, std::int64_t at) override;
     [[nodiscard]] std::vector<Reading> latestReadings() const override;
     [[nodiscard]] std::vector<LimitEvent> latestLimits(const std::string &provider) const override;
+    [[nodiscard]] bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const override;
     [[nodiscard]] std::vector<TokenUse> tokenUse(const std::string &provider, std::int64_t now) const override;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
 
