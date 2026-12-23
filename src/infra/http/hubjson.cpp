@@ -107,20 +107,21 @@ QJsonValue orNull(std::optional<double> value) { return value ? QJsonValue(*valu
 
 QJsonObject poolWindowJson(const PoolWindow &w) {
     return {{"window", toQt(w.window)},
-            {"percent", w.tokens ? QJsonValue(QJsonValue::Null) : QJsonValue(w.percent)},
+            {"percent", w.percentKnown() ? QJsonValue(w.percent) : QJsonValue(QJsonValue::Null)},
             {"resetsAt", w.resetsAt > 0 ? QJsonValue(static_cast<qint64>(w.resetsAt)) : QJsonValue(QJsonValue::Null)},
             {"at", static_cast<qint64>(w.at)},
             {"label", toQt(w.label)},
             {"shortLabel", toQt(w.shortLabel)},
             {"primary", w.primary},
-            {"remaining", w.tokens ? QJsonValue(QJsonValue::Null) : QJsonValue(w.remaining)},
+            {"remaining", w.percentKnown() ? QJsonValue(w.remaining) : QJsonValue(QJsonValue::Null)},
             {"lengthSeconds", orNull(w.lengthSeconds)},
             {"active", w.active},
             {"startedAt", orNull(w.startedAt)},
             {"pacePercent", orNull(w.pacePercent)},
             {"paceDelta", orNull(w.paceDelta)},
             {"paceStatus", toQt(paceStatusName(w.paceStatus))},
-            {"tokens", orNull(w.tokens)}};
+            {"tokens", orNull(w.tokens)},
+            {"estimated", w.estimated}};
 }
 
 namespace {

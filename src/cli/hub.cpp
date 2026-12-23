@@ -13,6 +13,7 @@
 #include "infra/http/hubpolicy.h"
 #include "infra/http/hubserver.h"
 #include "infra/http/oidcverifier.h"
+#include "infra/http/tokencaps.h"
 #include "infra/paths.h"
 #include "infra/plain/huburl.h"
 #include "qtstd.h"
@@ -26,6 +27,7 @@
 #include <QJsonObject>
 #include <QTextStream>
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -296,6 +298,69 @@ int policyCommand(HubRuntime &runtime, const QStringList &args, bool json) {
     return 0;
 }
 
+// `allot hub caps import FILE | check FILE | show`: the tokens each ChatGPT
+// account is taken to have, for an estimate of its headroom. A running hub
+// uses new ones from the next request.
+int capsCommand(HubRuntime &runtime, const QStringList &args, bool json) {
+    const QString action = args.value(0);
+    if (action == "show") {
+        const QString text = runtime.store().tokenCapsText();
+        json ? printJson({{"caps", text}}) : void(out() << text << Qt::flush);
+        return 0;
+    }
+    const QString path = args.value(1);
+    if ((action != "import" && action != "check") || path.isEmpty())
+        return fail("Usage: allot hub caps import FILE | check FILE | show", json);
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return fail("Can't read " + path, json);
+    const QByteArray text = file.read(MaxPolicyBytes + 1);
+    QString problem;
+    const auto caps = parseTokenCaps(text, toQt(Runtime::tokenProvider()), &problem);
+    if (!caps)
+        return fail(path + ": " + problem, json);
+    if (action == "import" && !runtime.store().setTokenCaps(QString::fromUtf8(text)))
+        return fail("Can't store the caps", json);
+    const auto accounts = static_cast<int>(caps->size());
+    json ? printJson({{"ok", true}, {"accounts", accounts}})
+         : void(out() << (action == "import" ? "Imported caps for " : "Valid: caps for ") << accounts << " accounts"
+                      << Qt::endl);
+    return 0;
+}
+
+// `allot hub calibrate ACCOUNT`: what a ChatGPT account had used at each limit
+// it hit, as suggestions for its caps. It changes nothing.
+int calibrateCommand(HubRuntime &runtime, const QStringList &args, bool json) {
+    const QString account = args.value(0);
+    if (account.isEmpty() || args.size() > 1)
+        return fail("Usage: allot hub calibrate ACCOUNT", json);
+    const QString provider = toQt(Runtime::tokenProvider());
+    const std::optional<std::vector<LimitUse>> uses = runtime.service().calibrate(toStd(account));
+    if (!uses)
+        return fail("The hub knows no " + provider + " account " + account, json);
+    if (json) {
+        QJsonArray limits;
+        for (const LimitUse &use : *uses)
+            limits.append(QJsonObject{{"at", static_cast<qint64>(use.at)},
+                                      {"windows", QJsonObject{{"5h", static_cast<qint64>(use.inShort)},
+                                                              {"7d", static_cast<qint64>(use.inLong)}}}});
+        printJson({{"provider", provider}, {"account", account}, {"limits", limits}});
+        return 0;
+    }
+    if (uses->empty()) {
+        out() << "No limit recorded for " << account << ", so there is no cap to suggest." << Qt::endl;
+        return 0;
+    }
+    out() << "Tokens " << account << " had used at each limit it hit, as suggested caps:\n";
+    for (const LimitUse &use : *uses)
+        out() << "  " << QDateTime::fromMSecsSinceEpoch(use.at).toUTC().toString(Qt::ISODate) << "  5h " << use.inShort
+              << "  7d " << use.inLong << "\n";
+    out() << "An estimate from this account's past limits: only one of the two windows may have run out,\n"
+             "and a limit can be one app's own. Nothing was changed; set caps with allot hub caps import FILE."
+          << Qt::endl;
+    return 0;
+}
+
 // `allot hub backup FILE`: a copy of the database as it is now, made while
 // the hub runs.
 int backupCommand(HubRuntime &runtime, const QStringList &args, bool json) {
@@ -493,6 +558,7 @@ void printPoolWindows(const Pool &pool) {
     for (const PoolWindow &w : pool.windows)
         out() << "    " << toQt(w.window).leftJustified(18)
               << (w.tokens ? QString::number(*w.tokens) + " tokens"
+                                 + (w.estimated ? ", about " + QString::number(w.remaining, 'f', 1) + "% left" : "")
                            : QString::number(w.remaining, 'f', 1) + "% left" + (w.active ? "" : "  idle"))
               << "\n";
 }
@@ -502,10 +568,12 @@ QString headroomSource(const Pool &pool) {
     const auto iso = [](std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toUTC().toString(Qt::ISODate); };
     if (pool.limited)
         return "limited since " + iso(pool.limitedAt) + " until " + iso(pool.retryAt);
+    if (pool.estimated)
+        return toQt(pool.tightest) + ", estimated";
     return pool.metered ? toQt(pool.tightest) : QStringLiteral("not reported");
 }
 
-int poolsCommand(HubRuntime &runtime, bool json) {
+int poolsCommand(HubRuntime &runtime, const QStringList & /*args*/, bool json) {
     const HubService::PoolsAnswer answer = runtime.service().pools();
     if (json) {
         printJson(poolsJson(answer));
@@ -522,6 +590,20 @@ int poolsCommand(HubRuntime &runtime, bool json) {
     out() << Qt::flush;
     return 0;
 }
+
+// The hub's commands on its own database, but for `serve`.
+struct HubCommand {
+    const char *name;
+    int (*run)(HubRuntime &runtime, const QStringList &args, bool json);
+};
+constexpr std::array HubCommands{
+    HubCommand{"key", keyCommand},       HubCommand{"policy", policyCommand},
+    HubCommand{"caps", capsCommand},     HubCommand{"calibrate", calibrateCommand},
+    HubCommand{"alias", aliasCommand},   HubCommand{"pools", poolsCommand},
+    HubCommand{"fresh", freshCommand},   HubCommand{"backup", backupCommand},
+    HubCommand{"budget", budgetCommand},
+};
+
 // `allot hub connect URL [--ca FILE]`, with the key on stdin (so it isn't in
 // the shell's history or the process list).
 int connect(QStringList args, bool json) {
@@ -610,8 +692,10 @@ int hub(const QStringList &arguments) {
     if (args.value(0) == "status")
         return hubStatus(json);
     const QString db = takeOption(args, "--db");
-    // Opening the hub would make an empty database where none is: a backup of that is no backup.
-    if (args.value(0) == "backup" && !QFileInfo::exists(db.isEmpty() ? Paths::hubDatabase() : db))
+    // Opening the hub would make an empty database where none is: a backup of that is no backup, and calibrating writes
+    // nothing.
+    if ((args.value(0) == "backup" || args.value(0) == "calibrate")
+        && !QFileInfo::exists(db.isEmpty() ? Paths::hubDatabase() : db))
         return fail("There is no hub database at " + (db.isEmpty() ? Paths::hubDatabase() : db), json);
     HubRuntime runtime(db);
     if (!runtime.ok())
@@ -619,27 +703,18 @@ int hub(const QStringList &arguments) {
     const QString action = args.value(0);
     if (action == "serve")
         return serve(runtime, args.mid(1));
-    if (action == "key")
-        return keyCommand(runtime, args.mid(1), json);
-    if (action == "policy")
-        return policyCommand(runtime, args.mid(1), json);
-    if (action == "alias")
-        return aliasCommand(runtime, args.mid(1), json);
-    if (action == "pools")
-        return poolsCommand(runtime, json);
-    if (action == "fresh")
-        return freshCommand(runtime, args.mid(1), json);
-    if (action == "backup")
-        return backupCommand(runtime, args.mid(1), json);
-    if (action == "budget")
-        return budgetCommand(runtime, args.mid(1), json);
+    const auto *const command = std::find_if(HubCommands.begin(), HubCommands.end(),
+                                             [&action](HubCommand each) { return action == each.name; });
+    if (command != HubCommands.end())
+        return command->run(runtime, args.mid(1), json);
     return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push | status"
                 " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] [--no-metrics]"
                 " [--oidc-issuer URL --oidc-audience AUD ... [--oidc-ca-cert FILE] [--oidc-jwks-url URL]"
                 " [--oidc-jwks-cache FILE]]"
                 " [--mtls-listen HOST:PORT --mtls-cert FILE --mtls-key FILE --mtls-client-ca FILE"
                 " --mtls-san-suffix DOMAIN] | key add|list|revoke | policy import|check|show"
-                " | alias ACCOUNT NAME | fresh [SECONDS] | pools [--json] | backup FILE"
+                " | caps import|check|show | calibrate ACCOUNT | alias ACCOUNT NAME | fresh [SECONDS]"
+                " | pools [--json] | backup FILE"
                 " | budget show|set|clear|default|reserve|reserve-user   (each takes --db PATH)",
                 json);
 }

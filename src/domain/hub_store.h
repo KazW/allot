@@ -67,6 +67,10 @@ class HubStore {
     // The latest limit each account of the provider hit; more than one of an
     // account when several share its time.
     [[nodiscard]] virtual std::vector<LimitEvent> latestLimits(const std::string &provider) const = 0;
+    // Every limit the accounts of the provider hit, oldest first.
+    [[nodiscard]] virtual std::vector<LimitEvent> limits(const std::string &provider) const = 0;
+    // The caps set for the provider's accounts, by their names in the fleet.
+    [[nodiscard]] virtual std::map<std::string, TokenCap> tokenCaps(const std::string &provider) const = 0;
     // Whether the machine has pushed a response of the limit's account.
     [[nodiscard]] virtual bool hasUsageOf(const LimitEvent &limit, const std::string &machine) const = 0;
     // What each account of the provider used in the rolling windows that end

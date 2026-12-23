@@ -555,7 +555,7 @@ class FakeHubStore : public HubStore {
     }
     [[nodiscard]] std::vector<LimitEvent> latestLimits(const std::string &provider) const override {
         std::vector<LimitEvent> found;
-        std::copy_if(limits.begin(), limits.end(), std::back_inserter(found),
+        std::copy_if(hits.begin(), hits.end(), std::back_inserter(found),
                      [&provider](const LimitEvent &l) { return l.provider == provider; });
         return found;
     }
@@ -571,7 +571,14 @@ class FakeHubStore : public HubStore {
                                                  std::int64_t /*now*/) const override {
         return uses;
     }
-    std::vector<LimitEvent> limits;
+    [[nodiscard]] std::vector<LimitEvent> limits(const std::string &provider) const override {
+        return latestLimits(provider);
+    }
+    [[nodiscard]] std::map<std::string, TokenCap> tokenCaps(const std::string & /*provider*/) const override {
+        return caps;
+    }
+    std::vector<LimitEvent> hits;
+    std::map<std::string, TokenCap> caps;
     std::vector<TokenUse> uses;
     std::set<std::tuple<std::string, std::string, std::string, std::int64_t, std::string>> limitKeys;
     [[nodiscard]] std::vector<Reading> latestReadings() const override { return latest; }

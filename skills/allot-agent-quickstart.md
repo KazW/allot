@@ -85,7 +85,9 @@ it as unknown, neither full nor empty; `ageSeconds` says how old it is. The
 window's `lastReadingAt` there.
 
 **Unknown headroom.** A ChatGPT account reports no percentages: its `headroom` is
-`null` (`–` in the text) and its windows have only the `tokens` used. `"limited":
+`null` (`–` in the text) and its windows have only the `tokens` used. With
+`"estimated": true` on a window, its percent is a guess from a token cap set on
+the hub: a warning that the account may run out soon, not a measured value. `"limited":
 true` means it hit its limit: its headroom is 0 and nothing may start there until
 `retryAt`, or until it answers again if that is sooner.
 

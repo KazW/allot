@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,8 +99,9 @@ std::vector<Pool> fleetPools(const HubStore &store, const std::vector<ProviderIn
     pools.erase(std::remove_if(pools.begin(), pools.end(),
                                [&tokenProvider](const Pool &pool) { return pool.provider == tokenProvider; }),
                 pools.end());
-    std::vector<Pool> counted = tokenPoolsOf(
-        {tokenProvider, store.tokenUse(tokenProvider, now), store.latestLimits(tokenProvider)}, aliases, now, freshFor);
+    std::vector<Pool> counted = tokenPoolsOf({tokenProvider, store.tokenUse(tokenProvider, now),
+                                              store.latestLimits(tokenProvider), store.tokenCaps(tokenProvider)},
+                                             aliases, now, freshFor);
     pools.insert(pools.end(), std::make_move_iterator(counted.begin()), std::make_move_iterator(counted.end()));
     const auto byId = [](const Pool &a, const Pool &b) { return a.id < b.id; };
     std::sort(pools.begin(), pools.end(), byId);
@@ -121,4 +123,35 @@ HubService::PoolsAnswer HubService::pools() const {
                  || std::any_of(answer.pools.begin(), answer.pools.end(),
                                 [&answer](const Pool &p) { return p.id == answer.recommended && p.fresh; }));
     return answer;
+}
+
+std::optional<std::vector<LimitUse>> HubService::calibrate(const std::string &account) const {
+    ALLOT_EXPECT(!m_tokenProvider.empty());
+    const std::vector<Pool> known = pools().pools;
+    if (std::none_of(known.begin(), known.end(),
+                     [this, &account](const Pool &p) { return p.provider == m_tokenProvider && p.account == account; }))
+        return std::nullopt;
+    const std::map<std::string, std::string> aliases = m_store.accountAliases();
+    // Several agents refused in one moment hit one limit.
+    std::set<std::int64_t> times;
+    for (const LimitEvent &limit : m_store.limits(m_tokenProvider))
+        if (fleetAccount(aliases, limit.account) == account)
+            times.insert(limit.ts);
+    std::vector<LimitUse> found;
+    found.reserve(times.size());
+    for (const std::int64_t at : times) {
+        LimitUse sum;
+        sum.at = at;
+        for (const TokenUse &use : m_store.tokenUse(m_tokenProvider, at)) {
+            if (fleetAccount(aliases, use.account) != account)
+                continue;
+            sum.inShort += use.inShort;
+            sum.inLong += use.inLong;
+        }
+        // The short window is the end of the long one.
+        ALLOT_EXPECT(sum.inShort <= sum.inLong);
+        found.push_back(sum);
+    }
+    ALLOT_EXPECT(found.size() == times.size());
+    return found;
 }

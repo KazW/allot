@@ -273,7 +273,8 @@ In the example half the week has elapsed, so `pacePercent` is about 50,
 its pool shows what is known: two rolling windows (`openai-chatgpt.5h` and
 `openai-chatgpt.7d`) with the `tokens` used, cache reads included. `headroom`,
 `percent`, `remaining` and `resetsAt` are `null`: unknown, not empty or full.
-It is never `recommended`. For other plans `tokens` is `null`.
+It is never `recommended`. For other plans `tokens` is `null`. A
+[token cap](#estimate-a-chatgpt-accounts-headroom) fills in all but `resetsAt` with an estimate.
 
 When a request is refused for its limit, `limited` becomes `true`,
 `limitedAt` says when, and `headroom` is 0. `retryAt` is always set
@@ -286,6 +287,40 @@ these limits, so expect the 5-hour hold most of the time. The limit clears at
 `retryAt`, or at the account's first response after `limitedAt`, whichever
 comes first. A later limit starts a new hold.
 Every other plan has `limited: false`.
+
+#### Estimate a ChatGPT account's headroom
+
+To be warned before an account runs out, give it a token cap. See what it had
+used at each limit it hit, then write the caps you choose in a HuJSON file (JSON
+with comments and trailing commas):
+
+```sh
+admin calibrate work              # 5-hour and 7-day tokens at each limit; writes nothing
+allot hub caps check caps.hujson
+allot hub caps import caps.hujson # or show; used from the next request
+```
+
+```json
+{"openai-chatgpt":[
+  {"account":"work","windows":{"5h":2000000,"7d":30000000}}
+]}
+```
+
+`account` is the fleet name, after aliases. Leave out a window to estimate
+nothing for it; import `{"openai-chatgpt":[]}` to remove every cap. A window
+with a cap has `estimated: true`, its `percent` is `tokens` over the cap (100 at
+most), and `headroom`, `tightest` and `allot_hub_pool_headroom_percent` follow
+from it, so an alert on low headroom also fires near the cap. While an account is `limited`
+its headroom stays 0 whatever the estimate says.
+
+**It is only an estimate**, from one account's past limits. OpenAI publishes no
+such number and can change its limits; it may not count tokens as the hub does, cache
+reads among them; usage the hub never sees isn't in it; and a limit can be
+specific to one app, so it may say little about the others. When a limit was
+hit, usually only one of the two windows had run out, and the hub can't tell
+which: the other total is just what was used by then, too low for a cap. So an
+estimate only warns. It is never `recommended`, and `/v1/budget` and
+`/v1/select` hold an account by its real limit alone.
 
 ### GET /v1/status
 
@@ -382,8 +417,8 @@ and pool count. A caller who may read the pools (a valid hub key, or a
 client certificate with `usage:read`) also gets
 `allot_hub_pool_headroom_percent`, `allot_hub_pool_limited`,
 `allot_hub_pool_age_seconds` and `allot_hub_pool_fresh`. A limited pool reports 0 headroom, so an alert on low
-headroom fires on the hit; one whose headroom is unknown has no headroom
-sample. These identify accounts. Give Prometheus a separate key (`admin key add prometheus > prometheus.key` with `umask 077`) and install the file at the configured path:
+headroom fires on the hit; one with a token cap reports its estimate; one whose
+headroom is unknown has no headroom sample. These identify accounts. Give Prometheus a separate key (`admin key add prometheus > prometheus.key` with `umask 077`) and install the file at the configured path:
 
 ```yaml
 scrape_configs:

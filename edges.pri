@@ -72,6 +72,7 @@ HEADERS += \
     $$PWD/src/infra/http/hubjson.h \
     $$PWD/src/infra/http/hubkeys.h \
     $$PWD/src/infra/http/hubpolicy.h \
+    $$PWD/src/infra/http/tokencaps.h \
     $$PWD/src/infra/http/hubmetrics.h \
     $$PWD/src/infra/http/hubserver.h \
     $$PWD/src/infra/http/oidcverifier.h \
@@ -139,6 +140,7 @@ SOURCES += \
     $$PWD/src/infra/http/hubjson.cpp \
     $$PWD/src/infra/http/hubkeys.cpp \
     $$PWD/src/infra/http/hubpolicy.cpp \
+    $$PWD/src/infra/http/tokencaps.cpp \
     $$PWD/src/infra/http/hubmetrics.cpp \
     $$PWD/src/infra/http/hubserver.cpp \
     $$PWD/src/infra/http/oidcverifier.cpp \
