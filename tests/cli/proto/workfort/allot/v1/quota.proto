@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package workfort.allot.v1;
+
+option go_package = "github.com/Work-Fort/Proto/gen/go/workfort/allot/v1;allotv1";
+
+// Allot's quota API as other services call it (Flow's dispatcher and auto
+// switch). Allot writes lowerCamelCase keys ("resetsAt"), which every ProtoJSON
+// reader accepts. Times are milliseconds since the epoch: int64, read from a
+// JSON number or string. An absent time or percentage is not known.
+
+// SelectAccountRequest is the body of POST /v1/select: which of these
+// candidates may start work now?
+message SelectAccountRequest {
+  string project = 1;
+  // "low", "normal" (default), "high" or "critical".
+  string priority = 2;
+  // "drain_soonest_reset" (default), "sequential" or "balance".
+  string strategy = 3;
+  // Absent: Allot decides by strategy. The hub reads only this snake_case key and
+  // ignores "avoidColdStart", so every ProtoJSON writer must emit it.
+  optional bool avoid_cold_start = 4 [json_name = "avoid_cold_start"];
+  // At least one.
+  repeated SelectCandidate candidates = 5;
+}
+
+// SelectCandidate is one account a caller could use.
+message SelectCandidate {
+  // Opaque to Allot, unique in the request.
+  string id = 1;
+  // "subscription", "overflow" or "api".
+  string tier = 2;
+  QuotaAccount allot = 3;
+}
+
+// QuotaAccount names an account in Allot's own terms.
+message QuotaAccount {
+  string provider = 1;
+  string account = 2;
+  // Quota group; empty for none.
+  string group = 3;
+}
+
+// SelectAccountResponse is the answer of POST /v1/select.
+message SelectAccountResponse {
+  bool allow = 1;
+  // The chosen candidate; absent (JSON null) when allow is false.
+  SelectedCandidate selected = 2;
+  // "ok", "near", "over" or "reserve".
+  string verdict = 3;
+  bool fresh = 4;
+  bool stale = 5;
+  // When quota returns.
+  optional int64 resets_at = 6;
+  string reason = 7;
+  // Every candidate, best first.
+  repeated RankedCandidate ranked = 8;
+}
+
+// SelectedCandidate echoes a candidate.
+message SelectedCandidate {
+  string id = 1;
+  string provider = 2;
+  string account = 3;
+  string group = 4;
+  string tier = 5;
+}
+
+// RankedCandidate is a candidate with Allot's judgment of it.
+message RankedCandidate {
+  string id = 1;
+  string provider = 2;
+  string account = 3;
+  string group = 4;
+  string tier = 5;
+  bool allow = 6;
+  string verdict = 7;
+  bool fresh = 8;
+  bool stale = 9;
+  // Percent left.
+  optional double headroom = 10;
+  optional int64 resets_at = 11;
+  repeated CandidateWindow windows = 12;
+  string reason = 13;
+}
+
+// CandidateWindow is one quota window of a ranked candidate.
+message CandidateWindow {
+  string window = 1;
+  // Percent used.
+  double percent = 2;
+  optional int64 resets_at = 3;
+  bool active = 4;
+}
+
+// ListPoolsResponse is the answer of GET /v1/pools.
+message ListPoolsResponse {
+  int64 at = 1;
+  int64 fresh_for_seconds = 2;
+  // Pool ID; absent when no pool is fresh.
+  optional string recommended = 3;
+  repeated QuotaPool pools = 4;
+}
+
+// QuotaPool is one account's quota.
+message QuotaPool {
+  string id = 1;
+  string provider = 2;
+  string account = 3;
+  // Percent left in the tightest window. It may be estimated from a token cap,
+  // when a window is `estimated`; an estimated pool is never `recommended`.
+  optional double headroom = 4;
+  // Name of the tightest window.
+  string tightest = 5;
+  int64 updated_at = 6;
+  int64 age_seconds = 7;
+  bool fresh = 8;
+  bool stale = 9;
+  // The provider refuses the account's requests now.
+  bool limited = 10;
+  optional int64 limited_at = 11;
+  // When Allot expects the refusals to end.
+  optional int64 retry_at = 12;
+  repeated QuotaWindow windows = 13;
+}
+
+// QuotaWindow is one quota window of a pool.
+message QuotaWindow {
+  string window = 1;
+  // Percent used; absent for a window that only counts tokens, unless it has a
+  // cap (`estimated`).
+  optional double percent = 2;
+  optional int64 resets_at = 3;
+  int64 at = 4;
+  string label = 5;
+  string short_label = 6;
+  bool primary = 7;
+  // Percent left; absent for a window that only counts tokens, unless it has a
+  // cap (`estimated`).
+  optional double remaining = 8;
+  optional int64 length_seconds = 9;
+  bool active = 10;
+  optional int64 started_at = 11;
+  optional double pace_percent = 12;
+  // Points ahead of (positive) or behind the pace.
+  optional double pace_delta = 13;
+  // "idle", "under", "on", "over" or "critical".
+  string pace_status = 14;
+  // Tokens used, for a window that only counts tokens.
+  optional int64 tokens = 15;
+  // Percent and remaining are a guess: the tokens against a cap set for the
+  // account, not the provider's word.
+  bool estimated = 16;
+}
+
+// QuotaError is the body of a refused call.
+message QuotaError {
+  bool ok = 1;
+  string error = 2;
+}
