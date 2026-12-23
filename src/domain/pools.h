@@ -92,7 +92,8 @@ struct TokenRecords {
     std::vector<LimitEvent> limits;  // the latest of each account, at least
 };
 
-// When a limit ends by itself: a short window after it was hit, or when the
+// When a limit ends by itself: when the plan resets, if the provider said so.
+// It seldom does; then a short window after the limit was hit, or when the
 // provider said to retry if that is later. That is a hint for the request, not
 // when the plan resets, so it never ends the limit sooner.
 [[nodiscard]] std::int64_t limitEnd(const LimitEvent &limit);

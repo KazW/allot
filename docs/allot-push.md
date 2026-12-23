@@ -66,11 +66,21 @@ costs or resets for this source; the hub lists each account as a
 `allot-push` also reads the limits, from complete lines of
 `$ADJUTANT_STATE_DIR/limits/YYYY-MM.jsonl` (UTC): `time`, `session_id`,
 `provider`, `account`, `model`, `error_code` and optionally `retry_after`
-(seconds or an HTTP date). Lines without a time, an account or an error code,
+(seconds or an HTTP date), `resets_at` (an RFC 3339 UTC time ending in `Z`)
+and `resets_in_seconds` (an integer). Lines without a time, an account or an error code,
 and those of other providers, are skipped. Each is sent once and never counts
 as usage. The hub [refuses](hub.md) the limits of an account this machine has
 sent no usage for, such as one hit on its very first request; they aren't sent
-again, as the usage that would admit them also ends the limit. The desktop `allot` doesn't send limits. Update the hub first: one
+again, as the usage that would admit them also ends the limit. The desktop `allot` doesn't send limits.
+
+The last two say when the plan resets. Adjutant records them from v0.96.0, and
+only when the provider sends them, which OpenAI doesn't document for these
+limits: expect them to be missing. `resets_at` counts first, then `time` plus
+`resets_in_seconds`; one that is invalid or not after `time` is skipped. Only
+when one is present does the hub end the limit at that time; otherwise it uses
+its [default hold](hub.md#get-v1pools).
+
+Update the hub first: one
 too old to take limits makes the push exit with 1, after sending the usage,
 and they are kept for later.
 
@@ -78,7 +88,7 @@ and they are kept for later.
 
 Each response's id, time, model, token counts and session, with the account,
 project and machine names above, and each ChatGPT limit's time, session, model,
-error code and retry time. Never a path, a prompt or an answer. It doesn't
+error code, retry time and, when known, plan reset time. Never a path, a prompt or an answer. It doesn't
 send the plan's percentages; those come from a machine running allot itself.
 
 ## Exit codes

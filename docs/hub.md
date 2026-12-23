@@ -222,7 +222,8 @@ The body limit is 16 MiB. Numeric timestamps are Unix **milliseconds**.
 Keys require `machine`; use stable response IDs and project keys, not local paths.
 
 `limits` holds the limits accounts hit on a plan that reports no percentages:
-`{provider, account, ts}`, optionally `retryAt`, `session`, `model` and `code`.
+`{provider, account, ts}`, optionally `retryAt`,
+`resetsAt` (when the plan resets, if the provider said), `session`, `model` and `code`.
 They need only `usage:push`, carry no tokens and never count as usage. A
 machine can only mark accounts it pushes usage for: a limit is `refused` unless
 the same batch has a message of that account, or the hub already stores one
@@ -278,7 +279,10 @@ When a request is refused for its limit, `limited` becomes `true`,
 `limitedAt` says when, and `headroom` is 0. `retryAt` is always set
 then: 5 hours after `limitedAt`, or the pushed limit's `retryAt` if that is
 later. The provider's time is a hint for retrying the request, not the plan's
-reset, so it can lengthen the hold but not shorten it. The limit clears at
+reset, so it can lengthen the hold but not shorten it. Only when the pushed
+limit has a plan reset time (`resetsAt`, later than the limit itself) is
+`retryAt` that time instead, sooner or later. OpenAI doesn't document one for
+these limits, so expect the 5-hour hold most of the time. The limit clears at
 `retryAt`, or at the account's first response after `limitedAt`, whichever
 comes first. A later limit starts a new hold.
 Every other plan has `limited: false`.

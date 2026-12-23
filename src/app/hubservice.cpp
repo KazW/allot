@@ -23,7 +23,7 @@ namespace {
 
 [[nodiscard]] bool wellFormed(const LimitEvent &l) {
     return !l.provider.empty() && !l.account.empty() && l.ts > 0 && l.ts <= Reading::MaxTime && l.retryAt >= 0
-           && l.retryAt <= Reading::MaxTime;
+           && l.retryAt <= Reading::MaxTime && l.resetsAt >= 0 && l.resetsAt <= Reading::MaxTime;
 }
 
 // The items that are well-formed, and how many were not.

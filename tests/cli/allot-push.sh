@@ -202,3 +202,7 @@ expect "select passes it over" "$(ask /v1/select --data '{"strategy":"sequential
 record back capped | jq -c '.time=(now|todate)' >>"$usage/2027-01.jsonl"
 expect "it answers again" "$(native_push)" "openai-chatgpt: 1 sent"
 expect "and is let go" "$(capped '[.limited,.headroom,[.windows[].tokens]]')" '[false,null,[20,40]]'
+# The plan's reset time, when Adjutant recorded one, replaces the 5 hours.
+limit -60 | jq -c '.resets_in_seconds=3600' >>"$limits/2027-01.jsonl"
+expect "a limit with a plan reset" "$(native_push)" "openai-chatgpt: 0 sent, 1 limits"
+expect "ends at the reset" "$(capped '[.limited,(.retryAt-.limitedAt)/3600000]')" '[true,1]'

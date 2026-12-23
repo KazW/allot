@@ -81,6 +81,7 @@ bool writeLimit(QSqlQuery &q, const std::string &machine, const LimitEvent &l) {
     q.addBindValue(text(l.model));
     q.addBindValue(text(l.code));
     q.addBindValue(sqlInt(l.retryAt));
+    q.addBindValue(sqlInt(l.resetsAt));
     return q.exec();
 }
 
@@ -153,8 +154,8 @@ bool writeBatch(SqliteStore &store, const IngestBatch &batch, std::int64_t at, I
         return false;
     QSqlQuery limits(db);
     static_cast<void>(
-        limits.prepare("INSERT INTO limits(provider, machine, account, ts, session, model, code, retry_at)"
-                       " VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"));
+        limits.prepare("INSERT INTO limits(provider, machine, account, ts, session, model, code, retry_at, resets_at)"
+                       " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"));
     if (!writeRows(limits, batch.limits, &written->limits,
                    [&batch](QSqlQuery &q, const LimitEvent &l) { return writeLimit(q, batch.machine, l); }))
         return false;
@@ -210,7 +211,7 @@ std::vector<LimitEvent> SqliteHub::latestLimits(const std::string &provider) con
     std::vector<LimitEvent> rows;
     QSqlQuery q(m_store.db());
     static_cast<void>(
-        q.prepare("SELECT l.account, l.ts, l.retry_at, l.session, l.model, l.code FROM limits l"
+        q.prepare("SELECT l.account, l.ts, l.retry_at, l.session, l.model, l.code, l.resets_at FROM limits l"
                   " JOIN (SELECT account, MAX(ts) AS ts FROM limits WHERE provider = ? GROUP BY account) newest"
                   " ON l.account = newest.account AND l.ts = newest.ts WHERE l.provider = ?"));
     q.addBindValue(toQt(provider));
@@ -219,7 +220,8 @@ std::vector<LimitEvent> SqliteHub::latestLimits(const std::string &provider) con
         return rows;
     while (q.next())
         rows.push_back({provider, toStd(q.value(0).toString()), q.value(1).toLongLong(), q.value(2).toLongLong(),
-                        toStd(q.value(3).toString()), toStd(q.value(4).toString()), toStd(q.value(5).toString())});
+                        toStd(q.value(3).toString()), toStd(q.value(4).toString()), toStd(q.value(5).toString()),
+                        q.value(6).toLongLong()});
     return rows;
 }
 

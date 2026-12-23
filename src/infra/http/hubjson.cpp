@@ -58,6 +58,7 @@ LimitEvent readLimit(const QJsonObject &o) {
     l.account = text(o, "account");
     l.ts = integer(o, "ts");
     l.retryAt = std::max<std::int64_t>(0, integer(o, "retryAt"));
+    l.resetsAt = std::max<std::int64_t>(0, integer(o, "resetsAt"));
     l.session = text(o, "session");
     l.model = text(o, "model");
     l.code = text(o, "code");

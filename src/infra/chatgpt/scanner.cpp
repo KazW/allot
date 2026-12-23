@@ -72,6 +72,21 @@ std::int64_t retryTime(Plain::JsonValue value, std::int64_t ts) {
     return seconds >= 0 && seconds <= (Reading::MaxTime - ts) / 1000 ? ts + (seconds * 1000) : 0;
 }
 
+// When the plan resets, as Adjutant recorded it: a UTC time, or else whole
+// seconds after the limit was hit. The provider seldom says, so mostly 0; so is
+// what isn't a time after `ts`.
+std::int64_t resetTime(Plain::JsonValue row, std::int64_t ts) {
+    const std::string text = row["resets_at"].text();
+    // Without its zone it would be read as this machine's time.
+    const std::int64_t at = !text.empty() && text.back() == 'Z' ? Plain::parseIsoTime(text) : 0;
+    if (at > ts && at <= Reading::MaxTime)
+        return at;
+    const Plain::JsonValue in = row["resets_in_seconds"];
+    const std::int64_t seconds = in.integer();
+    const bool whole = in.isNumber() && static_cast<double>(seconds) == in.number();
+    return whole && seconds > 0 && seconds <= (Reading::MaxTime - ts) / 1000 ? ts + (seconds * 1000) : 0;
+}
+
 bool parseLimit(std::string_view line, LimitEvent &limit) {
     const Plain::Json json(line);
     const auto row = json.root();
@@ -86,6 +101,7 @@ bool parseLimit(std::string_view line, LimitEvent &limit) {
     limit.session = row["session_id"].text();
     limit.model = row["model"].text();
     limit.retryAt = retryTime(row["retry_after"], limit.ts);
+    limit.resetsAt = resetTime(row, limit.ts);
     return true;
 }
 

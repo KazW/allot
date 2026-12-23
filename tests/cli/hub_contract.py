@@ -114,6 +114,10 @@ assert call('/v1/ingest', body=dict(machine='stranger', limits=[limit]))['refuse
 call('/v1/ingest', 400, dict(machine='fixture', limits={}))
 pools = {pool['account']: pool for pool in call('/v1/pools')['pools'] if pool['provider'] == 'openai-chatgpt'}
 assert pools['capped']['limited'] and pools['capped']['headroom'] == 0 and pools['capped']['retryAt'] == now + 5 * 3600000
+# A known plan reset is used as it is, sooner than the default hold.
+call('/v1/ingest', body=dict(machine='fixture', limits=[dict(limit, ts=now + 1, resetsAt=now + 7200000)]))
+reset = next(p for p in call('/v1/pools')['pools'] if p['account'] == 'capped')
+assert reset['limited'] and reset['retryAt'] == now + 7200000
 assert not pools['idle']['limited'] and pools['idle']['headroom'] is None and pools['idle']['retryAt'] is None
 assert call('/v1/status?provider=openai-chatgpt&account=capped')['pool']['limited']
 assert not call('/v1/budget?provider=openai-chatgpt&account=capped&priority=critical')['allow']

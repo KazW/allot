@@ -224,6 +224,9 @@ std::vector<Pool> poolsOf(const std::vector<Reading> &readings, const std::map<s
 
 std::int64_t limitEnd(const LimitEvent &limit) {
     ALLOT_EXPECT(limit.ts > 0 && limit.retryAt >= 0);
+    // A reset no later than the limit isn't the one that ends it.
+    if (limit.resetsAt > limit.ts)
+        return limit.resetsAt;
     const std::int64_t end = std::max(limit.ts + TokenWindows::Short, limit.retryAt);
     ALLOT_EXPECT(end > limit.ts && end >= limit.retryAt);
     return end;
@@ -246,8 +249,9 @@ std::vector<Pool> tokenPoolsOf(const TokenRecords &records, const std::map<std::
         if (limit.provider != provider || limit.account.empty() || limit.ts <= 0)
             continue;
         LimitEvent &latest = accounts[fleetAccount(aliases, limit.account)].limit;
-        // Of two at once, the one that says it lasts longer.
-        if (limit.ts > latest.ts || (limit.ts == latest.ts && limit.retryAt > latest.retryAt))
+        // Of two at once, one that says when the plan resets, then the longer.
+        const auto rank = [](const LimitEvent &l) { return std::pair(l.resetsAt > l.ts, limitEnd(l)); };
+        if (limit.ts > latest.ts || (limit.ts == latest.ts && rank(limit) > rank(latest)))
             latest = limit;
     }
     std::vector<Pool> pools;
