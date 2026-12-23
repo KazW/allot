@@ -1,4 +1,6 @@
+grpcio-tools==1.86.1
 jsonschema==4.25.1
 openapi-spec-validator==0.7.2
+protobuf==7.37.1
 PyYAML==6.0.3
 rfc3339-validator==0.1.4

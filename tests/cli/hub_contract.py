@@ -1,4 +1,4 @@
-"""Live OpenAPI 3.1 checks for the sandbox started by hub-contract.sh."""
+"""Live OpenAPI 3.1 and Proto checks for the sandbox started by hub-contract.sh."""
 
 from http.client import HTTPConnection, HTTPSConnection
 import json
@@ -13,15 +13,39 @@ from jsonschema import Draft202012Validator, FormatChecker
 from openapi_spec_validator import validate
 import yaml
 
+import hub_proto
 
 sandbox = Path(sys.argv[1])
 plain, secure = (urlsplit(url).netloc for url in sys.argv[2:])
 context = ssl.create_default_context(cafile=sandbox / 'ca.crt')
 context.load_cert_chain(sandbox / 'client.crt', sandbox / 'client.key')
 token = (sandbox / 'token').read_text().strip()
-spec = yaml.safe_load((Path(__file__).resolve().parents[2] / 'docs/hub-api.yaml').read_text())
+repo = Path(__file__).resolve().parents[2]
+spec = yaml.safe_load((repo / 'docs/hub-api.yaml').read_text())
 validate(spec)
 covered = set()
+proto = hub_proto.load(sandbox)
+
+
+def refuses(check, *args):
+    try:
+        check(*args)
+    except (AssertionError, hub_proto.json_format.ParseError):
+        return
+    raise AssertionError(f'{check.__name__} accepted {args}')
+
+
+# The routes in the source, not only the documented ones, so that none is missed.
+served = set()
+for file in sorted((repo / 'src').rglob('*.cpp')):
+    served |= hub_proto.routes(file.read_text())
+hub_proto.check_routes(served)
+assert served == {(path, method) for path, methods in spec['paths'].items() for method in methods}
+# Each check refuses what it is there for.
+refuses(hub_proto.check_routes, served | {('/v1/new', 'get')})
+refuses(hub_proto.routes, 'm_server.route(path, QHttpServerRequest::Method::Get, handler);')
+refuses(hub_proto.parse, proto['QuotaError'], {'ok': False, 'error': 'x', 'code': 1})
+refuses(hub_proto.parse, proto['ListPoolsResponse'], {'at': 'today'})
 
 
 def check(schema, data):
@@ -60,6 +84,10 @@ def call(target, expected=200, body=None, auth='key'):
     schema = description['content'][media]['schema']
     data = json.loads(raw) if media == 'application/json' else raw
     check(schema, data)
+    if expected != 200:
+        hub_proto.parse(proto['QuotaError'], data)
+    elif (path, method) in hub_proto.TYPED:
+        hub_proto.parse(proto[hub_proto.TYPED[path, method][1]], data)
     if expected == 200:
         covered.add((path, method))
     return data
@@ -133,6 +161,41 @@ assert held['selected'] is None and not held['allow']
 call('/v1/select', body=dict(priority='high', strategy='balance', avoid_cold_start=None,
                              candidates=[candidate, dict(id='b', **plan, tier='api'),
                                          dict(id='c', provider='unknown', account='unknown')]))
+
+# A generated ProtoJSON writer leaves default values out, and its answer is that
+# of the same question with everything written. avoid_cold_start chooses between
+# an account whose windows start with the next response and a running one.
+idle, running = (dict(provider='agy', account=name) for name in ('idle', 'running'))
+call('/v1/ingest', body=dict(machine='fixture', readings=[
+    dict(reading, **{**where, 'window': window, 'percent': 5, 'ts': now - ago, 'resetsAt': now - ago + 7200000})
+    for where, ago in ((idle, 86400000), (running, 0))
+    for window in ('agy.gemini.weekly', 'agy.other.weekly')]))
+defaults = dict(project='', priority='normal', strategy='drain_soonest_reset', avoid_cold_start=None)
+pair = [dict(id='idle', tier='subscription', allot=dict(idle, group='')),
+        dict(id='running', tier='subscription', allot=dict(running, group=''))]
+bare = [dict(id='idle', allot=idle), dict(id='running', allot=running)]
+full = dict(project='sample', priority='high', strategy='balance',
+            candidates=[dict(id='a', tier='api', allot=dict(plan, group='any'))])
+written = set()
+for today, fixture, chosen in (
+        (dict(defaults, candidates=pair), dict(candidates=bare), 'running'),
+        (dict(defaults, strategy='sequential', candidates=pair), dict(strategy='sequential', candidates=bare), 'idle'),
+        # Not the strategy's own default, so the hub has to read the key.
+        (dict(defaults, strategy='sequential', avoid_cold_start=True, candidates=pair),
+         dict(strategy='sequential', avoid_cold_start=True, candidates=bare), 'running'),
+        # An optional false is written, not left out.
+        (dict(defaults, avoid_cold_start=False, candidates=pair),
+         dict(avoid_cold_start=False, candidates=bare), 'running'),
+        (full, full, 'a')):
+    question = hub_proto.parse(proto['SelectAccountRequest'], fixture)
+    assert hub_proto.json_format.MessageToDict(question) == fixture
+    written |= hub_proto.fields_set(question)
+    answer = call('/v1/select', body=fixture)
+    assert answer == call('/v1/select', body=today)
+    assert answer['selected']['id'] == chosen, answer
+# A field added to the request needs a fixture here (an int64 is written as a string).
+assert written == hub_proto.fields_of(proto['SelectAccountRequest'].DESCRIPTOR)
+
 call('/v1/select', 400, {'candidates': []})
 call('/v1/select', 400, {'candidates': [{'id': 'bad'}]})
 call('/v1/select', 413, {'project': 'x' * (1024 * 1024)})

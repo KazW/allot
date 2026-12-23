@@ -24,5 +24,6 @@ cert client DNS:fixture.agents.example
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; rm -rf "$sandbox"' EXIT
 wait_for_hub "$pid" "$sandbox/out" "$sandbox/err" 'client certificates'
-python3 "$(dirname "$0")/hub_contract.py" "$sandbox" \
+# -B: no bytecode of hub_proto.py in the checkout.
+python3 -B "$(dirname "$0")/hub_contract.py" "$sandbox" \
   "$(grep -o 'http://[^ ]*' "$sandbox/out")" "$(grep -o 'https://[^ ]*' "$sandbox/out")"
