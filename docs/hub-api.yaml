@@ -256,6 +256,21 @@ components:
         error: {type: string, minLength: 1}
     Name: {type: string, minLength: 1}
     Timestamp: {type: integer, minimum: 0, maximum: 253402300799999}
+    PushedTimestamp:
+      description: Unix ms, as a number or a decimal string
+      anyOf:
+        - {$ref: '#/components/schemas/Timestamp'}
+        - {type: string, pattern: '^[0-9]+$'}
+    PushedInteger:
+      description: A number or a decimal string (ProtoJSON's int64)
+      type: [integer, string, 'null']
+      maximum: 9223372036854775807
+      pattern: '^-?[0-9]+$'
+    PushedOptionalTime:
+      description: Unix ms, as a number or a decimal string; missing or negative becomes zero (unknown)
+      type: [integer, string, 'null']
+      maximum: 253402300799999
+      pattern: '^-?[0-9]+$'
     Reset: {type: [integer, 'null'], minimum: 1, description: Unix ms or null if unavailable}
     NumberOrNull: {type: [number, 'null']}
     TextOrNull: {type: [string, 'null']}
@@ -284,27 +299,28 @@ components:
         provider: {$ref: '#/components/schemas/Name'}
         account: {$ref: '#/components/schemas/TextOrNull'}
         id: {$ref: '#/components/schemas/Name'}
-        ts: {$ref: '#/components/schemas/Timestamp'}
+        ts: {$ref: '#/components/schemas/PushedTimestamp'}
         project: {$ref: '#/components/schemas/Name'}
         session: {$ref: '#/components/schemas/TextOrNull'}
         model: {$ref: '#/components/schemas/TextOrNull'}
         family: {$ref: '#/components/schemas/TextOrNull'}
-        input: {type: [integer, 'null']}
-        output: {type: [integer, 'null']}
-        cw5m: {type: [integer, 'null'], description: Five-minute cache writes}
-        cw1h: {type: [integer, 'null'], description: One-hour cache writes}
-        cr: {type: [integer, 'null'], description: Cache reads}
+        input: {$ref: '#/components/schemas/PushedInteger'}
+        output: {$ref: '#/components/schemas/PushedInteger'}
+        cw5m: {$ref: '#/components/schemas/PushedInteger', description: Five-minute cache writes}
+        cw1h: {$ref: '#/components/schemas/PushedInteger', description: One-hour cache writes}
+        cr: {$ref: '#/components/schemas/PushedInteger', description: Cache reads}
     Reading:
       type: object
       required: [provider, ts, source, window, percent]
       properties:
         provider: {$ref: '#/components/schemas/Name'}
         account: {$ref: '#/components/schemas/TextOrNull'}
-        ts: {$ref: '#/components/schemas/Timestamp'}
+        ts: {$ref: '#/components/schemas/PushedTimestamp'}
         source: {$ref: '#/components/schemas/Name'}
         window: {$ref: '#/components/schemas/Name'}
         percent: {type: number, minimum: 0, description: Pools clamp values above 100}
-        resetsAt: {type: [integer, 'null'], maximum: 253402300799999, description: Missing or negative becomes zero (unknown)}
+        resetsAt: {$ref: '#/components/schemas/PushedOptionalTime', description: Missing or negative becomes zero (unknown)}
+        resets_at: {$ref: '#/components/schemas/PushedOptionalTime', description: Same as resetsAt, which wins}
         session: {$ref: '#/components/schemas/TextOrNull'}
     Limit:
       type: object
@@ -315,9 +331,11 @@ components:
       properties:
         provider: {$ref: '#/components/schemas/Name'}
         account: {$ref: '#/components/schemas/Name'}
-        ts: {$ref: '#/components/schemas/Timestamp'}
-        retryAt: {type: [integer, 'null'], maximum: 253402300799999, description: When the provider said to retry; missing or negative becomes zero (not said)}
-        resetsAt: {type: [integer, 'null'], maximum: 253402300799999, description: 'When the provider said the plan resets, which it seldom does; missing or negative becomes zero (not said), and a time no later than ts is ignored'}
+        ts: {$ref: '#/components/schemas/PushedTimestamp'}
+        retryAt: {$ref: '#/components/schemas/PushedOptionalTime', description: When the provider said to retry; missing or negative becomes zero (not said)}
+        retry_at: {$ref: '#/components/schemas/PushedOptionalTime', description: Same as retryAt, which wins}
+        resetsAt: {$ref: '#/components/schemas/PushedOptionalTime', description: 'When the provider said the plan resets, which it seldom does; missing or negative becomes zero (not said), and a time no later than ts is ignored'}
+        resets_at: {$ref: '#/components/schemas/PushedOptionalTime', description: Same as resetsAt, which wins}
         session: {$ref: '#/components/schemas/TextOrNull'}
         model: {$ref: '#/components/schemas/TextOrNull'}
         code: {$ref: '#/components/schemas/TextOrNull', description: The provider's error code}
@@ -406,8 +424,10 @@ components:
         - {const: ''}
     Report:
       type: object
-      description: Each windows[].id is also a top-level key holding its WindowState
-      required: [provider, windows, generatedAt, account, projects, machines]
+      description: |
+        windowReports maps each windows[].id to its WindowState. Each id is also a
+        top-level key holding the same object.
+      required: [provider, windows, windowReports, generatedAt, account, projects, machines]
       properties:
         provider: {type: string}
         windows:
@@ -423,6 +443,9 @@ components:
               budgetName: {type: string}
               primary: {type: boolean}
               listed: {type: boolean}
+        windowReports:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/WindowState'}
         generatedAt: {type: string, format: date-time}
         account:
           type: object
@@ -490,8 +513,10 @@ components:
       additionalProperties: {$ref: '#/components/schemas/Tokens'}
     Project:
       type: object
-      description: Each window id maps to usage; primary id plus ByModel aliases byModel
-      required: [path, name, renamed, reserveUser, merged, state, lastActive, byModel, allTime]
+      description: |
+        windowUsage maps each window id to usage. Each id is also a key here holding
+        the same object; primary id plus ByModel aliases byModel.
+      required: [path, name, renamed, reserveUser, merged, state, lastActive, byModel, allTime, windowUsage]
       properties:
         path: {type: string}
         name: {type: string}
@@ -502,6 +527,9 @@ components:
         lastActive: {$ref: '#/components/schemas/ReportTime'}
         byModel: {$ref: '#/components/schemas/Models'}
         allTime: {$ref: '#/components/schemas/Tokens'}
+        windowUsage:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/Usage'}
       patternProperties:
         '^.+ByModel$': {$ref: '#/components/schemas/Models'}
       additionalProperties: {$ref: '#/components/schemas/Usage'}
