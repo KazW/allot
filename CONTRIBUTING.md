@@ -143,7 +143,7 @@ mise run install   # build the Arch package and install it with pacman
 Each release also publishes `ghcr.io/kazw/allot-build`, an Arch image with all
 of these tools installed ([container/build.Dockerfile](container/build.Dockerfile)),
 tagged `vX.Y.Z` and `latest`. In it a fresh clone runs `mise run ci` without
-installing anything. A tool or package added to CI goes in that file too.
+installing anything, as the unprivileged user `build`. A tool or package added to CI goes in that file too.
 
 The build uses qmake6 and make. `mise run build-portable` builds the two
 Qt-free programs for static distribution. The desktop package recipes are

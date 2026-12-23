@@ -44,5 +44,11 @@ RUN python -m venv /opt/hub-contract \
 # A checkout mounted from outside belongs to another user, which git refuses.
 RUN git config --system --add safe.directory '*'
 
+# Jobs run as an unprivileged user: it reads and runs the tools above, which
+# stay root's, and writes only its home and the workspace.
+RUN useradd --create-home --uid 1000 --shell /bin/bash build \
+    && install -d -o build -g build /workspace
+
 WORKDIR /workspace
+USER build
 CMD ["bash"]
