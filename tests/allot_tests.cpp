@@ -1461,6 +1461,7 @@ class AllotTests : public QObject {
             QCOMPARE(store.projectFolders("claude").size(), std::size_t{1});
             if (upgrade) {
                 QSqlQuery q(store.db());
+                QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
                 QVERIFY(q.exec("DROP INDEX messages_provisional"));
                 QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
                 QVERIFY(q.exec("PRAGMA user_version=14"));
@@ -4098,6 +4099,48 @@ class AllotTests : public QObject {
         QCOMPARE(Plain::parseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT"), std::int64_t{784111777000});
     }
 
+    // The plan's reset time, where a line has one: the time itself first, then
+    // the seconds after the limit. An invalid one is as good as none.
+    void chatgptLimitsKnowThePlanReset() {
+        const std::int64_t hit = Plain::parseIsoTime("2027-01-01T00:00:00Z");
+        const std::vector<std::pair<std::string, std::int64_t>> cases{
+            {"", 0},
+            {R"("resets_at":"2027-01-01T02:00:00Z")", hit + (2 * Hour)},
+            {R"("resets_in_seconds":3600)", hit + Hour},
+            {R"("resets_at":"2027-01-01T02:00:00Z","resets_in_seconds":3600)", hit + (2 * Hour)},
+            {R"("resets_at":"soon","resets_in_seconds":3600)", hit + Hour},
+            {R"("resets_at":"2026-12-31T23:00:00Z","resets_in_seconds":3600)", hit + Hour},  // before the limit
+            {R"("resets_at":"2027-01-01T02:00:00Z","resets_in_seconds":"x")", hit + (2 * Hour)},
+            {R"("resets_at":"2027-01-01T02:00:00")", 0},  // no zone
+            {R"("resets_at":1798768800)", 0},
+            {R"("resets_at":null,"resets_in_seconds":null)", 0},
+            {R"("resets_in_seconds":"3600")", 0},
+            {R"("resets_in_seconds":1.5)", 0},
+            {R"("resets_in_seconds":0)", 0},
+            {R"("resets_in_seconds":-1)", 0},
+            {R"("resets_in_seconds":1e300)", 0},
+            {R"("resets_in_seconds":253402300800)", 0}};
+        std::string ledger;
+        for (const auto &[fields, resetsAt] : cases)
+            ledger += R"({"time":"2027-01-01T00:00:00Z","provider":"openai-chatgpt","account":"demo",)"
+                      R"("error_code":"x","retry_after":"60")"
+                      + (fields.empty() ? "" : "," + fields) + "}\n";
+        const QTemporaryDir dir;
+        write(dir.filePath("limits/2027-01.jsonl"), QByteArray::fromStdString(ledger));
+        UsageCursor cursor;
+        std::vector<LimitEvent> found;
+        ChatGPTScanner(toStd(dir.path()), "shop", "", "", ChatGPTScanner::Reads::UsageAndLimits)
+            .scanAll(cursor, [&found](const ScanBatch &batch) {
+                found.insert(found.end(), batch.limits.begin(), batch.limits.end());
+                return 0;
+            });
+        QCOMPARE(found.size(), cases.size());
+        for (std::size_t i = 0; i < cases.size(); ++i) {
+            QVERIFY2(found[i].resetsAt == cases[i].second, cases[i].first.c_str());
+            QCOMPARE(found[i].retryAt, hit + Minute);  // the request's hint is its own
+        }
+    }
+
     static PushedMessage tokenMessage(const std::string &id, const std::string &account, std::int64_t ts,
                                       std::int64_t output) {
         Message message;
@@ -4256,6 +4299,74 @@ class AllotTests : public QObject {
         QCOMPARE(renewed.retryAt, now + (9 * Hour));
     }
 
+    // A known plan reset ends the limit, sooner or later than the default hold
+    // would; one that isn't after the limit leaves the default.
+    void aLimitEndsWhenThePlanResets() {
+        const std::string provider = ChatGPTScanner::ProviderId;
+        const std::int64_t now = 1'800'000'000'000;
+        const auto hit = [&provider](std::int64_t retryAt, std::int64_t resetsAt) {
+            return LimitEvent{provider, "a", now, retryAt, "s", "m", "c", resetsAt};
+        };
+        QCOMPARE(limitEnd(hit(0, now + Hour)), now + Hour);
+        QCOMPARE(limitEnd(hit(now + (7 * Hour), now + Hour)), now + Hour);
+        QCOMPARE(limitEnd(hit(0, now + (3 * Day))), now + (3 * Day));
+        for (const std::int64_t none : {std::int64_t{0}, now - Hour, now})
+            QCOMPARE(limitEnd(hit(now + (7 * Hour), none)), now + (7 * Hour));
+
+        // Of two at once the known reset counts, in either order.
+        const auto endOf = [&provider](std::vector<LimitEvent> limits) {
+            return tokenPoolsOf({provider, {}, std::move(limits)}, {}, now, Hour).at(0).retryAt;
+        };
+        QCOMPARE(endOf({hit(0, 0), hit(0, now + Hour)}), now + Hour);
+        QCOMPARE(endOf({hit(0, now + Hour), hit(0, 0)}), now + Hour);
+
+        // It survives the wire and the database, and the pool is let go then.
+        const QTemporaryDir dir;
+        SqliteStore db(dir.filePath("hub.db"));
+        SqliteHub store(db);
+        FakeClock clock(now);
+        HubService hub(store, clock, {}, provider);
+        IngestBatch sent;
+        sent.machine = "vm";
+        sent.messages = {tokenMessage("a", "a", now - Hour, 1)};
+        sent.limits = {hit(0, now + Hour)};
+        IngestBatch batch;
+        QString error;
+        QVERIFY(readBatch(QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(sent))).object(), &batch,
+                          &error));
+        batch.limits.push_back(hit(0, Reading::MaxTime + 1));
+        bool stored = false;
+        const IngestCount count = hub.ingest(batch, &stored);
+        QVERIFY(stored);
+        QCOMPARE(count.limits, 1);
+        QCOMPARE(count.refused, 1);
+        QCOMPARE(hub.pools().pools.at(0).retryAt, now + Hour);
+        clock.set(now + Hour);
+        QVERIFY(!hub.pools().pools.at(0).limited);
+    }
+
+    // Version 17: the limits stored before have no plan reset, and keep the default hold.
+    void olderLimitsHaveNoPlanReset() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("v16.db");
+        {
+            SqliteStore store(path);
+            QSqlQuery q(store.db());
+            for (const char *sql : {"ALTER TABLE limits DROP COLUMN resets_at",
+                                    "INSERT INTO limits(provider, machine, account, ts, session, model, code, retry_at)"
+                                    " VALUES('p', 'vm', 'a', 10, 's', 'm', 'c', 20)",
+                                    "PRAGMA user_version=16"})
+                QVERIFY2(q.exec(sql), sql);
+        }
+        SqliteStore db(path);
+        QVERIFY2(db.ok(), qPrintable(db.error()));
+        const std::vector<LimitEvent> limits = SqliteHub(db).latestLimits("p");
+        QCOMPARE(limits.size(), std::size_t{1});
+        QCOMPARE(limits[0].retryAt, std::int64_t{20});
+        QCOMPARE(limits[0].resetsAt, std::int64_t{0});
+        QCOMPARE(limitEnd(limits[0]), 10 + (5 * Hour));
+    }
+
     // A machine can only mark the accounts it pushes usage for: any other
     // limit is refused, and the account isn't held.
     void aMachineLimitsOnlyItsOwnAccounts() {
@@ -4317,15 +4428,15 @@ class AllotTests : public QObject {
                   "INSERT INTO readings(rowid, provider, machine, ts, source, window, percent, account) VALUES"
                   " (5, 'p', 'laptop', 10, 'test', 'week', 40, 'personal'),"
                   " (9, 'p', 'laptop', 20, 'test', 'week', 50, NULL)",
-                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
-                  "PRAGMA user_version=13"})
+                  "ALTER TABLE limits DROP COLUMN resets_at", "DROP INDEX messages_provisional",
+                  "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=13"})
                 QVERIFY2(q.exec(sql), sql);
         }
         SqliteStore db(path);
         QVERIFY2(db.ok(), qPrintable(db.error()));
         QSqlQuery q(db.db());
         QVERIFY(q.exec("PRAGMA user_version") && q.next());
-        QCOMPARE(q.value(0).toInt(), 16);
+        QCOMPARE(q.value(0).toInt(), 17);
         QVERIFY(q.exec("SELECT rowid, account FROM readings ORDER BY rowid"));
         QVERIFY(q.next());
         QCOMPARE(q.value(0).toLongLong(), qlonglong{5});
@@ -4364,8 +4475,9 @@ class AllotTests : public QObject {
                 for (const char *sql :
                      {insert, "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
                       "DROP INDEX messages_account_ts", "ALTER TABLE messages DROP COLUMN account",
-                      "ALTER TABLE messages DROP COLUMN machine", "DROP INDEX messages_provisional",
-                      "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=11"})
+                      "ALTER TABLE messages DROP COLUMN machine", "ALTER TABLE limits DROP COLUMN resets_at",
+                      "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
+                      "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
                 if (isHub)
                     QVERIFY(q.exec("INSERT INTO machines VALUES('laptop', 1)"));
@@ -4545,8 +4657,8 @@ class AllotTests : public QObject {
                   " ('p', 'laptop', 1, 'line', 'week', 1, 's1'), ('p', 'laptop', 2, 'line', 'week', 1, 's1'),"
                   " ('p', 'laptop', 3, 'line', 'week', 1, 's2'), ('p', 'vm-1', 3, 'line', 'week', 1, 's2')",
                   "INSERT INTO machines VALUES('laptop', 1), ('vm-1', 1)", "ALTER TABLE messages DROP COLUMN machine",
-                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
-                  "PRAGMA user_version=12"})
+                  "ALTER TABLE limits DROP COLUMN resets_at", "DROP INDEX messages_provisional",
+                  "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=12"})
                 QVERIFY2(q.exec(sql), sql);
         }
         SqliteStore store(path);
@@ -4577,6 +4689,7 @@ class AllotTests : public QObject {
             SqliteStore store(path);
             QSqlQuery q(store.db());
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=12"));
@@ -4629,8 +4742,8 @@ class AllotTests : public QObject {
                  {createOld, copyReadings, "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
                   "CREATE INDEX readings_window_ts ON readings(provider, window, ts)", "DROP INDEX messages_account_ts",
                   "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
-                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
-                  "PRAGMA user_version=10"})
+                  "ALTER TABLE limits DROP COLUMN resets_at", "DROP INDEX messages_provisional",
+                  "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=10"})
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(store.setPushCursor("p", {0, 2}));
         }
@@ -9889,7 +10002,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 16);
+        QCOMPARE(q.value(0).toInt(), 17);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -9922,6 +10035,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("DROP INDEX messages_account_ts"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=3"));
@@ -9949,7 +10063,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 16);
+        QCOMPARE(q.value(0).toInt(), 17);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -9980,6 +10094,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("DROP INDEX messages_account_ts"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=4"));
@@ -10007,7 +10122,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 16);
+        QCOMPARE(q.value(0).toInt(), 17);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -10038,6 +10153,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("DROP INDEX messages_account_ts"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
+            QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN provisional_folder"));
             QVERIFY(q.exec("PRAGMA user_version=5"));
@@ -10065,7 +10181,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 16);
+        QCOMPARE(q.value(0).toInt(), 17);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {

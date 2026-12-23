@@ -307,6 +307,12 @@ constexpr std::array kLimits{
     "PRAGMA user_version=16",
 };
 
+// Version 17: a limit knows when the plan resets, where the provider said so.
+constexpr std::array kLimitResets{
+    "ALTER TABLE limits ADD COLUMN resets_at INTEGER NOT NULL DEFAULT 0",
+    "PRAGMA user_version=17",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -327,7 +333,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 16)
+    if (version >= 17)
         return true;
     return upgrade(q);
 }
@@ -349,7 +355,8 @@ bool SqliteStore::upgrade(QSqlQuery &q) {
     const bool done = step(1, kSchema) && step(2, kAccounts) && step(3, kProviders) && step(11, kDerivedDropped)
                       && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
                       && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines)
-                      && step(14, kReadingAccounts) && step(15, kProvisionalFolders) && step(16, kLimits);
+                      && step(14, kReadingAccounts) && step(15, kProvisionalFolders) && step(16, kLimits)
+                      && step(17, kLimitResets);
     if (!done) {
         run(q, "ROLLBACK");
         return false;

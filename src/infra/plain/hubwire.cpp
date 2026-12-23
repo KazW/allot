@@ -123,6 +123,8 @@ std::string limitText(const LimitEvent &l) {
         .put("code", std::string_view(l.code));
     if (l.retryAt > 0)
         o.put("retryAt", l.retryAt);
+    if (l.resetsAt > 0)
+        o.put("resetsAt", l.resetsAt);
     return o.text();
 }
 

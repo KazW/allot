@@ -317,6 +317,7 @@ components:
         account: {$ref: '#/components/schemas/Name'}
         ts: {$ref: '#/components/schemas/Timestamp'}
         retryAt: {type: [integer, 'null'], maximum: 253402300799999, description: When the provider said to retry; missing or negative becomes zero (not said)}
+        resetsAt: {type: [integer, 'null'], maximum: 253402300799999, description: 'When the provider said the plan resets, which it seldom does; missing or negative becomes zero (not said), and a time no later than ts is ignored'}
         session: {$ref: '#/components/schemas/TextOrNull'}
         model: {$ref: '#/components/schemas/TextOrNull'}
         code: {$ref: '#/components/schemas/TextOrNull', description: The provider's error code}
@@ -371,7 +372,7 @@ components:
         ageSeconds: {type: integer}
         limited: {type: boolean, description: The account hit its limit; clears at retryAt or at its first later response}
         limitedAt: {type: [integer, 'null'], description: When it was hit; null when not limited}
-        retryAt: {type: [integer, 'null'], description: 'When the limit ends: 5 hours after limitedAt, or the retryAt pushed with it if later. Always set while limited, null otherwise'}
+        retryAt: {type: [integer, 'null'], description: 'When the limit ends: 5 hours after limitedAt, or the retryAt pushed with it if later; only when a plan reset time (resetsAt) was pushed with it, that time instead, even if sooner. Always set while limited, null otherwise'}
         windows:
           type: array
           items: {$ref: '#/components/schemas/PoolWindow'}
