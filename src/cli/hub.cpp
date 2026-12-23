@@ -98,6 +98,21 @@ bool start(HubServer &server, const HubListen &where, const QString &callers) {
     return true;
 }
 
+// The key listener; false, with the reason, when its options are wrong.
+bool takeListen(QStringList &args, HubListen *where, QString *error) {
+    if (!parseListen(takeOption(args, "--listen"), where)) {
+        *error = QStringLiteral("--listen takes HOST:PORT, e.g. 0.0.0.0:17300");
+        return false;
+    }
+    where->certFile = takeOption(args, "--tls-cert");
+    where->keyFile = takeOption(args, "--tls-key");
+    if (where->certFile.isEmpty() != where->keyFile.isEmpty()) {
+        *error = QStringLiteral("--tls-cert and --tls-key go together");
+        return false;
+    }
+    return true;
+}
+
 // The listener for client certificates, when `--mtls-listen` asks for one;
 // false, with the reason, when it isn't all there.
 bool takeMtls(QStringList &args, std::optional<HubListen> *mtls, QString *suffix, QString *error) {
@@ -207,17 +222,13 @@ void startOidc(OidcVerifier &verifier, const OidcConfig &config) {
 
 int serve(HubRuntime &runtime, QStringList args) {
     HubListen where;
-    if (!parseListen(takeOption(args, "--listen"), &where))
-        return fail("--listen takes HOST:PORT, e.g. 0.0.0.0:17300", false);
-    where.certFile = takeOption(args, "--tls-cert");
-    where.keyFile = takeOption(args, "--tls-key");
-    if (where.certFile.isEmpty() != where.keyFile.isEmpty())
-        return fail("--tls-cert and --tls-key go together", false);
-    // Metrics, on the key listener only: the totals without a key, each pool's series with one.
+    QString problem;
+    if (!takeListen(args, &where, &problem))
+        return fail(problem, false);
+    // Metrics, on both listeners: the totals for anyone, each pool's series for a caller who may read the pools.
     const bool metrics = args.removeAll("--no-metrics") == 0;
     std::optional<HubListen> mtls;
     QString suffix;
-    QString problem;
     if (!takeMtls(args, &mtls, &suffix, &problem))
         return fail(problem, false);
     std::optional<OidcConfig> oidc;
@@ -243,6 +254,8 @@ int serve(HubRuntime &runtime, QStringList args) {
     }
     const CertificateAuthorizer certificates(runtime.store(), suffix);
     HubServer agents(runtime.service(), runtime.reports(), certificates, &counts);
+    if (metrics)
+        agents.serveMetrics();
     if (!start(server, where, {}) || (mtls && !start(agents, *mtls, " for client certificates")))
         return 1;
     if (oidc && verifier)

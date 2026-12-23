@@ -41,9 +41,9 @@ struct HubListen {
 //   POST /v1/select  which of several accounts to start work on (see readSelect
 //                    and selectJson); these three answer 503 when the budgets
 //                    can't be read
-//   GET  /metrics    HubMetrics' counts, once serveMetrics() asks for it: with no
-//                    key, only the totals; each pool's series too for a caller
-//                    who may read /v1/pools
+//   GET  /metrics    HubMetrics' counts, once serveMetrics() asks for it: only the
+//                    totals, and each pool's series too for a caller whose key,
+//                    or certificate under the policy, may read /v1/pools
 // Every call but health and metrics needs what its authorizer asks for. One
 // server is one listener: the hub runs one for keys and, in a cluster, another
 // for client certificates.
