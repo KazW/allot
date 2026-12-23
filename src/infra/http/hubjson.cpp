@@ -15,7 +15,20 @@
 
 namespace {
 std::string text(const QJsonObject &o, const char *key) { return toStd(o.value(key).toString()); }
-std::int64_t integer(const QJsonObject &o, const char *key) { return o.value(key).toInteger(-1); }
+// A 64-bit integer, a JSON number or (as ProtoJSON writes it) a decimal string; -1 when it is neither.
+std::int64_t integer(const QJsonValue &v) {
+    if (!v.isString())
+        return v.toInteger(-1);
+    bool whole = false;
+    const qint64 number = v.toString().toLongLong(&whole);
+    return whole ? number : -1;
+}
+std::int64_t integer(const QJsonObject &o, const char *key) { return integer(o.value(key)); }
+// A time that may be left out, 0 then, under its lowerCamelCase key or else its Proto field name.
+std::int64_t optionalTime(const QJsonObject &o, const char *key, const char *protoName) {
+    const QJsonValue v = o.value(key);
+    return std::max<std::int64_t>(0, integer(v.isUndefined() || v.isNull() ? o.value(protoName) : v));
+}
 std::optional<std::string> optionalText(const QJsonObject &o, const char *key) {
     const QJsonValue v = o.value(key);
     return v.isString() ? std::optional<std::string>(toStd(v.toString())) : std::nullopt;
@@ -46,7 +59,7 @@ Reading readReading(const QJsonObject &o) {
     r.source = text(o, "source");
     r.window = text(o, "window");
     r.percent = o.value("percent").toDouble(-1);
-    r.resetsAt = std::max<std::int64_t>(0, integer(o, "resetsAt"));
+    r.resetsAt = optionalTime(o, "resetsAt", "resets_at");
     r.session = text(o, "session");
     r.account = text(o, "account");
     return r;
@@ -57,8 +70,8 @@ LimitEvent readLimit(const QJsonObject &o) {
     l.provider = text(o, "provider");
     l.account = text(o, "account");
     l.ts = integer(o, "ts");
-    l.retryAt = std::max<std::int64_t>(0, integer(o, "retryAt"));
-    l.resetsAt = std::max<std::int64_t>(0, integer(o, "resetsAt"));
+    l.retryAt = optionalTime(o, "retryAt", "retry_at");
+    l.resetsAt = optionalTime(o, "resetsAt", "resets_at");
     l.session = text(o, "session");
     l.model = text(o, "model");
     l.code = text(o, "code");
@@ -160,8 +173,33 @@ QJsonObject poolsJson(const HubService::PoolsAnswer &answer) {
             {"pools", pools}};
 }
 
+namespace {
+// The windows of the report under one key each, "windowReports" and each
+// project's "windowUsage": a schema can describe a map, not keys named by the data.
+void insertWindowMaps(QJsonObject *json, const Report &report) {
+    QJsonObject windowReports;
+    for (const WindowState &w : report.windows)
+        windowReports.insert(toQt(w.spec.id), json->value(toQt(w.spec.id)));
+    QJsonArray projects;
+    for (const ProjectUsage &p : report.projects) {
+        QJsonObject project = projectJson(report, p);
+        QJsonObject windowUsage;
+        for (const auto &[id, usage] : p.windows)
+            windowUsage.insert(toQt(id), project.value(toQt(id)));
+        project.insert("windowUsage", windowUsage);
+        projects.append(project);
+    }
+    json->insert("windowReports", windowReports);
+    json->insert("projects", projects);
+}
+}  // namespace
+
 QJsonObject statusJson(const FleetReports::Answer &answer) {
-    QJsonObject o = answer.report ? reportJson(*answer.report) : QJsonObject();
+    QJsonObject o;
+    if (answer.report) {
+        o = reportJson(*answer.report);
+        insertWindowMaps(&o, *answer.report);
+    }
     QJsonArray machines;
     for (const auto &[name, lastPush] : answer.machines)
         machines.append(

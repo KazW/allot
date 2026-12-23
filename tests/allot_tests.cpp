@@ -4966,6 +4966,21 @@ class AllotTests : public QObject {
         const QJsonObject json = statusJson(answer);
         QCOMPARE(json.value("machines").toArray().size(), 2);
         QCOMPARE(json.value("account").toObject().value("id").toString(), QString("personal"));
+        // The windows are in maps too, beside the keys of their own.
+        const QJsonObject windowReports = json.value("windowReports").toObject();
+        QCOMPARE(windowReports.keys(), (QStringList{"fake.day", "fake.week"}));
+        QCOMPARE(windowReports.value("fake.week").toObject().value("percent").toDouble(), 60.0);
+        QCOMPARE(windowReports.value("fake.week"), json.value("fake.week"));
+        QCOMPARE(windowReports.value("fake.day"), json.value("fake.day"));
+        const QJsonArray projects = json.value("projects").toArray();
+        QCOMPARE(projects.size(), static_cast<qsizetype>(report.projects.size()));
+        for (const auto &project : projects) {
+            const QJsonObject windowUsage = project.toObject().value("windowUsage").toObject();
+            QCOMPARE(windowUsage.keys(), (QStringList{"fake.day", "fake.week"}));
+            QCOMPARE(windowUsage.value("fake.week").toObject().value("percent").toDouble(), 30.0);
+            QCOMPARE(windowUsage.value("fake.week"), project.toObject().value("fake.week"));
+            QCOMPARE(windowUsage.value("fake.day"), project.toObject().value("fake.day"));
+        }
 
         // The name one machine has for it is not an account of the fleet.
         QVERIFY(!fleet.status("fake", "main").report);
@@ -6540,6 +6555,72 @@ class AllotTests : public QObject {
         QVERIFY(!Plain::pushOutcome(200, R"({"ok":false})").ok());
         QCOMPARE(Plain::pushOutcome(401, R"({"ok":false,"error":"no key"})").error,
                  std::string("The hub refused the push (HTTP 401): no key"));
+    }
+
+    // Proto's helpers write int64 as strings and its own field names; both forms are read, mixed or not.
+    void theHubReadsProtoJsonPushes_data() {
+        QTest::addColumn<QByteArray>("integers");
+        QTest::addColumn<QByteArray>("resetsAt");
+        QTest::addColumn<QByteArray>("retryAt");
+        QTest::newRow("numbers, camelCase") << QByteArray("%1") << QByteArray("resetsAt") << QByteArray("retryAt");
+        QTest::newRow("numbers, proto names") << QByteArray("%1") << QByteArray("resets_at") << QByteArray("retry_at");
+        QTest::newRow("strings, camelCase") << QByteArray("\"%1\"") << QByteArray("resetsAt") << QByteArray("retryAt");
+        QTest::newRow("strings, proto names")
+            << QByteArray("\"%1\"") << QByteArray("resets_at") << QByteArray("retry_at");
+    }
+    void theHubReadsProtoJsonPushes() {
+        QFETCH(const QByteArray, integers);
+        QFETCH(const QByteArray, resetsAt);
+        QFETCH(const QByteArray, retryAt);
+        const auto n = [&integers](std::int64_t value) {
+            return QByteArray(integers).replace("%1", QByteArray::number(static_cast<qint64>(value)));
+        };
+        const std::int64_t ts = 1790000000123;
+        // More than a double holds exactly.
+        const std::int64_t large = 9007199254740993;
+        const QByteArray push =
+            R"({"machine": "vm", "messages": [{"provider": "p", "id": "m", "project": "shop", "ts": )" + n(ts)
+            + R"(, "input": )" + n(large) + R"(, "output": )" + n(2) + R"(, "cw5m": )" + n(3) + R"(, "cw1h": )" + n(4)
+            + R"(, "cr": )" + n(5)
+            + R"(}], "readings": [{"provider": "p", "source": "line", "window": "w", "percent": 1, "ts": )" + n(ts)
+            + ", \"" + resetsAt + "\": " + n(ts + 1) + R"(}], "limits": [{"provider": "p", "account": "a", "ts": )"
+            + n(ts) + ", \"" + retryAt + "\": " + n(ts + 2) + ", \"" + resetsAt + "\": " + n(ts + 3) + "}]}";
+        QJsonParseError parsed{};
+        const QJsonDocument doc = QJsonDocument::fromJson(push, &parsed);
+        QCOMPARE(parsed.error, QJsonParseError::NoError);
+        IngestBatch read;
+        QString problem;
+        QVERIFY(readBatch(doc.object(), &read, &problem));
+        const Message &message = read.messages.at(0).message;
+        QCOMPARE(message.ts, ts);
+        QCOMPARE(message.tokens.input, large);
+        QCOMPARE(message.tokens.output, std::int64_t{2});
+        QCOMPARE(message.tokens.cacheWrite5m, std::int64_t{3});
+        QCOMPARE(message.tokens.cacheWrite1h, std::int64_t{4});
+        QCOMPARE(message.tokens.cacheRead, std::int64_t{5});
+        QCOMPARE(read.readings.at(0).ts, ts);
+        QCOMPARE(read.readings.at(0).resetsAt, ts + 1);
+        QCOMPARE(read.limits.at(0).ts, ts);
+        QCOMPARE(read.limits.at(0).retryAt, ts + 2);
+        QCOMPARE(read.limits.at(0).resetsAt, ts + 3);
+    }
+
+    // A string that is no integer is as good as none: the time is refused, the count zero.
+    void theHubRefusesTextForIntegers() {
+        const QJsonObject json{
+            {"messages", QJsonArray{QJsonObject{{"ts", "soon"}, {"input", "1.5"}, {"output", ""}, {"cr", "-5"}}}},
+            {"readings", QJsonArray{QJsonObject{{"ts", "99999999999999999999"}, {"resets_at", "later"}},
+                                    QJsonObject{{"resetsAt", QJsonValue::Null}, {"resets_at", "7"}},
+                                    QJsonObject{{"resetsAt", 8}, {"resets_at", "7"}}}}};
+        IngestBatch read;
+        QString problem;
+        QVERIFY(readBatch(json, &read, &problem));
+        QCOMPARE(read.messages.at(0).message.ts, std::int64_t{-1});
+        QCOMPARE(read.messages.at(0).message.tokens.total(), std::int64_t{0});
+        QCOMPARE(read.readings.at(0).ts, std::int64_t{-1});
+        QCOMPARE(read.readings.at(0).resetsAt, std::int64_t{0});
+        QCOMPARE(read.readings.at(1).resetsAt, std::int64_t{7});
+        QCOMPARE(read.readings.at(2).resetsAt, std::int64_t{8});
     }
 
     void pushStateSurvivesAndIsHeldByOne() {

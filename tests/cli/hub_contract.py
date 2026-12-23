@@ -123,9 +123,12 @@ for route in ('/v1/status', '/v1/budget'):
 report = call('/v1/status' + query)
 assert report['projects'] and report['machines']
 for window in report['windows']:
-    assert window['id'] in report
+    assert report['windowReports'][window['id']] == report[window['id']]
+    for project in report['projects']:
+        assert project['windowUsage'][window['id']] == project[window['id']]
     if window['primary']:
         assert window['id'] + 'ByModel' in report['projects'][0]
+assert len(report['windowReports']) == len(report['windows']) > 0
 call('/v1/budget' + query + '&priority=invalid', 400)
 call('/v1/budget' + query + '&project=sample&group=any&priority=high')
 call('/v1/budget' + query)
@@ -146,6 +149,20 @@ assert pools['capped']['limited'] and pools['capped']['headroom'] == 0 and pools
 call('/v1/ingest', body=dict(machine='fixture', limits=[dict(limit, ts=now + 1, resetsAt=now + 7200000)]))
 reset = next(p for p in call('/v1/pools')['pools'] if p['account'] == 'capped')
 assert reset['limited'] and reset['retryAt'] == now + 7200000
+# The same as a ProtoJSON writer sends it: int64 as strings, Proto's field names.
+counts = call('/v1/ingest', body=dict(
+    machine='fixture',
+    messages=[dict(**plan, id='proto', ts=str(now), project='proto', session='s',
+                   input='5', output='7', cw5m='1', cw1h='2', cr='3')],
+    readings=[dict(plan, account='proto', ts=str(now), source='line', window='weekly', percent=1,
+                   resets_at=str(now + 86400000))],
+    limits=[dict(capped, ts=str(now + 2), retry_at=str(now + 60000), resets_at=str(now + 10800000))]))
+assert (counts['messages'], counts['readings'], counts['limits'], counts['refused']) == (1, 1, 1, 0)
+pushed = {pool['account']: pool for pool in call('/v1/pools')['pools']}
+assert pushed['proto']['windows'][0]['resetsAt'] == now + 86400000
+assert pushed['capped']['retryAt'] == now + 10800000
+project = next(p for p in call('/v1/status' + query)['projects'] if p['name'] == 'proto')
+assert project['allTime']['total'] == 18, project
 assert not pools['idle']['limited'] and pools['idle']['headroom'] is None and pools['idle']['retryAt'] is None
 assert call('/v1/status?provider=openai-chatgpt&account=capped')['pool']['limited']
 assert not call('/v1/budget?provider=openai-chatgpt&account=capped&priority=critical')['allow']

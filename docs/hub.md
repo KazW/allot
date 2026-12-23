@@ -220,6 +220,8 @@ Resending the identical batch gives two duplicates. Check `refused` even on
 200: malformed items can fail individually. Retry storage failures (503).
 The body limit is 16 MiB. Numeric timestamps are Unix **milliseconds**.
 Keys require `machine`; use stable response IDs and project keys, not local paths.
+The hub also reads ProtoJSON: integers may be decimal strings (`"ts":"1790000000000"`),
+and `resetsAt` and `retryAt` may be written `resets_at` and `retry_at`.
 
 `limits` holds the limits accounts hit on a plan that reports no percentages:
 `{provider, account, ts}`, optionally `retryAt`,
@@ -330,7 +332,9 @@ call "$hub/v1/status?provider=claude&account=blue" | jq '{account, machines, wee
 
 Use the fleet account name. Look for `node-8` and its `lastPush`, and
 `orchard` in the projects. Responses without a known account are excluded.
-Each `windows[].id` names a top-level state such as `weekly`. Report times
+Each `windows[].id` names a top-level state such as `weekly`, and a project's
+use of that window under the same key. `windowReports`, and `windowUsage` in
+each project, hold the same objects as maps by window ID. Report times
 are UTC strings, not numeric timestamps. Status and budget return 404 for
 unknown plans and 503 if budgets cannot be read. A ChatGPT account has no
 windows here; its report carries its `pool`, as `/v1/pools` has it.
