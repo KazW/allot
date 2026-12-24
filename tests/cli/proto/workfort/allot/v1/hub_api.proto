@@ -1,0 +1,249 @@
+syntax = "proto3";
+
+package workfort.allot.v1;
+
+import "workfort/allot/v1/quota.proto";
+
+option go_package = "github.com/Work-Fort/Proto/gen/go/workfort/allot/v1;allotv1";
+
+// Allot hub's ingest, status, budget and health calls. Errors are a QuotaError.
+// As in quota.proto, Allot writes lowerCamelCase keys, and int64 times are
+// milliseconds since the epoch. Times in AccountReport are RFC 3339 text
+// instead, empty when not known.
+
+// IngestRequest is the body of POST /v1/ingest: what one machine used.
+//
+// Today's hub cannot read this from the wire helpers: it takes only JSON numbers
+// for int64 and only the lowerCamelCase keys. Anything else is refused or
+// silently read as 0:
+//   - A string `ts` reads as -1, and the item counts as `refused` under HTTP 200.
+//   - A snake_case `resets_at` or `retry_at` is ignored and stored as 0.
+//   - A string token count (`input`, `output`, `cw5m`, `cw1h`, `cr`) is stored
+//     as 0 when `ts` is a number.
+// The hub must accept both forms first (Allot wi_ea2a801e).
+message IngestRequest {
+  // Required with a hub key; empty takes the name in the client certificate.
+  string machine = 1;
+  repeated IngestMessage messages = 2;
+  repeated IngestReading readings = 3;
+  repeated IngestLimit limits = 4;
+}
+
+// IngestMessage is the usage of one model response.
+message IngestMessage {
+  string provider = 1;
+  string account = 2;
+  // Stable response ID; the same one again is a duplicate.
+  string id = 3;
+  int64 ts = 4;
+  // Project key.
+  string project = 5;
+  string session = 6;
+  string model = 7;
+  string family = 8;
+  // Tokens.
+  int64 input = 9;
+  int64 output = 10;
+  // Five-minute cache writes.
+  int64 cw5m = 11;
+  // One-hour cache writes.
+  int64 cw1h = 12;
+  // Cache reads.
+  int64 cr = 13;
+}
+
+// IngestReading is a plan percentage the provider reported.
+message IngestReading {
+  string provider = 1;
+  string account = 2;
+  int64 ts = 3;
+  string source = 4;
+  string window = 5;
+  // Percent used. Required: 0 must be sent, since the hub refuses a reading
+  // without it.
+  optional double percent = 6;
+  // 0 when not known.
+  int64 resets_at = 7;
+  string session = 8;
+}
+
+// IngestLimit is a refusal for quota, on a plan that reports no percentages.
+message IngestLimit {
+  string provider = 1;
+  string account = 2;
+  int64 ts = 3;
+  // When the provider said to retry; 0 when it did not.
+  int64 retry_at = 4;
+  // When the provider said the plan resets; 0 when it did not.
+  int64 resets_at = 5;
+  string session = 6;
+  string model = 7;
+  // The provider's error code.
+  string code = 8;
+}
+
+// IngestResponse counts each item once: as new, duplicate or refused.
+message IngestResponse {
+  bool ok = 1;
+  int32 messages = 2;
+  int32 readings = 3;
+  int32 limits = 4;
+  int32 duplicates = 5;
+  // Items the hub could not store. Check it also under HTTP 200.
+  int32 refused = 6;
+}
+
+// HubHealthResponse is the answer of GET /v1/health. A 503 is a QuotaError.
+message HubHealthResponse {
+  bool ok = 1;
+}
+
+// CheckBudgetResponse is the answer of
+// GET /v1/budget?provider=&account=[&project=][&priority=][&group=]: may work
+// start on this account? A hold is also HTTP 200, so read `allow`.
+message CheckBudgetResponse {
+  string provider = 1;
+  string account = 2;
+  // Empty when only the reserve was checked.
+  string project = 3;
+  // "low", "normal", "high" or "critical".
+  string priority = 4;
+  // "ok", "near", "over" or "reserve".
+  string verdict = 5;
+  bool allow = 6;
+  bool fresh = 7;
+  bool stale = 8;
+  // When quota returns; absent for "ok" or when not known.
+  optional int64 resets_at = 9;
+  string reason = 10;
+}
+
+// AccountReport is the answer of GET /v1/status?provider=&account=.
+//
+// Today each window's WindowReport sits beside the fields below, under a key
+// named after the window ID ("weekly": {...}). No message can describe such keys,
+// and by default protojson fails on them. Until Allot sends `window_reports`
+// (Allot wi_ea2a801e), readers must decode this message with unknown fields
+// discarded (Go `protojson.UnmarshalOptions{DiscardUnknown: true}`, TypeScript
+// `ignoreUnknownFields`), and decode the value under each windows[].id as a
+// WindowReport.
+message AccountReport {
+  string provider = 1;
+  repeated ReportWindow windows = 2;
+  string generated_at = 3;
+  ReportAccount account = 4;
+  repeated ReportProject projects = 5;
+  repeated ReportMachine machines = 6;
+  // Only on a plan that reports no percentages.
+  QuotaPool pool = 7;
+  // By window ID. Not sent yet; see above.
+  map<string, WindowReport> window_reports = 8;
+}
+
+// ReportWindow describes one quota window of the plan.
+message ReportWindow {
+  string id = 1;
+  string label = 2;
+  string short_label = 3;
+  string budget_name = 4;
+  bool primary = 5;
+  bool listed = 6;
+}
+
+// ReportAccount is the account a report is about.
+message ReportAccount {
+  string id = 1;
+  string label = 2;
+  string plan = 3;
+  bool primary = 4;
+}
+
+// ReportMachine is a machine that pushed usage of the account.
+message ReportMachine {
+  string name = 1;
+  string last_push = 2;
+}
+
+// WindowReport is the state of one window. Absent percentages are not known.
+message WindowReport {
+  bool known = 1;
+  bool shown = 2;
+  // Percent used now.
+  optional double percent = 3;
+  // Percent the provider last reported.
+  optional double last_reading = 4;
+  string last_reading_at = 5;
+  string start = 6;
+  string resets_at = 7;
+  // Percent used by known projects.
+  optional double local = 8;
+  // Percent used elsewhere.
+  optional double elsewhere = 9;
+  // Percent held back.
+  optional double reserve = 10;
+  // Window ID the reserve is taken from, when this window has none of its own.
+  optional string reserve_follows = 11;
+  // "none", "ok", "near" or "reached".
+  string reserve_state = 12;
+  WindowCalibration calibration = 13;
+}
+
+// WindowCalibration says how well tokens map to percent in a window.
+message WindowCalibration {
+  bool calibrated = 1;
+  int32 steps = 2;
+  int32 steps_from_elsewhere = 3;
+  double error = 4;
+}
+
+// ReportProject is one project's use of the account.
+//
+// As in AccountReport, today each window's ProjectWindowUsage sits under a key
+// named after the window ID. A "<primary window ID>ByModel" key repeats
+// `by_model`. Until Allot sends `window_usage` (Allot wi_ea2a801e), readers must
+// decode this message with unknown fields discarded, as described there.
+message ReportProject {
+  string path = 1;
+  string name = 2;
+  bool renamed = 3;
+  bool reserve_user = 4;
+  // Paths counted as this project.
+  repeated string merged = 5;
+  // "none", "ok", "near" or "over".
+  string state = 6;
+  string last_active = 7;
+  // Tokens in the primary window, by model.
+  map<string, TokenTotals> by_model = 8;
+  TokenTotals all_time = 9;
+  // By window ID. Not sent yet; see above.
+  map<string, ProjectWindowUsage> window_usage = 10;
+}
+
+// ProjectWindowUsage is a project's use of one window, against its budget.
+message ProjectWindowUsage {
+  optional double percent = 1;
+  // Absent: the project has no budget here, nor the next three fields.
+  optional double budget = 2;
+  // "explicit" or "follows".
+  optional string budget_source = 3;
+  // Window ID the budget is taken from.
+  optional string budget_follows = 4;
+  // "default" or "own".
+  optional string budget_kind = 5;
+  // State of the plan's reserve: "none", "ok", "near" or "reached".
+  optional string reserve = 6;
+  optional double reserve_room = 7;
+  // "none", "ok", "near" or "over".
+  string state = 8;
+  TokenTotals tokens = 9;
+}
+
+// TokenTotals are token counts. Allot writes JSON numbers.
+message TokenTotals {
+  int64 input = 1;
+  int64 output = 2;
+  int64 cache_write5m = 3;
+  int64 cache_write1h = 4;
+  int64 cache_read = 5;
+  int64 total = 6;
+}

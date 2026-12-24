@@ -46,6 +46,9 @@ refuses(hub_proto.check_routes, served | {('/v1/new', 'get')})
 refuses(hub_proto.routes, 'm_server.route(path, QHttpServerRequest::Method::Get, handler);')
 refuses(hub_proto.parse, proto['QuotaError'], {'ok': False, 'error': 'x', 'code': 1})
 refuses(hub_proto.parse, proto['ListPoolsResponse'], {'at': 'today'})
+hub_proto.parse_report(proto, {'windowReports': {}, 'projects': [], 'weekly': {}})
+refuses(hub_proto.parse_report, proto, {'windowReports': {'weekly': {'new': 1}}, 'projects': []})
+refuses(hub_proto.parse_report, proto, {'windowReports': {}, 'projects': [{'windowUsage': {'weekly': {'new': 1}}}]})
 
 
 def check(schema, data):
@@ -87,7 +90,7 @@ def call(target, expected=200, body=None, auth='key'):
     if expected != 200:
         hub_proto.parse(proto['QuotaError'], data)
     elif (path, method) in hub_proto.TYPED:
-        hub_proto.parse(proto[hub_proto.TYPED[path, method][1]], data)
+        hub_proto.parse_answer(proto, (path, method), data)
     if expected == 200:
         covered.add((path, method))
     return data
@@ -150,13 +153,19 @@ call('/v1/ingest', body=dict(machine='fixture', limits=[dict(limit, ts=now + 1, 
 reset = next(p for p in call('/v1/pools')['pools'] if p['account'] == 'capped')
 assert reset['limited'] and reset['retryAt'] == now + 7200000
 # The same as a ProtoJSON writer sends it: int64 as strings, Proto's field names.
-counts = call('/v1/ingest', body=dict(
+fixture = dict(
     machine='fixture',
-    messages=[dict(**plan, id='proto', ts=str(now), project='proto', session='s',
+    messages=[dict(**plan, id='proto', ts=str(now), project='proto', session='s', model='m', family='f',
                    input='5', output='7', cw5m='1', cw1h='2', cr='3')],
     readings=[dict(plan, account='proto', ts=str(now), source='line', window='weekly', percent=1,
-                   resets_at=str(now + 86400000))],
-    limits=[dict(capped, ts=str(now + 2), retry_at=str(now + 60000), resets_at=str(now + 10800000))]))
+                   resets_at=str(now + 86400000), session='s')],
+    limits=[dict(capped, ts=str(now + 2), retry_at=str(now + 60000), resets_at=str(now + 10800000),
+                 session='s', model='m', code='usage_limit_reached')])
+push = hub_proto.parse(proto['IngestRequest'], fixture)
+assert hub_proto.json_format.MessageToDict(push, preserving_proto_field_name=True) == fixture
+# A field added to the request needs a value here.
+assert hub_proto.fields_set(push) == hub_proto.fields_of(proto['IngestRequest'].DESCRIPTOR)
+counts = call('/v1/ingest', body=fixture)
 assert (counts['messages'], counts['readings'], counts['limits'], counts['refused']) == (1, 1, 1, 0)
 pushed = {pool['account']: pool for pool in call('/v1/pools')['pools']}
 assert pushed['proto']['windows'][0]['resetsAt'] == now + 86400000

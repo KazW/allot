@@ -1,9 +1,10 @@
 """The hub's JSON against WorkFort's shared schema, workfort.allot.v1.
 
-Other services read the hub with bindings generated from quota.proto. The hub
-is C++ without them, so its bodies are checked against the schema here instead.
-proto/ holds that file as Work-Fort/Proto released it: to move to a newer
-release, copy the file from its tag and change PROTO_TAG and PROTO_BLOB.
+Other services call the hub with bindings generated from quota.proto and
+hub_api.proto. The hub is C++ without them, so its bodies are checked against
+the schema here instead. proto/ holds those files as Work-Fort/Proto released
+them: to move to a newer release, copy both from its tag and change PROTO_TAG
+and PROTO_BLOBS.
 """
 
 import hashlib
@@ -14,45 +15,72 @@ from google.protobuf import descriptor_pb2, descriptor_pool, json_format, messag
 from grpc_tools import protoc
 
 HERE = Path(__file__).resolve().parent
-PROTO = 'workfort/allot/v1/quota.proto'
-PROTO_TAG = 'v0.42.0'
-# `git rev-parse <tag>:proto/workfort/allot/v1/quota.proto` in Work-Fort/Proto.
-PROTO_BLOB = '74af9b17f42e9ab45e3426fac5d36122708f14ce'
+PROTO_TAG = 'v0.47.0'
+# Each file's blob: `git rev-parse <tag>:proto/<file>` in Work-Fort/Proto.
+PROTO_BLOBS = {
+    'workfort/allot/v1/quota.proto': '74af9b17f42e9ab45e3426fac5d36122708f14ce',
+    'workfort/allot/v1/hub_api.proto': '1b82e7da7759bed711c7347bbdf60315cf02bee2',
+}
 
 # Each route's request (None: it has no body) and answer in the schema.
 TYPED = {
     ('/v1/pools', 'get'): (None, 'ListPoolsResponse'),
     ('/v1/select', 'post'): ('SelectAccountRequest', 'SelectAccountResponse'),
+    ('/v1/health', 'get'): (None, 'HubHealthResponse'),
+    ('/v1/ingest', 'post'): ('IngestRequest', 'IngestResponse'),
+    ('/v1/status', 'get'): (None, 'AccountReport'),
+    ('/v1/budget', 'get'): (None, 'CheckBudgetResponse'),
 }
-# Routes the schema has no message for. Only allot's own clients and monitoring
-# call them; a route that other services call gets a message in Proto instead.
+# Routes the schema has no message for: metrics are Prometheus text, not JSON.
+# A new JSON route gets a message in Proto instead.
 UNTYPED = {
-    ('/v1/health', 'get'),
-    ('/v1/ingest', 'post'),
-    ('/v1/status', 'get'),
-    ('/v1/budget', 'get'),
     ('/metrics', 'get'),
 }
 
 
 def load(scratch):
     """The schema's message classes by name, compiled into the directory scratch."""
-    source = (HERE / 'proto' / PROTO).read_bytes()
-    blob = hashlib.sha1(b'blob %d\0' % len(source) + source).hexdigest()
-    assert blob == PROTO_BLOB, f'{PROTO} is not the file of Proto {PROTO_TAG}: change it there, then copy it'
-    compiled = Path(scratch) / 'quota.pb'
-    if protoc.main(['protoc', f'-I{HERE / "proto"}', f'--descriptor_set_out={compiled}', PROTO]) != 0:
-        raise AssertionError(f'{PROTO} does not compile')
+    for name, expected in PROTO_BLOBS.items():
+        source = (HERE / 'proto' / name).read_bytes()
+        blob = hashlib.sha1(b'blob %d\0' % len(source) + source).hexdigest()
+        assert blob == expected, f'{name} is not the file of Proto {PROTO_TAG}: change it there, then copy it'
+    compiled = Path(scratch) / 'allot.pb'
+    if protoc.main(['protoc', f'-I{HERE / "proto"}', f'--descriptor_set_out={compiled}', *PROTO_BLOBS]) != 0:
+        raise AssertionError(f'{", ".join(PROTO_BLOBS)} do not compile')
     pool = descriptor_pool.DescriptorPool()
+    # protoc writes a file after the ones it imports.
     for file in descriptor_pb2.FileDescriptorSet.FromString(compiled.read_bytes()).file:
         pool.Add(file)
-    messages = pool.FindFileByName(PROTO).message_types_by_name
-    return {name: message_factory.GetMessageClass(message) for name, message in messages.items()}
+    return {name: message_factory.GetMessageClass(message)
+            for file in PROTO_BLOBS
+            for name, message in pool.FindFileByName(file).message_types_by_name.items()}
 
 
 def parse(message, data):
     """data as a message; a field the schema doesn't have, or of another type, is refused."""
     return json_format.ParseDict(data, message(), ignore_unknown_fields=False)
+
+
+def parse_report(messages, data):
+    """The answer of /v1/status as an AccountReport.
+
+    Fields the schema doesn't have are ignored, as its readers must: the hub
+    also writes a key per window ID, and "<primary>ByModel", for older readers.
+    The maps by window ID that replace those keys are parsed strictly.
+    """
+    for state in data['windowReports'].values():
+        parse(messages['WindowReport'], state)
+    for project in data['projects']:
+        for usage in project['windowUsage'].values():
+            parse(messages['ProjectWindowUsage'], usage)
+    return json_format.ParseDict(data, messages['AccountReport'](), ignore_unknown_fields=True)
+
+
+def parse_answer(messages, route, data):
+    """The answer of a typed route as its message."""
+    if route == ('/v1/status', 'get'):
+        return parse_report(messages, data)
+    return parse(messages[TYPED[route][1]], data)
 
 
 def fields_set(message):

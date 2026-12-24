@@ -126,8 +126,8 @@ pip install -r tests/cli/requirements.txt
 That test also checks the hub's JSON against `workfort.allot.v1`, the schema
 other services read it with, copied from Work-Fort/Proto to `tests/cli/proto/`.
 A new hub route fails it until `tests/cli/hub_proto.py` maps the route to its
-messages, or lists it as untyped. A field added to `/v1/pools` or `/v1/select`
-goes into Proto first, then the copy here moves to that release.
+messages, or lists it as untyped. A field added to a mapped route goes
+into Proto first, then the copy here moves to that release.
 
 Tasks are scripts in `.mise/tasks/`:
 
