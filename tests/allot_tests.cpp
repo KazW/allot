@@ -10,6 +10,7 @@
 #include <QMutex>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSemaphore>
 #include <QHttpServer>
 #include <QHttpServerResponse>
@@ -6140,6 +6141,48 @@ class AllotTests : public QObject {
         HubServer mismatched(service, reports, nobody);
         QVERIFY(!mismatched.listen(where, &error));
         QVERIFY2(error.contains("isn't the certificate"), qPrintable(error));
+    }
+
+    // A connection has one proof of who is asking: a key, as saved before there
+    // were certificates, or a certificate's files. Cached answers of one are
+    // never taken for the other's, and a key connection's stay its own.
+    void aHubConnectionHasAKeyOrACertificate() {
+        const QTemporaryDir dir;
+        qputenv("ALLOT_CONFIG_DIR", dir.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("ALLOT_CONFIG_DIR"); });
+        QString error;
+        // What a saved file loads as; one without an address when it is refused.
+        const auto saved = [&dir, &error](const QJsonObject &json) {
+            write(dir.filePath("hub"), QJsonDocument(json).toJson());
+            QFile::setPermissions(dir.filePath("hub"), QFile::ReadOwner | QFile::WriteOwner);
+            error.clear();
+            return loadHubConnection(&error).value_or(HubConnection{});
+        };
+        const QString url = "https://hub.example";
+        const HubConnection key = saved({{"url", url}, {"key", "alk_x"}});
+        QVERIFY2(key.url == url && key.key == "alk_x" && !key.usesCertificate(), qPrintable(error));
+        const QByteArray named = QCryptographicHash::hash((url + "\nalk_x").toUtf8(), QCryptographicHash::Sha256);
+        QCOMPARE(hubConnectionId(key), QString::fromLatin1(named.toHex().first(16)));
+
+        const HubConnection cert = saved({{"url", url}, {"certFile", "/a.crt"}, {"keyFile", "/a.key"}});
+        QVERIFY2(cert.url == url && cert.usesCertificate(), qPrintable(error));
+        QVERIFY(hubConnectionId(cert) != hubConnectionId(key));
+        QVERIFY(saveHubConnection(cert, &error));
+        const HubConnection again = loadHubConnection(&error).value_or(HubConnection{});
+        QVERIFY(again.certFile == "/a.crt" && again.keyFile == "/a.key" && again.key.isEmpty());
+
+        const QList<QJsonObject> wrong{
+            {{"url", url}, {"certFile", "/a.crt"}},
+            {{"url", url}, {"keyFile", "/a.key"}},
+            {{"url", url}, {"key", "alk_x"}, {"certFile", "/a.crt"}, {"keyFile", "/a.key"}},
+            {{"url", "http://127.0.0.1:1"}, {"certFile", "/a.crt"}, {"keyFile", "/a.key"}},
+            {{"certFile", "/a.crt"}, {"keyFile", "/a.key"}},
+        };
+        for (const QJsonObject &json : wrong) {
+            const QByteArray text = QJsonDocument(json).toJson();
+            QVERIFY2(saved(json).url.isEmpty(), text.constData());
+            QVERIFY2(!error.isEmpty(), text.constData());
+        }
     }
 
     // The listener for client certificates reads its certificate, its key and

@@ -20,6 +20,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -604,21 +605,56 @@ constexpr std::array HubCommands{
     HubCommand{"budget", budgetCommand},
 };
 
+constexpr const char *ConnectUsage = "Usage: allot hub connect URL [--ca FILE], with the alk_ key on stdin,"
+                                     " or allot hub connect URL --cert FILE --key FILE [--ca FILE]";
+
+int saveConnection(const HubConnection &connection, const QString &url, bool json) {
+    QString problem;
+    if (!saveHubConnection(connection, &problem))
+        return fail(problem, json);
+    json ? printJson({{"ok", true}, {"url", url}}) : void(out() << "Pushing to " << url << Qt::endl);
+    return 0;
+}
+
+// `allot hub connect URL --cert FILE --key FILE [--ca FILE]`: the files' paths
+// are kept, never what is in them, and nothing is read from stdin.
+int connectWithCertificate(QStringList args, bool json) {
+    const QString cert = takeOption(args, "--cert");
+    const QString key = takeOption(args, "--key");
+    const QString ca = takeOption(args, "--ca");
+    if (cert.isEmpty() || key.isEmpty())
+        return fail("--cert and --key go together, each with a file", json, 2);
+    // Anything else left is a mistyped or repeated option.
+    const QString url = args.value(0).trimmed();
+    if (args.size() != 1 || url.isEmpty())
+        return fail(ConnectUsage, json);
+    if (!Plain::safeHubUrl(toStd(url)))
+        return fail(toQt(Plain::hubUrlProblem(toStd(url))), json, 2);
+    // The daemon runs in another folder.
+    const QDir here = QDir::current();
+    const HubConnection connection{url.endsWith('/') ? url.chopped(1) : url,
+                                   {},
+                                   ca.isEmpty() ? QString() : here.absoluteFilePath(ca),
+                                   here.absoluteFilePath(cert),
+                                   here.absoluteFilePath(key)};
+    if (const QString problem = hubCertificateProblem(connection); !problem.isEmpty())
+        return fail(problem, json, 2);
+    return saveConnection(connection, url, json);
+}
+
 // `allot hub connect URL [--ca FILE]`, with the key on stdin (so it isn't in
-// the shell's history or the process list).
+// the shell's history or the process list), or with a client certificate.
 int connect(QStringList args, bool json) {
+    if (args.contains("--cert") || args.contains("--key"))
+        return connectWithCertificate(std::move(args), json);
     const QString ca = takeOption(args, "--ca");
     const QString url = args.value(0).trimmed();
     if (!url.isEmpty() && !Plain::safeHubUrl(toStd(url)))
         return fail(toQt(Plain::hubUrlProblem(toStd(url))), json, 2);
     const QString key = QTextStream(stdin).readLine().trimmed();
     if (url.isEmpty() || !key.startsWith("alk_"))
-        return fail("Usage: allot hub connect URL [--ca FILE], with the alk_ key on stdin", json);
-    QString problem;
-    if (!saveHubConnection({url.endsWith('/') ? url.chopped(1) : url, key, ca}, &problem))
-        return fail(problem, json);
-    json ? printJson({{"ok", true}, {"url", url}}) : void(out() << "Pushing to " << url << Qt::endl);
-    return 0;
+        return fail(ConnectUsage, json);
+    return saveConnection({url.endsWith('/') ? url.chopped(1) : url, key, ca}, url, json);
 }
 
 // `allot hub push`: pushes every provider's new rows now (the daemon does it
@@ -707,7 +743,7 @@ int hub(const QStringList &arguments) {
                                              [&action](HubCommand each) { return action == each.name; });
     if (command != HubCommands.end())
         return command->run(runtime, args.mid(1), json);
-    return fail("Usage: allot hub connect URL [--ca FILE] | disconnect | push | status"
+    return fail("Usage: allot hub connect URL [--cert FILE --key FILE] [--ca FILE] | disconnect | push | status"
                 " | serve [--listen HOST:PORT] [--tls-cert FILE --tls-key FILE] [--no-metrics]"
                 " [--oidc-issuer URL --oidc-audience AUD ... [--oidc-ca-cert FILE] [--oidc-jwks-url URL]"
                 " [--oidc-jwks-cache FILE]]"
