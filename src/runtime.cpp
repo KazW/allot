@@ -170,11 +170,13 @@ std::optional<PushService::Report> Runtime::pushToHub(QString *problem) {
     if (!m_tokenOnly)
         attribution.emplace(chosen.info(), *m_store, chosen.plan(), chosen.accounts());
     // ALLOT_MACHINE names this machine to the hub (a VM's agent name); else its host name.
+    // A client certificate names it instead, so the push leaves it out.
     const QString named = qEnvironmentVariable("ALLOT_MACHINE").trimmed();
+    const QString machine = named.isEmpty() ? QSysInfo::machineHostName() : named;
     // The daemon and a push by hand take turns: a short wait, then give up.
     Plain::PushLockFiles lock(toStd(Paths::stateDir()), std::chrono::seconds{5});
     PushService push({m_tokenOnly ? tokenProvider() : chosen.info().id,
-                      toStd(named.isEmpty() ? QSysInfo::machineHostName() : named)},
+                      connection->usesCertificate() ? std::string() : toStd(machine)},
                      lock, *m_store, hub, [&attribution](const std::string &session, std::int64_t ts) {
                          return attribution ? attribution->account(session, ts) : std::string();
                      });

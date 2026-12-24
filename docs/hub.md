@@ -93,8 +93,34 @@ allot hub push                    # push now, rather than on the daemon's next t
 allot hub disconnect
 ```
 
+To use the hub's [certificate listener](#client-certificates) instead, name
+a client certificate and its key. Nothing is read from stdin then:
+
+```sh
+allot hub connect https://hub.example:17301 --cert client.crt --key client.key   # optional: --ca FILE
+```
+
+Both files are PEM, the key EC or RSA without a passphrase. The connection
+keeps their absolute paths, never what is in them, and each push reads them
+again, so a renewed certificate needs no reconnecting or restart. While a
+file is missing or can't be read, the push fails with the reason and the
+daemon tries again on its next tick. The URL has to be `https://`, on
+loopback too.
+
+The hub takes the machine's name from the certificate, so `ALLOT_MACHINE`
+isn't used. A desktop pushes plan readings, so its principal needs both
+`usage:push` and `readings:push` in the hub's policy; without the second the
+hub refuses the whole push. To show the fleet on the desktop too
+(`allot status --fleet`, or the window), add `usage:read`.
+
+A response belongs to the machine that pushed it first. Moving a connected
+desktop to a certificate with a different name makes it another machine to
+the hub, so it can't correct its older responses any more. To keep that, give
+the certificate the name the desktop already pushes as; names from
+certificates are lowercase, so one with capitals can't be matched.
+
 The desktop stores the connection in `~/.config/allot/hub` (0600).
-`ALLOT_MACHINE` names the machine to the hub (its host name by default).
+`ALLOT_MACHINE` names the machine to the hub when it connects with a key (its host name by default).
 An agent in a container or VM has no daemon: it runs
 [`allot-push`](allot-push.md) after each turn instead, and reads the
 fleet with the [headless `allot`](headless.md). Each GitHub release
