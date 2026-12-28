@@ -15,11 +15,11 @@ from google.protobuf import descriptor_pb2, descriptor_pool, json_format, messag
 from grpc_tools import protoc
 
 HERE = Path(__file__).resolve().parent
-PROTO_TAG = 'v0.47.0'
+PROTO_TAG = 'v0.111.0'
 # Each file's blob: `git rev-parse <tag>:proto/<file>` in Work-Fort/Proto.
 PROTO_BLOBS = {
     'workfort/allot/v1/quota.proto': '74af9b17f42e9ab45e3426fac5d36122708f14ce',
-    'workfort/allot/v1/hub_api.proto': '1b82e7da7759bed711c7347bbdf60315cf02bee2',
+    'workfort/allot/v1/hub_api.proto': '84966b670176eb15b6c1286e39c0d1844f308cc3',
 }
 
 # Each route's request (None: it has no body) and answer in the schema.

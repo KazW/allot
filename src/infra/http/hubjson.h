@@ -15,6 +15,10 @@
 //  "readings": [{"provider": "p", "ts": 1, "source": "statusline", "window": "weekly",
 //                "percent": 42.5, "resetsAt": 2, "session": "s", "account": "work"}]}
 // A response without an account is one the machine didn't know it for.
+// A message or limit may have an "attribution": {"agentId", "runtime",
+// "flowTeamId", "flowProjectId", "flowInstanceId", "flowWorkItemId",
+// "flowWorkerRunId", "turnId"}, each left out when not known. This hub accepts
+// it and doesn't keep it; it never changes what counts as a duplicate.
 // Times are ms since epoch. ProtoJSON is read too: an integer may be a decimal
 // string, and resetsAt and retryAt may be resets_at and retry_at. A field of
 // the wrong type leaves the item empty there, for the service to refuse. What

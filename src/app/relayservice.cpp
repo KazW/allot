@@ -26,6 +26,26 @@ std::vector<std::size_t> lastCopies(const std::vector<Message> &messages) {
     ALLOT_EXPECT(messages.empty() || (!kept.empty() && kept.back() == messages.size() - 1));
     return kept;
 }
+
+// The messages of a scan at rows[from] to rows[to - 1], as the hub is to have them.
+IngestBatch batchOf(const RelayService::Setup &setup, const ScanBatch &found, const std::vector<std::size_t> &rows,
+                    std::size_t from, std::size_t to) {
+    ALLOT_EXPECT(from < to && to <= rows.size());
+    ALLOT_EXPECT(found.attributions.empty() || found.attributions.size() == found.messages.size());
+    IngestBatch batch;
+    batch.machine = setup.machine;
+    batch.messages.reserve(to - from);
+    for (std::size_t i = from; i < to; ++i) {
+        PushedMessage pushed{setup.provider, found.messages[rows[i]], setup.account};
+        if (pushed.message.recordedAccount)
+            pushed.account = *pushed.message.recordedAccount;
+        // The folder means nothing to the hub, and no path leaves the machine.
+        pushed.message.project = setup.project;
+        pushed.attribution = found.attributions.empty() ? setup.attribution : found.attributions[rows[i]];
+        batch.messages.push_back(std::move(pushed));
+    }
+    return batch;
+}
 }  // namespace
 
 bool RelayService::keep(const UsageCursor &sent, Report &report) {
@@ -46,17 +66,7 @@ bool RelayService::send(const ScanBatch &found, UsageCursor &sent, Report &repor
             return false;
         }
         const std::size_t to = std::min(rows.size(), from + m_setup.batchSize);
-        IngestBatch batch;
-        batch.machine = m_setup.machine;
-        batch.messages.reserve(to - from);
-        for (std::size_t i = from; i < to; ++i) {
-            PushedMessage pushed{m_setup.provider, found.messages[rows[i]], m_setup.account};
-            if (pushed.message.recordedAccount)
-                pushed.account = *pushed.message.recordedAccount;
-            // The folder means nothing to the hub, and no path leaves the machine.
-            pushed.message.project = m_setup.project;
-            batch.messages.push_back(std::move(pushed));
-        }
+        const IngestBatch batch = batchOf(m_setup, found, rows, from, to);
         ALLOT_EXPECT(!batch.messages.empty() && batch.messages.size() <= m_setup.batchSize);
         if (const Outcome taken = m_hub.send(batch); !taken.ok()) {
             report.problem = Problem::Refused;

@@ -3,6 +3,7 @@
 #include "domain/limit_event.h"
 #include "domain/reading.h"
 #include "domain/usage.h"
+#include "domain/usage_attribution.h"
 
 #include <cstdint>
 #include <map>
@@ -34,6 +35,9 @@ struct ScanBatch {
     // Where reading could resume after each message, for a source that can stop
     // between any two; empty when only `offset` will do.
     std::vector<std::int64_t> ends;
+    // Which run each message belongs to, for a source whose records say; empty
+    // when they never do. Only what is pushed needs it, so it isn't on Message.
+    std::vector<UsageAttribution> attributions;
     std::vector<Reading> readings;  // limit hits the transcript recorded
     // Limits hit on a plan without readings, from a source that was asked for them.
     std::vector<LimitEvent> limits;

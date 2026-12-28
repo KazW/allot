@@ -30,6 +30,7 @@ CONFIG += object_parallel_to_source
 HEADERS += \
     $$PWD/../src/domain/contract.h \
     $$PWD/../src/domain/usage.h \
+    $$PWD/../src/domain/usage_attribution.h \
     $$PWD/../src/domain/reading.h \
     $$PWD/../src/domain/provider.h \
     $$PWD/../src/domain/window.h \

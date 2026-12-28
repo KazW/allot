@@ -4,6 +4,7 @@
 #include "domain/pools.h"
 #include "domain/reading.h"
 #include "domain/usage.h"
+#include "domain/usage_attribution.h"
 #include "domain/usage_store.h"
 
 #include <cstdint>
@@ -19,6 +20,7 @@ struct PushedMessage {
     std::string provider;
     Message message;
     std::string account;  // empty when the machine didn't know
+    UsageAttribution attribution = {};
 };
 
 // What one machine sends the hub in one push: the responses, plan readings

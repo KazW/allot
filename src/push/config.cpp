@@ -45,3 +45,20 @@ PushConfig pushConfig(const Environment &env) {
     config.error = missingFrom(config);
     return config;
 }
+
+UsageAttribution singleRun(const Environment &env) {
+    UsageAttribution run;
+    run.flowWorkerRunId = env("FLOW_WORKER_RUN_ID");
+    if (env("ALLOT_SINGLE_RUN") != "1" || run.flowWorkerRunId.empty())
+        return {};
+    run.agentId = env("ADJUTANT_AGENT_ID");
+    run.runtime = env("ADJUTANT_RUNTIME");
+    // The hook's short name for what Adjutant's events call adjutant-acp.
+    if (run.runtime == "acp")
+        run.runtime = "adjutant-acp";
+    run.flowTeamId = env("FLOW_TEAM_ID");
+    run.flowProjectId = env("FLOW_PROJECT_ID");
+    run.flowInstanceId = env("FLOW_INSTANCE_ID");
+    run.flowWorkItemId = env("FLOW_WORK_ITEM_ID");
+    return run;
+}

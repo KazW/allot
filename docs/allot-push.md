@@ -29,6 +29,7 @@ certificates are files, named by their paths.
 | `ALLOT_ACCOUNT` | The account the agent is signed in to. Default: `ADJUTANT_ACCOUNT`. Without either the hub stores the usage but can't count it towards a plan |
 | `ALLOT_PROJECT` | The project. Default: the name of the `origin` remote, then of the folder, of `ADJUTANT_WORKSPACE` (or the current folder) |
 | `ALLOT_MACHINE` | This machine's name. With a certificate it is optional: left out, the hub takes the name it reads in the certificate (see below); set, it must be that name. With `ALLOT_TOKEN_FILE` it is required. Default: `ADJUTANT_AGENT_NAME` with `ALLOT_TOKEN_FILE`, none with a certificate |
+| `ALLOT_SINGLE_RUN` | `1` only when the Claude and Antigravity folders hold the transcripts of this one Flow run and nothing else (see [below](#which-run-used-it)). Default: unset |
 | `ALLOT_STATE_DIR` | Where it keeps how far it got, readable by its own user alone. Default: `allot` in `ADJUTANT_STATE_DIR` |
 
 For certificate identity and the required `usage:push` grant, see [hub policy](hub.md#client-certificates).
@@ -84,11 +85,45 @@ Update the hub first: one
 too old to take limits makes the push exit with 1, after sending the usage,
 and they are kept for later.
 
+## Which run used it
+
+A response or limit can say which agent, runtime and Flow run it belongs to, in
+an `attribution` of its own (`UsageAttribution` in `workfort.allot.v1`):
+`agentId`, `runtime`, `flowTeamId`, `flowProjectId`, `flowInstanceId`,
+`flowWorkItemId`, `flowWorkerRunId` and `turnId`. What isn't known is left out,
+never guessed, and all usage is sent and counted either way.
+
+**ChatGPT sign-in.** Adjutant writes these on each line of `usage/` and
+`limits/` (`agent_id`, `runtime`, `flow_team_id`, `flow_project_id`,
+`flow_instance_id`, `flow_work_item_id`, `flow_worker_run_id`, `turn_id`), and
+each line is sent with its own. A line without them, such as one from an older
+Adjutant, is sent without. The environment never fills them in.
+
+**Claude Code and Antigravity.** Their transcripts don't name a run, and the
+environment names only the run that calls `allot-push`, which may find the
+transcripts of others in the same folder. So their responses are sent without
+an `attribution` unless both of these are set:
+
+- `ALLOT_SINGLE_RUN=1`: whoever starts `allot-push` vouches that
+  `CLAUDE_CONFIG_DIR` and `ADJUTANT_GEMINI_DIR` hold this one run's transcripts
+  alone, as on an ephemeral machine with folders of its own. Never set it for a
+  shared mount (even one that starts empty), a machine that lasts, or a rescan
+  of old transcripts. Only exactly `1` counts.
+- `FLOW_WORKER_RUN_ID`: the run.
+
+Every response in those folders then gets that run, with `ADJUTANT_AGENT_ID`,
+`ADJUTANT_RUNTIME` (`acp` is sent as `adjutant-acp`), `FLOW_TEAM_ID`,
+`FLOW_PROJECT_ID`, `FLOW_INSTANCE_ID` and `FLOW_WORK_ITEM_ID` where set. It
+never gets a `turnId`. No folder is read that isn't named by its variable.
+
+The desktop `allot` sends no `attribution`.
+
 ## What it sends
 
 Each response's id, time, model, token counts and session, with the account,
 project and machine names above, and each ChatGPT limit's time, session, model,
-error code, retry time and, when known, plan reset time. Never a path, a prompt or an answer. It doesn't
+error code, retry time and, when known, plan reset time; each with
+[the run it belongs to](#which-run-used-it) when that is known. Never a path, a prompt or an answer. It doesn't
 send the plan's percentages; those come from a machine running allot itself.
 
 ## Exit codes
