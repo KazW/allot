@@ -161,6 +161,20 @@ std::string cleanPath(const std::string &path) {
 }
 }
 
+std::set<std::string> pathsAbove(const std::string &directory) {
+    std::set<std::string> paths;
+    // As it was given and as find() cleans it: a project may cover either.
+    for (const std::string &path : {directory, cleanPath(directory)}) {
+        for (std::size_t i = 0; i < path.size(); ++i)
+            if (path[i] == '/')
+                paths.insert(path.substr(0, i));
+        paths.insert(path);
+    }
+    ALLOT_EXPECT(paths.count(directory) == 1);
+    ALLOT_EXPECT(paths.size() <= (2 * directory.size()) + 2);
+    return paths;
+}
+
 const ProjectUsage *Report::find(const std::string &directory) const {
     const std::string dir = cleanPath(directory);
     // Cleaning keeps an empty path empty and never makes one out of a path.

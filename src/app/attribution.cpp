@@ -88,6 +88,7 @@ void Attribution::learnSchedules(const UsageReader &reader, const PlanSource &so
     scheduled.window = m_window;
     scheduled.withAccount = true;
     scheduled.withReset = true;
+    scheduled.newest = true;
     const auto stored = reader.readings(scheduled);
     std::for_each(stored.cbegin(), stored.cend(),
                   [this](const Reading &r) { m_phase.insert_or_assign(r.account, r.resetsAt); });

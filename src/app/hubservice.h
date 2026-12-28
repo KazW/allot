@@ -10,10 +10,19 @@
 #include <utility>
 #include <vector>
 
+// What the pools are worked out from, read once by whoever asks: a hub's
+// reports use the same rows for more.
+struct PoolBasis {
+    PoolBasis() = delete;                               // an aggregate, filled by brace initialisation (C++17)
+    const std::map<std::string, std::string> &aliases;  // HubStore::accountAliases
+    const std::vector<Reading> &latest;                 // HubStore::latestReadings
+    std::int64_t now;
+    std::int64_t freshFor;
+};
 // Every pool the hub knows, in order of id: the metered plans' from their
 // readings, and the token provider's accounts from their usage and limits.
 [[nodiscard]] std::vector<Pool> fleetPools(const HubStore &store, const std::vector<ProviderInfo> &providers,
-                                           const std::string &tokenProvider, std::int64_t now, std::int64_t freshFor);
+                                           const std::string &tokenProvider, const PoolBasis &basis);
 
 // The hub's side of the fleet: takes in what machines push, and answers how
 // much of each pool (one account of one plan) is left.

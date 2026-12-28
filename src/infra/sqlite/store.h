@@ -12,6 +12,7 @@
 #include <QString>
 #include <cstdint>
 #include <optional>
+#include <set>
 
 // One SQLite connection to allot's database. The window, the daemon, the
 // hook, and the status line all open it at once, so it runs in WAL mode with
@@ -37,6 +38,8 @@ class SqliteStore : public UsageStore,
     QSqlDatabase &db() { return m_db; }
 
     [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override;
+    [[nodiscard]] std::vector<Message> messagesOf(const std::string &provider,
+                                                  const std::set<std::string> &projects) const override;
     [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string &provider) const override;
     [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const override;
     [[nodiscard]] std::int64_t firstMessageAt(const std::string &provider) const override;
@@ -50,6 +53,8 @@ class SqliteStore : public UsageStore,
     enum class Sessions : std::uint8_t { AsStored, ByMachine };
     [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since,
                                                 Sessions sessions) const;
+    [[nodiscard]] std::vector<Message> messagesOf(const std::string &provider, const std::set<std::string> &projects,
+                                                  Sessions sessions) const;
     [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session,
                                              Sessions sessions) const;
     [[nodiscard]] std::vector<Reading> readings(const ReadingQuery &query, Sessions sessions) const;

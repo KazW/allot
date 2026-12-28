@@ -89,19 +89,18 @@ IngestCount HubService::ingest(const IngestBatch &batch, bool *stored) {
 }
 
 std::vector<Pool> fleetPools(const HubStore &store, const std::vector<ProviderInfo> &providers,
-                             const std::string &tokenProvider, std::int64_t now, std::int64_t freshFor) {
-    ALLOT_EXPECT(freshFor > 0);
-    const std::map<std::string, std::string> aliases = store.accountAliases();
-    std::vector<Pool> pools = poolsOf(store.latestReadings(), aliases, now, freshFor, providers);
+                             const std::string &tokenProvider, const PoolBasis &basis) {
+    ALLOT_EXPECT(basis.freshFor > 0);
+    std::vector<Pool> pools = poolsOf(basis.latest, basis.aliases, basis.now, basis.freshFor, providers);
     if (tokenProvider.empty())
         return pools;
     // Its plan has no readings; should a machine push some, they make no second pool.
     pools.erase(std::remove_if(pools.begin(), pools.end(),
                                [&tokenProvider](const Pool &pool) { return pool.provider == tokenProvider; }),
                 pools.end());
-    std::vector<Pool> counted = tokenPoolsOf({tokenProvider, store.tokenUse(tokenProvider, now),
+    std::vector<Pool> counted = tokenPoolsOf({tokenProvider, store.tokenUse(tokenProvider, basis.now),
                                               store.latestLimits(tokenProvider), store.tokenCaps(tokenProvider)},
-                                             aliases, now, freshFor);
+                                             basis.aliases, basis.now, basis.freshFor);
     pools.insert(pools.end(), std::make_move_iterator(counted.begin()), std::make_move_iterator(counted.end()));
     const auto byId = [](const Pool &a, const Pool &b) { return a.id < b.id; };
     std::sort(pools.begin(), pools.end(), byId);
@@ -115,7 +114,9 @@ HubService::PoolsAnswer HubService::pools() const {
     // Read once: the setting can change between two reads.
     const std::int64_t configured = m_store.freshFor();
     answer.freshFor = configured > 0 ? configured : FreshFor;
-    answer.pools = fleetPools(m_store, m_providers, m_tokenProvider, answer.at, answer.freshFor);
+    const std::map<std::string, std::string> aliases = m_store.accountAliases();
+    const std::vector<Reading> latest = m_store.latestReadings();
+    answer.pools = fleetPools(m_store, m_providers, m_tokenProvider, {aliases, latest, answer.at, answer.freshFor});
     answer.recommended = recommendedPool(answer.pools);
     ALLOT_EXPECT(answer.freshFor > 0);
     // The recommendation is one of the pools, and a fresh one.
