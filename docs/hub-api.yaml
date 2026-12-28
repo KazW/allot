@@ -309,6 +309,7 @@ components:
         cw5m: {$ref: '#/components/schemas/PushedInteger', description: Five-minute cache writes}
         cw1h: {$ref: '#/components/schemas/PushedInteger', description: One-hour cache writes}
         cr: {$ref: '#/components/schemas/PushedInteger', description: Cache reads}
+        attribution: {$ref: '#/components/schemas/UsageAttribution', description: Which run used it; absent when unknown}
     Reading:
       type: object
       required: [provider, ts, source, window, percent]
@@ -339,6 +340,25 @@ components:
         session: {$ref: '#/components/schemas/TextOrNull'}
         model: {$ref: '#/components/schemas/TextOrNull'}
         code: {$ref: '#/components/schemas/TextOrNull', description: The provider's error code}
+        attribution: {$ref: '#/components/schemas/UsageAttribution', description: Which run was refused; absent when unknown}
+    UsageAttribution:
+      type: [object, 'null']
+      description: |
+        Which agent, runtime and Flow run one message or limit belongs to. It is
+        on each item, never on the batch, because one batch can mix runs. A
+        missing or empty field is unknown. The sender's claim, for reports only:
+        it authorizes nothing and is no part of what makes an item a duplicate.
+        This hub accepts it and doesn't keep it. Proto's field names (agent_id)
+        are accepted too.
+      properties:
+        agentId: {type: string}
+        runtime: {type: string, description: 'For example adjutant-native or adjutant-acp'}
+        flowTeamId: {type: string}
+        flowProjectId: {type: string}
+        flowInstanceId: {type: string}
+        flowWorkItemId: {type: string}
+        flowWorkerRunId: {type: string}
+        turnId: {type: string, description: The turn_id of the turn's turn.finished event}
     Counts:
       type: object
       additionalProperties: false

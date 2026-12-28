@@ -25,6 +25,9 @@ class RelayService {
         // Asked before each batch, and between the requests of a long one; once true, the rest is left for the next
         // push. Without it there is no limit.
         std::function<bool()> outOfTime = nullptr;
+        // The one run every record is known to be of, for a source whose records don't say; one whose records do
+        // speaks for itself. Empty when more than one run may have written them.
+        UsageAttribution attribution = {};
     };
 
     RelayService(Setup setup, UsageSource &usage, CursorStore &cursors, HubClient &hub)

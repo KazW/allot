@@ -80,6 +80,27 @@ class ObjectText {
     std::string m_text;
 };
 
+// Which run a record belongs to: what is known of it, and no member at all
+// when nothing is.
+void putAttribution(ObjectText &record, const UsageAttribution &known) {
+    if (known.empty())
+        return;
+    ObjectText o;
+    const auto put = [&o](std::string_view key, const std::string &value) {
+        if (!value.empty())
+            o.put(key, std::string_view(value));
+    };
+    put("agentId", known.agentId);
+    put("runtime", known.runtime);
+    put("flowTeamId", known.flowTeamId);
+    put("flowProjectId", known.flowProjectId);
+    put("flowInstanceId", known.flowInstanceId);
+    put("flowWorkItemId", known.flowWorkItemId);
+    put("flowWorkerRunId", known.flowWorkerRunId);
+    put("turnId", known.turnId);
+    record.raw("attribution", o.text());
+}
+
 std::string messageText(const PushedMessage &pushed) {
     const Message &m = pushed.message;
     ObjectText o;
@@ -97,6 +118,7 @@ std::string messageText(const PushedMessage &pushed) {
         .put("family", m.family);
     if (!pushed.account.empty())
         o.put("account", std::string_view(pushed.account));
+    putAttribution(o, pushed.attribution);
     return o.text();
 }
 
@@ -125,6 +147,7 @@ std::string limitText(const LimitEvent &l) {
         o.put("retryAt", l.retryAt);
     if (l.resetsAt > 0)
         o.put("resetsAt", l.resetsAt);
+    putAttribution(o, l.attribution);
     return o.text();
 }
 

@@ -77,6 +77,7 @@ int push(const PushConfig &config, const std::vector<PushSource> &sources, bool 
         RelayService::Setup setup{source.provider, config.machine, config.account,
                                   source.project.value_or(config.project)};
         setup.outOfTime = [deadline] { return std::chrono::steady_clock::now() >= deadline - SendReserve; };
+        setup.attribution = source.attribution;
         RelayService relay(std::move(setup), *source.usage, cursors, hub);
         const RelayService::Report report = relay.relay();
         if (!json)

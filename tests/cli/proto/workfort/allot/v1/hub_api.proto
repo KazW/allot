@@ -29,6 +29,39 @@ message IngestRequest {
   repeated IngestLimit limits = 4;
 }
 
+// UsageAttribution says which agent, runtime and Flow run one ingest record
+// belongs to. It is set per record, because one batch can mix runs.
+//
+// A missing or empty field means unknown. Never guess it, infer it from records
+// close in time, or backfill it from who owns the team or project now.
+//
+// These are the sender's claims, for reporting only. Never use them for
+// authentication, authorization or permission grants.
+//
+// They are not part of any deduplication key: IngestMessage is still keyed by
+// `provider`, `account` and `id`, and the key of IngestLimit is unchanged too.
+message UsageAttribution {
+  // Stable Hive agent ID (ADJUTANT_AGENT_ID).
+  string agent_id = 1;
+  // What fed the record, for example "adjutant-native" or "adjutant-acp".
+  string runtime = 2;
+  // Immutable Flow team ID, captured at dispatch (FLOW_TEAM_ID).
+  string flow_team_id = 3;
+  // Immutable Flow project ID, captured at dispatch (FLOW_PROJECT_ID).
+  string flow_project_id = 4;
+  // Flow workflow instance ID (FLOW_INSTANCE_ID).
+  string flow_instance_id = 5;
+  // Flow work item ID (FLOW_WORK_ITEM_ID).
+  string flow_work_item_id = 6;
+  // Durable ID of the Flow worker run, allocated before it starts
+  // (FLOW_WORKER_RUN_ID). It identifies attribution, not a duplicate: one run
+  // has many records.
+  string flow_worker_run_id = 7;
+  // Stable Adjutant turn ID. Set only when it is exactly the `turn_id` of the
+  // turn's `turn.finished` event.
+  string turn_id = 8;
+}
+
 // IngestMessage is the usage of one model response.
 message IngestMessage {
   string provider = 1;
@@ -50,6 +83,8 @@ message IngestMessage {
   int64 cw1h = 12;
   // Cache reads.
   int64 cr = 13;
+  // Which run used it; absent when unknown.
+  UsageAttribution attribution = 14;
 }
 
 // IngestReading is a plan percentage the provider reported.
@@ -80,6 +115,8 @@ message IngestLimit {
   string model = 7;
   // The provider's error code.
   string code = 8;
+  // Which run was refused; absent when unknown.
+  UsageAttribution attribution = 9;
 }
 
 // IngestResponse counts each item once: as new, duplicate or refused.

@@ -32,7 +32,23 @@ bool count(Plain::JsonValue value, std::int64_t &tokens) {
     return value.isNumber() && tokens >= 0 && tokens <= 2147483647 && static_cast<double>(tokens) == value.number();
 }
 
-bool parse(std::string_view line, Message &message) {
+// Which run a line belongs to, from what Adjutant wrote in it at the time and
+// nothing else: this process may serve another run. Empty when it says
+// nothing, as lines from before Adjutant did.
+UsageAttribution attributionOf(Plain::JsonValue row) {
+    UsageAttribution said;
+    said.agentId = row["agent_id"].text();
+    said.runtime = row["runtime"].text();
+    said.flowTeamId = row["flow_team_id"].text();
+    said.flowProjectId = row["flow_project_id"].text();
+    said.flowInstanceId = row["flow_instance_id"].text();
+    said.flowWorkItemId = row["flow_work_item_id"].text();
+    said.flowWorkerRunId = row["flow_worker_run_id"].text();
+    said.turnId = row["turn_id"].text();
+    return said;
+}
+
+bool parse(std::string_view line, Message &message, UsageAttribution &attribution) {
     const Plain::Json json(line);
     const auto row = json.root();
     if (row["provider"].text() != ChatGPTScanner::ProviderId || row["error"].exists() || row["error_code"].exists()
@@ -52,6 +68,7 @@ bool parse(std::string_view line, Message &message) {
     message.session = row["session_id"].text();
     message.model = row["model"].text();
     message.recordedAccount = row["account"].text();
+    attribution = attributionOf(row);
     return used.total() > 0;
 }
 
@@ -102,6 +119,7 @@ bool parseLimit(std::string_view line, LimitEvent &limit) {
     limit.model = row["model"].text();
     limit.retryAt = retryTime(row["retry_after"], limit.ts);
     limit.resetsAt = resetTime(row, limit.ts);
+    limit.attribution = attributionOf(row);
     return true;
 }
 
@@ -112,8 +130,13 @@ void takeLine(const std::string &line, bool limits, ScanBatch &batch) {
     if (limits) {
         if (LimitEvent limit; parseLimit(line, limit))
             batch.limits.push_back(std::move(limit));
-    } else if (Message message; parse(line, message)) {
+        return;
+    }
+    Message message;
+    UsageAttribution attribution;
+    if (parse(line, message, attribution)) {
         batch.messages.push_back(std::move(message));
+        batch.attributions.push_back(std::move(attribution));
         batch.ends.push_back(batch.offset);
     }
 }

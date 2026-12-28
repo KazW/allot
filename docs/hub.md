@@ -249,6 +249,10 @@ Keys require `machine`; use stable response IDs and project keys, not local path
 The hub also reads ProtoJSON: integers may be decimal strings (`"ts":"1790000000000"`),
 and `resetsAt` and `retryAt` may be written `resets_at` and `retry_at`.
 
+A message or limit may carry an `attribution`, which says
+[which run it belongs to](allot-push.md#which-run-used-it). The hub accepts it
+but doesn't store it, and it never makes a duplicate count as new.
+
 `limits` holds the limits accounts hit on a plan that reports no percentages:
 `{provider, account, ts}`, optionally `retryAt`,
 `resetsAt` (when the plan resets, if the provider said), `session`, `model` and `code`.

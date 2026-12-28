@@ -4143,6 +4143,56 @@ class AllotTests : public QObject {
         }
     }
 
+    // Each line of a ledger says which run it is of, or doesn't; no line speaks
+    // for another, and one that is passed over leaves the rest in step.
+    void chatgptLinesSayWhichRunTheyAreOf() {
+        const auto usage = [](const std::string &id, const std::string &more) {
+            return R"({"time":"2027-01-01T00:00:00Z","provider":"openai-chatgpt","account":"demo","output_tokens":1,)"
+                   R"("response_id":)"
+                   + Plain::jsonString(id) + more + "}\n";
+        };
+        const std::string all = R"(,"agent_id":"agt_1","runtime":"adjutant-native","flow_team_id":"tm_1",)"
+                                R"("flow_project_id":"prj_1","flow_instance_id":"ins_1","flow_work_item_id":"wi_1",)"
+                                R"("flow_worker_run_id":"run_1","turn_id":"turn_1")";
+        const QTemporaryDir dir;
+        write(dir.filePath("usage/2027-01.jsonl"),
+              QByteArray::fromStdString(usage("old", "") + usage("full", all) + usage("", all)
+                                        + usage("part", R"(,"agent_id":"","runtime":7,"flow_worker_run_id":"run_2")")));
+        write(dir.filePath("limits/2027-01.jsonl"),
+              QByteArray::fromStdString(R"({"time":"2027-01-01T00:00:00Z","provider":"openai-chatgpt",)"
+                                        R"("account":"demo","error_code":"x")"
+                                        + all + "}\n" + limitLine("2027-01-01T00:00:01Z", "demo")));
+        std::vector<Message> messages;
+        std::vector<UsageAttribution> attributions;
+        std::vector<LimitEvent> limits;
+        UsageCursor cursor;
+        ChatGPTScanner(toStd(dir.path()), "shop", "", "", ChatGPTScanner::Reads::UsageAndLimits)
+            .scanAll(cursor, [&](const ScanBatch &batch) {
+                messages.insert(messages.end(), batch.messages.begin(), batch.messages.end());
+                attributions.insert(attributions.end(), batch.attributions.begin(), batch.attributions.end());
+                limits.insert(limits.end(), batch.limits.begin(), batch.limits.end());
+                return 0;
+            });
+        QCOMPARE(messages.size(), std::size_t{3});
+        QCOMPARE(attributions.size(), std::size_t{3});
+        QVERIFY(attributions[0].empty());
+        QCOMPARE(messages[1].id, std::string("full"));
+        for (const UsageAttribution &said : {attributions[1], limits.at(0).attribution}) {
+            QCOMPARE(said.agentId, std::string("agt_1"));
+            QCOMPARE(said.runtime, std::string("adjutant-native"));
+            QCOMPARE(said.flowTeamId, std::string("tm_1"));
+            QCOMPARE(said.flowProjectId, std::string("prj_1"));
+            QCOMPARE(said.flowInstanceId, std::string("ins_1"));
+            QCOMPARE(said.flowWorkItemId, std::string("wi_1"));
+            QCOMPARE(said.flowWorkerRunId, std::string("run_1"));
+            QCOMPARE(said.turnId, std::string("turn_1"));
+        }
+        QCOMPARE(messages[2].id, std::string("part"));
+        QCOMPARE(attributions[2].flowWorkerRunId, std::string("run_2"));
+        QVERIFY(attributions[2].agentId.empty() && attributions[2].runtime.empty());
+        QVERIFY(limits.at(1).attribution.empty());
+    }
+
     static PushedMessage tokenMessage(const std::string &id, const std::string &account, std::int64_t ts,
                                       std::int64_t output) {
         Message message;
@@ -5781,6 +5831,38 @@ class AllotTests : public QObject {
         QCOMPARE(relay.relay().messages, 1);
     }
 
+    // The one run a source is known to be of goes on each response, unless the
+    // source's records say it themselves: then each has its own, or none.
+    void relayingSaysWhichRunUsedIt() {
+        const auto message = [](const std::string &id) { return Message{id, 1, "/w", {}, {}, {}, {}}; };
+        const auto run = [](const std::string &id) {
+            UsageAttribution of;
+            of.flowWorkerRunId = id;
+            return of;
+        };
+        ScanBatch silent;
+        silent.path = "silent";
+        silent.messages = {message("a"), message("b")};
+        ScanBatch telling;
+        telling.path = "telling";
+        // "c" is written twice; its last copy counts, with that copy's run.
+        telling.messages = {message("c"), message("old"), message("c"), message("d")};
+        telling.attributions = {run("run_1"), {}, run("run_2"), run("run_3")};
+        FakeUsageSource source;
+        source.pending = {silent, telling};
+        FakeCursorStore cursors;
+        FakeHubClient hub;
+        RelayService::Setup setup{"p", "agent-1", "work", "shop"};
+        setup.attribution = run("told");
+        QCOMPARE(RelayService(setup, source, cursors, hub).relay().messages, 5);
+        std::vector<std::pair<std::string, std::string>> sent;
+        for (const IngestBatch &batch : hub.sent)
+            for (const PushedMessage &pushed : batch.messages)
+                sent.emplace_back(pushed.message.id, pushed.attribution.flowWorkerRunId);
+        QCOMPARE(sent, (std::vector<std::pair<std::string, std::string>>{
+                           {"a", "told"}, {"b", "told"}, {"old", ""}, {"c", "run_2"}, {"d", "run_3"}}));
+    }
+
     // A hub that gives up part-way through a long transcript: the next push goes
     // on from there. A response written twice goes once, as it was last.
     void relayingKeepsWhatGotThrough() {
@@ -6600,6 +6682,44 @@ class AllotTests : public QObject {
                  std::string("The hub refused the push (HTTP 401): no key"));
     }
 
+    // ProtoJSON of workfort.allot.v1.UsageAttribution, on the record it is of:
+    // what isn't known is left out, down to the whole of it. The hub takes both.
+    void pushesSayWhichRunARecordIsOf() {
+        PushedMessage full{"p", Message{"msg_1", 1, "shop", {}, {}, {}, {}}, "work"};
+        full.attribution = {"agt \"1\"", "adjutant-native", "tm_1", "prj_1", "ins_1", "wi_1", "run_1", "turn_1"};
+        PushedMessage part = full;
+        part.attribution = {};
+        part.attribution.runtime = "adjutant-acp";
+        PushedMessage none = full;
+        none.attribution = {};
+        LimitEvent limit;
+        limit.provider = "p";
+        limit.account = "work";
+        limit.attribution = full.attribution;
+        IngestBatch batch;
+        batch.messages = {full, part, none};
+        batch.limits = {limit, LimitEvent{}};
+        const QJsonObject json = QJsonDocument::fromJson(QByteArray::fromStdString(Plain::pushText(batch))).object();
+        const QJsonObject expected{{"agentId", "agt \"1\""},     {"runtime", "adjutant-native"},
+                                   {"flowTeamId", "tm_1"},       {"flowProjectId", "prj_1"},
+                                   {"flowInstanceId", "ins_1"},  {"flowWorkItemId", "wi_1"},
+                                   {"flowWorkerRunId", "run_1"}, {"turnId", "turn_1"}};
+        const QJsonArray messages = json.value("messages").toArray();
+        QCOMPARE(messages.at(0).toObject().value("attribution").toObject(), expected);
+        QCOMPARE(messages.at(1).toObject().value("attribution").toObject(), (QJsonObject{{"runtime", "adjutant-acp"}}));
+        QVERIFY(!messages.at(2).toObject().contains("attribution"));
+        const QJsonArray limits = json.value("limits").toArray();
+        QCOMPARE(limits.at(0).toObject().value("attribution").toObject(), expected);
+        QVERIFY(!limits.at(1).toObject().contains("attribution"));
+        QVERIFY(!json.contains("attribution"));
+        IngestBatch read;
+        QString problem;
+        QVERIFY(readBatch(json, &read, &problem));
+        QCOMPARE(read.messages.size(), std::size_t{3});
+        QCOMPARE(read.messages[0].message.id, std::string("msg_1"));
+        QCOMPARE(read.limits.size(), std::size_t{2});
+    }
+
     // Proto's helpers write int64 as strings and its own field names; both forms are read, mixed or not.
     void theHubReadsProtoJsonPushes_data() {
         QTest::addColumn<QByteArray>("integers");
@@ -6797,6 +6917,59 @@ class AllotTests : public QObject {
         set["CLAUDE_CONFIG_DIR"] = "/state/claude";
         set["ADJUTANT_GEMINI_DIR"] = "/state/gemini";
         QCOMPARE(pushSources(env).size(), std::size_t{2});
+    }
+
+    // The caller's run is the transcripts' only when it is vouched that they
+    // hold no other, and it is named. Adjutant's own ledger never gets it.
+    void onlyAVouchedForRunIsGivenToTranscripts() {
+        const std::map<std::string, std::string> hook{{"CLAUDE_CONFIG_DIR", "/state/claude"},
+                                                      {"ADJUTANT_GEMINI_DIR", "/state/gemini"},
+                                                      {"ADJUTANT_AGENT_ID", "agt_1"},
+                                                      {"ADJUTANT_RUNTIME", "acp"},
+                                                      {"FLOW_TEAM_ID", "tm_1"},
+                                                      {"FLOW_PROJECT_ID", "prj_1"},
+                                                      {"FLOW_INSTANCE_ID", "ins_1"},
+                                                      {"FLOW_WORK_ITEM_ID", "wi_1"},
+                                                      {"FLOW_WORKER_RUN_ID", "run_1"},
+                                                      {"ALLOT_SINGLE_RUN", "1"}};
+        std::map<std::string, std::string> set = hook;
+        const Environment env = [&set](const std::string &name) {
+            const auto found = set.find(name);
+            return found == set.end() ? std::string() : found->second;
+        };
+        const QTemporaryDir state;
+        QVERIFY(QDir(state.path()).mkpath("usage"));
+        set["ADJUTANT_STATE_DIR"] = toStd(state.path());
+        const std::vector<PushSource> sources = pushSources(env);
+        QCOMPARE(sources.size(), std::size_t{3});
+        for (const std::size_t transcripts : {std::size_t{0}, std::size_t{1}}) {
+            const UsageAttribution &run = sources[transcripts].attribution;
+            QCOMPARE(run.agentId, std::string("agt_1"));
+            QCOMPARE(run.runtime, std::string("adjutant-acp"));
+            QCOMPARE(run.flowTeamId, std::string("tm_1"));
+            QCOMPARE(run.flowProjectId, std::string("prj_1"));
+            QCOMPARE(run.flowInstanceId, std::string("ins_1"));
+            QCOMPARE(run.flowWorkItemId, std::string("wi_1"));
+            QCOMPARE(run.flowWorkerRunId, std::string("run_1"));
+            QVERIFY(run.turnId.empty());
+        }
+        QCOMPARE(sources[2].provider, std::string("openai-chatgpt"));
+        QVERIFY(sources[2].attribution.empty());
+
+        for (const char *runtime : {"adjutant-acp", "adjutant-native", ""}) {
+            set["ADJUTANT_RUNTIME"] = runtime;
+            QCOMPARE(singleRun(env).runtime, std::string(runtime));
+        }
+        for (const char *vouched : {"", "0", "true", "yes", "1 ", "11"}) {
+            set = hook;
+            set["ALLOT_SINGLE_RUN"] = vouched;
+            QVERIFY2(singleRun(env).empty(), vouched);
+        }
+        set = hook;
+        set["FLOW_WORKER_RUN_ID"] = "";
+        QVERIFY(singleRun(env).empty());
+        for (const PushSource &source : pushSources(env))
+            QVERIFY(source.attribution.empty());
     }
 
     void headlessAllotIsSetUpByItsEnvironment() {

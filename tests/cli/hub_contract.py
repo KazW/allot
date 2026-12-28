@@ -9,7 +9,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 from openapi_spec_validator import validate
 import yaml
 
@@ -152,15 +152,45 @@ assert pools['capped']['limited'] and pools['capped']['headroom'] == 0 and pools
 call('/v1/ingest', body=dict(machine='fixture', limits=[dict(limit, ts=now + 1, resetsAt=now + 7200000)]))
 reset = next(p for p in call('/v1/pools')['pools'] if p['account'] == 'capped')
 assert reset['limited'] and reset['retryAt'] == now + 7200000
+# One batch can mix runs, and records nobody attributed. The attribution is on
+# each record, never on the request, and doesn't make a resent record a new one.
+runs = [dict(agentId='agt_1', runtime='adjutant-native', flowTeamId='tm_1', flowProjectId='prj_1', flowInstanceId='ins_1',
+             flowWorkItemId=f'wi_{n}', flowWorkerRunId=f'run_{n}', turnId=f'turn_{n}') for n in (1, 2)]
+message = dict(**plan, ts=now, project='mixed', input=1)
+mixed = dict(machine='fixture',
+             messages=[dict(message, id='old'), dict(message, id='run1', attribution=runs[0]),
+                       dict(message, id='run2', attribution=runs[1]),
+                       dict(message, id='acp', attribution=dict(runtime='adjutant-acp', flowWorkerRunId='run_3'))],
+             limits=[dict(limit, ts=now - 2), dict(limit, ts=now - 1, attribution=runs[1])])
+push = hub_proto.parse(proto['IngestRequest'], mixed)
+assert [m.attribution.flow_worker_run_id for m in push.messages] == ['', 'run_1', 'run_2', 'run_3']
+assert [m.HasField('attribution') for m in push.messages] == [False, True, True, True]
+assert [item.attribution.turn_id for item in push.limits] == ['', 'turn_2']
+counts = call('/v1/ingest', body=mixed)
+assert (counts['messages'], counts['limits'], counts['duplicates'], counts['refused']) == (4, 2, 0, 0)
+bare = {**mixed, **{key: [{k: v for k, v in item.items() if k != 'attribution'} for item in mixed[key]]
+                    for key in ('messages', 'limits')}}
+for again in (mixed, bare):
+    assert call('/v1/ingest', body=again)['duplicates'] == 6
+refuses(hub_proto.parse, proto['IngestRequest'], dict(mixed, attribution=runs[0]))
+batch_schema = {'$ref': '#/components/schemas/Batch'}
+try:
+    check(batch_schema, dict(mixed, messages=[dict(message, id='bad', attribution=dict(agentId=1))]))
+except ValidationError:
+    pass
+else:
+    raise AssertionError('the contract takes an attribution that is no text')
 # The same as a ProtoJSON writer sends it: int64 as strings, Proto's field names.
+whole = dict(agent_id='agt_1', runtime='adjutant-native', flow_team_id='tm_1', flow_project_id='prj_1',
+             flow_instance_id='ins_1', flow_work_item_id='wi_1', flow_worker_run_id='run_1', turn_id='turn_1')
 fixture = dict(
     machine='fixture',
     messages=[dict(**plan, id='proto', ts=str(now), project='proto', session='s', model='m', family='f',
-                   input='5', output='7', cw5m='1', cw1h='2', cr='3')],
+                   input='5', output='7', cw5m='1', cw1h='2', cr='3', attribution=whole)],
     readings=[dict(plan, account='proto', ts=str(now), source='line', window='weekly', percent=1,
                    resets_at=str(now + 86400000), session='s')],
     limits=[dict(capped, ts=str(now + 2), retry_at=str(now + 60000), resets_at=str(now + 10800000),
-                 session='s', model='m', code='usage_limit_reached')])
+                 session='s', model='m', code='usage_limit_reached', attribution=whole)])
 push = hub_proto.parse(proto['IngestRequest'], fixture)
 assert hub_proto.json_format.MessageToDict(push, preserving_proto_field_name=True) == fixture
 # A field added to the request needs a value here.

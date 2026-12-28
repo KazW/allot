@@ -1,5 +1,7 @@
 #pragma once
 
+#include "domain/usage_attribution.h"
+
 #include <cstdint>
 #include <string>
 
@@ -12,6 +14,7 @@ struct LimitEvent {
     std::int64_t retryAt = 0;  // when the provider said to retry the request, ms since epoch; 0: it didn't say
     std::string session;
     std::string model;
-    std::string code;           // the provider's error code
-    std::int64_t resetsAt = 0;  // when the provider said the plan resets, ms since epoch; 0: it didn't say
+    std::string code;                   // the provider's error code
+    std::int64_t resetsAt = 0;          // when the provider said the plan resets, ms since epoch; 0: it didn't say
+    UsageAttribution attribution = {};  // which run was refused
 };
