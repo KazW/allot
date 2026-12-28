@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include "domain/fleet.h"
@@ -69,13 +70,26 @@ class FakeUsageStore : public UsageStore {
     QVector<Reading> stored;
     QVector<SessionAccount> sessions;
     std::vector<SeatChange> seats;
+    mutable int messageReads = 0;                                                  // how often responses were asked for
+    mutable std::int64_t earliestRead = std::numeric_limits<std::int64_t>::max();  // and since when, at the earliest
 
     [[nodiscard]] std::vector<Message> messages(const std::string & /*provider*/, std::int64_t since) const override {
+        ++messageReads;
+        earliestRead = std::min(earliestRead, since);
         std::vector<Message> found;
         for (const Message &m : responses)
             if (m.ts >= since)
                 found.push_back(m);
         std::sort(found.begin(), found.end(), [](const Message &a, const Message &b) { return a.ts < b.ts; });
+        return found;
+    }
+
+    [[nodiscard]] std::vector<Message> messagesOf(const std::string &provider,
+                                                  const std::set<std::string> &projects) const override {
+        std::vector<Message> found = messages(provider, 0);
+        found.erase(std::remove_if(found.begin(), found.end(),
+                                   [&projects](const Message &m) { return projects.count(m.project) == 0; }),
+                    found.end());
         return found;
     }
 
@@ -121,6 +135,14 @@ class FakeUsageStore : public UsageStore {
             found.push_back(r);
         }
         std::sort(found.begin(), found.end(), [](const Reading &a, const Reading &b) { return a.ts < b.ts; });
+        if (query.newest) {
+            std::map<std::string, std::int64_t> last;
+            for (const Reading &r : found)
+                last[r.account] = r.ts;
+            found.erase(std::remove_if(found.begin(), found.end(),
+                                       [&last](const Reading &r) { return r.ts != last.at(r.account); }),
+                        found.end());
+        }
         return found;
     }
 
@@ -581,14 +603,25 @@ class FakeHubStore : public HubStore {
     std::map<std::string, TokenCap> caps;
     std::vector<TokenUse> uses;
     std::set<std::tuple<std::string, std::string, std::string, std::int64_t, std::string>> limitKeys;
-    [[nodiscard]] std::vector<Reading> latestReadings() const override { return latest; }
+    [[nodiscard]] std::vector<Reading> latestReadings() const override {
+        ++readingReads;
+        return latest;
+    }
+    // How often each was read whole.
+    mutable int readingReads = 0;
+    mutable int sessionReads = 0;
+    mutable int aliasReads = 0;
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
+        ++sessionReads;
         std::vector<SessionAccount> found;
         std::copy_if(sessions.begin(), sessions.end(), std::back_inserter(found),
                      [&provider](const SessionAccount &s) { return s.provider == provider; });
         return found;
     }
-    [[nodiscard]] std::map<std::string, std::string> accountAliases() const override { return aliases; }
+    [[nodiscard]] std::map<std::string, std::string> accountAliases() const override {
+        ++aliasReads;
+        return aliases;
+    }
     [[nodiscard]] std::int64_t freshFor() const override { return fresh; }
     [[nodiscard]] std::map<std::string, std::int64_t> machines() const override { return pushed; }
     [[nodiscard]] bool usable() const override { return !unusable; }

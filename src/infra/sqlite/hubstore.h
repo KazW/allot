@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +37,8 @@ class SqliteHub : public HubStore, public UsageReader {
     [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override;
 
     [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override;
+    [[nodiscard]] std::vector<Message> messagesOf(const std::string &provider,
+                                                  const std::set<std::string> &projects) const override;
     [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string &provider) const override;
     [[nodiscard]] std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const override;
     [[nodiscard]] std::int64_t firstMessageAt(const std::string &provider) const override;

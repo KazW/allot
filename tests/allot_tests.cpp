@@ -895,6 +895,178 @@ struct DispatchFleet {
     }
 };
 
+// A hub's database as a busy fleet leaves it: 60 days of responses of four
+// accounts over three machines, in sessions of 50 of which every tenth
+// changes account half way, their readings, and a token account's usage.
+// Written with SQL, as pushing this much would take most of a test's time.
+struct BusyFleet {
+    static constexpr std::int64_t Now = 1'800'000'000'000;
+
+    [[nodiscard]] static bool fill(const QString &path, int responses, int readingsEach) {
+        SqliteStore store(path);
+        SqliteHub hub(store);
+        QSqlQuery q(store.db());
+        // proj-0 to proj-11 are used throughout. The first ten days also have projects that never ran again.
+        const QString messages = QStringLiteral(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < %1)"
+            " INSERT INTO messages(provider, id, ts, project, session, model, family, input, output, cw5m, cw1h, cr,"
+            " account, machine) SELECT 'fake', 'm' || i, %2 - 5184000000 + i * (5184000000 / %1),"
+            " CASE WHEN i < %1 / 6 AND i / 50 % 5 = 0 THEN 'archive' WHEN i < %1 / 6 AND i / 50 % 5 = 1 THEN 'mono'"
+            " WHEN i < %1 / 6 AND i / 50 % 5 = 2 THEN '/home/me/keyed' WHEN i / 50 % 12 = 11 THEN 'old-name'"
+            " ELSE 'proj-' || (i / 50 % 12) END,"
+            " 's' || (i / 50), 'big-1', CASE WHEN i % 3 = 0 THEN 'big' ELSE 'small' END, 5 + i % 40, 100 + i % 700, 0, 0,"
+            " i % 9000, CASE WHEN i % 97 = 5 THEN NULL ELSE trim(substr('main    personalwork    spare   ',"
+            " 1 + 8 * ((i / 50 + (i / 50 % 10 = 0 AND i % 50 >= 25)) % 4), 8)) END,"
+            " 'vm-' || (i / 50 % 3) FROM n");
+        const QString readings = QStringLiteral(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < %2),"
+            " a(account, k) AS (VALUES('main', 0), ('personal', 0), ('work', 1), ('spare', 2)),"
+            " w(window, length) AS (VALUES('fake.week', 604800000), ('fake.day', 86400000)),"
+            " r(account, k, window, length, ts) AS (SELECT account, k, window, length, %1 - 60000 - i * (5184000000 / %2) FROM n, a, w)"
+            " INSERT INTO readings(provider, machine, ts, source, window, percent, resets_at, account)"
+            " SELECT 'fake', 'vm-' || k, ts - (account = 'main'), 'test', window,"
+            " round((30 + 20 * k) * ((ts - %1 + (k + 1) * 150000000 + 70 * length) % length) / length, 1),"
+            " ts + length - ((ts - %1 + (k + 1) * 150000000 + 70 * length) % length), account FROM r");
+        // An account whose week ended three days ago and hasn't been used since.
+        const QString idle = QStringLiteral(
+            "INSERT INTO readings(provider, machine, ts, source, window, percent, resets_at, account) VALUES"
+            " ('fake', 'vm-0', %1 - 60000, 'test', 'fake.week', 80, %1 - 259200000, 'idle')");
+        const QString token = QStringLiteral("INSERT INTO messages(provider, id, ts, project, output, account, machine)"
+                                             " VALUES('openai-chatgpt', 't1', %1, 'proj-1', 10, 'demo', 'vm-0'),"
+                                             " ('openai-chatgpt', 't2', %1, 'proj-1', 10, 'capped', 'vm-0')");
+        return store.ok() && q.exec(messages.arg(responses).arg(Now)) && q.exec(readings.arg(Now).arg(readingsEach))
+               && q.exec(idle.arg(Now)) && q.exec(token.arg(Now - Hour))
+               && q.exec("INSERT INTO project_keys(path, key) VALUES('/home/me/keyed', 'forge/me/keyed')")
+               && q.exec("INSERT INTO machines(machine, last_push) VALUES('vm-0', 1), ('vm-1', 2), ('vm-2', 3)")
+               && q.exec(
+                   QStringLiteral("INSERT INTO limits(provider, machine, account, ts, session, model, code, retry_at)"
+                                  " VALUES('openai-chatgpt', 'vm-0', 'capped', %1, 's', 'm', 'c', 0)")
+                       .arg(Now - Minute))
+               && hub.setAccountAlias("main", "personal");
+    }
+
+    // Its metered accounts, one the hub never heard of, and the token ones.
+    [[nodiscard]] static std::vector<SelectCandidate> candidates() {
+        return {{"idle", "fake", "idle", "big", CandidateTier::Subscription},
+                {"personal", "fake", "personal", "", CandidateTier::Subscription},
+                {"work", "fake", "work", "big", CandidateTier::Subscription},
+                {"spare", "fake", "spare", "", CandidateTier::Subscription},
+                {"unseen", "fake", "unseen", "", CandidateTier::Subscription},
+                {"capped", "openai-chatgpt", "capped", "", CandidateTier::Subscription},
+                {"demo", "openai-chatgpt", "demo", "", CandidateTier::Subscription},
+                {"api", "metered", "default", "", CandidateTier::Overflow}};
+    }
+};
+
+// The fleet's reports over such a database, and what its dispatch answers
+// have to be, worked out from the status reports: those have every project.
+struct BusyReports {
+    SqliteStore store;
+    SqliteHub hub{store};
+    FakeBudgetStore budgets;
+    const FakeWorkspaces workspaces;
+    const ProjectNames names{workspaces};
+    const FakeClock clock{BusyFleet::Now};
+    const FleetReports fleet;
+    const HubService service;
+    // What report() and pool() read, once: nothing changes between two answers.
+    mutable std::map<std::string, std::optional<Report>> reports;
+    mutable std::vector<Pool> pools;
+
+    explicit BusyReports(const QString &path, bool onUse = false)
+        : store(path), fleet({weeksThatStart(onUse)}, {hub, hub, store, budgets}, names, clock, "openai-chatgpt"),
+          service(hub, clock, {weeksThatStart(onUse)}, "openai-chatgpt") {
+        budgets.stored.set("proj-1", Budget::of({{"fake.week", 3}}));
+        budgets.stored.set("proj-2", Budget::of({{"fake.week", 1}, {"fake.day", 60}}));
+        budgets.stored.setDefaultBudget(Budget::of({{"fake.week", 5}}));
+        budgets.stored.setReserve(Budget::of({{"fake.week", 50}}));
+        budgets.stored.setReserveUser("mono", true);
+        static_cast<void>(budgets.stored.merge("old-name", "proj-1"));
+    }
+
+    [[nodiscard]] static ProviderInfo weeksThatStart(bool onUse) {
+        ProviderInfo info = FakeProvider().declared;
+        if (onUse)
+            info.windows.front().reset = WindowSpec::Reset::OnUse;
+        return info;
+    }
+
+    // A project with no usage at all, held to the default budget.
+    [[nodiscard]] ProjectUsage unused(const Report &report, const std::string &project) const {
+        ProjectUsage usage;
+        usage.path = project;
+        usage.reserveUser = budgets.stored.isReserveUser(project);
+        const Budget budget = budgets.stored.applied(project).budget;
+        const std::string primary = report.primary().spec.id;
+        for (const WindowState &w : report.windows) {
+            WindowUsage &u = usage.windows[w.spec.id];
+            u.percent = w.known || w.fit.calibrated ? 0 : -1;
+            u.budget = budget.follows(w.spec.id, primary) && !w.available() ? -1 : budget.effective(w.spec.id, primary);
+            if (!usage.reserveUser && (w.reserveState() == "near" || w.reserveState() == "reached"))
+                u.reserve = std::string(w.reserveState());
+        }
+        return usage;
+    }
+
+    const std::optional<Report> &report(const std::string &account) const {
+        const auto known = reports.find(account);
+        return known != reports.end() ? known->second
+                                      : reports.emplace(account, fleet.status("fake", account).report).first->second;
+    }
+
+    [[nodiscard]] std::optional<Pool> pool(const std::string &provider, const std::string &account) const {
+        if (pools.empty())
+            pools = service.pools().pools;
+        for (const Pool &each : pools)
+            if (each.provider == provider && each.account == account)
+                return each;
+        return std::nullopt;
+    }
+
+    [[nodiscard]] DispatchDecision decide(const FleetReports::BudgetQuestion &question) const {
+        const Report report = this->report(question.account).value_or(Report());
+        const std::optional<Pool> read = pool(question.provider, question.account);
+        const DispatchQuery query{question.priority, question.group, read && read->fresh};
+        if (question.project.empty())
+            return decideDispatch(report, nullptr, query);
+        const std::string project = budgets.stored.resolve(question.project);
+        const auto exact = std::find_if(report.projects.cbegin(), report.projects.cend(),
+                                        [&project](const ProjectUsage &each) { return each.path == project; });
+        const ProjectUsage *usage = exact != report.projects.cend() ? &*exact : report.find(project);
+        const ProjectUsage none = unused(report, project);
+        return decideDispatch(report, usage != nullptr ? usage : &none, query);
+    }
+
+    [[nodiscard]] CandidateState assess(const FleetReports::SelectQuestion &question, std::size_t order) const {
+        const SelectCandidate &candidate = question.candidates[order];
+        if (candidate.tier == CandidateTier::Overflow)
+            return overflowCandidate(candidate, order, question.priority);
+        const std::optional<Pool> read = pool(candidate.provider, candidate.account);
+        if (candidate.provider == "openai-chatgpt")
+            return knownCandidate(candidate, order,
+                                  decideByLimit(read && read->limited, read ? read->retryAt : 0, question.priority),
+                                  {});
+        const std::optional<Report> &found = report(candidate.account);
+        if (!found)
+            return unknownCandidate(candidate, order, question.priority);
+        const DispatchDecision decision =
+            decide({candidate.provider, candidate.account, question.project, question.priority, candidate.group});
+        return knownCandidate(candidate, order, decision,
+                              candidateWindows(*found, candidate.group, read ? &*read : nullptr));
+    }
+
+    [[nodiscard]] FleetReports::SelectAnswer select(const FleetReports::SelectQuestion &question) const {
+        std::vector<CandidateState> states;
+        states.reserve(question.candidates.size());
+        for (std::size_t i = 0; i < question.candidates.size(); ++i)
+            states.push_back(assess(question, i));
+        FleetReports::SelectAnswer answer;
+        answer.ranked = rankCandidates(std::move(states), question.options);
+        answer.selection = summarizeSelection(answer.ranked);
+        return answer;
+    }
+};
+
 // A report of the fake provider's two windows, half used, that reset at
 // their ends; fake.day only counts the "big" models.
 Report dispatchReport(std::int64_t now) {
@@ -4588,7 +4760,7 @@ class AllotTests : public QObject {
         QVERIFY2(db.ok(), qPrintable(db.error()));
         QSqlQuery q(db.db());
         QVERIFY(q.exec("PRAGMA user_version") && q.next());
-        QCOMPARE(q.value(0).toInt(), 17);
+        QCOMPARE(q.value(0).toInt(), 18);
         QVERIFY(q.exec("SELECT rowid, account FROM readings ORDER BY rowid"));
         QVERIFY(q.next());
         QCOMPARE(q.value(0).toLongLong(), qlonglong{5});
@@ -4626,10 +4798,10 @@ class AllotTests : public QObject {
                     " ('p', 'm2', 30, 'x', 's1'), ('p', 'm3', 10, 'x', 's2')";
                 for (const char *sql :
                      {insert, "INSERT INTO session_accounts VALUES('p', 's1', 'a', 10), ('p', 's1', 'b', 20)",
-                      "DROP INDEX messages_account_ts", "ALTER TABLE messages DROP COLUMN account",
-                      "ALTER TABLE messages DROP COLUMN machine", "ALTER TABLE limits DROP COLUMN resets_at",
-                      "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
-                      "PRAGMA user_version=11"})
+                      "DROP INDEX messages_account_ts", "DROP INDEX messages_session_account",
+                      "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
+                      "ALTER TABLE limits DROP COLUMN resets_at", "DROP INDEX messages_provisional",
+                      "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=11"})
                     QVERIFY2(q.exec(sql), sql);
                 if (isHub)
                     QVERIFY(q.exec("INSERT INTO machines VALUES('laptop', 1)"));
@@ -4808,9 +4980,10 @@ class AllotTests : public QObject {
                   "INSERT INTO readings(provider, machine, ts, source, window, percent, session) VALUES"
                   " ('p', 'laptop', 1, 'line', 'week', 1, 's1'), ('p', 'laptop', 2, 'line', 'week', 1, 's1'),"
                   " ('p', 'laptop', 3, 'line', 'week', 1, 's2'), ('p', 'vm-1', 3, 'line', 'week', 1, 's2')",
-                  "INSERT INTO machines VALUES('laptop', 1), ('vm-1', 1)", "ALTER TABLE messages DROP COLUMN machine",
-                  "ALTER TABLE limits DROP COLUMN resets_at", "DROP INDEX messages_provisional",
-                  "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=12"})
+                  "INSERT INTO machines VALUES('laptop', 1), ('vm-1', 1)", "DROP INDEX messages_session_account",
+                  "ALTER TABLE messages DROP COLUMN machine", "ALTER TABLE limits DROP COLUMN resets_at",
+                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
+                  "PRAGMA user_version=12"})
                 QVERIFY2(q.exec(sql), sql);
         }
         SqliteStore store(path);
@@ -4840,6 +5013,7 @@ class AllotTests : public QObject {
         {
             SqliteStore store(path);
             QSqlQuery q(store.db());
+            QVERIFY(q.exec("DROP INDEX messages_session_account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
             QVERIFY(q.exec("DROP INDEX messages_provisional"));
@@ -4893,9 +5067,10 @@ class AllotTests : public QObject {
             for (const char *sql :
                  {createOld, copyReadings, "DROP TABLE readings", "ALTER TABLE old RENAME TO readings",
                   "CREATE INDEX readings_window_ts ON readings(provider, window, ts)", "DROP INDEX messages_account_ts",
-                  "ALTER TABLE messages DROP COLUMN account", "ALTER TABLE messages DROP COLUMN machine",
-                  "ALTER TABLE limits DROP COLUMN resets_at", "DROP INDEX messages_provisional",
-                  "ALTER TABLE messages DROP COLUMN provisional_folder", "PRAGMA user_version=10"})
+                  "DROP INDEX messages_session_account", "ALTER TABLE messages DROP COLUMN account",
+                  "ALTER TABLE messages DROP COLUMN machine", "ALTER TABLE limits DROP COLUMN resets_at",
+                  "DROP INDEX messages_provisional", "ALTER TABLE messages DROP COLUMN provisional_folder",
+                  "PRAGMA user_version=10"})
                 QVERIFY2(q.exec(sql), sql);
             QVERIFY(store.setPushCursor("p", {0, 2}));
         }
@@ -5452,6 +5627,170 @@ class AllotTests : public QObject {
         answer = f.fleet.select(question);
         QVERIFY(answer.problem == FleetReports::Problem::NoBudgets);
         QVERIFY(answer.ranked.empty());
+    }
+
+    // Budget and select read only what they need of a busy hub, and answer as
+    // the full reports of the same database do: whatever the project's usage
+    // was, and wherever its sessions ran.
+    void aBusyHubRoutesAsItsFullReportsSay_data() {
+        QTest::addColumn<bool>("onUse");
+        QTest::newRow("scheduled weeks") << false;
+        QTest::newRow("weeks that start on use") << true;
+    }
+    void aBusyHubRoutesAsItsFullReportsSay() {
+        QFETCH(const bool, onUse);
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("hub.db");
+        QVERIFY(BusyFleet::fill(path, 12000, 240));
+        // Reports save fits and shares, so each side has the same database to itself.
+        QVERIFY(QFile::copy(path, dir.filePath("full.db")));
+        const BusyReports full(dir.filePath("full.db"), onUse);
+        const BusyReports routed(path, onUse);
+        const std::vector<const char *> projects{"",           "proj-1",       "proj-2",
+                                                 "proj-3",  // used now; proj-1 has old-name merged into it
+                                                 "archive",    "mono",         "forge/me/keyed",  // not in two months
+                                                 "proj-3/sub", "mono/app",     "mono//app/",      // in one of those
+                                                 "old-name",   "old-name/sub", "forge/me/keyed/sub",
+                                                 "nowhere",    "nowhere/sub"};
+        const std::array strategies{SelectStrategy::DrainSoonestReset, SelectStrategy::Sequential,
+                                    SelectStrategy::Balance};
+        std::size_t asked = 0;
+        std::set<std::string> verdicts;
+        for (const char *project : projects) {
+            for (const char *account : {"personal", "work", "spare", "idle"})
+                for (const Priority priority : {Priority::Low, Priority::Normal}) {
+                    const FleetReports::BudgetQuestion question{"fake", account, project, priority, "big"};
+                    const FleetReports::BudgetAnswer answer = routed.fleet.budget(question);
+                    QVERIFY(answer.problem == FleetReports::Problem::None);
+                    FleetReports::BudgetAnswer expected;
+                    expected.question = question;
+                    expected.decision = full.decide(question);
+                    QCOMPARE(QJsonDocument(budgetJson(answer)).toJson(), QJsonDocument(budgetJson(expected)).toJson());
+                    verdicts.emplace(verdictName(answer.decision.verdict));
+                }
+            // Every way to rank them, on the first projects; on the others, one each.
+            const bool all = asked < 3;
+            for (std::size_t way = all ? 0 : asked % 6; way < (all ? 6 : (asked % 6) + 1); ++way) {
+                FleetReports::SelectQuestion question;
+                question.project = project;
+                question.options = {strategies.at(way / 2), way % 2 == 0};
+                question.candidates = BusyFleet::candidates();
+                const FleetReports::SelectAnswer answer = routed.fleet.select(question);
+                QCOMPARE(QJsonDocument(selectJson(question, answer)).toJson(),
+                         QJsonDocument(selectJson(question, full.select(question))).toJson());
+            }
+            ++asked;
+        }
+        // The comparison covers more than work that is within budget.
+        QVERIFY(verdicts.count("ok") == 1 && verdicts.count("over") == 1 && verdicts.count("reserve") == 1);
+    }
+
+    // The status keeps every project's totals over all time: the accounts'
+    // add up to all the hub has, projects not used for months included.
+    void aBusyHubsStatusCountsAllTime() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("hub.db");
+        QVERIFY(BusyFleet::fill(path, 12000, 240));
+        const BusyReports f(path);
+        std::map<std::string, std::int64_t> tokens;
+        std::map<std::string, std::int64_t> last;
+        for (const char *account : {"personal", "work", "spare"}) {
+            const Report report = f.fleet.status("fake", account).report.value_or(Report());
+            for (const ProjectUsage &project : report.projects) {
+                tokens[project.path] += project.total.total();
+                last[project.path] = std::max(last[project.path], project.lastActive);
+            }
+        }
+        std::map<std::string, std::int64_t> expected;
+        std::map<std::string, std::int64_t> expectedLast;
+        for (const ProjectTotal &total : f.hub.projectTotals("fake")) {
+            const std::string project = f.budgets.stored.resolve(total.project);
+            expected[project] += total.tokens.total();
+            expectedLast[project] = std::max(expectedLast[project], total.lastActive);
+        }
+        QVERIFY(expected.at("archive") > 0 && expected.at("forge/me/keyed") > 0);
+        QVERIFY(tokens == expected);
+        QVERIFY(last == expectedLast);
+    }
+
+    // A dispatcher's question holds the hub's one thread, health checks
+    // included, so it never takes seconds, with a new fit or without. The
+    // limit is far above what it takes, for slow machines, and further still
+    // under the sanitizers.
+    void aBusyHubAnswersADispatcherQuickly() {
+        const QTemporaryDir dir;
+        const QString path = dir.filePath("hub.db");
+        QVERIFY(BusyFleet::fill(path, 100000, 4320));
+        const BusyReports f(path);
+        const qint64 limit = qEnvironmentVariableIsSet("ALLOT_SANITIZE") ? 60000 : 2000;
+        FleetReports::SelectQuestion question;
+        question.project = "proj-3";
+        question.candidates = BusyFleet::candidates();
+        for (const char *run : {"first", "again"}) {
+            QElapsedTimer timer;
+            timer.start();
+            QCOMPARE(f.fleet.select(question).ranked.size(), question.candidates.size());
+            const qint64 select = timer.restart();
+            QVERIFY(f.fleet.budget({"fake", "work", "proj-3", Priority::Normal, ""}).problem
+                    == FleetReports::Problem::None);
+            const qint64 budget = timer.elapsed();
+            QVERIFY2(select < limit && budget < limit,
+                     qPrintable(QStringLiteral("%1: select %2 ms, budget %3 ms").arg(run).arg(select).arg(budget)));
+        }
+    }
+
+    // However many accounts are asked about, the hub's rows are read once, and
+    // only the status reads the responses of all time.
+    void aDispatchersQuestionReadsTheHubOnce() {
+        DispatchFleet f;
+        FleetReports::SelectQuestion question;
+        question.project = "shop";
+        question.candidates = {{"1", "fake", "personal", "", CandidateTier::Subscription},
+                               {"2", "fake", "main", "", CandidateTier::Subscription},
+                               {"3", "fake", "personal", "big", CandidateTier::Subscription}};
+        QVERIFY(f.fleet.select(question).problem == FleetReports::Problem::None);
+        QCOMPARE(f.hub.sessionReads, 1);
+        QCOMPARE(f.hub.readingReads, 1);
+        QCOMPARE(f.hub.aliasReads, 1);
+        QCOMPARE(f.usage.messageReads, 1);
+        QVERIFY(f.usage.earliestRead >= DispatchFleet::Now - (31 * Day));
+        // The fits are made: only the running windows are read, and the drift of their resets.
+        f.usage.earliestRead = DispatchFleet::Now;
+        QVERIFY(f.ask("shop").problem == FleetReports::Problem::None);
+        QCOMPARE(f.hub.sessionReads, 2);
+        QCOMPARE(f.usage.earliestRead, DispatchFleet::Now + Day - (7 * Day) - (2 * Hour));
+        QVERIFY(f.fleet.status("fake", "personal").report.has_value());
+        QCOMPARE(f.usage.earliestRead, std::int64_t{0});
+        QCOMPARE(f.hub.sessionReads, 3);
+        QCOMPARE(f.usage.messageReads, 3);
+    }
+
+    // The hub's accounts of each session are the ones a walk through all its
+    // responses finds, those of one moment by their ids, and those of before
+    // the hub knew the machine with an unnamed one's.
+    void aSessionsAccountsAreWhereItsResponsesChange() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("hub.db"));
+        const SqliteHub hub(store);
+        QSqlQuery q(store.db());
+        QVERIFY(q.exec("INSERT INTO messages(provider, id, ts, project, session, account, machine) VALUES"
+                       " ('p', 'a1', 10, 'x', 's', 'a', 'vm'), ('p', 'a2', 20, 'x', 's', 'b', 'vm'),"
+                       " ('p', 'a3', 30, 'x', 's', 'b', 'vm'), ('p', 'a4', 40, 'x', 's', 'a', 'vm'),"
+                       " ('p', 'a5', 50, 'x', 's', NULL, 'vm'), ('p', 'a6', 60, 'x', 's', 'a', 'vm'),"
+                       " ('p', 'b2', 10, 'x', 't', 'b', 'vm'), ('p', 'b1', 10, 'x', 't', 'a', 'vm'),"
+                       " ('p', 'c1', 30, 'x', 'one', 'a', 'vm'), ('p', 'c2', 20, 'x', 'one', 'a', 'vm'),"
+                       " ('p', 'd1', 10, 'x', 's', 'c', NULL), ('p', 'd2', 20, 'x', 's', 'd', ''),"
+                       " ('p', 'e1', 10, 'x', NULL, 'a', 'vm'), ('other', 'f1', 5, 'x', 's', 'z', 'vm')"));
+        std::vector<std::tuple<std::string, std::string, std::int64_t>> found;
+        for (const SessionAccount &span : hub.sessionAccounts("p"))
+            found.emplace_back(span.session, span.account, span.since);
+        const std::vector<std::tuple<std::string, std::string, std::int64_t>> expected{
+            {"766D:one", "a", 20}, {"766D:s", "a", 10}, {"766D:s", "b", 20}, {"766D:s", "a", 40},
+            {"766D:t", "a", 10},   {"766D:t", "b", 10}, {":s", "c", 10},     {":s", "d", 20}};
+        std::vector<std::tuple<std::string, std::string, std::int64_t>> ordered = expected;
+        std::stable_sort(ordered.begin(), ordered.end(),
+                         [](const auto &a, const auto &b) { return std::get<0>(a) < std::get<0>(b); });
+        QVERIFY(found == ordered);
     }
 
     // A pool whose windows have reset since its stale reading counts as fresh
@@ -10289,7 +10628,7 @@ class AllotTests : public QObject {
         QCOMPARE(q.value(0).toString(), QString("kept"));
         q.exec("PRAGMA user_version");
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 17);
+        QCOMPARE(q.value(0).toInt(), 18);
         QVERIFY(q.exec("SELECT COUNT(*) FROM settings"));  // version 9 keeps the settings
     }
 
@@ -10320,6 +10659,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("DROP INDEX messages_account_ts"));
+            QVERIFY(q.exec("DROP INDEX messages_session_account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
@@ -10350,7 +10690,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 17);
+        QCOMPARE(q.value(0).toInt(), 18);
     }
 
     // Fits and shares worked out while a stray high reading hid the real ones
@@ -10379,6 +10719,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("DROP INDEX messages_account_ts"));
+            QVERIFY(q.exec("DROP INDEX messages_session_account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
@@ -10409,7 +10750,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 17);
+        QCOMPARE(q.value(0).toInt(), 18);
     }
 
     // Fits and shares worked out while stale status lines outvoted the plan's record
@@ -10438,6 +10779,7 @@ class AllotTests : public QObject {
             QVERIFY(q.exec("INSERT INTO shares VALUES('claude', 'main', 'weekly', '/p/a', 3)"));
             QVERIFY(q.exec("INSERT INTO shares VALUES('other', 'main', 'weekly', '/p/a', 3)"));  // no generation yet
             QVERIFY(q.exec("DROP INDEX messages_account_ts"));
+            QVERIFY(q.exec("DROP INDEX messages_session_account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN account"));
             QVERIFY(q.exec("ALTER TABLE messages DROP COLUMN machine"));
             QVERIFY(q.exec("ALTER TABLE limits DROP COLUMN resets_at"));
@@ -10468,7 +10810,7 @@ class AllotTests : public QObject {
         QSqlQuery q(store.db());
         QVERIFY(q.exec("PRAGMA user_version"));
         QVERIFY(q.next());
-        QCOMPARE(q.value(0).toInt(), 17);
+        QCOMPARE(q.value(0).toInt(), 18);
     }
 
     void twoProvidersKeepTheirOwnUsageAndReadings() {
@@ -11591,7 +11933,7 @@ class AllotTests : public QObject {
         provider.declared.windows[1].length = 0;  // the day window
         expectAbort(
             runForDeath([&] { static_cast<void>(ReportService(provider, store, cache, names, clock).build({})); }),
-            "w.spec.length > 0");
+            "window.length > 0");
         provider.declared.windows[0].length = 0;  // the primary one: the attribution divides by it
         expectAbort(runForDeath([&] {
                         static_cast<void>(Attribution(provider.declared, store, provider.plan(), provider.accounts()));

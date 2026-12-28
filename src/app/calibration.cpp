@@ -278,6 +278,16 @@ std::vector<std::size_t> runStarts(const std::vector<Reading> &sorted, const std
 void keepsOfRun(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members, std::size_t from,
                 std::size_t to, std::vector<bool> &keep) {
     ALLOT_EXPECT(from < to && to <= members.size() && keep.size() == members.size());
+    // Readings that never fall are one chain, and none outranks another: all
+    // stay, as the search below would find in quadratic time. Most runs are so.
+    const auto first = members.cbegin() + static_cast<std::ptrdiff_t>(from);
+    const auto end = members.cbegin() + static_cast<std::ptrdiff_t>(to);
+    if (std::is_sorted(first, end,
+                       [&sorted](std::size_t a, std::size_t b) { return sorted[a].percent < sorted[b].percent; })) {
+        std::fill(keep.begin() + static_cast<std::ptrdiff_t>(from), keep.begin() + static_cast<std::ptrdiff_t>(to),
+                  true);
+        return;
+    }
     std::vector<bool> out(members.size(), false);
     std::vector<std::size_t> standing;
     standing.reserve(to - from);
@@ -411,10 +421,16 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
     // Readings at one instant sort the same whatever order they came in: a
     // session's before the plan's record (so the record, which can contradict
     // it, comes after), then by session, source and level.
-    std::sort(readings.begin(), readings.end(), [](const Reading &a, const Reading &b) {
-        return std::make_tuple(a.ts, a.session.empty(), a.session, a.source, a.percent)
-               < std::make_tuple(b.ts, b.session.empty(), b.session, b.source, b.percent);
-    });
+    const auto earlier = [](const Reading &a, const Reading &b) {
+        if (a.ts != b.ts)
+            return a.ts < b.ts;
+        const bool planA = a.session.empty();
+        const bool planB = b.session.empty();
+        return std::tie(planA, a.session, a.source, a.percent) < std::tie(planB, b.session, b.source, b.percent);
+    };
+    // A store hands them over in order already, and moving them about is what costs here.
+    if (!std::is_sorted(readings.cbegin(), readings.cend(), earlier))
+        std::sort(readings.begin(), readings.end(), earlier);
     ALLOT_EXPECT(windowLength > 0);
     // Setting one reading aside can leave another contradicted (or alone in a
     // window), so passes repeat until nothing more goes: the result is its own

@@ -190,7 +190,7 @@ std::vector<Reading> SqliteHub::latestReadings() const {
     static_cast<void>(q.prepare(
         "SELECT r.provider, r.ts, r.source, r.window, r.percent, r.resets_at, r.session, r.account FROM readings r"
         " JOIN (SELECT provider, account, window, MAX(ts) AS ts FROM readings WHERE account <> ''"
-        " GROUP BY provider, account, window) l"
+        " GROUP BY provider, window, account) l"
         " ON r.provider = l.provider AND r.account = l.account AND r.window = l.window AND r.ts = l.ts"));
     if (!q.exec())
         return rows;
@@ -288,25 +288,40 @@ std::vector<TokenUse> SqliteHub::tokenUse(const std::string &provider, std::int6
 std::vector<SessionAccount> SqliteHub::sessionAccounts(const std::string &provider) const {
     std::vector<SessionAccount> spans;
     QSqlQuery q(m_store.db());
-    static_cast<void>(q.prepare("SELECT " + SqliteStore::sessionSql(SqliteStore::Sessions::ByMachine)
-                                + " AS key, account, ts FROM messages WHERE provider = ? AND session IS NOT NULL"
-                                  " AND account IS NOT NULL ORDER BY key, ts, id"));
+    q.setForwardOnly(true);
+    // Most sessions keep one account, and the index says so without reading
+    // the responses: only the others' are gone through for where it changed,
+    // which is each response whose account isn't the one before's.
+    static_cast<void>(q.prepare(
+        "WITH seen AS (SELECT IFNULL(machine, '') AS machine, session, MIN(account) AS account, MIN(ts) AS ts, '' AS id,"
+        " MIN(account) <> MAX(account) AS changed FROM messages WHERE provider = ? AND session IS NOT NULL"
+        " AND account IS NOT NULL GROUP BY IFNULL(machine, ''), session),"
+        " walked AS (SELECT s.machine, s.session, m.account, m.ts, m.id,"
+        " LAG(m.account) OVER (PARTITION BY s.machine, s.session ORDER BY m.ts, m.id) AS before"
+        " FROM seen s CROSS JOIN messages m ON m.provider = ? AND IFNULL(m.machine, '') = s.machine"
+        " AND m.session = s.session AND m.session IS NOT NULL AND m.account IS NOT NULL WHERE s.changed)"
+        " SELECT "
+        + SqliteStore::sessionSql(SqliteStore::Sessions::ByMachine)
+        + " AS key, account, ts FROM (SELECT machine, session, account, ts, id FROM seen WHERE NOT changed"
+          " UNION ALL SELECT machine, session, account, ts, id FROM walked WHERE before IS NULL OR before <> account)"
+          " ORDER BY key, ts, id"));
+    q.addBindValue(toQt(provider));
     q.addBindValue(toQt(provider));
     if (!q.exec())
         return spans;
-    // A span begins at each response whose account isn't the one before's.
-    // loop bound: one pass for each stored response of the provider
-    while (q.next()) {
-        SessionAccount next{toStd(q.value(0).toString()), toStd(q.value(1).toString()), q.value(2).toLongLong(),
-                            provider};
-        if (spans.empty() || spans.back().session != next.session || spans.back().account != next.account)
-            spans.push_back(std::move(next));
-    }
+    // loop bound: one pass for each change of account in the provider's sessions
+    while (q.next())
+        spans.push_back(
+            {toStd(q.value(0).toString()), toStd(q.value(1).toString()), q.value(2).toLongLong(), provider});
     return spans;
 }
 
 std::vector<Message> SqliteHub::messages(const std::string &provider, std::int64_t since) const {
     return m_store.messages(provider, since, SqliteStore::Sessions::ByMachine);
+}
+
+std::vector<Message> SqliteHub::messagesOf(const std::string &provider, const std::set<std::string> &projects) const {
+    return m_store.messagesOf(provider, projects, SqliteStore::Sessions::ByMachine);
 }
 
 std::vector<ProjectTotal> SqliteHub::projectTotals(const std::string &provider) const {

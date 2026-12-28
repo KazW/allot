@@ -33,7 +33,6 @@ struct Row {
     std::string origin, project, family, model;  // origin: the project before any merge
     Tokens tokens;
     double units = 0;
-    std::string session;
 };
 
 // Whose usage is wanted: one account's, of one provider.
@@ -52,20 +51,14 @@ std::vector<Row> loadRows(const UsageReader &reader, const AccountScope &scope, 
     const auto messages = reader.messages(scope.provider, since);
     rows.reserve(messages.size());
     for (const Message &m : messages) {
-        Row r{m.ts,
-              m.project,
-              m.project,
-              m.family.value_or(""),
-              m.model.value_or(""),
-              m.tokens,
-              0,
-              m.session.value_or("")};
-        if (scope.attribution.account(r.session, r.ts) != scope.account)
+        // Most are other accounts': a row is only made for one that is kept.
+        if (scope.attribution.account(m.session.value_or(""), m.ts) != scope.account)
             continue;
+        Row r{m.ts, m.project, m.project, m.family.value_or(""), m.model.value_or(""), m.tokens, 0};
         if (budgets)
             r.project = budgets->resolve(r.project);
         r.units = r.tokens.units();
-        rows.push_back(r);
+        rows.push_back(std::move(r));
     }
     // Rows are only ever left out.
     ALLOT_EXPECT(rows.size() <= messages.size());
@@ -109,7 +102,13 @@ struct FitInputs {
     const Prices &prices;
     const std::vector<Reading> &readings;
     const std::vector<Row> &rows;
+    const CachedFit &cached;  // what the cache held when the rows were chosen for it (see rowsSince)
 };
+
+// Whether a cached fit still stands, so none is made from the responses.
+[[nodiscard]] bool current(const CachedFit &cached, std::int64_t now) {
+    return now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty();
+}
 
 Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit) {
     const std::string &provider = in.provider;
@@ -117,8 +116,8 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
     const WindowSpec &window = in.window;
     const std::vector<Row> &rows = in.rows;
     ALLOT_EXPECT(window.length > 0);
-    const CachedFit cached = cache.load(provider, account, window.id);
-    if (!refit && now - cached.at < 5LL * 60 * 1000 && now >= cached.at && !cached.fit.window.empty())
+    const CachedFit &cached = in.cached;
+    if (!refit && current(cached, now))
         return cached.fit;
     std::vector<Sample> samples;
     samples.reserve(rows.size());
@@ -219,6 +218,35 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
     // from this same `now`: a reset already passed either returned or moved
     // the window on to the next one, so this holds whatever the reading said.
     ALLOT_EXPECT(w.resetsAt <= 0 || now < w.resetsAt);
+}
+
+// What a window is worked out from besides the responses.
+struct WindowInputs {
+    std::vector<Reading> readings;
+    CachedFit cached;
+};
+
+// How far back the responses are needed. A fit made now learns from a month
+// of them; without one, only those of the running windows count, from up to
+// the two hours before that a reset may drift by (see tallyWindow).
+std::int64_t rowsSince(const std::vector<WindowSpec> &windows, const std::vector<WindowInputs> &inputs,
+                       std::int64_t now, bool refit) {
+    ALLOT_EXPECT(inputs.size() == windows.size());
+    const std::int64_t month = now - (31LL * 24 * 3600 * 1000);
+    if (refit || std::any_of(inputs.cbegin(), inputs.cend(), [now](const WindowInputs &each) {
+            return !current(each.cached, now);
+        }))
+        return month;
+    std::int64_t since = now;
+    for (std::size_t i = 0; i < windows.size(); ++i) {
+        WindowState w;
+        w.spec = windows[i];
+        fillWindow(w, inputs[i].readings, now);
+        since = std::min<std::int64_t>(since, w.start - (2LL * 3600 * 1000));
+    }
+    // Never further back than a fit reads.
+    ALLOT_EXPECT(since <= now);
+    return std::max(since, month);
 }
 
 // What the shares of a window are worked out from: each project's fresh share
@@ -547,11 +575,13 @@ Projects collectProjects(const BuildContext &ctx) {
 }
 
 // Fits the window and reads its state off the readings.
-void readWindow(const BuildContext &ctx, WindowState &w, const std::vector<Reading> &readings) {
+void readWindow(const BuildContext &ctx, WindowState &w, const WindowInputs &inputs) {
+    const std::vector<Reading> &readings = inputs.readings;
     // The responses were loaded before any window is read.
     ALLOT_EXPECT(ctx.rows != nullptr);
     const std::string provider = ctx.provider.info().id;
-    w.fit = cachedFit(ctx.cache, {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows},
+    w.fit = cachedFit(ctx.cache,
+                      {provider, ctx.account, w.spec, ctx.provider.info().prices, readings, *ctx.rows, inputs.cached},
                       ctx.now, ctx.request.refit);
     fillWindow(w, readings, ctx.now);
     if (!w.known && w.spec.reset == WindowSpec::Reset::OnUse && !readings.empty())
@@ -751,13 +781,10 @@ double assignUsage(const BuildContext &ctx, const WindowState &w, Projects &proj
     return given;
 }
 
-void buildWindow(const BuildContext &ctx, WindowState &w, Projects &projects) {
+void buildWindow(const BuildContext &ctx, WindowState &w, const WindowInputs &inputs, Projects &projects) {
     ALLOT_EXPECT(ctx.rows != nullptr);
     ALLOT_EXPECT(w.spec.length > 0);
-    const std::string provider = ctx.provider.info().id;
-    const std::vector<Reading> readings =
-        loadReadings(ctx.reader, {provider, ctx.account, ctx.attribution}, w.spec, ctx.now - (30LL * 24 * 3600 * 1000));
-    readWindow(ctx, w, readings);
+    readWindow(ctx, w, inputs);
     const Tally tally = tallyWindow(ctx, w, projects);
     const double scale = scaleWindow(w, tally);
     // A window with no fixed run, where nothing says when it resets, has
@@ -806,11 +833,16 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     const std::int64_t now = m_clock.now();
     const std::string account = request.account.empty() ? m_provider.accounts().currentAccount() : request.account;
     const Attribution attribution(m_provider.info(), m_reader, m_provider.plan(), m_provider.accounts());
-    // A month of this account's responses covers the current windows and
-    // the history the calibration learns from (limit hits included).
     const std::string provider = m_provider.info().id;
-    const std::vector<Row> rows =
-        loadRows(m_reader, {provider, account, attribution}, now - (31LL * 24 * 3600 * 1000), &budgets);
+    const AccountScope scope{provider, account, attribution};
+    const std::vector<WindowSpec> &windows = m_provider.info().windows;
+    std::vector<WindowInputs> inputs;
+    inputs.reserve(windows.size());
+    std::transform(windows.cbegin(), windows.cend(), std::back_inserter(inputs), [&](const WindowSpec &spec) {
+        return WindowInputs{loadReadings(m_reader, scope, spec, now - (30LL * 24 * 3600 * 1000)),
+                            m_cache.load(provider, account, spec.id)};
+    });
+    const std::vector<Row> rows = loadRows(m_reader, scope, rowsSince(windows, inputs, now, request.refit), &budgets);
     const BuildContext ctx{m_provider, m_reader,    m_cache, m_names, budgets,
                            request,    attribution, &rows,   account, m_provider.info().primary().id,
                            now};
@@ -820,8 +852,8 @@ Report ReportService::build(const Budgets &budgets, const ReportRequest &request
     // chain resolves in one step.
     for (const auto &[from, into] : budgets.merges())
         report.merges.insert_or_assign(from, budgets.resolve(from));
-    for (WindowState &window : report.windows)
-        buildWindow(ctx, window, projects);
+    for (std::size_t i = 0; i < report.windows.size(); ++i)
+        buildWindow(ctx, report.windows[i], inputs[i], projects);
     for (const auto &[path, project] : projects)
         report.projects.push_back(project);
     sortProjects(report, ctx.primaryId);

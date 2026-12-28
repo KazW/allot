@@ -313,6 +313,18 @@ constexpr std::array kLimitResets{
     "PRAGMA user_version=17",
 };
 
+// Version 18: a hub finds where each session changed account without reading
+// and sorting every response (a machine's own responses name no account, so
+// the index is empty there), and each account's newest reading of a window
+// without sorting them all.
+constexpr std::array kSessionAccounts{
+    "CREATE INDEX IF NOT EXISTS messages_session_account ON messages(provider, IFNULL(machine, ''), session, ts, id,"
+    " account) WHERE session IS NOT NULL AND account IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS readings_account_ts ON readings(provider, window, account, ts,"
+    " resets_at)",
+    "PRAGMA user_version=18",
+};
+
 // Runs each statement; false, with the database's message, at the first that fails.
 template <typename Statements> bool execAll(QSqlQuery &q, const Statements &statements, QString *error) {
     const auto *const failed = std::find_if(statements.cbegin(), statements.cend(),
@@ -333,7 +345,7 @@ bool SqliteStore::migrate() {
     const int version = q.next() ? q.value(0).toInt() : 0;
     if (!execAll(q, kShareTables, &m_error))
         return false;
-    if (version >= 17)
+    if (version >= 18)
         return true;
     return upgrade(q);
 }
@@ -356,7 +368,7 @@ bool SqliteStore::upgrade(QSqlQuery &q) {
                       && step(7, kSeats) && step(8, kProjectKeys) && step(9, kSettings) && step(10, kHub)
                       && step(11, kReadingMachines) && step(12, kMessageAccounts) && step(13, kMessageMachines)
                       && step(14, kReadingAccounts) && step(15, kProvisionalFolders) && step(16, kLimits)
-                      && step(17, kLimitResets);
+                      && step(17, kLimitResets) && step(18, kSessionAccounts);
     if (!done) {
         run(q, "ROLLBACK");
         return false;
@@ -426,16 +438,18 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
     return messages(provider, since, Sessions::AsStored);
 }
 
-std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since, Sessions sessions) const {
+namespace {
+// The responses a SELECT for readMessages() starts with; its WHERE follows.
+QString messagesSql(SqliteStore::Sessions sessions) {
+    return "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr, "
+           + SqliteStore::sessionSql(sessions, "m.")
+           + ", m.account FROM messages m LEFT JOIN project_keys k ON k.path = m.project";
+}
+
+std::vector<Message> readMessages(QSqlQuery &q) {
     std::vector<Message> rows;
-    QSqlQuery q(m_db);
-    prepare(q, "SELECT m.ts, COALESCE(k.key, m.project), m.family, m.model, m.input, m.output, m.cw5m, m.cw1h, m.cr, "
-                   + sessionSql(sessions, "m.") + ", m.account"
-                   + " FROM messages m LEFT JOIN project_keys k ON k.path = m.project"
-                     " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
-    q.addBindValue(toQt(provider));
-    q.addBindValue(sqlInt(since));
     run(q);
+    // loop bound: one pass for each stored response the query finds
     while (q.next()) {
         Message m;
         m.ts = q.value(0).toLongLong();
@@ -446,9 +460,42 @@ std::vector<Message> SqliteStore::messages(const std::string &provider, std::int
                     q.value(8).toLongLong()};
         m.session = readOptionalText(q.value(9));
         m.recordedAccount = readOptionalText(q.value(10));
-        rows.push_back(m);
+        rows.push_back(std::move(m));
     }
     return rows;
+}
+}  // namespace
+
+std::vector<Message> SqliteStore::messages(const std::string &provider, std::int64_t since, Sessions sessions) const {
+    QSqlQuery q(m_db);
+    // Read once, front to back: Qt keeps no copy of the rows gone by.
+    q.setForwardOnly(true);
+    prepare(q, messagesSql(sessions) + " WHERE m.provider = ? AND m.ts >= ? ORDER BY m.ts");
+    q.addBindValue(toQt(provider));
+    q.addBindValue(sqlInt(since));
+    return readMessages(q);
+}
+
+std::vector<Message> SqliteStore::messagesOf(const std::string &provider, const std::set<std::string> &projects) const {
+    return messagesOf(provider, projects, Sessions::AsStored);
+}
+
+std::vector<Message> SqliteStore::messagesOf(const std::string &provider, const std::set<std::string> &projects,
+                                             Sessions sessions) const {
+    if (projects.empty())
+        return {};
+    // A project is a key, or a path that has none; the index finds either by the paths stored.
+    const QString marks = QStringList(static_cast<qsizetype>(projects.size()), QStringLiteral("(?)")).join(", ");
+    QSqlQuery q(m_db);
+    q.setForwardOnly(true);
+    prepare(q, "WITH named(project) AS (VALUES " + marks + ") " + messagesSql(sessions)
+                   + " WHERE m.project IN (SELECT project FROM named UNION SELECT path FROM project_keys"
+                     " WHERE key IN (SELECT project FROM named)) AND +m.provider = ?"
+                     " AND COALESCE(k.key, m.project) IN (SELECT project FROM named) ORDER BY m.ts");
+    for (const std::string &project : projects)
+        q.addBindValue(toQt(project));
+    q.addBindValue(toQt(provider));
+    return readMessages(q);
 }
 
 std::vector<ProjectTotal> SqliteStore::projectTotals(const std::string &provider) const {
@@ -493,26 +540,33 @@ std::vector<Reading> SqliteStore::readings(const ReadingQuery &query) const {
 
 std::vector<Reading> SqliteStore::readings(const ReadingQuery &query, Sessions sessions) const {
     std::vector<Reading> readings;
-    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(" + sessionSql(sessions)
-                  + ", ''), IFNULL(account, '') FROM readings WHERE provider = ? AND window = ? AND ts >= ?";
+    QString where = " WHERE provider = ? AND window = ? AND ts >= ?";
     if (!query.source.empty())
-        sql += " AND source = ?";
+        where += " AND source = ?";
     if (query.withAccount)
-        sql += " AND account <> ''";
+        where += " AND account <> ''";
     if (query.withReset)
-        sql += " AND resets_at > 0";
+        where += " AND resets_at > 0";
     if (query.atLeast >= 0)
-        sql += " AND percent >= ?";
-    sql += " ORDER BY ts";
+        where += " AND percent >= ?";
+    QString sql = "SELECT ts, percent, resets_at, source, IFNULL(" + sessionSql(sessions)
+                  + ", ''), IFNULL(account, '') FROM readings" + where;
+    if (query.newest)
+        sql += " AND (account, ts) IN (SELECT account, MAX(ts) FROM readings" + where + " GROUP BY account)";
+    sql += " ORDER BY ts, rowid";
     QSqlQuery q(m_db);
+    q.setForwardOnly(true);
     prepare(q, sql);
-    q.addBindValue(toQt(query.provider));
-    q.addBindValue(toQt(query.window));
-    q.addBindValue(sqlInt(query.since));
-    if (!query.source.empty())
-        q.addBindValue(toQt(query.source));
-    if (query.atLeast >= 0)
-        q.addBindValue(query.atLeast);
+    // The newest are looked for under the same conditions, so those are bound again.
+    for (int bound = 0; bound < (query.newest ? 2 : 1); ++bound) {
+        q.addBindValue(toQt(query.provider));
+        q.addBindValue(toQt(query.window));
+        q.addBindValue(sqlInt(query.since));
+        if (!query.source.empty())
+            q.addBindValue(toQt(query.source));
+        if (query.atLeast >= 0)
+            q.addBindValue(query.atLeast);
+    }
     if (!q.exec())
         return readings;
     while (q.next())

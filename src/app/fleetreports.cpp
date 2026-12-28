@@ -10,21 +10,43 @@
 #include <algorithm>
 #include <iterator>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace {
 using Aliases = std::map<std::string, std::string>;
 
-// The hub's rows with every account under its name in the fleet, so what two
-// machines call by two names is one account's. The projects' totals are one
-// account's too, once addUp has worked them out: there are none before.
+// The hub's rows of one provider with every account under its name in the
+// fleet, so what two machines call by two names is one account's. It answers
+// one request, whose candidates share it: what they all need is read once.
+// The projects' totals are one account's too, once addUp or addRelated has
+// worked them out: there are none before.
 class FleetReader : public UsageReader {
   public:
-    FleetReader(const UsageReader &rows, const HubStore &hub)
-        : m_rows(rows), m_hub(hub), m_aliases(hub.accountAliases()) {}
+    FleetReader(const UsageReader &rows, std::vector<SessionAccount> sessions, const Aliases &aliases)
+        : m_rows(rows), m_aliases(aliases), m_sessions(std::move(sessions)) {
+        for (SessionAccount &session : m_sessions)
+            session.account = fleetAccount(m_aliases, session.account);
+    }
 
     [[nodiscard]] std::vector<Message> messages(const std::string &provider, std::int64_t since) const override {
-        return m_rows.messages(provider, since);
+        if (!m_from || since < *m_from) {
+            m_messages = m_rows.messages(provider, since);
+            m_from = since;
+        }
+        const auto first = std::lower_bound(m_messages.cbegin(), m_messages.cend(), since,
+                                            [](const Message &m, std::int64_t ts) { return m.ts < ts; });
+        // Oldest first, so what is asked for is the end of what was read.
+        ALLOT_EXPECT(first == m_messages.cend() || first->ts >= since);
+        ALLOT_EXPECT(first == m_messages.cbegin() || std::prev(first)->ts < since);
+        return {first, m_messages.cend()};
+    }
+    [[nodiscard]] std::vector<Message> messagesOf(const std::string &provider,
+                                                  const std::set<std::string> &projects) const override {
+        const auto found = m_related.find(projects);
+        return found != m_related.end()
+                   ? found->second
+                   : m_related.emplace(projects, m_rows.messagesOf(provider, projects)).first->second;
     }
     [[nodiscard]] std::vector<ProjectTotal> projectTotals(const std::string & /*provider*/) const override {
         return m_totals;
@@ -44,31 +66,50 @@ class FleetReader : public UsageReader {
         ALLOT_EXPECT(!query.window.empty());
         if (query.source == Sources::LimitHit)
             return {};
+        const auto key = std::make_tuple(query.window, query.since, query.newest);
+        // A report asks for a window's readings in two ways only, told apart by `newest`.
+        ALLOT_EXPECT(query.source.empty() && query.atLeast < 0);
+        ALLOT_EXPECT(query.withAccount == query.newest && query.withReset == query.newest);
+        const auto known = m_readings.find(key);
+        if (known != m_readings.end())
+            return known->second;
         std::vector<Reading> found = m_rows.readings(query);
         for (Reading &reading : found)
             reading.account = fleetAccount(m_aliases, reading.account);
-        return found;
+        return m_readings.emplace(key, std::move(found)).first->second;
     }
     [[nodiscard]] std::optional<Reading> latestReading(const Reading &series) const override {
         return m_rows.latestReading(series);
     }
-    [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string &provider) const override {
-        std::vector<SessionAccount> found = m_hub.sessionAccounts(provider);
-        for (SessionAccount &session : found)
-            session.account = fleetAccount(m_aliases, session.account);
-        return found;
+    [[nodiscard]] std::vector<SessionAccount> sessionAccounts(const std::string & /*provider*/) const override {
+        return m_sessions;
     }
+    [[nodiscard]] const std::vector<SessionAccount> &sessions() const { return m_sessions; }
     // Who sat where is each machine's to know; it pushed the accounts it worked out.
     [[nodiscard]] std::vector<SeatChange> seatChanges(const std::string & /*provider*/) const override { return {}; }
 
     // Adds up each project's usage by the account, over all the hub has.
     void addUp(const std::string &provider, const Attribution &attribution, const std::string &account) {
+        totalOf(messages(provider, 0), attribution, account);
+    }
+    // The same of these projects alone, for an answer that needs no others.
+    void addRelated(const std::string &provider, const std::set<std::string> &projects, const Attribution &attribution,
+                    const std::string &account) {
+        ALLOT_EXPECT(!projects.empty());
+        totalOf(messagesOf(provider, projects), attribution, account);
+        ALLOT_EXPECT(m_totals.size() <= projects.size());
+    }
+    // Forgets another account's totals.
+    void clearTotals() { m_totals.clear(); }
+
+  private:
+    void totalOf(const std::vector<Message> &responses, const Attribution &attribution, const std::string &account) {
         // Nobody's usage is in no account's report.
-        ALLOT_EXPECT(!provider.empty() && !account.empty());
-        // A reader is one report's, so it adds up one account, once.
+        ALLOT_EXPECT(!account.empty());
+        // Another account's totals are never added to.
         ALLOT_EXPECT(m_totals.empty());
         std::map<std::string, ProjectTotal> totals;
-        for (const Message &m : m_rows.messages(provider, 0)) {
+        for (const Message &m : responses) {
             if (attribution.account(m.session.value_or(""), m.ts) != account)
                 continue;
             ProjectTotal &total = totals[m.project];
@@ -83,11 +124,15 @@ class FleetReader : public UsageReader {
         ALLOT_EXPECT(m_totals.size() == totals.size());
     }
 
-  private:
     const UsageReader &m_rows;
-    const HubStore &m_hub;
-    Aliases m_aliases;
+    const Aliases &m_aliases;
+    std::vector<SessionAccount> m_sessions;
     std::vector<ProjectTotal> m_totals;
+    // What was read so far.
+    mutable std::optional<std::int64_t> m_from;  // since when m_messages has every response
+    mutable std::vector<Message> m_messages;
+    mutable std::map<std::set<std::string>, std::vector<Message>> m_related;
+    mutable std::map<std::tuple<std::string, std::int64_t, bool>, std::vector<Reading>> m_readings;
 };
 
 // The accounts the machines named. The primary one, which usage with no known
@@ -134,21 +179,71 @@ class FleetPlan : public MeteredPlan {
     NoPlanSource m_plan;
 };
 
-// Every account of the provider that a machine named, by its fleet name.
-std::set<std::string> accountsOf(const std::string &provider, const FleetReader &reader, const HubStore &hub) {
-    ALLOT_EXPECT(!provider.empty());
-    std::set<std::string> names;
-    const std::vector<SessionAccount> sessions = reader.sessionAccounts(provider);
-    std::transform(sessions.cbegin(), sessions.cend(), std::inserter(names, names.end()),
-                   [](const SessionAccount &session) { return session.account; });
-    const Aliases aliases = hub.accountAliases();
-    for (const Reading &reading : hub.latestReadings())
-        if (reading.provider == provider)
-            names.insert(fleetAccount(aliases, reading.account));
-    names.erase("");
-    return names;
+// The paths whose history can say which project a folder's work is: those it
+// is in, and its own when it is in a project already. None when no project
+// can cover it, as its own usage of before then changes nothing.
+std::set<std::string> relatedPaths(const FleetReader &reader, const std::string &provider, const Budgets &budgets,
+                                   const std::string &project) {
+    ALLOT_EXPECT(!project.empty());
+    std::set<std::string> above = pathsAbove(project);
+    above.erase(project);
+    const auto covers = [&above](const auto &entry) { return above.count(entry.first) > 0; };
+    const bool known = std::any_of(budgets.merges().cbegin(), budgets.merges().cend(), covers)
+                       || std::any_of(budgets.merges().cbegin(), budgets.merges().cend(),
+                                      [&above](const auto &entry) { return above.count(entry.second) > 0; })
+                       || std::any_of(budgets.names().cbegin(), budgets.names().cend(), covers)
+                       || std::any_of(budgets.all().cbegin(), budgets.all().cend(), covers);
+    if (above.empty() || (!known && reader.messagesOf(provider, above).empty()))
+        return {};
+    above.insert(project);
+    ALLOT_EXPECT(above.size() > 1);
+    return above;
 }
 }  // namespace
+
+// What the hub's rows say as one request is answered, each read at most once
+// however many accounts it asks about.
+class FleetReports::Snapshot {
+  public:
+    Snapshot(const Stores &stores, std::int64_t now)
+        : m_stores(stores), m_now(now), m_aliases(stores.hub.accountAliases()), m_latest(stores.hub.latestReadings()) {
+        // Asked at some time.
+        ALLOT_EXPECT(m_now > 0);
+    }
+    [[nodiscard]] const Aliases &aliases() const { return m_aliases; }
+    [[nodiscard]] PoolBasis basis(std::int64_t freshFor) const {
+        ALLOT_EXPECT(freshFor > 0);
+        return {m_aliases, m_latest, m_now, freshFor};
+    }
+    [[nodiscard]] FleetReader &reader(const std::string &provider) {
+        ALLOT_EXPECT(!provider.empty());
+        const auto known = m_readers.find(provider);
+        if (known != m_readers.end())
+            return known->second;
+        return m_readers.try_emplace(provider, m_stores.usage, m_stores.hub.sessionAccounts(provider), m_aliases)
+            .first->second;
+    }
+    // Every account of the provider that a machine named, by its fleet name.
+    [[nodiscard]] std::set<std::string> accounts(const std::string &provider) {
+        ALLOT_EXPECT(!provider.empty());
+        std::set<std::string> names;
+        const std::vector<SessionAccount> &sessions = reader(provider).sessions();
+        std::transform(sessions.cbegin(), sessions.cend(), std::inserter(names, names.end()),
+                       [](const SessionAccount &session) { return session.account; });
+        for (const Reading &reading : m_latest)
+            if (reading.provider == provider)
+                names.insert(fleetAccount(m_aliases, reading.account));
+        names.erase("");
+        return names;
+    }
+
+  private:
+    const Stores &m_stores;
+    std::int64_t m_now;
+    Aliases m_aliases;
+    std::vector<Reading> m_latest;
+    std::map<std::string, FleetReader> m_readers;
+};
 
 namespace {
 [[nodiscard]] const Pool *poolOf(const std::vector<Pool> &pools, const std::string &provider,
@@ -176,10 +271,11 @@ FleetReports::Answer FleetReports::tokenStatus(const std::string &account) const
     ALLOT_EXPECT(!m_tokenProvider.empty());
     Answer answer;
     answer.machines = m_stores.hub.machines();
-    const std::vector<Pool> pools = currentPools();
+    const Snapshot snapshot(m_stores, m_clock.now());
+    const std::vector<Pool> pools = currentPools(snapshot);
     if (const Pool *pool = poolOf(pools, m_tokenProvider, account))
         answer.pool = *pool;
-    auto reports = tokenReports(m_stores.usage, m_tokenProvider, m_clock, m_stores.hub.accountAliases());
+    auto reports = tokenReports(m_stores.usage, m_tokenProvider, m_clock, snapshot.aliases());
     if (const auto found = reports.find(account); found != reports.end()) {
         answer.report = std::move(found->second);
     } else if (answer.pool) {
@@ -211,16 +307,18 @@ FleetReports::Answer FleetReports::status(const std::string &provider, const std
     }
     ReportRequest request;
     request.account = account;
-    Answer answer = build(provider, account, budgets, request);
+    Snapshot snapshot(m_stores, m_clock.now());
+    Answer answer = build(snapshot, provider, budgets, request, History::All);
+    answer.machines = m_stores.hub.machines();
     // A report, or why there is none.
     ALLOT_EXPECT(answer.report.has_value() == (answer.problem == Problem::None));
     return answer;
 }
 
-FleetReports::Answer FleetReports::build(const std::string &provider, const std::string &account,
-                                         const Budgets &budgets, const ReportRequest &request) const {
+FleetReports::Answer FleetReports::build(Snapshot &snapshot, const std::string &provider, const Budgets &budgets,
+                                         const ReportRequest &request, History history) const {
     Answer answer;
-    answer.machines = m_stores.hub.machines();
+    const std::string &account = request.account;
     const auto info = std::find_if(m_providers.cbegin(), m_providers.cend(),
                                    [&provider](const ProviderInfo &each) { return each.id == provider; });
     if (info == m_providers.cend()) {
@@ -229,15 +327,24 @@ FleetReports::Answer FleetReports::build(const std::string &provider, const std:
                        [](const ProviderInfo &each) { return each.id; });
         return answer;
     }
-    FleetReader reader(m_stores.usage, m_stores.hub);
-    const std::set<std::string> accounts = accountsOf(provider, reader, m_stores.hub);
+    const std::set<std::string> accounts = snapshot.accounts(provider);
     if (accounts.count(account) == 0) {
         answer.problem = Problem::NoSuchAccount;
         answer.known = accounts;
         return answer;
     }
     const FleetPlan plan(*info, accounts);
-    reader.addUp(provider, Attribution(*info, reader, plan.plan(), plan.accounts()), account);
+    FleetReader &reader = snapshot.reader(provider);
+    reader.clearTotals();
+    if (history == History::All) {
+        reader.addUp(provider, Attribution(*info, reader, plan.plan(), plan.accounts()), account);
+    } else {
+        std::set<std::string> related;
+        for (const std::string &directory : request.directories)
+            related.merge(relatedPaths(reader, provider, budgets, directory));
+        if (!related.empty())
+            reader.addRelated(provider, related, Attribution(*info, reader, plan.plan(), plan.accounts()), account);
+    }
     answer.report = ReportService(plan, reader, m_stores.cache, m_names, m_clock).build(budgets, request);
     // The report is the one asked for.
     ALLOT_EXPECT(answer.report->account.id == account);
@@ -245,13 +352,13 @@ FleetReports::Answer FleetReports::build(const std::string &provider, const std:
     return answer;
 }
 
-std::vector<Pool> FleetReports::currentPools() const {
+std::vector<Pool> FleetReports::currentPools(const Snapshot &snapshot) const {
     // Read once: the setting can change between two reads.
     const std::int64_t configured = m_stores.hub.freshFor();
     const std::int64_t freshFor = configured > 0 ? configured : HubService::FreshFor;
     // Fresh for some time, as HubService::pools has it.
     ALLOT_EXPECT(freshFor > 0);
-    return fleetPools(m_stores.hub, m_providers, m_tokenProvider, m_clock.now(), freshFor);
+    return fleetPools(m_stores.hub, m_providers, m_tokenProvider, snapshot.basis(freshFor));
 }
 
 FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) const {
@@ -262,7 +369,9 @@ FleetReports::BudgetAnswer FleetReports::budget(const BudgetQuestion &question) 
         answer.problem = Problem::NoBudgets;
         return answer;
     }
-    BudgetAnswer answer = decide(question, budgets, currentPools()).answer;
+    Snapshot snapshot(m_stores, m_clock.now());
+    const std::vector<Pool> pools = currentPools(snapshot);
+    BudgetAnswer answer = decide(snapshot, question, budgets, pools).answer;
     // The answer is to the question, with the budgets read.
     ALLOT_EXPECT(answer.question.priority == question.priority);
     ALLOT_EXPECT(answer.problem != Problem::NoBudgets);
@@ -285,7 +394,7 @@ FleetReports::BudgetAnswer FleetReports::decideTokens(const BudgetQuestion &ques
     return answer;
 }
 
-FleetReports::Decided FleetReports::decide(const BudgetQuestion &question, const Budgets &budgets,
+FleetReports::Decided FleetReports::decide(Snapshot &snapshot, const BudgetQuestion &question, const Budgets &budgets,
                                            const std::vector<Pool> &pools) const {
     Decided decided;
     if (!m_tokenProvider.empty() && question.provider == m_tokenProvider) {
@@ -302,7 +411,7 @@ FleetReports::Decided FleetReports::decide(const BudgetQuestion &question, const
     ALLOT_EXPECT(project.empty() == question.project.empty());
     if (!project.empty())
         request.directories = {project};
-    Answer built = build(question.provider, question.account, budgets, request);
+    Answer built = build(snapshot, question.provider, budgets, request, History::Related);
     answer.problem = built.problem;
     answer.known = built.known;
     if (!built.report)
@@ -323,15 +432,16 @@ FleetReports::Decided FleetReports::decide(const BudgetQuestion &question, const
     return decided;
 }
 
-CandidateState FleetReports::assess(const SelectQuestion &question, std::size_t order, const Budgets &budgets,
-                                    const std::vector<Pool> &pools) const {
+CandidateState FleetReports::assess(Snapshot &snapshot, const SelectQuestion &question, std::size_t order,
+                                    const Budgets &budgets, const std::vector<Pool> &pools) const {
     // A candidate of the question.
     ALLOT_EXPECT(order < question.candidates.size());
     const SelectCandidate &candidate = question.candidates[order];
     if (candidate.tier == CandidateTier::Overflow)
         return overflowCandidate(candidate, order, question.priority);
-    const Decided decided = decide(
-        {candidate.provider, candidate.account, question.project, question.priority, candidate.group}, budgets, pools);
+    const Decided decided =
+        decide(snapshot, {candidate.provider, candidate.account, question.project, question.priority, candidate.group},
+               budgets, pools);
     if (decided.answer.decision.limited)
         return knownCandidate(candidate, order, decided.answer.decision, {});
     if (!decided.report)
@@ -350,11 +460,12 @@ FleetReports::SelectAnswer FleetReports::select(const SelectQuestion &question) 
         answer.problem = Problem::NoBudgets;
         return answer;
     }
-    const std::vector<Pool> now = currentPools();
+    Snapshot snapshot(m_stores, m_clock.now());
+    const std::vector<Pool> now = currentPools(snapshot);
     std::vector<CandidateState> states;
     states.reserve(question.candidates.size());
     for (std::size_t i = 0; i < question.candidates.size(); ++i)
-        states.push_back(assess(question, i, budgets, now));
+        states.push_back(assess(snapshot, question, i, budgets, now));
     answer.ranked = rankCandidates(std::move(states), question.options);
     answer.selection = summarizeSelection(answer.ranked);
     // Every candidate, ranked.

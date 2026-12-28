@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -93,6 +94,10 @@ struct ProjectUsage {
     // that only counts some models stays out unless it has a budget.
     [[nodiscard]] bool listsCompactly(const WindowState &window) const;
 };
+
+// The folders a directory is in, and itself, as Report::find looks for them:
+// a project covers a directory when its path is one of these.
+[[nodiscard]] std::set<std::string> pathsAbove(const std::string &directory);
 
 struct Report {
     std::int64_t now = 0;

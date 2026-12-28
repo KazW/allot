@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,7 @@ struct ReadingQuery {
     bool withAccount = false;  // only readings that name their account
     bool withReset = false;    // only readings that know when the window resets
     double atLeast = -1;       // only readings at or above this percent
+    bool newest = false;       // of those, only each account's newest (all that share its time)
 };
 
 // The read side of allot's record of usage: what the transcripts and the
@@ -59,6 +61,9 @@ class UsageReader {
     virtual ~UsageReader() = default;
     // Every response since a time, oldest first. Message::id isn't filled.
     [[nodiscard]] virtual std::vector<Message> messages(const std::string &provider, std::int64_t since) const = 0;
+    // Every response counted under one of these projects, whenever it was made, oldest first.
+    [[nodiscard]] virtual std::vector<Message> messagesOf(const std::string &provider,
+                                                          const std::set<std::string> &projects) const = 0;
     [[nodiscard]] virtual std::vector<ProjectTotal> projectTotals(const std::string &provider) const = 0;
     // When a session last answered; 0 when it never has.
     [[nodiscard]] virtual std::int64_t lastMessageAt(const std::string &provider, const std::string &session) const = 0;

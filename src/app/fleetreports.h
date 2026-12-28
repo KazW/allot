@@ -97,22 +97,28 @@ class FleetReports {
     [[nodiscard]] SelectAnswer select(const SelectQuestion &question) const;
 
   private:
+    // The hub's rows as one request reads them (in the .cpp).
+    class Snapshot;
+    // How much of the projects' history a report has: all of it, for the
+    // totals it shows, or what tells which project the request's folders are in,
+    // for an answer that only looks at the running windows.
+    enum class History : std::uint8_t { All, Related };
     // A budget question's answer, with the report it was decided on.
     struct Decided {
         BudgetAnswer answer;
         std::optional<Report> report;
     };
-    [[nodiscard]] Decided decide(const BudgetQuestion &question, const Budgets &budgets,
+    [[nodiscard]] Decided decide(Snapshot &snapshot, const BudgetQuestion &question, const Budgets &budgets,
                                  const std::vector<Pool> &pools) const;
     // The status and the decision for an account of the token provider.
     [[nodiscard]] Answer tokenStatus(const std::string &account) const;
     [[nodiscard]] BudgetAnswer decideTokens(const BudgetQuestion &question, const std::vector<Pool> &pools) const;
-    [[nodiscard]] CandidateState assess(const SelectQuestion &question, std::size_t order, const Budgets &budgets,
-                                        const std::vector<Pool> &pools) const;
-    [[nodiscard]] Answer build(const std::string &provider, const std::string &account, const Budgets &budgets,
-                               const ReportRequest &request) const;
+    [[nodiscard]] CandidateState assess(Snapshot &snapshot, const SelectQuestion &question, std::size_t order,
+                                        const Budgets &budgets, const std::vector<Pool> &pools) const;
+    [[nodiscard]] Answer build(Snapshot &snapshot, const std::string &provider, const Budgets &budgets,
+                               const ReportRequest &request, History history) const;
     // The pools as they are now, fresh as HubService::pools has them.
-    [[nodiscard]] std::vector<Pool> currentPools() const;
+    [[nodiscard]] std::vector<Pool> currentPools(const Snapshot &snapshot) const;
 
     std::vector<ProviderInfo> m_providers;
     Stores m_stores;
