@@ -38,9 +38,9 @@ push() {
     ADJUTANT_AGENT_ID=agt_now ADJUTANT_RUNTIME=acp FLOW_TEAM_ID=tm_sample FLOW_PROJECT_ID=prj_sample \
     FLOW_INSTANCE_ID=ins_sample FLOW_WORK_ITEM_ID=wi_now FLOW_WORKER_RUN_ID=run_now "$@" "$push_bin"
 }
-# Each record sent as "id run" ("-": no attribution at all), sorted.
+# Each record sent as "id run" ("-": no attribution at all, "none": one without a run), sorted.
 runs() {
-  jq -rs '[.[].messages[] | .id + " " + (if has("attribution") then .attribution.flowWorkerRunId else "-" end)]
+  jq -rs '[.[].messages[] | .id + " " + (if has("attribution") then .attribution.flowWorkerRunId // "none" else "-" end)]
     | sort | join(", ")' "$sent"
 }
 total() { # <provider> <account>
@@ -97,10 +97,20 @@ expect "an isolated run" "$(push isolated "${isolated[@]}" "${vouched[@]}")" "cl
 expect "is the caller's" "$(jq -Sc '.messages[].attribution' "$sent")" \
   '{"agentId":"agt_now","flowInstanceId":"ins_sample","flowProjectId":"prj_sample","flowTeamId":"tm_sample","flowWorkItemId":"wi_now","flowWorkerRunId":"run_now","runtime":"adjutant-acp"}'
 expect "its usage" "$(total claude acp-one)" '[100,10000,100,10200]'
-# The same without the word for it, or without a run to name. Usage is sent all the same.
+# The same without the word for it. Usage is sent all the same.
 expect "nobody vouches" "$(push unvouched "${isolated[@]}")$(runs)" "claude: 1 sentresp_acp_03 -"
+# Without a run to name it is the agent's, and the word for a run adds nothing.
+agent_alone='{"agentId":"agt_now","runtime":"adjutant-acp"}'
 expect "no run named" "$(push unnamed "${isolated[@]}" "${vouched[@]}" FLOW_WORKER_RUN_ID=)$(runs)" \
-  "claude: 1 sentresp_acp_03 -"
+  "claude: 1 sentresp_acp_03 none"
+expect "is the agent's alone" "$(jq -Sc '.messages[].attribution' "$sent")" "$agent_alone"
+
+# A persistent ACP VM: one agent's own folder, no run and nobody vouching. The
+# Flow names push() sets are still there, and none is sent.
+persistent=("${isolated[@]}" FLOW_WORKER_RUN_ID=)
+expect "a persistent ACP VM" "$(push persistent "${persistent[@]}")" "claude: 1 sent"
+expect "sends its agent and no Flow" "$(jq -Sc '.messages[].attribution' "$sent")" "$agent_alone"
+expect "no agent named" "$(push agentless "${persistent[@]}" ADJUTANT_AGENT_ID=)$(runs)" "claude: 1 sentresp_acp_03 -"
 
 # Two runs at once, and an older one, in a shared folder.
 export ALLOT_CLAUDE_DIR="$sandbox/shared"

@@ -99,22 +99,30 @@ never guessed, and all usage is sent and counted either way.
 each line is sent with its own. A line without them, such as one from an older
 Adjutant, is sent without. The environment never fills them in.
 
-**Claude Code and Antigravity.** Their transcripts don't name a run, and the
-environment names only the run that calls `allot-push`, which may find the
-transcripts of others in the same folder. So their responses are sent without
-an `attribution` unless both of these are set:
+**Claude Code and Antigravity.** Their transcripts name neither an agent nor a
+run, and the environment names only those that call `allot-push`. So what their
+responses are sent with depends on `FLOW_WORKER_RUN_ID`:
 
-- `ALLOT_SINGLE_RUN=1`: whoever starts `allot-push` vouches that
+| `FLOW_WORKER_RUN_ID` | Sent with each response |
+|---|---|
+| unset: a persistent machine, such as an ACP VM | `agentId` and `runtime`, when `ADJUTANT_AGENT_ID` is set; otherwise no `attribution` |
+| set, with `ALLOT_SINGLE_RUN=1`: a Flow worker with folders of its own | `agentId`, `runtime`, `flowWorkerRunId` and the other `flow` fields, where set |
+| set, without it: a Flow worker whose folders others may share | no `attribution` |
+
+- `agentId` is `ADJUTANT_AGENT_ID` and `runtime` is `ADJUTANT_RUNTIME` (`acp`
+  is sent as `adjutant-acp`). On a persistent machine the folders must be that
+  one agent's: don't set `ADJUTANT_AGENT_ID` for folders that agents share. No
+  `flow` field is sent from there, even if `FLOW_TEAM_ID`, the others or
+  `ALLOT_SINGLE_RUN` are set.
+- The other `flow` fields come from `FLOW_TEAM_ID`, `FLOW_PROJECT_ID`,
+  `FLOW_INSTANCE_ID` and `FLOW_WORK_ITEM_ID`.
+- With `ALLOT_SINGLE_RUN=1`, whoever starts `allot-push` vouches that
   `CLAUDE_CONFIG_DIR` and `ADJUTANT_GEMINI_DIR` hold this one run's transcripts
   alone, as on an ephemeral machine with folders of its own. Never set it for a
   shared mount (even one that starts empty), a machine that lasts, or a rescan
   of old transcripts. Only exactly `1` counts.
-- `FLOW_WORKER_RUN_ID`: the run.
 
-Every response in those folders then gets that run, with `ADJUTANT_AGENT_ID`,
-`ADJUTANT_RUNTIME` (`acp` is sent as `adjutant-acp`), `FLOW_TEAM_ID`,
-`FLOW_PROJECT_ID`, `FLOW_INSTANCE_ID` and `FLOW_WORK_ITEM_ID` where set. It
-never gets a `turnId`. No folder is read that isn't named by its variable.
+They never get a `turnId`. No folder is read that isn't named by its variable.
 
 The desktop `allot` sends no `attribution`.
 
@@ -123,7 +131,7 @@ The desktop `allot` sends no `attribution`.
 Each response's id, time, model, token counts and session, with the account,
 project and machine names above, and each ChatGPT limit's time, session, model,
 error code, retry time and, when known, plan reset time; each with
-[the run it belongs to](#which-run-used-it) when that is known. Never a path, a prompt or an answer. It doesn't
+[the agent and run it belongs to](#which-run-used-it) when those are known. Never a path, a prompt or an answer. It doesn't
 send the plan's percentages; those come from a machine running allot itself.
 
 ## Exit codes

@@ -15,8 +15,8 @@ struct PushSource {
     std::unique_ptr<UsageSource> usage;
     // An explicit key for a source that must not use the current folder.
     std::optional<std::string> project = std::nullopt;
-    // The one run its records are of (see singleRun), for a source whose
-    // records don't say; empty when that isn't certain.
+    // The one agent or run its records are of (see singleRun), for a source
+    // whose records don't say; empty when that isn't certain.
     UsageAttribution attribution = {};
 };
 

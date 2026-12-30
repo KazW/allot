@@ -31,13 +31,16 @@ struct PushConfig {
 
 [[nodiscard]] PushConfig pushConfig(const Environment &env);
 
-// The run every transcript in the agent's folders is of, or empty when that
-// isn't certain. The environment names the run that calls allot-push, not the
-// one that wrote a transcript, so it counts only when whoever set it up vouches
-// that the folders hold this one run:
-//   ALLOT_SINGLE_RUN    exactly "1" for that; anything else is no
-//   FLOW_WORKER_RUN_ID  the run; without it there is none to name
-// Then it also has ADJUTANT_AGENT_ID, ADJUTANT_RUNTIME, FLOW_TEAM_ID,
-// FLOW_PROJECT_ID, FLOW_INSTANCE_ID and FLOW_WORK_ITEM_ID, where set. Never a
-// turn: a transcript doesn't say which of Adjutant's turns it is.
+// Whose every transcript in the agent's folders is, or empty when that isn't
+// certain. The environment names the agent and run that call allot-push, not
+// those that wrote a transcript. FLOW_WORKER_RUN_ID decides what counts:
+//   unset  a machine that lasts, whose folders are its one agent's:
+//          ADJUTANT_AGENT_ID and ADJUTANT_RUNTIME, and nothing of Flow's even
+//          where set. Without an agent, empty.
+//   set    a Flow worker, whose folders other workers may share: empty unless
+//          ALLOT_SINGLE_RUN is exactly "1", by which whoever set it up vouches
+//          that they hold this one run. Then the run, with ADJUTANT_AGENT_ID,
+//          ADJUTANT_RUNTIME, FLOW_TEAM_ID, FLOW_PROJECT_ID, FLOW_INSTANCE_ID
+//          and FLOW_WORK_ITEM_ID, where set.
+// Never a turn: a transcript doesn't say which of Adjutant's turns it is.
 [[nodiscard]] UsageAttribution singleRun(const Environment &env);
