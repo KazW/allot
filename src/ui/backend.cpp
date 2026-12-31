@@ -30,7 +30,9 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
     useProvider(providerId);
     QString hubProblem;
     m_hubConfigured = m_runtime->fleet(&hubProblem) != nullptr;
-    m_fleet = m_hubConfigured && QSettings("allot", "window").value("scope").toString() == "fleet";
+    // With a hub, the window opens on the fleet unless this machine was chosen last.
+    const QString savedScope = QSettings("allot", "window").value("scope").toString();
+    m_fleet = m_hubConfigured && savedScope != "local";
     connect(&m_watcher, &QFutureWatcher<QJsonObject>::finished, this, [this] {
         m_busy = false;
         Q_EMIT busyChanged();

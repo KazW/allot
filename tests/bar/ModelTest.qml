@@ -152,6 +152,9 @@ Item {
           Model.hubConfigured('{"configured":true,"url":"https://hub.example"}')
           && !Model.hubConfigured('{"configured":false}') && !Model.hubConfigured("") && !Model.hubConfigured("not json")
           && !Model.hubConfigured("null"))
+    check("the panel opens on the fleet unless this machine was chosen",
+          ["Fleet", "", null, undefined].every(function(s) { return Model.initialScope(s) === "fleet" })
+          && ["This machine", "local"].every(function(s) { return Model.initialScope(s) === "local" }))
     check("this machine's status command is today's",
           Model.statusCommand("", "", false).join(" ") === "allot status --all --json"
           && Model.statusCommand("p", "a1", false).join(" ") === "allot status --all --json --provider p --account a1")

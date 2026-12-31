@@ -278,6 +278,12 @@ function hubConfigured(raw) {
   }
 }
 
+// The scope the panel opens on, from the widget's `scope` setting: the fleet
+// unless this machine was chosen. Without a hub the panel shows this machine anyway.
+function initialScope(saved) {
+  return saved === "This machine" || saved === "local" ? "local" : "fleet"
+}
+
 // The command that reads a provider's report: this machine's, or the fleet's
 // (the hub's) when `fleet` is set. An empty provider or account is left out.
 function statusCommand(provider, account, fleet) {
