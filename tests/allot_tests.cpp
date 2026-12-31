@@ -7304,11 +7304,54 @@ class AllotTests : public QObject {
             set["ALLOT_SINGLE_RUN"] = vouched;
             QVERIFY2(singleRun(env).empty(), vouched);
         }
-        set = hook;
-        set["FLOW_WORKER_RUN_ID"] = "";
-        QVERIFY(singleRun(env).empty());
         for (const PushSource &source : pushSources(env))
             QVERIFY(source.attribution.empty());
+    }
+
+    // A machine that lasts has one agent and no worker run: its transcripts are
+    // the agent's, and Flow names left in its environment are nobody's.
+    void aPersistentAgentIsGivenToItsTranscriptsWithoutFlow() {
+        const std::map<std::string, std::string> hook{{"CLAUDE_CONFIG_DIR", "/state/claude"},
+                                                      {"ADJUTANT_GEMINI_DIR", "/state/gemini"},
+                                                      {"ADJUTANT_AGENT_ID", "agt_lead"},
+                                                      {"ADJUTANT_RUNTIME", "acp"}};
+        std::map<std::string, std::string> set = hook;
+        const Environment env = [&set](const std::string &name) {
+            const auto found = set.find(name);
+            return found == set.end() ? std::string() : found->second;
+        };
+        const QTemporaryDir state;
+        QVERIFY(QDir(state.path()).mkpath("usage"));
+        const auto isTheAgentsAlone = [&env] {
+            const std::vector<PushSource> sources = pushSources(env);
+            QCOMPARE(sources.size(), std::size_t{3});
+            for (const std::size_t transcripts : {std::size_t{0}, std::size_t{1}}) {
+                const UsageAttribution &agent = sources[transcripts].attribution;
+                QCOMPARE(agent.agentId, std::string("agt_lead"));
+                QCOMPARE(agent.runtime, std::string("adjutant-acp"));
+                QVERIFY(agent.flowTeamId.empty());
+                QVERIFY(agent.flowProjectId.empty());
+                QVERIFY(agent.flowInstanceId.empty());
+                QVERIFY(agent.flowWorkItemId.empty());
+                QVERIFY(agent.flowWorkerRunId.empty());
+                QVERIFY(agent.turnId.empty());
+            }
+            QCOMPARE(sources[2].provider, std::string("openai-chatgpt"));
+            QVERIFY(sources[2].attribution.empty());
+        };
+        set["ADJUTANT_STATE_DIR"] = toStd(state.path());
+        isTheAgentsAlone();
+        for (const char *name : {"FLOW_TEAM_ID", "FLOW_PROJECT_ID", "FLOW_INSTANCE_ID", "FLOW_WORK_ITEM_ID"})
+            set[name] = "stale";
+        isTheAgentsAlone();
+        set["ALLOT_SINGLE_RUN"] = "1";
+        isTheAgentsAlone();
+
+        // A runtime alone names nobody.
+        set["ADJUTANT_AGENT_ID"] = "";
+        QVERIFY(singleRun(env).empty());
+        set.erase("ALLOT_SINGLE_RUN");
+        QVERIFY(singleRun(env).empty());
     }
 
     void headlessAllotIsSetUpByItsEnvironment() {

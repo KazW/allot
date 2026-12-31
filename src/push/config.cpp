@@ -48,14 +48,19 @@ PushConfig pushConfig(const Environment &env) {
 
 UsageAttribution singleRun(const Environment &env) {
     UsageAttribution run;
-    run.flowWorkerRunId = env("FLOW_WORKER_RUN_ID");
-    if (env("ALLOT_SINGLE_RUN") != "1" || run.flowWorkerRunId.empty())
-        return {};
     run.agentId = env("ADJUTANT_AGENT_ID");
+    run.flowWorkerRunId = env("FLOW_WORKER_RUN_ID");
+    const bool worker = !run.flowWorkerRunId.empty();
+    if (worker ? env("ALLOT_SINGLE_RUN") != "1" : run.agentId.empty())
+        return {};
     run.runtime = env("ADJUTANT_RUNTIME");
     // The hook's short name for what Adjutant's events call adjutant-acp.
     if (run.runtime == "acp")
         run.runtime = "adjutant-acp";
+    // Outside a worker run, any Flow names left in the environment are not
+    // those of the transcripts.
+    if (!worker)
+        return run;
     run.flowTeamId = env("FLOW_TEAM_ID");
     run.flowProjectId = env("FLOW_PROJECT_ID");
     run.flowInstanceId = env("FLOW_INSTANCE_ID");
