@@ -17,7 +17,8 @@ Panel {
   moduleName: "allot.bar"
   ipcTarget: "allot.bar"
 
-  // One report per provider, by id ("" when the allot there doesn't list providers).
+  // The last report of every provider and account read, by Model.reportKey(), so going back to
+  // one shows it at once. The provider is "" when the allot there doesn't list providers.
   property var reports: ({})
   property var providers: []
   // The provider chosen with P or a tab; empty follows the one closest to its limit.
@@ -25,15 +26,17 @@ Panel {
   readonly property string shownId: {
     // A chosen provider shows even before its first report, so its error can.
     if (chosen !== "" && providers.some(function(p) { return p.id === chosen })) return chosen
-    var read = Model.closest(providers.filter(function(p) { return reports[p.id] }).map(function(p) { return { id: p.id, report: reports[p.id] } }))
+    var read = Model.closest(providers.filter(function(p) { return reportOf(p.id) }).map(function(p) { return { id: p.id, report: reportOf(p.id) } }))
     return read !== "" || providers.length === 0 ? read : providers[0].id
   }
-  readonly property var report: reports[shownId] || null
+  readonly property var report: reportOf(shownId)
   readonly property var providerInfo: providers.filter(function(p) { return p.id === shownId })[0] || null
   property var problems: ({})
-  readonly property string problem: problems[shownId] || ""
+  readonly property string problem: problems[Model.reportKey(shownId, accountOf(shownId))] || ""
   property var queue: []
+  // The provider and account the status command running was asked for.
   property string loading: ""
+  property string loadingAccount: ""
   // "Donut" or "Bars", from the widget's settings; V switches while open.
   // Settings saved before the donut name the view "Pie", which is the donut.
   property string view: setting("view", "Donut") === "Bars" ? "Bars" : "Donut"
@@ -57,10 +60,10 @@ Panel {
   // The account chosen with A or a tab; empty follows the active one.
   property string chosenAccount: ""
   readonly property string accountId: Model.accountShown(accounts, chosenAccount)
-  // Counts choices of account: a report asked for before the latest is another account's.
-  property int accountChoice: 0
-  property int statusChoice: 0
   property bool refreshAgain: false
+  // Whether the hub itself is to be asked, not its answer of a moment ago: by this refresh, and by the one to follow.
+  property bool fresh: false
+  property bool freshAgain: false
   // With a hub (allot hub status), the panel shows this machine or the fleet; F switches.
   property bool hubConfigured: false
   // Whether the hub was asked about yet: the first reports wait for it, so a fleet never opens on this machine's.
@@ -68,18 +71,24 @@ Panel {
   // "fleet" or "local", from the widget's settings; F switches while open.
   property string scope: Model.initialScope(setting("scope", "Fleet"))
   readonly property bool fleet: hubConfigured && scope === "fleet"
-  // Which scope the status and accounts commands running were asked for.
-  property bool statusFleet: false
-  property bool accountsFleet: false
-  // What was read for one scope never shows as the other's, whether F or a lost hub changed it.
-  onFleetChanged: {
+  property string hubUrl: ""
+  // Counts changes of scope and hub: what was asked for before the latest is another's.
+  property int epoch: 0
+  property int statusEpoch: 0
+  property int accountsEpoch: 0
+  // What was read for one scope, or from one hub, never shows as the other's.
+  function forget() {
+    epoch += 1
     queue = []
     reports = ({})
     problems = ({})
     accounts = []
     chosenAccount = ""
-    accountChoice += 1
     focusSlice = -1
+  }
+  // Whether F or a lost hub changed it.
+  onFleetChanged: {
+    forget()
     // The first answer about the hub comes during a refresh, which goes on to read the right scope.
     if (hubChecked) refresh()
   }
@@ -99,8 +108,9 @@ Panel {
   }
   // Over or near a budget in any provider: the dot on the icon is for all of them.
   function anyState(state) {
-    return Object.keys(reports).some(function(id) {
-      var list = reports[id] && Array.isArray(reports[id].projects) ? reports[id].projects : []
+    return providers.some(function(p) {
+      var r = reportOf(p.id)
+      var list = r && Array.isArray(r.projects) ? r.projects : []
       return list.some(function(p) { return p && p.state === state })
     })
   }
@@ -127,54 +137,78 @@ Panel {
     var w = windowList.filter(function(x) { return x.id === key })[0]
     return w && typeof w.label === "string" ? w.label.slice(0, 40) : key
   }
-  function setProblem(id, text) {
+  // The account a provider's report is read for: the accounts are the default provider's.
+  function accountOf(id) { return providers.length > 0 && id === providers[0].id ? chosenAccount : "" }
+  function reportOf(id) { return reports[Model.reportKey(id, accountOf(id))] || null }
+  // Says why the report just asked for wasn't read, or, with "", that it was.
+  function setProblem(text) {
     var copy = Object.assign({}, problems)
-    copy[id] = text
+    copy[Model.reportKey(loading, loadingAccount)] = text
     problems = copy
   }
-  // Whether the report being read is still the one to show.
-  function statusWanted() { return statusFleet === fleet && statusChoice === accountChoice }
+  // Whether the report being read is still of the scope and hub shown. Of another account, it is kept for later.
+  function statusWanted() { return statusEpoch === epoch }
   // No report was read. A fleet without one, not even the hub's last answer, shows none: the hub
-  // refuses, or it is another hub now.
+  // refuses, or it is another hub now. That goes for the provider's other accounts too.
   function statusFailed(why) {
-    if (fleet && reports[loading]) {
-      const copy = Object.assign({}, reports)
-      delete copy[loading]
-      reports = copy
-    }
-    setProblem(loading, strings.t("missing").arg(why))
+    if (fleet) reports = Model.ofProviders(reports, providers.map(function(p) { return p.id }).filter(function(id) { return id !== root.loading }))
+    setProblem(strings.t("missing").arg(why))
   }
-  function refresh() {
-    if (statusProc.running || providersProc.running || hubProc.running) { refreshAgain = true; return }
+  // Reads everything again; with `live`, from the hub itself.
+  function refresh(live) {
+    if (statusProc.running || providersProc.running || hubProc.running) {
+      refreshAgain = true
+      freshAgain = freshAgain || live === true
+      return
+    }
+    fresh = live === true
     // The hub first: whether there is one decides the scope the reports are read for.
     hubProc.running = true
+  }
+  function refreshQueued() {
+    var live = freshAgain
+    refreshAgain = false
+    freshAgain = false
+    refresh(live)
+  }
+  // Reads the provider shown next, and nothing else that wasn't to be read anyway.
+  function refreshShown() {
+    // The providers are being listed: all of them are read after that, for the account now chosen.
+    if (hubProc.running || providersProc.running) return
+    queue = [shownId].concat(queue.filter(function(id) { return id !== root.shownId }))
+    if (statusProc.running) return
+    fresh = false
+    nextProvider()
   }
   // The providers are asked for each time: one may have been installed since.
   function startProviders() {
     // A change of scope may have started another refresh since the hub answered; that one reads them.
-    if (statusProc.running || providersProc.running || hubProc.running) return
+    if (providersProc.running || hubProc.running) return
+    // One account's report started being read meanwhile: everything is read after it.
+    if (statusProc.running) { refreshAgain = true; return }
     providersProc.running = true
   }
   function readProviders() {
-    queue = providers.map(function(p) { return p.id })
+    // The one shown first: it is the one being looked at.
+    queue = [shownId].concat(providers.map(function(p) { return p.id }).filter(function(id) { return id !== root.shownId }))
     nextProvider()
     readAccounts()
   }
   function readAccounts() {
     if (accountsProc.running) return
-    accountsFleet = fleet
-    accountsProc.command = Model.accountsCommand(fleet)
+    accountsEpoch = epoch
+    accountsProc.command = Model.accountsCommand(fleet, fresh)
     accountsProc.running = true
   }
-  // Reads the next provider's report; the accounts are the default provider's.
+  // Reads the next provider's report.
   function nextProvider() {
-    if (queue.length === 0) return
+    // One already running goes on to the queue when it exits.
+    if (queue.length === 0 || statusProc.running) return
     loading = queue[0]
     queue = queue.slice(1)
-    var account = providers.length > 0 && loading === providers[0].id ? chosenAccount : ""
-    statusFleet = fleet
-    statusChoice = accountChoice
-    statusProc.command = Model.statusCommand(loading, account, fleet)
+    loadingAccount = accountOf(loading)
+    statusEpoch = epoch
+    statusProc.command = Model.statusCommand(loading, loadingAccount, fleet, fresh)
     statusProc.running = true
   }
   // F: this machine or the fleet.
@@ -191,10 +225,10 @@ Panel {
   }
   // What the icon's tooltip says: each provider's primary window, the one shown first.
   function tooltipLines() {
-    var list = providers.filter(function(p) { return reports[p.id] })
+    var list = providers.filter(function(p) { return reportOf(p.id) })
     list.sort(function(a, b) { return (b.id === shownId ? 1 : 0) - (a.id === shownId ? 1 : 0) })
     return list.map(function(p) {
-      var r = reports[p.id]
+      var r = reportOf(p.id)
       var primary = Array.isArray(r.windows) ? r.windows.filter(function(w) { return w.primary })[0] : null
       var w = primary ? r[primary.id] : null
       var label = primary ? (primary.id === "weekly" ? strings.t("weekly") : String(primary.label || primary.id).slice(0, 40)) : ""
@@ -203,10 +237,11 @@ Panel {
   }
   function selectAccount(id) {
     if (id === accountId) return
+    // The provider stays: following the one closest to its limit, it could change with the account's use.
+    chosen = shownId
     chosenAccount = id
-    accountChoice += 1
     focusSlice = -1
-    refresh()
+    refreshShown()
   }
   function nextAccount() {
     if (accounts.length < 2 || providers.length === 0 || shownId !== providers[0].id) return
@@ -247,7 +282,7 @@ Panel {
     chosen = ""
     windowIndex = 0
     focusSlice = -1
-    if (chosenAccount !== "") { chosenAccount = ""; accountChoice += 1 }
+    chosenAccount = ""
     refresh()
     Qt.callLater(function() { if (panel.loadedContent) panel.loadedContent.forceActiveFocus() })
   }
@@ -281,10 +316,8 @@ Panel {
             root.statusFailed("unexpected output")
             return
           }
-          const copy = Object.assign({}, root.reports)
-          copy[root.loading] = parsed
-          root.reports = copy
-          root.setProblem(root.loading, "")
+          root.reports = Model.withReport(root.reports, root.loading, root.loadingAccount, parsed)
+          root.setProblem("")
         } catch (e) {
           root.statusFailed("unreadable output")
         }
@@ -293,7 +326,7 @@ Panel {
     onExited: function(exitCode) {
       if (exitCode !== 0 && root.statusWanted()) root.statusFailed("exit " + exitCode)
       if (root.queue.length > 0) { Qt.callLater(root.nextProvider); return }
-      if (root.refreshAgain) { root.refreshAgain = false; Qt.callLater(root.refresh) }
+      if (root.refreshAgain) Qt.callLater(root.refreshQueued)
     }
   }
 
@@ -319,9 +352,7 @@ Panel {
         // Whatever a provider that is no longer offered left behind goes with it.
         const offered = root.providers.map(function(p) { return p.id })
         if (offered.indexOf(root.chosen) < 0) root.chosen = ""
-        const kept = {}
-        offered.forEach(function(id) { if (root.reports[id]) kept[id] = root.reports[id] })
-        root.reports = kept
+        root.reports = Model.ofProviders(root.reports, offered)
       }
     }
     onExited: Qt.callLater(root.readProviders)
@@ -335,7 +366,13 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var raw = String(text || "")
-        root.hubConfigured = raw.length <= 64 * 1024 && Model.hubConfigured(raw)
+        if (raw.length > 64 * 1024) raw = ""
+        const url = Model.hubUrl(raw)
+        if (url !== root.hubUrl) {
+          root.hubUrl = url
+          if (root.fleet) root.forget()
+        }
+        root.hubConfigured = Model.hubConfigured(raw)
       }
     }
     // An allot without `hub status`, or one that can't read its connection, shows this machine.
@@ -352,7 +389,7 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (root.accountsFleet !== root.fleet) return
+        if (root.accountsEpoch !== root.epoch) return
         var raw = String(text || "")
         if (raw.length === 0 || raw.length > 256 * 1024) return
         try {
@@ -363,13 +400,12 @@ Panel {
           // A chosen account that is gone (another hub, say) gives way to the active one.
           if (root.chosenAccount !== "" && root.accountId !== root.chosenAccount) {
             root.chosenAccount = ""
-            root.accountChoice += 1
             root.refresh()
           }
         } catch (e) {}
       }
     }
-    onExited: if (root.accountsFleet !== root.fleet) Qt.callLater(root.readAccounts)
+    onExited: if (root.accountsEpoch !== root.epoch) Qt.callLater(root.readAccounts)
   }
 
   Timer {
@@ -388,7 +424,7 @@ Panel {
     tooltipText: root.opened ? "" : strings.t("tooltip").arg(root.tooltipLines())
     opacity: root.problem !== "" ? 0.5 : 1
     onPressed: function(code) {
-      if (code === Qt.RightButton) root.refresh()
+      if (code === Qt.RightButton) root.refresh(true)
       else if (code === Qt.MiddleButton) root.openApp()
       else root.toggle()
     }
@@ -427,7 +463,7 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
-        if (t === "r" || t === "R") root.refresh()
+        if (t === "r" || t === "R") root.refresh(true)
         else if (t === "o" || t === "O") root.openApp()
         else if (t === "a" || t === "A") root.nextAccount()
         else if (t === "p") root.stepProvider(1)
@@ -550,7 +586,8 @@ Panel {
               delegate: Rectangle {
                 id: tab
                 required property var modelData
-                readonly property bool selected: root.report && root.report.account
+                readonly property bool selected: root.chosenAccount !== "" ? modelData.id === root.chosenAccount
+                                                 : root.report && root.report.account
                                                  ? root.report.account.id === modelData.id
                                                  : modelData.active
                 width: tabLabel.implicitWidth + Style.space(20)

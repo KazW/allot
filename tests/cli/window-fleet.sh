@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # The window's fleet scope: without a hub a saved "fleet" scope shows this
 # machine; with one it shows the hub's report, also when no scope was saved, and, once the hub can't be
-# reached, its last answer. Switching to a fleet that can't be read leaves none
+# reached, its last answer. That answer shows at once, before the hub gives another. Switching to a fleet that can't be read leaves none
 # of this machine's usage on show. None of it crashes or warns.
 # shellcheck source=tests/cli/lib.bash
 source "$(dirname "$0")/lib.bash"
 
 db="$sandbox/hub.db"
 pid=
-stop_hub() { kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true; }
+# Woken first: a frozen hub wouldn't take the signal.
+stop_hub() {
+  kill -CONT "$pid" 2>/dev/null || true
+  kill -TERM "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true
+}
 trap 'stop_hub; rm -rf "$sandbox"' EXIT
 
 # The window, offscreen, until its screenshot; fails on a crash or a warning.
@@ -95,8 +99,64 @@ cmp -s "$sandbox/shot-changed-hub.png" "$sandbox/shot-second-hub.png" || fail "t
 cp "$sandbox/hub-a" "$XDG_CONFIG_HOME/allot/hub"
 open_window first-hub
 
-stop_hub
-open_window stale
+# Makes what is kept an hour old, so the hub is asked again.
+age_cache() {
+  local file
+  for file in "$ALLOT_STATE_DIR"/fleet-cache/*/*.json; do
+    jq -c '.fetchedAt -= 3600000' "$file" >"$sandbox/aged" && cp "$sandbox/aged" "$file"
+  done
+}
+
+# The window while a hub that takes the question and doesn't answer is still being asked.
+open_waiting() {
+  local shot="$sandbox/shot-$1.png" waker
+  kill -STOP "$pid"
+  (
+    for _ in {1..300}; do
+      [[ ! -s $shot ]] || break
+      sleep 0.1
+    done
+    kill -CONT "$pid"
+  ) &
+  waker=$!
+  ALLOT_SCREENSHOT_BUSY=1 open_window "$1"
+  wait "$waker"
+}
+
+test_kept_fleet_shows_before_the_hub_answers() {
+  cp -r "$ALLOT_STATE_DIR/fleet-cache" "$sandbox/kept"
+  restore() { rm -r "$ALLOT_STATE_DIR/fleet-cache" && cp -r "$sandbox/kept" "$ALLOT_STATE_DIR/fleet-cache" && age_cache; }
+  restore
+  open_waiting waiting-opened
+  restore
+  printf '[General]\nscope=local\n' >"$XDG_CONFIG_HOME/allot/window.conf"
+  ALLOT_SCREENSHOT_SCOPE=fleet open_waiting waiting-switched
+  restore
+  rm "$ALLOT_STATE_DIR"/fleet-cache/*/status-*
+  open_waiting waiting-nothing-kept
+  ! cmp -s "$sandbox/shot-waiting-opened.png" "$sandbox/shot-waiting-nothing-kept.png" \
+    || fail "the window opened blank, with the fleet's last answer kept"
+  cmp -s "$sandbox/shot-waiting-opened.png" "$sandbox/shot-waiting-switched.png" \
+    || fail "a switch to the fleet didn't show its last answer at once"
+}
+
+# An answer kept a moment ago needs no hub, and isn't marked stale; an old one is.
+test_warm_cache_shows_without_the_hub() {
+  open_window online
+  stop_hub
+  open_window warm
+  cmp -s "$sandbox/shot-online.png" "$sandbox/shot-warm.png" || fail "a fresh answer didn't show as the hub's own"
+  cp "$sandbox/hub-b" "$XDG_CONFIG_HOME/allot/hub"
+  open_window warm-second-hub
+  cmp -s "$sandbox/shot-warm-second-hub.png" "$sandbox/shot-second-hub.png" || fail "the first hub's kept answer showed as the second's"
+  cp "$sandbox/hub-a" "$XDG_CONFIG_HOME/allot/hub"
+  age_cache
+  open_window stale
+  ! cmp -s "$sandbox/shot-stale.png" "$sandbox/shot-warm.png" || fail "an old answer isn't marked stale"
+}
+
+test_kept_fleet_shows_before_the_hub_answers
+test_warm_cache_shows_without_the_hub
 
 # No hub and no last answer: after a switch from this machine, the window is
 # the same as one opened on the fleet, which never read this machine's usage.

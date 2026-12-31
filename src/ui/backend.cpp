@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), m_providers(Runtime::providerIds()) {
     useProvider(providerId);
@@ -37,13 +38,17 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
         m_busy = false;
         Q_EMIT busyChanged();
         // A report asked for before a switch of provider, scope or account is stale.
-        if (m_requested == m_selection)
-            apply(m_watcher.result());
-        else
+        if (m_requested == m_selection) {
+            const QJsonObject report = m_watcher.result();
+            apply(report);
+            if (!report.contains("error"))
+                m_wanted = m_account;
+        } else {
             m_again = true;
+        }
         if (m_again) {
             m_again = false;
-            refresh();
+            read(std::exchange(m_againLive, false) ? FleetReadPolicy::ForceLive : FleetReadPolicy::PreferFresh);
         }
     });
     m_timer.setInterval(std::chrono::seconds{20});
@@ -51,7 +56,8 @@ Backend::Backend(const QString &providerId, QObject *parent) : QObject(parent), 
     m_timer.start();
     refreshIntegration();
     loadLimits();
-    refresh();
+    showKeptFleet();
+    read(FleetReadPolicy::PreferFresh);
 }
 
 void Backend::useProvider(const QString &providerId) {
@@ -63,6 +69,7 @@ void Backend::useProvider(const QString &providerId) {
         Q_EMIT message(tr("Can't open allot's database: %1").arg(m_runtime->error()));
     m_history = std::make_unique<BudgetHistory>(m_runtime->budgets());
     m_account = toQt(m_runtime->provider().accounts().accounts().active());
+    m_wanted = m_account;
 }
 
 QVariantList Backend::providers() const {
@@ -87,14 +94,16 @@ void Backend::selectProvider(const QString &id) {
     if (id == toQt(m_runtime->info().id) || !m_providers.contains(id))
         return;
     useProvider(id);
+    // What is kept of the fleet replaces it before the next frame, so nothing blank is drawn.
     clearReport();
+    showKeptFleet();
     Q_EMIT providerChanged();
     Q_EMIT accountChanged();
     Q_EMIT weekChanged();
     Q_EMIT historyChanged();
     refreshIntegration();
     loadLimits();
-    refresh();
+    read(FleetReadPolicy::PreferFresh);
 }
 
 void Backend::clearReport() {
@@ -122,13 +131,15 @@ void Backend::setScope(const QString &wanted) {
     QSettings("allot", "window").setValue("scope", scope());
     if (!fleet)
         m_account = toQt(m_runtime->provider().accounts().accounts().active());
+    m_wanted = m_account;
     // Nothing read for one scope may show as the other's, even if the hub can't be reached.
     clearReport();
     setProblem({});
+    showKeptFleet();
     Q_EMIT scopeChanged();
     Q_EMIT weekChanged();
     Q_EMIT accountChanged();
-    refresh();
+    read(FleetReadPolicy::PreferFresh);
 }
 
 QVariantList Backend::accounts() const {
@@ -154,9 +165,15 @@ void Backend::setAccount(const QString &id) {
     if (id == m_account)
         return;
     m_account = id;
+    m_wanted = id;
     ++m_selection;  // a report in flight is another account's
+    if (m_fleet) {
+        // The account left goes, its tab stays; what is kept of this one is drawn in its place.
+        dropFleet(QJsonArray::fromStringList(m_fleetAccounts));
+        showKeptFleet();
+    }
     Q_EMIT accountChanged();
-    refresh();
+    read(FleetReadPolicy::PreferFresh);
 }
 
 void Backend::nextAccount() {
@@ -194,15 +211,17 @@ QString iso(std::int64_t ms) { return QDateTime::fromMSecsSinceEpoch(ms).toUTC()
 
 // The fleet's report for the account selected (or the one the fleet picks
 // when it hasn't that one), with its freshness under "fleet"; or
-// `{"error": ...}`. Asks the hub, so it runs on a worker thread.
-QJsonObject loadFleetReport(const QString &providerId, const QString &selected) {
+// `{"error": ...}`. Unless the policy is CacheOnly it may ask the hub, so it
+// runs on a worker thread. The runtime is a new one each time: the hub may
+// have changed since the last.
+QJsonObject loadFleetReport(const QString &providerId, const QString &selected, FleetReadPolicy policy) {
     Runtime runtime(providerId);
     QString problem;
     FleetViewService *fleet = runtime.fleet(&problem);
     if (!fleet)
         return {{"error", problem.isEmpty() ? QStringLiteral("No hub") : problem}};
     const std::string provider = runtime.info().id;
-    const FleetViewService::Accounts accounts = fleet->accounts(provider);
+    const FleetViewService::Accounts accounts = fleet->accounts(provider, policy);
     std::string account = toStd(selected);
     if (std::find(accounts.accounts.begin(), accounts.accounts.end(), account) == accounts.accounts.end())
         account = FleetViewService::pick(accounts.accounts, account);
@@ -213,7 +232,7 @@ QJsonObject loadFleetReport(const QString &providerId, const QString &selected) 
         return {{"error", accounts.ok ? QCoreApplication::translate("Backend", "The hub has no account of %1 yet")
                                             .arg(toQt(runtime.info().name))
                                       : toQt(accounts.error)}};
-    const FleetViewService::View view = fleet->status(provider, account);
+    const FleetViewService::View view = fleet->status(provider, account, policy);
     if (!view.ok)
         return {{"error", toQt(view.error)}, {"accounts", list}};
     QJsonObject report = QJsonDocument::fromJson(QByteArray::fromStdString(view.payload)).object();
@@ -259,22 +278,36 @@ void Backend::postProgress(const QPointer<Backend> &self, std::int64_t done, std
         Qt::QueuedConnection);
 }
 
-void Backend::refresh() {
+void Backend::showKeptFleet() {
+    if (!m_fleet)
+        return;
+    const QJsonObject kept = loadFleetReport(toQt(m_runtime->info().id), m_wanted, FleetReadPolicy::CacheOnly);
+    if (kept.contains("error"))
+        return;
+    // An account chosen from the tabs is never stood in for by another.
+    const QString shown = kept.value("fleet").toObject().value("account").toString();
+    if (m_fleetAccounts.contains(m_wanted) && shown != m_wanted)
+        return;
+    apply(kept);
+}
+
+void Backend::read(FleetReadPolicy policy) {
     if (m_busy) {
         m_again = true;
+        m_againLive = m_againLive || policy == FleetReadPolicy::ForceLive;
         return;
     }
     m_busy = true;
     m_progress = 0;
     Q_EMIT busyChanged();
     const QPointer<Backend> self(this);
-    const QString selected = m_account;
+    const QString selected = m_fleet ? m_wanted : m_account;
     const QString providerId = toQt(m_runtime->info().id);
     m_requested = m_selection;
     const int weekIndex = m_week;
     if (m_fleet) {
         m_watcher.setFuture(QtConcurrent::run(
-            [selected, providerId]() -> QJsonObject { return loadFleetReport(providerId, selected); }));
+            [selected, providerId, policy]() -> QJsonObject { return loadFleetReport(providerId, selected, policy); }));
         return;
     }
     // The first run reads every transcript (gigabytes on a busy machine), so

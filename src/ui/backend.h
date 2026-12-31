@@ -47,6 +47,13 @@ class Backend : public QObject {
   public:
     // providerId names the provider the window shows; empty is the default one.
     explicit Backend(const QString &providerId = {}, QObject *parent = nullptr);
+    // Waits for a read under way: once the application object goes, the answer it waits for
+    // would never be delivered, and the process would never end.
+    ~Backend() override { m_watcher.waitForFinished(); }
+    Backend(const Backend &) = delete;
+    Backend &operator=(const Backend &) = delete;
+    Backend(Backend &&) = delete;
+    Backend &operator=(Backend &&) = delete;
 
     QVariantList projects() const { return m_projects; }
     // The windows the provider declares, each with what the plan says of it now.
@@ -107,7 +114,8 @@ class Backend : public QObject {
     // empty, with the reason in a message, when it isn't a folder.
     Q_INVOKABLE QString projectFolder(const QString &text);
 
-    Q_INVOKABLE void refresh();
+    // Reads what is shown again, a fleet from the hub itself.
+    Q_INVOKABLE void refresh() { read(FleetReadPolicy::ForceLive); }
     // The language changed: the part names the window shows are worded again.
     void retranslate() { refreshIntegration(); }
     // The share for each window id; a missing or non-positive one removes that window's budget.
@@ -138,6 +146,12 @@ class Backend : public QObject {
     void message(const QString &text);
 
   private:
+    // Reads what is shown again on a worker thread. The policy is the fleet's: after a click, an
+    // answer kept a moment ago will do. What is shown stays until the new report is in.
+    void read(FleetReadPolicy policy);
+    // Shows the last answer kept from the hub connected now for the provider and account selected,
+    // without waiting for the hub. Leaves what is shown alone when there is none.
+    void showKeptFleet();
     void apply(const QJsonObject &report);
     // Drops what is shown, on the way to another provider or scope.
     void clearReport();
@@ -171,9 +185,11 @@ class Backend : public QObject {
     QVariantMap m_weekInfo;
     int m_week = 0;
     bool m_loaded = false, m_busy = false, m_again = false;
+    bool m_againLive = false;  // the read to follow has to ask the hub
     double m_progress = 0;
     QString m_problem;
     QString m_account;
+    QString m_wanted;     // the account to ask the fleet for: a kept answer may lack it and show another
     int m_selection = 0;  // counts switches of provider, scope and account
     int m_requested = 0;  // the switch count the report in flight was asked under
     QStringList m_providers;
