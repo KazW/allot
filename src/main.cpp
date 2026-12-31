@@ -81,13 +81,25 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend) {
         const int weeksBack = qEnvironmentVariableIntValue("ALLOT_SCREENSHOT_WEEK");
         for (int step = 1; step <= weeksBack; ++step)
             QTimer::singleShot(1500 * step, &backend, [&backend] { backend.earlierWeek(); });
-        QTimer::singleShot(1500 * (2 + weeksBack), &backend,
-                           [&backend, window] { whenRead(backend, [window] { saveScreenshot(window); }); });
+        QTimer::singleShot(1500 * (2 + weeksBack), &backend, [&backend, window] {
+            // ALLOT_SCREENSHOT_BUSY=1 shows the window while it still reads, and fails if it no longer does.
+            if (!qEnvironmentVariableIsSet("ALLOT_SCREENSHOT_BUSY"))
+                whenRead(backend, [window] { saveScreenshot(window); });
+            else if (backend.busy())
+                saveScreenshot(window);
+            else
+                QCoreApplication::exit(1);
+        });
     };
     // ALLOT_SCREENSHOT_PROVIDER=ID shows that provider first (what P does), before any week steps.
     const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
     // ALLOT_SCREENSHOT_SCOPE=fleet or local switches to that scope first (what F does), or reads it again if shown.
     const QString scope = qEnvironmentVariable("ALLOT_SCREENSHOT_SCOPE");
+    // ALLOT_SCREENSHOT_ACCOUNT=ID chooses that account (what a click on its tab does) while the window still reads.
+    const QString account = qEnvironmentVariable("ALLOT_SCREENSHOT_ACCOUNT");
+    if (!account.isEmpty())
+        QTimer::singleShot(std::chrono::milliseconds{500}, &backend,
+                           [&backend, account] { backend.setAccount(account); });
     if (provider.isEmpty() && scope.isEmpty()) {
         weeksThenSave();
         return;

@@ -286,17 +286,73 @@ function initialScope(saved) {
 
 // The command that reads a provider's report: this machine's, or the fleet's
 // (the hub's) when `fleet` is set. An empty provider or account is left out.
-function statusCommand(provider, account, fleet) {
+// `fresh` has the hub asked now, rather than its answer of a moment ago shown;
+// this machine's report is always read now.
+function statusCommand(provider, account, fleet, fresh) {
   var command = ["allot", "status", "--all", "--json"]
   if (fleet) command.push("--fleet")
+  if (fleet === true && fresh === true) command.push("--fresh")
   if (provider) command.push("--provider", provider)
   if (account) command.push("--account", account)
   return command
 }
 
-// The command that lists the accounts, this machine's or the fleet's.
-function accountsCommand(fleet) {
-  return fleet ? ["allot", "accounts", "--fleet", "--json"] : ["allot", "accounts", "--json"]
+// The command that lists the accounts, this machine's or the fleet's; `fresh` as for statusCommand().
+function accountsCommand(fleet, fresh) {
+  if (!fleet) return ["allot", "accounts", "--json"]
+  return ["allot", "accounts", "--fleet"].concat(fleet === true && fresh === true ? ["--fresh"] : [], ["--json"])
+}
+
+// What a report is kept under: its provider and the account it was asked for,
+// "" for the active one. Neither holds a NUL, so no two pairs share a key.
+function reportKey(provider, account) {
+  return String(provider || "") + "\u0000" + String(account || "")
+}
+
+// The account a report says it is of, "" when it doesn't say.
+function reportAccount(report) {
+  return report && report.account && typeof report.account.id === "string" ? report.account.id : ""
+}
+
+// What a report just read is kept as: what was asked for, and the account it
+// says it is of. Asked for the active account, it is there when that account is
+// chosen by name, and the other way around.
+function reportKeys(reports, provider, account, report) {
+  var keys = [reportKey(provider, account)]
+  var own = reportAccount(report)
+  if (own === "") return keys
+  keys.push(reportKey(provider, own))
+  var active = reportKey(provider, "")
+  if (reports[active] && reportAccount(reports[active]) === own) keys.push(active)
+  return keys
+}
+// The reports with a new one added.
+function withReport(reports, provider, account, report) {
+  var kept = Object.assign({}, reports)
+  reportKeys(reports, provider, account, report).forEach(function(key) { kept[key] = report })
+  return kept
+}
+// The problems left once a report was read, kept as `keys`.
+function withoutProblems(problems, keys) {
+  var left = Object.assign({}, problems)
+  keys.forEach(function(key) { delete left[key] })
+  return left
+}
+
+// The reports (or problems) of the providers listed, whatever the account.
+function ofProviders(kept, providers) {
+  var result = {}
+  Object.keys(kept).forEach(function(key) {
+    if (providers.indexOf(key.split("\u0000")[0]) >= 0) result[key] = kept[key]
+  })
+  return result
+}
+
+// The hub `allot hub status --json` names, "" for none: what was read from one is not another's.
+function hubUrl(raw) {
+  if (!hubConfigured(raw)) return ""
+  var url = JSON.parse(String(raw)).url
+  return typeof url === "string" ? url : ""
 }
 
 // The account the panel shows: the one chosen there while it is still listed, else the active one.

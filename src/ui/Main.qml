@@ -407,7 +407,9 @@ ApplicationWindow {
                     font.family: theme.fontFamily
                     font.pixelSize: 12
                     text: backend.fleetStale
-                          ? qsTr("Stale · %1 · as it was %2").arg(backend.fleetProblem).arg(win.when(backend.fleetFetchedAt))
+                          // No reason yet while the hub is still being asked: the text goes without one.
+                          ? qsTr("Stale · %1 · as it was %2").replace(backend.fleetProblem === "" ? "%1 · " : "", "")
+                                .replace("%1", () => backend.fleetProblem).replace("%2", () => win.when(backend.fleetFetchedAt))
                           : qsTr("Fleet · %n machines · read-only, budgets are edited on this machine", "", backend.fleetMachines.length)
                 }
             }

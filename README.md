@@ -260,7 +260,7 @@ over its budget.
 | F | This machine or the fleet (or click its tab), when connected to a hub; a stale fleet says so |
 | V | Switch between the donut and per-project bars |
 | Enter | Open allot |
-| R | Refresh |
+| R | Refresh now, a fleet from the hub itself (or right-click the icon) |
 
 The panel opens on the account Omarchy's switcher has active. The view it
 opens in is the widget's `view` setting (`Donut` or `Bars`; a saved `Pie` still shows the donut) in Omarchy's bar

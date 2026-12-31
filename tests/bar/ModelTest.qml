@@ -163,6 +163,43 @@ Item {
     check("the accounts command follows the scope",
           Model.accountsCommand(false).join(" ") === "allot accounts --json"
           && Model.accountsCommand(true).join(" ") === "allot accounts --fleet --json")
+    check("--fresh is passed only when a fresh read of the fleet is asked for",
+          Model.statusCommand("p", "a1", true, true).join(" ") === "allot status --all --json --fleet --fresh --provider p --account a1"
+          && Model.accountsCommand(true, true).join(" ") === "allot accounts --fleet --fresh --json"
+          && [[true, false], [true, undefined], [true, 1], [false, true], [undefined, true], ["yes", true]].every(function(o) {
+            return Model.statusCommand("p", "a1", o[0], o[1]).indexOf("--fresh") < 0
+                   && Model.accountsCommand(o[0], o[1]).indexOf("--fresh") < 0
+          }))
+    check("every provider and account has a report key of its own",
+          Model.reportKey("p", "a") === "p\u0000a" && Model.reportKey("p", "") === "p\u0000"
+          && Model.reportKey("p", undefined) === Model.reportKey("p", "")
+          && Model.reportKey("p", "ab") !== Model.reportKey("pa", "b") && Model.reportKey("p", "a") !== Model.reportKey("q", "a"))
+    var first = { account: { id: "a" }, n: 1 }, second = { account: { id: "b" }, n: 2 }, third = { account: { id: "a" }, n: 3 }
+    var kept = Model.withReport({}, "p", "", first)
+    check("the active account's report is there under its name too",
+          kept[Model.reportKey("p", "")] === first && kept[Model.reportKey("p", "a")] === first)
+    var both = Model.withReport(kept, "p", "b", second)
+    check("another account's report leaves those read before",
+          both[Model.reportKey("p", "b")] === second && both[Model.reportKey("p", "a")] === first
+          && both[Model.reportKey("p", "")] === first && kept[Model.reportKey("p", "b")] === undefined)
+    both = Model.withReport(both, "p", "a", third)
+    check("the active account's report is renewed when it is read by name",
+          both[Model.reportKey("p", "")] === third && both[Model.reportKey("p", "b")] === second)
+    var failed = {}
+    failed[Model.reportKey("p", "")] = failed[Model.reportKey("p", "a")] = failed[Model.reportKey("p", "b")] = "no"
+    check("a report read clears the problems of everything it is kept as, and no other's",
+          Object.keys(Model.withoutProblems(failed, Model.reportKeys(both, "p", "a", third))).join() === Model.reportKey("p", "b")
+          && Object.keys(Model.withoutProblems(failed, Model.reportKeys(both, "p", "b", second))).sort().join()
+             === [Model.reportKey("p", ""), Model.reportKey("p", "a")].join()
+          && Object.keys(failed).length === 3)
+    check("a report that names no account is kept as asked for",
+          Object.keys(Model.withReport({}, "", "", {})).join() === Model.reportKey("", ""))
+    var others = Model.ofProviders(Model.withReport(both, "q", "", second), ["q"])
+    check("a provider that goes takes all its accounts' reports",
+          Object.keys(others).sort().join() === [Model.reportKey("q", ""), Model.reportKey("q", "b")].join())
+    check("the hub is told by its address",
+          Model.hubUrl('{"configured":true,"url":"https://hub.example"}') === "https://hub.example"
+          && Model.hubUrl('{"configured":false,"url":"https://hub.example"}') === "" && Model.hubUrl("") === "")
     var two = [{ id: "a", active: false }, { id: "b", active: true }]
     check("the account follows the active one until one is chosen",
           Model.accountShown(two, "") === "b" && Model.accountShown(two, "a") === "a"
