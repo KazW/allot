@@ -71,6 +71,18 @@ void saveScreenshot(QQuickWindow *window) {
     QCoreApplication::exit(saved ? 0 : 1);
 }
 
+// Chooses that account (what a click on its tab does), then creates the file
+// ALLOT_SCREENSHOT_CLICKED names, so a test knows the click has happened.
+void clickAccount(Backend &backend, const QString &account) {
+    backend.setAccount(account);
+    const QString clicked = qEnvironmentVariable("ALLOT_SCREENSHOT_CLICKED");
+    if (clicked.isEmpty())
+        return;
+    QSaveFile file(clicked);
+    if (!file.open(QIODevice::WriteOnly) || !file.commit())
+        QCoreApplication::exit(1);
+}
+
 // `mise run sandbox:window` sets ALLOT_SCREENSHOT=<file>: once the window
 // has settled, save a picture of it and quit. Normal runs never set it.
 void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend) {
@@ -95,22 +107,24 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend) {
     const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
     // ALLOT_SCREENSHOT_SCOPE=fleet or local switches to that scope first (what F does), or reads it again if shown.
     const QString scope = qEnvironmentVariable("ALLOT_SCREENSHOT_SCOPE");
-    // ALLOT_SCREENSHOT_ACCOUNT=ID chooses that account (what a click on its tab does) while the window still reads.
+    // ALLOT_SCREENSHOT_ACCOUNT=ID clicks that account while the window still reads, after any switch above.
     const QString account = qEnvironmentVariable("ALLOT_SCREENSHOT_ACCOUNT");
-    if (!account.isEmpty())
-        QTimer::singleShot(std::chrono::milliseconds{500}, &backend,
-                           [&backend, account] { backend.setAccount(account); });
     if (provider.isEmpty() && scope.isEmpty()) {
+        if (!account.isEmpty())
+            QTimer::singleShot(std::chrono::milliseconds{500}, &backend,
+                               [&backend, account] { clickAccount(backend, account); });
         weeksThenSave();
         return;
     }
-    const auto switchFirst = [&backend, provider, scope, weeksThenSave] {
+    const auto switchFirst = [&backend, provider, scope, account, weeksThenSave] {
         if (!provider.isEmpty())
             backend.selectProvider(provider);
         if (!scope.isEmpty() && backend.scope() == scope)
             backend.refresh();
         else if (!scope.isEmpty())
             backend.setScope(scope);
+        if (!account.isEmpty())
+            clickAccount(backend, account);
         weeksThenSave();
     };
     QTimer::singleShot(std::chrono::milliseconds{1500}, &backend,

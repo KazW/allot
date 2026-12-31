@@ -142,7 +142,7 @@ test_kept_fleet_shows_before_the_hub_answers() {
 
 # The tab shown, clicked while the account it stands in for is still being read, stays.
 test_a_click_on_the_account_shown_keeps_it() {
-  local own waker
+  local own waker clicked="$sandbox/clicked"
   own="$(allot accounts --json | jq -r '.accounts[] | select(.active) | .id')"
   [[ -n $own && $own != team ]] || fail "this machine's account can't be told from the hub's: '$own'"
   open_window only-team
@@ -154,10 +154,18 @@ test_a_click_on_the_account_shown_keeps_it() {
   # What was kept before the hub knew this machine's account shows the other in its place.
   restore
   kill -STOP "$pid"
-  (sleep 2 && kill -CONT "$pid") &
+  # The hub answers only after the click, however slowly the window starts; without a click it is woken all the same.
+  (
+    for _ in {1..300}; do
+      [[ ! -e $clicked ]] || break
+      sleep 0.05
+    done
+    kill -CONT "$pid"
+    [[ -e $clicked ]]
+  ) &
   waker=$!
-  ALLOT_SCREENSHOT_ACCOUNT=team open_window clicked-shown
-  wait "$waker"
+  ALLOT_SCREENSHOT_ACCOUNT=team ALLOT_SCREENSHOT_CLICKED="$clicked" open_window clicked-shown
+  wait "$waker" || fail "the account shown wasn't clicked while the hub was held"
   ALLOT_SCREENSHOT_ACCOUNT=team open_window clicked-team
   open_window own-account
   ! cmp -s "$sandbox/shot-clicked-team.png" "$sandbox/shot-own-account.png" || fail "the two accounts look the same"
