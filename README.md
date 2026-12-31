@@ -264,7 +264,8 @@ over its budget.
 
 The panel opens on the account Omarchy's switcher has active. The view it
 opens in is the widget's `view` setting (`Donut` or `Bars`; a saved `Pie` still shows the donut) in Omarchy's bar
-settings. The package owns the widget (`/usr/share/allot/omarchy-plugin`), and
+settings. With a hub it opens on the fleet; set `scope` to `This machine` there
+to open on this machine instead. The package owns the widget (`/usr/share/allot/omarchy-plugin`), and
 `allot bar install` links it into `~/.config/omarchy/plugins`. The shell keeps
 the widget it loaded, so after upgrading the package, run `allot bar install`
 again (it restarts the shell) to load the new one. `allot bar remove` takes
@@ -276,7 +277,7 @@ it off.
 | --- | --- |
 | ↑ ↓ / J K | Select a project |
 | P / Shift+P | Next / previous provider, when more than one is available: each has its own donut, windows and budgets |
-| F | This machine or the fleet, when connected to a hub: the fleet is the hub's report, read-only, and its last answer (marked stale) when the hub can't be reached |
+| F | This machine or the fleet, when connected to a hub: the fleet is the hub's report, read-only, and its last answer (marked stale) when the hub can't be reached. With a hub the window opens on the fleet until you switch, then on the scope you last used |
 | [ ] | A week back / forward: past weeks show usage only |
 | Space / Enter | Set the selected project's budget; on "Other projects", fold or unfold the projects inside it |
 | Delete | Remove its budget |

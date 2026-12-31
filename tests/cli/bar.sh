@@ -17,6 +17,11 @@ grep 'bar donut' <<<"$output" >&2 || true
 grep -q 'PASS bar donut' <<<"$output" || fail "bar ring test didn't run: $output"
 if grep -q 'FAIL \|Error\|error' <<<"$output"; then fail "bar ring: $output"; fi
 
+# The panel opens on the fleet unless its settings say this machine.
+jq -e '.barWidget | .defaults.scope == "Fleet" and ([.schema[] | select(.key == "scope")]
+  | length == 1 and (.[0] | .type == "enum" and .options == ["Fleet", "This machine"] and .defaultValue == "Fleet"))' \
+  "$root/omarchy-plugin/manifest.json" >/dev/null || fail "the manifest's scope setting doesn't default to the fleet"
+
 if command -v omarchy-plugin-validate >/dev/null; then
   omarchy-plugin-validate "$root/omarchy-plugin" >/dev/null || fail "manifest is invalid"
 fi

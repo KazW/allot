@@ -63,7 +63,10 @@ Panel {
   property bool refreshAgain: false
   // With a hub (allot hub status), the panel shows this machine or the fleet; F switches.
   property bool hubConfigured: false
-  property string scope: "local"
+  // Whether the hub was asked about yet: the first reports wait for it, so a fleet never opens on this machine's.
+  property bool hubChecked: false
+  // "fleet" or "local", from the widget's settings; F switches while open.
+  property string scope: Model.initialScope(setting("scope", "Fleet"))
   readonly property bool fleet: hubConfigured && scope === "fleet"
   // Which scope the status and accounts commands running were asked for.
   property bool statusFleet: false
@@ -77,7 +80,8 @@ Panel {
     chosenAccount = ""
     accountChoice += 1
     focusSlice = -1
-    refresh()
+    // The first answer about the hub comes during a refresh, which goes on to read the right scope.
+    if (hubChecked) refresh()
   }
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -141,10 +145,15 @@ Panel {
     setProblem(loading, strings.t("missing").arg(why))
   }
   function refresh() {
-    if (statusProc.running || providersProc.running) { refreshAgain = true; return }
-    // The providers are asked for each time: one may have been installed since.
+    if (statusProc.running || providersProc.running || hubProc.running) { refreshAgain = true; return }
+    // The hub first: whether there is one decides the scope the reports are read for.
+    hubProc.running = true
+  }
+  // The providers are asked for each time: one may have been installed since.
+  function startProviders() {
+    // A change of scope may have started another refresh since the hub answered; that one reads them.
+    if (statusProc.running || providersProc.running || hubProc.running) return
     providersProc.running = true
-    if (!hubProc.running) hubProc.running = true
   }
   function readProviders() {
     queue = providers.map(function(p) { return p.id })
@@ -328,6 +337,12 @@ Panel {
         var raw = String(text || "")
         root.hubConfigured = raw.length <= 64 * 1024 && Model.hubConfigured(raw)
       }
+    }
+    // An allot without `hub status`, or one that can't read its connection, shows this machine.
+    onExited: function(exitCode) {
+      if (exitCode !== 0) root.hubConfigured = false
+      root.hubChecked = true
+      Qt.callLater(root.startProviders)
     }
   }
 

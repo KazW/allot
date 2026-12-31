@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The window's fleet scope: without a hub a saved "fleet" scope shows this
-# machine; with one it shows the hub's report, and, once the hub can't be
+# machine; with one it shows the hub's report, also when no scope was saved, and, once the hub can't be
 # reached, its last answer. Switching to a fleet that can't be read leaves none
 # of this machine's usage on show. None of it crashes or warns.
 # shellcheck source=tests/cli/lib.bash
@@ -46,8 +46,30 @@ code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" 
 expect "the push" "$code" 200
 echo "$key" | allot hub connect "$url" >/dev/null
 
+fleet_read() { [[ -n $(ls "$ALLOT_STATE_DIR/fleet-cache" 2>/dev/null) ]]; }
+
+# With a hub, a scope saved as this machine stays, and the hub isn't asked.
+test_saved_local_scope_stays_local() {
+  printf '[General]\nscope=local\n' >"$XDG_CONFIG_HOME/allot/window.conf"
+  open_window saved-local
+  ! fleet_read || fail "the window read the fleet with this machine's scope saved"
+  grep -q 'scope=local' "$XDG_CONFIG_HOME/allot/window.conf" || fail "the window rewrote this machine's saved scope"
+}
+
+# With a hub and no saved scope, the window opens on the fleet.
+test_hub_without_saved_scope_opens_on_fleet() {
+  rm -f "$XDG_CONFIG_HOME/allot/window.conf"
+  open_window default-scope
+  fleet_read || fail "the window didn't open on the fleet with a hub and no saved scope"
+  rm -r "$ALLOT_STATE_DIR/fleet-cache"
+}
+
+test_saved_local_scope_stays_local
+test_hub_without_saved_scope_opens_on_fleet
+
+printf '[General]\nscope=fleet\n' >"$XDG_CONFIG_HOME/allot/window.conf"
 open_window fleet
-[[ -n $(ls "$ALLOT_STATE_DIR/fleet-cache" 2>/dev/null) ]] || fail "the window didn't read the fleet"
+fleet_read || fail "the window didn't read the fleet"
 
 # Another hub while the window is open, which can't be reached and said nothing
 # before: the first hub's usage goes, as in a window opened on the second.
