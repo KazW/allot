@@ -314,19 +314,29 @@ function reportAccount(report) {
   return report && report.account && typeof report.account.id === "string" ? report.account.id : ""
 }
 
-// The reports with a new one added, also under the account it says it is of:
-// asked for the active account, it is there when that account is chosen by
-// name, and the other way around.
+// What a report just read is kept as: what was asked for, and the account it
+// says it is of. Asked for the active account, it is there when that account is
+// chosen by name, and the other way around.
+function reportKeys(reports, provider, account, report) {
+  var keys = [reportKey(provider, account)]
+  var own = reportAccount(report)
+  if (own === "") return keys
+  keys.push(reportKey(provider, own))
+  var active = reportKey(provider, "")
+  if (reports[active] && reportAccount(reports[active]) === own) keys.push(active)
+  return keys
+}
+// The reports with a new one added.
 function withReport(reports, provider, account, report) {
   var kept = Object.assign({}, reports)
-  kept[reportKey(provider, account)] = report
-  var own = reportAccount(report)
-  if (own !== "") {
-    kept[reportKey(provider, own)] = report
-    var active = reportKey(provider, "")
-    if (kept[active] && reportAccount(kept[active]) === own) kept[active] = report
-  }
+  reportKeys(reports, provider, account, report).forEach(function(key) { kept[key] = report })
   return kept
+}
+// The problems left once a report was read, kept as `keys`.
+function withoutProblems(problems, keys) {
+  var left = Object.assign({}, problems)
+  keys.forEach(function(key) { delete left[key] })
+  return left
 }
 
 // The reports (or problems) of the providers listed, whatever the account.

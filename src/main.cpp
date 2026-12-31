@@ -95,6 +95,11 @@ void scheduleScreenshot(const QQmlApplicationEngine &engine, Backend &backend) {
     const QString provider = qEnvironmentVariable("ALLOT_SCREENSHOT_PROVIDER");
     // ALLOT_SCREENSHOT_SCOPE=fleet or local switches to that scope first (what F does), or reads it again if shown.
     const QString scope = qEnvironmentVariable("ALLOT_SCREENSHOT_SCOPE");
+    // ALLOT_SCREENSHOT_ACCOUNT=ID chooses that account (what a click on its tab does) while the window still reads.
+    const QString account = qEnvironmentVariable("ALLOT_SCREENSHOT_ACCOUNT");
+    if (!account.isEmpty())
+        QTimer::singleShot(std::chrono::milliseconds{500}, &backend,
+                           [&backend, account] { backend.setAccount(account); });
     if (provider.isEmpty() && scope.isEmpty()) {
         weeksThenSave();
         return;

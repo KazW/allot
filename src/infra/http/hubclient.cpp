@@ -158,6 +158,9 @@ void waitFor(const QNetworkReply *reply) {
     QObject::connect(reply, &QNetworkReply::finished, &wait, &QEventLoop::quit);
     wait.exec();
 }
+
+// What came of the answer. An aborted reply is closed, and reading that warns.
+QByteArray bodyOf(QNetworkReply *reply) { return reply->isOpen() ? reply->readAll() : QByteArray(); }
 }  // namespace
 
 Outcome HttpHubClient::send(const IngestBatch &batch) {
@@ -170,7 +173,7 @@ Outcome HttpHubClient::send(const IngestBatch &batch) {
     QNetworkReply *reply = network.post(*request, QByteArray::fromStdString(Plain::pushText(batch)));
     waitFor(reply);
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const std::string answer = reply->readAll().toStdString();
+    const std::string answer = bodyOf(reply).toStdString();
     const QString networkError = reply->errorString();
     const bool failedToConnect = reply->error() != QNetworkReply::NoError && status == 0;
     reply->deleteLater();
@@ -195,7 +198,7 @@ FleetFetch HttpFleetSource::get(const QString &pathAndQuery) {
     });
     waitFor(reply);
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QByteArray body = reply->readAll();
+    const QByteArray body = bodyOf(reply);
     const QString networkError = late ? QStringLiteral("it took too long to answer") : reply->errorString();
     // Below the content errors (an HTTP status) are the connection's own: the answer was cut off.
     const bool cutOff = reply->error() != QNetworkReply::NoError && reply->error() < QNetworkReply::ContentAccessDenied;

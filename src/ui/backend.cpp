@@ -162,7 +162,8 @@ QVariantList Backend::accounts() const {
 }
 
 void Backend::setAccount(const QString &id) {
-    if (id == m_account)
+    // The one shown may stand in for another still being read: chosen, it stays.
+    if (id == m_account && id == m_wanted)
         return;
     m_account = id;
     m_wanted = id;

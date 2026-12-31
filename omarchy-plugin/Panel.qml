@@ -61,9 +61,11 @@ Panel {
   property string chosenAccount: ""
   readonly property string accountId: Model.accountShown(accounts, chosenAccount)
   property bool refreshAgain: false
-  // Whether the hub itself is to be asked, not its answer of a moment ago: by this refresh, and by the one to follow.
+  // Whether the hub itself is asked, not its answer of a moment ago: by the reads going on, and by the next to read everything.
   property bool fresh: false
-  property bool freshAgain: false
+  property bool freshNext: false
+  // The accounts are to be listed again, by the hub itself, once the list being read is.
+  property bool accountsFresh: false
   // With a hub (allot hub status), the panel shows this machine or the fleet; F switches.
   property bool hubConfigured: false
   // Whether the hub was asked about yet: the first reports wait for it, so a fleet never opens on this machine's.
@@ -140,7 +142,7 @@ Panel {
   // The account a provider's report is read for: the accounts are the default provider's.
   function accountOf(id) { return providers.length > 0 && id === providers[0].id ? chosenAccount : "" }
   function reportOf(id) { return reports[Model.reportKey(id, accountOf(id))] || null }
-  // Says why the report just asked for wasn't read, or, with "", that it was.
+  // Says why the report just asked for wasn't read.
   function setProblem(text) {
     var copy = Object.assign({}, problems)
     copy[Model.reportKey(loading, loadingAccount)] = text
@@ -154,30 +156,38 @@ Panel {
     if (fleet) reports = Model.ofProviders(reports, providers.map(function(p) { return p.id }).filter(function(id) { return id !== root.loading }))
     setProblem(strings.t("missing").arg(why))
   }
+  // What `allot hub status` said: whether it is another hub than before, whose fleet none of the reports is of.
+  function hubChanged(raw) {
+    const url = Model.hubUrl(raw)
+    if (url === hubUrl) return false
+    hubUrl = url
+    if (fleet) forget()
+    return true
+  }
   // Reads everything again; with `live`, from the hub itself.
   function refresh(live) {
+    // Kept until everything is read, whatever is read or asked for before that.
+    freshNext = freshNext || live === true
     if (statusProc.running || providersProc.running || hubProc.running) {
       refreshAgain = true
-      freshAgain = freshAgain || live === true
       return
     }
-    fresh = live === true
     // The hub first: whether there is one decides the scope the reports are read for.
     hubProc.running = true
   }
   function refreshQueued() {
-    var live = freshAgain
     refreshAgain = false
-    freshAgain = false
-    refresh(live)
+    refresh()
   }
   // Reads the provider shown next, and nothing else that wasn't to be read anyway.
   function refreshShown() {
     // The providers are being listed: all of them are read after that, for the account now chosen.
     if (hubProc.running || providersProc.running) return
+    // The reports kept are only good while the hub is the same.
+    if (fleet) hubCheckProc.running = true
+    // What was left to read is read as it was to be, from the hub itself or not.
+    if (queue.length === 0 && !statusProc.running) fresh = false
     queue = [shownId].concat(queue.filter(function(id) { return id !== root.shownId }))
-    if (statusProc.running) return
-    fresh = false
     nextProvider()
   }
   // The providers are asked for each time: one may have been installed since.
@@ -189,15 +199,21 @@ Panel {
     providersProc.running = true
   }
   function readProviders() {
+    fresh = freshNext
+    freshNext = false
     // The one shown first: it is the one being looked at.
     queue = [shownId].concat(providers.map(function(p) { return p.id }).filter(function(id) { return id !== root.shownId }))
     nextProvider()
     readAccounts()
   }
   function readAccounts() {
-    if (accountsProc.running) return
+    if (accountsProc.running) {
+      accountsFresh = accountsFresh || fresh
+      return
+    }
     accountsEpoch = epoch
-    accountsProc.command = Model.accountsCommand(fleet, fresh)
+    accountsProc.command = Model.accountsCommand(fleet, fresh || accountsFresh)
+    accountsFresh = false
     accountsProc.running = true
   }
   // Reads the next provider's report.
@@ -316,8 +332,8 @@ Panel {
             root.statusFailed("unexpected output")
             return
           }
+          root.problems = Model.withoutProblems(root.problems, Model.reportKeys(root.reports, root.loading, root.loadingAccount, parsed))
           root.reports = Model.withReport(root.reports, root.loading, root.loadingAccount, parsed)
-          root.setProblem("")
         } catch (e) {
           root.statusFailed("unreadable output")
         }
@@ -367,11 +383,7 @@ Panel {
       onStreamFinished: {
         var raw = String(text || "")
         if (raw.length > 64 * 1024) raw = ""
-        const url = Model.hubUrl(raw)
-        if (url !== root.hubUrl) {
-          root.hubUrl = url
-          if (root.fleet) root.forget()
-        }
+        root.hubChanged(raw)
         root.hubConfigured = Model.hubConfigured(raw)
       }
     }
@@ -380,6 +392,19 @@ Panel {
       if (exitCode !== 0) root.hubConfigured = false
       root.hubChecked = true
       Qt.callLater(root.startProviders)
+    }
+  }
+
+  // The same question while one account's report is read: another hub than before has everything read again.
+  Process {
+    id: hubCheckProc
+    command: ["allot", "hub", "status", "--json"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        const raw = String(text || "")
+        if (root.hubChanged(raw.length > 64 * 1024 ? "" : raw)) root.refresh()
+      }
     }
   }
 
@@ -405,7 +430,7 @@ Panel {
         } catch (e) {}
       }
     }
-    onExited: if (root.accountsEpoch !== root.epoch) Qt.callLater(root.readAccounts)
+    onExited: if (root.accountsFresh || root.accountsEpoch !== root.epoch) Qt.callLater(root.readAccounts)
   }
 
   Timer {

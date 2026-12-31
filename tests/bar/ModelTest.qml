@@ -185,6 +185,13 @@ Item {
     both = Model.withReport(both, "p", "a", third)
     check("the active account's report is renewed when it is read by name",
           both[Model.reportKey("p", "")] === third && both[Model.reportKey("p", "b")] === second)
+    var failed = {}
+    failed[Model.reportKey("p", "")] = failed[Model.reportKey("p", "a")] = failed[Model.reportKey("p", "b")] = "no"
+    check("a report read clears the problems of everything it is kept as, and no other's",
+          Object.keys(Model.withoutProblems(failed, Model.reportKeys(both, "p", "a", third))).join() === Model.reportKey("p", "b")
+          && Object.keys(Model.withoutProblems(failed, Model.reportKeys(both, "p", "b", second))).sort().join()
+             === [Model.reportKey("p", ""), Model.reportKey("p", "a")].join()
+          && Object.keys(failed).length === 3)
     check("a report that names no account is kept as asked for",
           Object.keys(Model.withReport({}, "", "", {})).join() === Model.reportKey("", ""))
     var others = Model.ofProviders(Model.withReport(both, "q", "", second), ["q"])

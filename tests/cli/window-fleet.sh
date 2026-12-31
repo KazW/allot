@@ -140,6 +140,31 @@ test_kept_fleet_shows_before_the_hub_answers() {
     || fail "a switch to the fleet didn't show its last answer at once"
 }
 
+# The tab shown, clicked while the account it stands in for is still being read, stays.
+test_a_click_on_the_account_shown_keeps_it() {
+  local own waker
+  own="$(allot accounts --json | jq -r '.accounts[] | select(.active) | .id')"
+  [[ -n $own && $own != team ]] || fail "this machine's account can't be told from the hub's: '$own'"
+  open_window only-team
+  rm -r "$sandbox/kept"
+  cp -r "$ALLOT_STATE_DIR/fleet-cache" "$sandbox/kept"
+  code="$(jq -c --arg own "$own" '.messages[0] += {id: "c2", project: "press", account: $own} | .readings[0] += {percent: 70, account: $own}' <<<"$batch" \
+    | curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'Content-Type: application/json' --data @- "$url/v1/ingest")"
+  expect "the push of this machine's account" "$code" 200
+  # What was kept before the hub knew this machine's account shows the other in its place.
+  restore
+  kill -STOP "$pid"
+  (sleep 2 && kill -CONT "$pid") &
+  waker=$!
+  ALLOT_SCREENSHOT_ACCOUNT=team open_window clicked-shown
+  wait "$waker"
+  ALLOT_SCREENSHOT_ACCOUNT=team open_window clicked-team
+  open_window own-account
+  ! cmp -s "$sandbox/shot-clicked-team.png" "$sandbox/shot-own-account.png" || fail "the two accounts look the same"
+  cmp -s "$sandbox/shot-clicked-shown.png" "$sandbox/shot-clicked-team.png" \
+    || fail "a click on the account shown was lost to the one being read"
+}
+
 # An answer kept a moment ago needs no hub, and isn't marked stale; an old one is.
 test_warm_cache_shows_without_the_hub() {
   open_window online
@@ -156,6 +181,7 @@ test_warm_cache_shows_without_the_hub() {
 }
 
 test_kept_fleet_shows_before_the_hub_answers
+test_a_click_on_the_account_shown_keeps_it
 test_warm_cache_shows_without_the_hub
 
 # No hub and no last answer: after a switch from this machine, the window is

@@ -20,8 +20,9 @@ enum class FleetReadPolicy : std::uint8_t {
 // last (marked stale).
 class FleetViewService {
   public:
-    // How long an answer stands for the hub's own, in ms.
-    static constexpr std::int64_t DefaultFreshMs = 30'000;
+    // How long an answer stands for the hub's own, in ms: longer than the
+    // daemon's 30 seconds between reads, so what it keeps never runs out.
+    static constexpr std::int64_t DefaultFreshMs = 45'000;
 
     FleetViewService(FleetSource &source, FleetCache &cache, const Clock &clock, std::int64_t freshMs = DefaultFreshMs)
         : m_source(source), m_cache(cache), m_clock(clock), m_freshMs(freshMs) {}

@@ -6136,7 +6136,7 @@ class AllotTests : public QObject {
 
         cache.pools = FleetCached{"{}", {{"fake-a", "fake", "a"}, {"fake-b", "fake", "b"}}, 100000};
         cache.statuses[{"fake", "a"}] = {R"({"n":1})", {}, 100000};
-        for (const std::int64_t now : {100000, 129999}) {
+        for (const std::int64_t now : {100000, 144999}) {
             clock.set(now);
             for (const FleetReadPolicy policy : {FleetReadPolicy::PreferFresh, FleetReadPolicy::CacheOnly}) {
                 const FleetViewService::View view = fleet.status("fake", "a", policy);
@@ -6156,7 +6156,7 @@ class AllotTests : public QObject {
         QVERIFY(fleet.accounts("fake").ok);
 
         // No longer fresh, or from the future: CacheOnly still shows it, as stale.
-        for (const std::int64_t now : {130000, 99999}) {
+        for (const std::int64_t now : {145000, 99999}) {
             clock.set(now);
             const FleetViewService::View view = fleet.status("fake", "a", FleetReadPolicy::CacheOnly);
             QVERIFY(view.ok);
@@ -6185,7 +6185,7 @@ class AllotTests : public QObject {
             std::int64_t now;
             FleetReadPolicy policy;
         };
-        for (const Case &each : {Case{130000, FleetReadPolicy::PreferFresh}, Case{99999, FleetReadPolicy::PreferFresh},
+        for (const Case &each : {Case{145000, FleetReadPolicy::PreferFresh}, Case{99999, FleetReadPolicy::PreferFresh},
                                  Case{100001, FleetReadPolicy::ForceLive}}) {
             clock.set(each.now);
             hub.poolsAsked = hub.statusAsked = 0;
@@ -6489,6 +6489,20 @@ class AllotTests : public QObject {
         QVERIFY(fetched.kind == FleetFetch::Kind::Unreachable);
         QVERIFY(fetched.error.find("it took too long to answer") != std::string::npos);
         QVERIFY(waited.elapsed() < 5000);
+    }
+
+    // A hub that never answers is given up on, for a read and for a push, without a warning from Qt.
+    void aHubThatNeverAnswersIsGivenUpQuietly() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTest::failOnWarning(QRegularExpression(".*"));
+        const HubConnection silent{QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()), "alk_x", {}};
+        HttpFleetSource source(silent, 400);
+        const FleetFetch fetched = source.pools();
+        QVERIFY(fetched.kind == FleetFetch::Kind::Unreachable);
+        QVERIFY(fetched.payload.empty());
+        HttpHubClient client(silent, 400);
+        QVERIFY(!client.send(IngestBatch()).ok());
     }
 
     // A refusal whose text never arrives is still a refusal: no last answer may stand in for it.

@@ -115,7 +115,7 @@ hub refuses the whole push. To show the fleet on the desktop too
 
 The daemon reads every account's status back from the hub on each tick, about
 every 30 seconds. `allot status --fleet`, `allot accounts --fleet` and the
-bar widget show an answer less than 30 seconds old without asking the hub
+bar widget show an answer less than 45 seconds old without asking the hub
 again; `--fresh` makes the two commands ask it, and so does a right click on the
 widget. The window shows the last answer it has at once, then does the same;
 while it is open it asks the hub itself every 20 seconds, and on R.
