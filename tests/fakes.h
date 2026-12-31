@@ -767,15 +767,17 @@ class FakeFleetSource : public FleetSource {
     std::string poolsPayload = "{}";
     std::vector<FleetPoolRef> poolRefs;
     std::map<std::pair<std::string, std::string>, std::string> statuses;
-    int asked = 0;
+    int poolsAsked = 0;
+    int statusAsked = 0;
+    [[nodiscard]] int asked() const { return poolsAsked + statusAsked; }
     FleetFetch pools() override {
-        ++asked;
+        ++poolsAsked;
         if (kind != FleetFetch::Kind::Ok)
             return {kind, {}, {}, error};
         return {kind, poolsPayload, poolRefs, {}};
     }
     FleetFetch status(const std::string &provider, const std::string &account) override {
-        ++asked;
+        ++statusAsked;
         const auto found = statuses.find({provider, account});
         if (kind != FleetFetch::Kind::Ok)
             return {kind, {}, {}, error};

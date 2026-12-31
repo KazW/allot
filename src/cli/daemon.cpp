@@ -26,7 +26,13 @@ void Daemon::start() {
 }
 
 void Daemon::tick() {
+    // Waiting for the hub runs the event loop, so a slow one lets the timer
+    // fire again: that pass is skipped rather than run inside this one.
+    if (m_running)
+        return;
+    m_running = true;
     runOnce();
+    m_running = false;
     if (m_limit > 0 && ++m_ticks >= m_limit) {
         m_timer.stop();
         QTextStream(stderr) << "allot daemon: " << m_ticks << " ticks" << Qt::endl;
@@ -41,6 +47,23 @@ void Daemon::runOnce() {
     for (const QString &id : ids)
         runProvider(id, m_omarchyModified[id]);
     m_first = false;
+    warmFleet();
+}
+
+// Reads the whole fleet from the hub, when this machine has one, into the
+// answers kept for the window and the commands. Logged like a push: a failure
+// when it starts or changes. A connection that can't be read is the push's to
+// report.
+void Daemon::warmFleet() {
+    Runtime runtime(Runtime::defaultProviderId());
+    QString unreadable;
+    FleetViewService *fleet = runtime.fleet(&unreadable);
+    if (!fleet)
+        return;
+    QString problem = toQt(fleet->warm().error);
+    if (problem != m_warmError && !problem.isEmpty())
+        QTextStream(stderr) << "allot daemon: fleet: " << problem << Qt::endl;
+    m_warmError = std::move(problem);
 }
 
 // Pushes what is new to the hub, when this machine has one. A failure is

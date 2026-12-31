@@ -49,7 +49,8 @@ allot --help
 ```
 
 Except for `skills`, they print what the desktop allot's `status --fleet`,
-`accounts --fleet` and `hub pools` print, and take `--fleet` too. What `--json`
+`accounts --fleet` and `hub pools` print, and take `--fleet` and
+`--fresh` too, which change nothing here: every read asks the hub. What `--json`
 prints differs by command:
 
 | Command | `--json` prints |
