@@ -6040,14 +6040,14 @@ class AllotTests : public QObject {
         FleetViewService fleet(hub, cache, clock);
 
         hub.kind = FleetFetch::Kind::Unreachable;
-        FleetViewService::View view = fleet.status(id, "work");
+        FleetViewService::View view = fleet.status(id, "work", FleetReadPolicy::ForceLive);
         QVERIFY(!view.ok);
         QVERIFY(!view.stale);
         QCOMPARE(view.error, std::string("down"));
 
         hub.kind = FleetFetch::Kind::Ok;
         hub.statuses[{id, "work"}] = R"({"n":1})";
-        view = fleet.status(id, "work");
+        view = fleet.status(id, "work", FleetReadPolicy::ForceLive);
         QVERIFY(view.ok);
         QVERIFY(!view.stale);
         QCOMPARE(view.fetchedAt, std::int64_t{1000});
@@ -6058,18 +6058,18 @@ class AllotTests : public QObject {
 
         clock.set(5000);
         hub.kind = FleetFetch::Kind::Unreachable;
-        view = fleet.status(id, "work");
+        view = fleet.status(id, "work", FleetReadPolicy::ForceLive);
         QVERIFY(view.ok);
         QVERIFY(view.stale);
         QCOMPARE(view.fetchedAt, std::int64_t{1000});
         QCOMPARE(view.payload, std::string(R"({"n":1})"));
         QCOMPARE(view.error, std::string("down"));
-        QVERIFY(!fleet.status(id, "other").ok);
+        QVERIFY(!fleet.status(id, "other", FleetReadPolicy::ForceLive).ok);
 
         // Back again: the new answer replaces the one kept.
         hub.kind = FleetFetch::Kind::Ok;
         hub.statuses[{id, "work"}] = R"({"n":2})";
-        view = fleet.status(id, "work");
+        view = fleet.status(id, "work", FleetReadPolicy::ForceLive);
         QVERIFY(!view.stale);
         QCOMPARE(view.fetchedAt, std::int64_t{5000});
         const std::optional<FleetCached> saved = cache.loadStatus(id, "work");
@@ -6081,7 +6081,7 @@ class AllotTests : public QObject {
         // A refusal is the hub's answer: nothing stands in for it.
         hub.kind = FleetFetch::Kind::Refused;
         hub.error = "forbidden";
-        view = fleet.status(id, "work");
+        view = fleet.status(id, "work", FleetReadPolicy::ForceLive);
         QVERIFY(!view.ok);
         QCOMPARE(view.error, std::string("forbidden"));
     }
@@ -6097,11 +6097,11 @@ class AllotTests : public QObject {
         FleetViewService fleet(hub, cache, clock);
 
         hub.kind = FleetFetch::Kind::Unreachable;
-        QVERIFY(!fleet.accounts(id).ok);
+        QVERIFY(!fleet.accounts(id, FleetReadPolicy::ForceLive).ok);
 
         hub.kind = FleetFetch::Kind::Ok;
         hub.poolRefs = {{id + "-a", id, "a"}, {"other-x", "other", "x"}, {id + "-b", id, "b"}};
-        FleetViewService::Accounts accounts = fleet.accounts(id);
+        FleetViewService::Accounts accounts = fleet.accounts(id, FleetReadPolicy::ForceLive);
         QVERIFY(accounts.ok);
         QVERIFY(!accounts.stale);
         QCOMPARE(accounts.accounts, (std::vector<std::string>{"a", "b"}));
@@ -6109,16 +6109,180 @@ class AllotTests : public QObject {
 
         clock.set(9000);
         hub.kind = FleetFetch::Kind::Unreachable;
-        accounts = fleet.accounts(id);
+        accounts = fleet.accounts(id, FleetReadPolicy::ForceLive);
         QVERIFY(accounts.ok);
         QVERIFY(accounts.stale);
         QCOMPARE(accounts.fetchedAt, std::int64_t{2000});
         QCOMPARE(accounts.accounts, (std::vector<std::string>{"a", "b"}));
-        QVERIFY(fleet.accounts("other").accounts == std::vector<std::string>{"x"});
+        QVERIFY(fleet.accounts("other", FleetReadPolicy::ForceLive).accounts == std::vector<std::string>{"x"});
 
         QCOMPARE(FleetViewService::pick(accounts.accounts, "b"), std::string("b"));
         QCOMPARE(FleetViewService::pick(accounts.accounts, "zz"), std::string("a"));
         QCOMPARE(FleetViewService::pick({}, "a"), std::string());
+    }
+
+    // An answer read moments ago is shown again without asking the hub, and
+    // CacheOnly never asks it, however old the answer.
+    void fleetViewServesFreshCacheWithoutNetwork() {
+        FakeFleetSource hub;
+        FakeFleetCache cache;
+        FakeClock clock(100000);
+        FleetViewService fleet(hub, cache, clock);
+
+        // Nothing kept: CacheOnly has no answer, and doesn't go looking.
+        QVERIFY(!fleet.status("fake", "a", FleetReadPolicy::CacheOnly).ok);
+        QVERIFY(!fleet.accounts("fake", FleetReadPolicy::CacheOnly).ok);
+        QCOMPARE(hub.asked(), 0);
+
+        cache.pools = FleetCached{"{}", {{"fake-a", "fake", "a"}, {"fake-b", "fake", "b"}}, 100000};
+        cache.statuses[{"fake", "a"}] = {R"({"n":1})", {}, 100000};
+        for (const std::int64_t now : {100000, 129999}) {
+            clock.set(now);
+            for (const FleetReadPolicy policy : {FleetReadPolicy::PreferFresh, FleetReadPolicy::CacheOnly}) {
+                const FleetViewService::View view = fleet.status("fake", "a", policy);
+                QVERIFY(view.ok);
+                QVERIFY(!view.stale);
+                QCOMPARE(view.fetchedAt, std::int64_t{100000});
+                QCOMPARE(view.payload, std::string(R"({"n":1})"));
+                const FleetViewService::Accounts accounts = fleet.accounts("fake", policy);
+                QVERIFY(accounts.ok);
+                QVERIFY(!accounts.stale);
+                QCOMPARE(accounts.fetchedAt, std::int64_t{100000});
+                QCOMPARE(accounts.accounts, (std::vector<std::string>{"a", "b"}));
+            }
+        }
+        // PreferFresh is what a read does unless told otherwise.
+        QVERIFY(fleet.status("fake", "a").ok);
+        QVERIFY(fleet.accounts("fake").ok);
+
+        // No longer fresh, or from the future: CacheOnly still shows it, as stale.
+        for (const std::int64_t now : {130000, 99999}) {
+            clock.set(now);
+            const FleetViewService::View view = fleet.status("fake", "a", FleetReadPolicy::CacheOnly);
+            QVERIFY(view.ok);
+            QVERIFY(view.stale);
+            const FleetViewService::Accounts accounts = fleet.accounts("fake", FleetReadPolicy::CacheOnly);
+            QVERIFY(accounts.ok);
+            QVERIFY(accounts.stale);
+        }
+        QCOMPARE(hub.asked(), 0);
+    }
+
+    // Past its time, or from the future, a kept answer is read again; ForceLive
+    // reads it again anyway. It stands in for an unreachable hub, never a refusal.
+    void fleetViewRefreshesWhenExpiredOrForced() {
+        FakeFleetSource hub;
+        hub.poolRefs = {{"fake-new", "fake", "new"}};
+        hub.statuses[{"fake", "a"}] = R"({"n":2})";
+        FakeFleetCache cache;
+        FakeClock clock;
+        FleetViewService fleet(hub, cache, clock);
+        const auto keepOld = [&cache] {
+            cache.pools = FleetCached{"{}", {{"fake-a", "fake", "a"}}, 100000};
+            cache.statuses[{"fake", "a"}] = {R"({"n":1})", {}, 100000};
+        };
+        struct Case {
+            std::int64_t now;
+            FleetReadPolicy policy;
+        };
+        for (const Case &each : {Case{130000, FleetReadPolicy::PreferFresh}, Case{99999, FleetReadPolicy::PreferFresh},
+                                 Case{100001, FleetReadPolicy::ForceLive}}) {
+            clock.set(each.now);
+            hub.poolsAsked = hub.statusAsked = 0;
+
+            keepOld();
+            hub.kind = FleetFetch::Kind::Ok;
+            FleetViewService::View view = fleet.status("fake", "a", each.policy);
+            QVERIFY(view.ok);
+            QVERIFY(!view.stale);
+            QCOMPARE(view.fetchedAt, each.now);
+            QCOMPARE(view.payload, std::string(R"({"n":2})"));
+            FleetViewService::Accounts accounts = fleet.accounts("fake", each.policy);
+            QVERIFY(!accounts.stale);
+            QCOMPARE(accounts.fetchedAt, each.now);
+            QCOMPARE(accounts.accounts, std::vector<std::string>{"new"});
+
+            keepOld();
+            hub.kind = FleetFetch::Kind::Unreachable;
+            view = fleet.status("fake", "a", each.policy);
+            QVERIFY(view.ok);
+            QVERIFY(view.stale);
+            QCOMPARE(view.payload, std::string(R"({"n":1})"));
+            QCOMPARE(view.error, std::string("down"));
+            accounts = fleet.accounts("fake", each.policy);
+            QVERIFY(accounts.ok);
+            QVERIFY(accounts.stale);
+            QCOMPARE(accounts.accounts, std::vector<std::string>{"a"});
+
+            hub.kind = FleetFetch::Kind::Refused;
+            view = fleet.status("fake", "a", each.policy);
+            QVERIFY(!view.ok);
+            QVERIFY(view.payload.empty());
+            QCOMPARE(view.error, std::string("down"));
+            accounts = fleet.accounts("fake", each.policy);
+            QVERIFY(!accounts.ok);
+            QVERIFY(accounts.accounts.empty());
+
+            QCOMPARE(hub.statusAsked, 3);
+            QCOMPARE(hub.poolsAsked, 3);
+        }
+
+        // How long an answer stays fresh can be set.
+        FleetViewService brief(hub, cache, clock, 10);
+        hub.kind = FleetFetch::Kind::Ok;
+        keepOld();
+        clock.set(100010);
+        QCOMPARE(brief.status("fake", "a").payload, std::string(R"({"n":2})"));
+    }
+
+    // Warming reads the pools once and each account's status once, and an
+    // account the hub refuses doesn't keep the others from being read.
+    void fleetViewWarmPopulatesAllAccountsFromOnePoolsFetch() {
+        FakeFleetSource hub;
+        FakeFleetCache cache;
+        FakeClock clock(100000);
+        FleetViewService fleet(hub, cache, clock);
+        hub.poolRefs = {{"fake-a", "fake", "a"},   {"fake-a2", "fake", "a"}, {"fake-b", "fake", "b"},
+                        {"other-a", "other", "a"}, {"nobody", "fake", ""},   {"nothing", "", "a"}};
+        hub.statuses = {{{"fake", "a"}, "1"}, {{"fake", "b"}, "2"}, {{"other", "a"}, "3"}};
+
+        // Fresh answers are read again all the same.
+        for (const std::int64_t now : {100000, 100001}) {
+            clock.set(now);
+            hub.poolsAsked = hub.statusAsked = 0;
+            const FleetViewService::Warmed warmed = fleet.warm();
+            QCOMPARE(warmed.error, std::string());
+            QCOMPARE(warmed.accounts, std::size_t{3});
+            QCOMPARE(warmed.failed, std::size_t{0});
+            QCOMPARE(hub.poolsAsked, 1);
+            QCOMPARE(hub.statusAsked, 3);
+            QCOMPARE(cache.pools.value_or(FleetCached()).fetchedAt, now);
+            QCOMPARE(cache.statuses.size(), std::size_t{3});
+            for (const auto &[account, kept] : cache.statuses) {
+                QCOMPARE(kept.payload, hub.statuses[account]);
+                QCOMPARE(kept.fetchedAt, now);
+            }
+        }
+        // What was read is there for the next reads.
+        QCOMPARE(fleet.status("other", "a").payload, std::string("3"));
+        QCOMPARE(fleet.accounts("fake").accounts, (std::vector<std::string>{"a", "b"}));
+        QCOMPARE(hub.asked(), 4);
+
+        hub.statuses.erase({"fake", "a"});
+        clock.set(100002);
+        FleetViewService::Warmed warmed = fleet.warm();
+        QCOMPARE(warmed.failed, std::size_t{1});
+        QCOMPARE(warmed.error, std::string("1 of 3 fleet accounts not read, first fake/a: no such account"));
+        QCOMPARE((cache.statuses[{"fake", "b"}].fetchedAt), std::int64_t{100002});
+        QCOMPARE((cache.statuses[{"other", "a"}].fetchedAt), std::int64_t{100002});
+
+        // Without the pools there is nothing to go through, and what was kept stays.
+        hub.kind = FleetFetch::Kind::Unreachable;
+        hub.poolsAsked = hub.statusAsked = 0;
+        warmed = fleet.warm();
+        QCOMPARE(warmed.error, std::string("down"));
+        QCOMPARE(hub.asked(), 1);
+        QCOMPARE(cache.pools.value_or(FleetCached()).fetchedAt, std::int64_t{100002});
     }
 
     // A machine without a database: what the scan finds goes straight to the
@@ -7538,7 +7702,7 @@ class AllotTests : public QObject {
         QVERIFY(output.str().find("{\"ok\":false") == 0);
         QCOMPARE(run("status", "--bogus"), Headless::NotSetUp);
         QVERIFY(errors.str().find("Unknown option --bogus") != std::string::npos);
-        QCOMPARE(hub.fleet.asked, 0);
+        QCOMPARE(hub.fleet.asked(), 0);
 
         // The provider's first account when none is named, else the one named.
         config.provider = "fake";
@@ -7658,7 +7822,7 @@ class AllotTests : public QObject {
         QCOMPARE(run({"skills", "show", "nosuch", "--json"}), Headless::NotSetUp);
         QVERIFY(output.str().find("{\"ok\":false,\"error\":\"No skill is named 'nosuch'") == 0);
         QCOMPARE(run({"skills", "list", "--bogus"}), Headless::NotSetUp);
-        QCOMPARE(hub.fleet.asked, 0);
+        QCOMPARE(hub.fleet.asked(), 0);
     }
 
     // A push goes out in batches, names each response's account and fills in

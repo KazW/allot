@@ -113,6 +113,11 @@ isn't used. A desktop pushes plan readings, so its principal needs both
 hub refuses the whole push. To show the fleet on the desktop too
 (`allot status --fleet`, or the window), add `usage:read`.
 
+The daemon reads every account's status back from the hub on each tick, about
+every 30 seconds. `allot status --fleet`, `allot accounts --fleet` and the
+window show an answer less than 30 seconds old without asking the hub again;
+`--fresh` makes the two commands ask it.
+
 A response belongs to the machine that pushed it first. Moving a connected
 desktop to a certificate with a different name makes it another machine to
 the hub, so it can't correct its older responses any more. To keep that, give

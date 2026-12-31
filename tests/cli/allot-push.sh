@@ -91,7 +91,7 @@ expect "counted under Adjutant's account" "$(jq -c '[.projects[].path]' <<<"$sta
 usage="$sandbox/vm/state/usage"
 mkdir -p "$usage"
 native_push() { agent_push CLAUDE_CONFIG_DIR= ALLOT_ACCOUNT= ADJUTANT_ACCOUNT=current "$@"; }
-native_status() { allot status --provider openai-chatgpt --fleet --account "$1" --json; }
+native_status() { allot status --provider openai-chatgpt --fleet --fresh --account "$1" --json; }
 allot hub connect "$url" <"$sandbox/key" >/dev/null
 ledger="$usage/2026-12.jsonl"
 record() {

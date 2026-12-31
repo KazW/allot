@@ -45,6 +45,10 @@ FleetViewService *fleetOf(Runtime &runtime, bool json) {
     return fleet;
 }
 
+FleetReadPolicy policyOf(const QStringList &args) {
+    return args.contains("--fresh") ? FleetReadPolicy::ForceLive : FleetReadPolicy::PreferFresh;
+}
+
 // Fleet mode, and whether (and why) what is shown is an older answer.
 void addFreshness(QJsonObject &o, bool stale, std::int64_t fetchedAt, const std::string &reason) {
     o.insert("fleet", true);
@@ -118,7 +122,7 @@ QString chooseAccount(Runtime &runtime, FleetViewService &fleet, const QStringLi
         return {};
     }
     const std::string provider = runtime.info().id;
-    const FleetViewService::Accounts accounts = fleet.accounts(provider);
+    const FleetViewService::Accounts accounts = fleet.accounts(provider, policyOf(args));
     const AccountSource &source = runtime.provider().accounts();
     const std::string pinned = source.commandLineAccount();
     const std::string chosen =
@@ -141,7 +145,7 @@ int fleetStatus(const QString &providerId, const QStringList &args) {
     const QString account = chooseAccount(runtime, *fleet, args, json);
     if (account.isEmpty())
         return 1;
-    const FleetViewService::View view = fleet->status(toStd(providerId), toStd(account));
+    const FleetViewService::View view = fleet->status(toStd(providerId), toStd(account), policyOf(args));
     if (!view.ok)
         return fail(toQt(view.error), json);
     QJsonObject status = QJsonDocument::fromJson(QByteArray::fromStdString(view.payload)).object();
@@ -163,7 +167,7 @@ int fleetAccounts(const QString &providerId, const QStringList &args) {
     FleetViewService *fleet = fleetOf(runtime, json);
     if (!fleet)
         return 1;
-    const FleetViewService::Accounts accounts = fleet->accounts(runtime.info().id);
+    const FleetViewService::Accounts accounts = fleet->accounts(runtime.info().id, policyOf(args));
     if (!accounts.ok)
         return fail(toQt(accounts.error), json);
     const QString active =

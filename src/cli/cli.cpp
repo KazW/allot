@@ -200,24 +200,21 @@ void usage() {
     QString flags;
     for (const WindowSpec &w : info.windows)
         flags += " [--" + w.id + " N]";
-    QStringList ids;
-    ids.reserve(static_cast<qsizetype>(info.windows.size()));
-    for (const WindowSpec &w : info.windows)
-        ids << toQt(w.id);
     const QString p = toQt(info.id);
     const QString text =
         "allot – each project's share of your " + toQt(info.planName)
         + "\n\n"
           "Usage:\n"
         + line("[open]", "Open the window") + line("status [DIR] [--all] [--json] [--account ID]") + pad
-        + "Usage and budget for a project (default: here)\n" + line("status --fleet [--all] [--json] [--account ID]")
-        + pad + "The hub's plan usage for an account, stale offline (--all: its projects too)\n"
+        + "Usage and budget for a project (default: here)\n"
+        + line("status --fleet [--all] [--json] [--fresh] [--account ID]") + pad
+        + "The hub's plan usage for an account, stale offline (--all: its projects too)\n"
         + line("status --week N|DATE [--json]", "Every project's usage in a past week: -1 is last week,") + pad
         + "DATE the week holding it (weeks follow the account's resets)\n"
-        + line("accounts [--fleet] [--json]", "The accounts and their plans (--fleet: the hub's)")
+        + line("accounts [--fleet [--fresh]] [--json]", "The accounts and their plans (--fleet: the hub's)")
         + line("budget set DIR" + flags + " [--window ID=N]") + pad
-        + "Allot N% of a limit window of the plan: " + ids.join(", ") + "\n" + pad + "A window left unset follows the "
-        + toQt(info.primary().label) + " share; `--ID clear` goes back to that\n"
+        + "Allot N% of a limit window of the plan: " + windowIds(info).join(", ") + "\n" + pad
+        + "A window left unset follows the " + toQt(info.primary().label) + " share; `--ID clear` goes back to that\n"
         + line("budget clear DIR", "Remove a project's budget") + line("budget list [--json]", "Every budget")
         + line("budget export", "Everything stored: budgets, names, merges, the reserve, as JSON")
         + line("budget default" + flags + " [--json]") + pad

@@ -77,8 +77,9 @@ bool setFlag(Args &args, const std::string &arg) {
         args.help = true;
     else if (arg == "--version")
         args.version = true;
-    // The desktop allot's switch to the fleet: here there is nothing else.
-    else if (arg != "--fleet")
+    // The desktop allot's switches to the fleet, and past what it keeps: here
+    // there is nothing else, and nothing is kept.
+    else if (arg != "--fleet" && arg != "--fresh")
         return false;
     return true;
 }
