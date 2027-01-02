@@ -33,7 +33,9 @@ std::vector<double> nnls(const std::vector<std::vector<double>> &a, const std::v
 // A rise of the official percentage: from the moment one level was first
 // reached to the moment a higher one was. Readings at or below the level
 // already reached are ignored, because a session's status line repeats the
-// header of its own last response, which can be older than another's.
+// header of its own last response, which can be older than another's. The
+// plan's own record falling within a window starts a new run (see latestRun),
+// and the next step is from there.
 struct Step {
     std::int64_t from = 0, to = 0;
     double delta = 0;
@@ -48,6 +50,13 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
 // Whether the readings after sorted[at] (sorted by time) contradict it: see
 // the rule in calibration.cpp. The status line asks it before dating a reading.
 [[nodiscard]] bool contradicted(const std::vector<Reading> &sorted, std::size_t at);
+
+// The readings of the newest one's window that belong to its latest run, in
+// time order, from credible ones (so sorted by time). The plan's own record
+// falling by more than a stale reading's gap starts a run: the provider raised
+// the allotment or reset the window early, and what was read before that is
+// not the level any more. A session's lower reading never starts one.
+[[nodiscard]] std::vector<Reading> latestRun(const std::vector<Reading> &readings);
 
 // The readings that can be true of a window of this length, in time order.
 std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t windowLength);

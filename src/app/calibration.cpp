@@ -86,6 +86,24 @@ constexpr std::int64_t ContradictionSpan = 30LL * 60 * 1000;
 constexpr double ContradictionGap = 3;
 constexpr int Contradictors = 3;
 
+// Follows the plan's own record through one window's readings, in time order,
+// to tell where a new run starts. A limit message is not part of the record.
+class PlanRecord {
+  public:
+    // Takes the window's next reading; true when the record fell to it by more
+    // than a stale reading's gap.
+    [[nodiscard]] bool fellTo(const Reading &r) {
+        if (!r.session.empty() || r.source == Sources::LimitHit)
+            return false;
+        const bool fell = m_level >= 0 && r.percent < m_level - ContradictionGap;
+        m_level = r.percent;
+        return fell;
+    }
+
+  private:
+    double m_level = -1;  // the record's last reading; -1 before the first
+};
+
 [[nodiscard]] bool sameOrigin(const Reading &a, const Reading &b) {
     return a.session == b.session && a.source == b.source;
 }
@@ -238,14 +256,12 @@ void markLongestRise(const std::vector<Reading> &sorted, const std::vector<std::
 // is in drops it. Returns the member each run starts at, and the end.
 std::vector<std::size_t> runStarts(const std::vector<Reading> &sorted, const std::vector<std::size_t> &members) {
     std::vector<std::size_t> starts{0};
-    double planLevel = -1;
+    PlanRecord record;
     for (std::size_t k = 0; k < members.size(); ++k) {
         const Reading &r = sorted[members[k]];
-        if (!r.session.empty())
+        if (!record.fellTo(r))
             continue;
-        if (planLevel >= 0 && r.percent < planLevel - ContradictionGap)
-            starts.push_back(k);
-        planLevel = r.percent;
+        starts.push_back(k);
     }
     starts.push_back(members.size());
     ALLOT_EXPECT(starts.size() >= 2 && starts.back() == members.size());
@@ -449,6 +465,27 @@ std::vector<Reading> credible(std::vector<Reading> readings, std::int64_t window
     return readings;
 }
 
+std::vector<Reading> latestRun(const std::vector<Reading> &readings) {
+    ALLOT_EXPECT(std::is_sorted(readings.cbegin(), readings.cend(),
+                                [](const Reading &a, const Reading &b) { return a.ts < b.ts; }));
+    std::vector<Reading> run;
+    if (readings.empty())
+        return run;
+    const std::int64_t resetsAt = readings.back().resetsAt;
+    run.reserve(readings.size());
+    PlanRecord record;
+    for (const Reading &r : readings) {
+        if (std::llabs(r.resetsAt - resetsAt) > ResetSkew)
+            continue;
+        if (record.fellTo(r))
+            run.clear();
+        run.push_back(r);
+    }
+    // The newest reading is always in the latest run.
+    ALLOT_EXPECT(!run.empty() && run.back().ts == readings.back().ts);
+    return run;
+}
+
 std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int64_t windowLength) {
     // A window has a length: a zero one would put every start at its reset.
     // Provider declarations are program constants (a test pins them), not input.
@@ -459,6 +496,7 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
     std::int64_t anchorAt = 0;
     double anchor = -1;
     double level = -1;
+    PlanRecord record;
     for (const Reading &r : readings) {
         // Sources disagree about a reset by up to an hour (a time zone
         // rendered in a message), so readings within two hours of the same
@@ -469,14 +507,20 @@ std::vector<Step> steps(std::vector<Reading> readings, double minStep, std::int6
             // A window starts at 0% when it resets, so its first reading is
             // already a step from there.
             resetsAt = r.resetsAt;
+            record = PlanRecord();
             const std::int64_t start = r.resetsAt - windowLength;
             anchor = level = 0;
             anchorAt = start;
             if (r.ts < start || r.resetsAt <= 0) {
                 anchor = level = r.percent;
                 anchorAt = r.ts;
-                continue;
             }
+        }
+        // The plan's record fell within the window: what climbs from here is a
+        // new run, and no step spans the fall.
+        if (record.fellTo(r)) {
+            anchor = level = r.percent;
+            anchorAt = r.ts;
         }
         if (r.percent <= level)
             continue;
