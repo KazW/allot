@@ -278,8 +278,9 @@ Each `provider-account` pool combines the latest reading of each window
 across machines. Use `admin alias LOCAL FLEET` to unify account names,
 `admin alias list` to inspect and `admin alias LOCAL --clear` to undo.
 `percent` is used, capped at 100. `headroom` is the smallest remaining
-percentage; `tightest` identifies that window. Here `claude-blue` has 60%
-left and is `recommended` (most headroom among fresh pools; `null` if none).
+percentage; `tightest` identifies that window (on a tie, an active window
+comes first, then the `primary` one). Here `claude-blue` has 60% left and is
+`recommended` (most headroom among fresh pools; `null` if none).
 `admin pools --json` reads the snapshot locally.
 
 `at` dates the snapshot or individual reading; `updatedAt` dates the newest

@@ -94,11 +94,13 @@ void pace(PoolWindow &w, const WindowSpec *spec, std::int64_t now) {
     return primary;
 }
 
-// Fills in the tightest window, the headroom and freshness of a pool.
+// Fills in the tightest window, the headroom and freshness of a pool. Of
+// windows with as much left, a running one is the tightest, then the primary.
 void settle(Pool &pool, std::int64_t now, std::int64_t freshFor) {
     const auto tightest =
-        std::max_element(pool.windows.begin(), pool.windows.end(),
-                         [](const PoolWindow &a, const PoolWindow &b) { return a.percent < b.percent; });
+        std::max_element(pool.windows.begin(), pool.windows.end(), [](const PoolWindow &a, const PoolWindow &b) {
+            return std::tie(a.percent, a.active, a.primary) < std::tie(b.percent, b.active, b.primary);
+        });
     ALLOT_EXPECT(tightest != pool.windows.end());
     pool.tightest = tightest->window;
     pool.headroom = std::clamp(100.0 - tightest->percent, 0.0, 100.0);

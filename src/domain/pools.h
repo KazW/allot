@@ -64,7 +64,7 @@ struct Pool {
     std::string provider;
     std::string account;
     std::vector<PoolWindow> windows;  // by window id
-    std::string tightest;             // the window with the least left
+    std::string tightest;             // the window with the least left; of equals, an active one, then the primary
     double headroom = 0;              // percent left on the tightest window; 0 while limited; see headroomKnown
     std::int64_t updatedAt = 0;       // its newest reading, or response or limit when it isn't metered
     bool fresh = false;               // read recently enough to route by, or limited

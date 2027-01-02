@@ -3387,6 +3387,36 @@ class AllotTests : public QObject {
         QCOMPARE(hub.pools().recommended, std::string());
     }
 
+    // Windows with as much left are told apart by what they say of the plan,
+    // not by their names: a running one first, then the primary.
+    void aTieForTheTightestWindowGoesToTheActiveThenThePrimary() {
+        const std::int64_t now = 1'800'000'000'000;
+        const ProviderInfo claude = ClaudeProvider::describe();
+        const auto tightest = [&claude](const std::vector<std::tuple<std::string, double, std::int64_t>> &windows) {
+            std::vector<Reading> readings;
+            readings.reserve(windows.size());
+            for (const auto &[window, percent, resetsAt] : windows) {
+                Reading r = poolReading("a", window, percent, now - 1'000, resetsAt);
+                r.provider = claude.id;
+                readings.push_back(r);
+            }
+            const std::vector<Pool> pools = poolsOf(readings, {}, now, Hour, {claude});
+            return pools.size() == 1 ? pools[0].tightest : std::string("not one pool");
+        };
+        const std::int64_t running = now + Hour;
+        const std::int64_t reset = now - 1;
+        // Both running: the primary one.
+        QCOMPARE(tightest({{"fable", 0, running}, {"weekly", 0, running}}), std::string("weekly"));
+        // A running one before one that has reset or not started, even the primary.
+        QCOMPARE(tightest({{"fable", 80, reset}, {"session", 0, running}}), std::string("session"));
+        QCOMPARE(tightest({{"fable", 0, 0}, {"session", 0, running}, {"weekly", 0, 0}}), std::string("session"));
+        // Neither running: the primary one.
+        QCOMPARE(tightest({{"fable", 0, 0}, {"weekly", 0, 0}}), std::string("weekly"));
+        // The least left still comes first, running and primary or not.
+        QCOMPARE(tightest({{"fable", 1, running}, {"weekly", 0, running}}), std::string("fable"));
+        QCOMPARE(tightest({{"fable", 1, 0}, {"weekly", 0, running}}), std::string("fable"));
+    }
+
     static PoolWindow readWindow(const std::string &window, double percent, std::int64_t resetsAt, std::int64_t at) {
         PoolWindow w;
         w.window = window;
