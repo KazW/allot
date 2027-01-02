@@ -37,10 +37,10 @@ class FitCache {
     // worked out against (-1 for none); what they would add to the stored
     // shares is cut back to the room the reading leaves, so reports built
     // from the same state that grow different projects can't together
-    // exceed it. Returns the shares as stored afterwards, which the caller
-    // should report instead of its own. A window older than the stored one is
-    // a stale writer's: it is dropped and `shares` comes back. `failed` is set
-    // on the result when the store couldn't save.
+    // exceed it. When the stored shares already exceed the reading and the new
+    // ones don't, the new ones replace them (see replacesStored). Returns the shares as stored afterwards, which the
+    // caller should report instead of its own. A window older than the stored one is a stale writer's: it is dropped
+    // and `shares` comes back. `failed` is set on the result when the store couldn't save.
     virtual WindowShares saveShares(const std::string &provider, const std::string &account, const std::string &window,
                                     const WindowShares &shares, double reading = -1) = 0;
     // Drops every retained share of the provider, for every account and

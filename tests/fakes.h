@@ -241,14 +241,17 @@ class FakeFitCache : public FitCache {
         }
         if (held.generation != generation)
             return held;
-        // The SQLite store's rule: a value only grows, and a window that
-        // starts earlier than the stored one is a stale writer's.
+        // The SQLite store's rule: a value only grows (unless the plan's
+        // reading fell below what is stored), and a window that starts
+        // earlier than the stored one is a stale writer's.
         WindowShares &stored = shares[keyOf(provider, account, window)];
         const bool same = stored.start != 0 && std::llabs(stored.start - held.start) <= 2LL * 3600 * 1000;
         if (stored.start > held.start && !same)
             return held;
         if (!same)
             stored = {held.start, {}, false};
+        else if (replacesStored(stored, held, reading))
+            stored.projects.clear();
         const std::map<std::string, double> percents = roomedPercents(stored, held, reading);
         for (const auto &[project, heldShare] : held.projects) {
             ProjectShare &share = stored.projects[project];

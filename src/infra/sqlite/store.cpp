@@ -912,7 +912,8 @@ std::optional<std::int64_t> storedWindowStart(const QSqlDatabase &db, const Shar
     return stored;
 }
 
-// Drops the stored shares of a window that was replaced by a later one.
+// Drops the stored shares of a window that was replaced by a later one, or
+// that the plan's reading fell below.
 bool dropWindowShares(const QSqlDatabase &db, const ShareKey &key) {
     bool allWritten = true;
     QSqlQuery q(db);
@@ -989,7 +990,8 @@ WindowShares SqliteStore::saveShares(const std::string &providerId, const std::s
     // processes of their own, so a writer can be working from a report that
     // is older than what is stored. Every value is written as the larger of
     // the two, in one write transaction (BEGIN IMMEDIATE, as for alerts), so
-    // a stale writer can't lower a share or what it was worked out from. A
+    // a stale writer can't lower a share or what it was worked out from,
+    // unless the plan's reading fell below what is stored (replacesStored). A
     // window that starts later replaces the stored one; one that starts
     // earlier is a stale writer's, and is dropped. Resets drift by up to two
     // hours between sources, so starts that close are the same window.
@@ -1021,6 +1023,10 @@ WindowShares SqliteStore::saveShares(const std::string &providerId, const std::s
     if (!readStoredShares(m_db, key, &current)) {
         run(tx, "ROLLBACK");
         return failed;
+    }
+    if (same && replacesStored(current, shares, reading)) {
+        allWritten = dropWindowShares(m_db, key) && allWritten;
+        current.projects.clear();
     }
     const std::map<std::string, double> percents = roomedPercents(current, shares, reading);
     allWritten = writeProjectShares(m_db, key, shares, percents) && allWritten;

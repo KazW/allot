@@ -140,24 +140,14 @@ Fit cachedFit(FitCache &cache, const FitInputs &in, std::int64_t now, bool refit
     return fit;
 }
 
-// The newest reading, whatever level the current one is taken from.
-Reading newestReading(const std::vector<Reading> &readings) {
-    Reading last = readings.front();
-    for (const Reading &r : readings)
-        if (r.ts >= last.ts)
-            last = r;
-    return last;
-}
-
-// The current level is the highest reading of the latest window, from when it
-// was first reached: a session's status line can repeat an older, lower header.
-Reading currentLevel(const std::vector<Reading> &readings, Reading last) {
-    // The newest reading is one of them.
-    ALLOT_EXPECT(!readings.empty());
+// The current level is the highest reading of the latest window's latest run
+// (see Calibration::latestRun), from when it was first reached: a session's
+// status line can repeat an older, lower header.
+Reading currentLevel(const std::vector<Reading> &run) {
+    ALLOT_EXPECT(!run.empty());
+    Reading last = run.back();
     const double lowest = last.percent;
-    for (const Reading &r : readings) {
-        if (std::llabs(r.resetsAt - last.resetsAt) > 2LL * 3600 * 1000)
-            continue;
+    for (const Reading &r : run) {
         if (r.percent > last.percent + 1e-9 || (std::abs(r.percent - last.percent) < 1e-9 && r.ts < last.ts))
             last = r;
     }
@@ -170,10 +160,10 @@ Reading currentLevel(const std::vector<Reading> &readings, Reading last) {
 // was first reached: what was used since then is already in a reading that
 // still shows it, so adding it again would count it twice. Sources round
 // differently, so a reading within a point below the level agrees.
-std::int64_t confirmedTime(const std::vector<Reading> &readings, const Reading &last) {
+std::int64_t confirmedTime(const std::vector<Reading> &run, const Reading &last) {
     std::int64_t confirmedAt = last.ts;
-    for (const Reading &r : readings)
-        if (std::llabs(r.resetsAt - last.resetsAt) <= 2LL * 3600 * 1000 && r.percent >= last.percent - 1.0)
+    for (const Reading &r : run)
+        if (r.percent >= last.percent - 1.0)
             confirmedAt = std::max(confirmedAt, r.ts);
     return confirmedAt;
 }
@@ -186,10 +176,10 @@ void fillWindow(WindowState &w, const std::vector<Reading> &readings, std::int64
     w.start = now - length;
     if (readings.empty())
         return;
-    const Reading newest = newestReading(readings);
-    w.lastSeenAt = newest.ts;
-    const Reading last = currentLevel(readings, newest);
-    const std::int64_t confirmedAt = confirmedTime(readings, last);
+    const std::vector<Reading> run = Calibration::latestRun(readings);
+    w.lastSeenAt = run.back().ts;
+    const Reading last = currentLevel(run);
+    const std::int64_t confirmedAt = confirmedTime(run, last);
     w.reading = last.percent;
     w.readingAt = confirmedAt;
     w.resetsAt = w.spec.nextReset(last.resetsAt, now);
@@ -347,7 +337,9 @@ std::map<std::string, double> liftToFresh(const std::set<std::string> &keys, con
 // share whenever the fit or the other projects did. Projects are held as they
 // were before any merge. A project seen for the first time gets what the whole window's usage works out to now. The
 // plan's reading is still the total: new usage only takes what is left of it, so shares don't add up to more than the
-// plan has used, but nobody's falls below what they had.
+// plan has used, but nobody's falls below what they had. The exception is a reading under what is already held (the
+// provider raised the allotment or reset the window early): those shares are of a level that is gone, so all of them
+// are worked out again.
 WindowShares holdShares(const WindowShares &before, std::int64_t start, const ShareBasis &basis) {
     const auto &computed = basis.computed;
     const auto &units = basis.units;
@@ -357,7 +349,7 @@ WindowShares holdShares(const WindowShares &before, std::int64_t start, const Sh
     // starts within that of the stored one is the same.
     const bool same = std::llabs(before.start - start) <= 2LL * 3600 * 1000;
     out.start = same ? before.start : start;
-    if (same)
+    if (same && !exceedsReading(before, plan))
         out.projects = before.projects;
     std::set<std::string> keys;
     const auto keyOf = [](const auto &entry) { return entry.first; };
@@ -673,7 +665,8 @@ double scaleWindow(WindowState &w, const Tally &t) {
     return scale;
 }
 
-// A share only grows within a window (see holdShares).
+// A share only grows within a window, unless the plan's reading falls under
+// what is held (see holdShares).
 WindowShares holdWindowShares(const BuildContext &ctx, const WindowState &w, const Tally &t, double scale) {
     // Only a window with a run, and a scale to price its usage by, holds shares.
     ALLOT_EXPECT(scale >= 0);

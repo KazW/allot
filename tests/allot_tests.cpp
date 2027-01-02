@@ -9125,8 +9125,8 @@ class AllotTests : public QObject {
     }
 
     // The fit never sees an official percentage fall in Claude's plans; agy
-    // can bank a quota reset that drops a window back to 0%. Readings below
-    // the level already reached are ignored, so steps still only rise.
+    // can bank a quota reset that drops a window back to 0%. The climb after
+    // it is a new run, so steps still only rise and none spans the reset.
     void aBankedResetDoesNotBreakTheFit() {
         const std::int64_t reset = 1000 * Hour;
         const std::vector<Reading> readings{reading(10 * Hour, "agy.gemini.weekly", 5, reset, "agy-usage"),
@@ -9141,8 +9141,93 @@ class AllotTests : public QObject {
             QVERIFY(step.delta > 0);
             total += step.delta;
         }
-        // What was reached before the reset still counts; nothing falls or repeats.
-        QVERIFY(total >= 15.0 && total <= 20.0);
+        // The climb from the first reading (5 to 15) and the one from the reset (0 to 20) both count.
+        QCOMPARE(total, 30.0);
+    }
+
+    // A provider can raise an allotment within a window: the plan's record falls
+    // with the same reset. What climbs from there shows the new rate, even
+    // while it stays below the level of before.
+    void stepsFollowThePlanDownWithinAWindow() {
+        const std::int64_t reset = 200 * Hour;
+        const std::int64_t start = reset - Week;
+        Reading stale = reading(start + (22 * Hour), "weekly", 24, reset, "statusline");
+        stale.session = "idle";
+        const std::vector<Reading> readings{
+            reading(start + (10 * Hour), "weekly", 40, reset, "poll"),
+            reading(start + (20 * Hour), "weekly", 52, reset, "poll"),
+            reading(start + (21 * Hour), "weekly", 25, reset, "poll"),
+            stale,
+            reading(start + (23 * Hour), "weekly", 30, reset, "poll"),
+            reading(start + (24 * Hour), "weekly", 36.5, reset, "poll"),
+        };
+        const auto steps = Calibration::steps(readings, 1.0, Week);
+        QCOMPARE(steps.size(), 4);
+        QCOMPARE(steps[1].to, start + (20 * Hour));
+        QCOMPARE(steps[2].from, start + (21 * Hour));
+        QCOMPARE(steps[2].to, start + (23 * Hour));
+        QCOMPARE(steps[2].delta, 5.0);
+        QCOMPARE(steps[3].from, start + (23 * Hour));
+        QCOMPARE(steps[3].to, start + (24 * Hour));
+        QCOMPARE(steps[3].delta, 6.5);
+        // A fall within a stale reading's gap is not a new run: nothing is climbed twice.
+        double total = 0;
+        for (const auto &step : Calibration::steps({reading(start + (10 * Hour), "weekly", 30, reset, "poll"),
+                                                    reading(start + (11 * Hour), "weekly", 40, reset, "poll"),
+                                                    reading(start + (12 * Hour), "weekly", 37, reset, "poll"),
+                                                    reading(start + (13 * Hour), "weekly", 41, reset, "poll")},
+                                                   1.0, Week))
+            total += step.delta;
+        QCOMPARE(total, 41.0);
+    }
+
+    // The report follows the same fall at once: the level, the time it is as
+    // of (so usage from before the fall isn't added again) and the shares.
+    void aReportFollowsThePlanDownWithinAWindow() {
+        PlanWeek w;
+        FakeClock clock(w.start);
+        const ReportService reports(w.provider, w.store, w.cache, w.names, clock);
+        const Budgets budgets;
+        const auto build = [&](std::int64_t at) {
+            clock.set(at);
+            return reports.build(budgets, {{}, true});
+        };
+        const auto given = [](const Report &r) {
+            return r.find("/p/a")->usage("fake.week").percent + r.find("/p/b")->usage("fake.week").percent;
+        };
+        for (int k = 1; k <= 13; ++k)
+            w.step(k, k % 2 == 0 ? "/p/a" : "/p/b", 1, 4);
+        const std::int64_t peak = w.start + (26 * Hour);
+        const Report before = build(peak + Minute);
+        QVERIFY(before.window("fake.week")->fit.calibrated);
+        QCOMPARE(before.window("fake.week")->current, 52.0);
+        QVERIFY2(given(before) > 50, qPrintable(QString::number(given(before))));
+
+        const std::int64_t fall = peak + Hour;
+        w.read(fall, 25);
+        const Report fallen = build(fall + Minute);
+        QCOMPARE(fallen.window("fake.week")->current, 25.0);
+        QCOMPARE(fallen.window("fake.week")->readingAt, fall);
+        QVERIFY2(given(fallen) <= 25 + 1e-9, qPrintable(QString::number(given(fallen))));
+        QVERIFY2(given(fallen) > 24, qPrintable(QString::number(given(fallen))));
+
+        // The climb after it stays below the old level.
+        const std::int64_t risen = fall + (2 * Hour);
+        w.store.responses.append(PlanWeek::response(fall + Hour, "/p/a", 5));
+        w.read(risen, 36.5);
+        const WindowState week = *build(risen + Minute).window("fake.week");
+        QCOMPARE(week.current, 36.5);
+        QCOMPARE(week.readingAt, risen);
+
+        // Idle sessions repeat older headers: none pulls the level down.
+        for (const double stale : {34.0, 20.0}) {
+            w.read(risen + Hour, stale);
+            w.store.stored.last().session = "idle";
+            w.store.stored.last().source = "statusline";
+            const WindowState same = *build(risen + Hour + Minute).window("fake.week");
+            QCOMPARE(same.current, 36.5);
+            QCOMPARE(same.readingAt, risen);
+        }
     }
 
     // The same when the run after the reset ends below the peak before it:
@@ -10357,6 +10442,43 @@ class AllotTests : public QObject {
             // A reading that has not changed leaves a full set as it is.
             cache->saveShares("claude", "main", "weekly", loaded, 40);
             QCOMPARE(other.loadShares("claude", "main", "weekly"), loaded);
+        }
+    }
+
+    // The plan's reading can fall within a window. Shares stored from before
+    // the fall add up to more than it, and merged by the larger of each they
+    // would stay that high until the window ended.
+    void sharesAboveALowerReadingAreReplaced() {
+        const QTemporaryDir dir;
+        SqliteStore store(dir.filePath("allot.db"));
+        FakeFitCache fake;
+        const auto shares = [](double a, double b, double units) {
+            WindowShares s;
+            s.start = 1234;
+            s.projects["/p/a"] = {a, {{"opus", units}}};
+            s.projects["/p/b"] = {b, {{"opus", units}}};
+            return s;
+        };
+        for (FitCache *cache : std::initializer_list<FitCache *>{&store, &fake}) {
+            const auto save = [cache](const WindowShares &s, double reading) {
+                const WindowShares saved = cache->saveShares("claude", "main", "weekly", s, reading);
+                QVERIFY(!saved.failed);
+                QCOMPARE(saved, cache->loadShares("claude", "main", "weekly"));
+            };
+            const WindowShares high = shares(30, 22, 300);
+            save(high, 52);
+            // Shares that don't fit the lower reading either, or come without one, replace nothing.
+            save(shares(20, 20, 200), 25);
+            QCOMPARE(cache->loadShares("claude", "main", "weekly"), high);
+            save(shares(15, 10, 200), -1);
+            QCOMPARE(cache->loadShares("claude", "main", "weekly"), high);
+            // Ones that fit do, with the units they were worked out from.
+            const WindowShares fresh = shares(15, 10, 200);
+            save(fresh, 25);
+            QCOMPARE(cache->loadShares("claude", "main", "weekly"), fresh);
+            // Within the reading, a stale writer still can't lower a share.
+            save(shares(9, 10, 100), 25);
+            QCOMPARE(cache->loadShares("claude", "main", "weekly"), fresh);
         }
     }
 
